@@ -1,0 +1,321 @@
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use crossbeam_channel::{Receiver, Sender, unbounded};
+use egui::Context;
+
+use crate::core::types::ConnectionState;
+use crate::devices::hanmatek::driver::{DeviceError, HanmatekHm310t};
+use crate::devices::hanmatek::model::{HanmatekConfig, HanmatekSnapshot};
+use crate::transport::serial::SerialTransport;
+
+const POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+#[derive(Debug, Clone)]
+pub enum HanmatekCommand {
+    RefreshPorts,
+    Connect(HanmatekConfig),
+    Disconnect,
+    RefreshNow,
+    SetOutput(bool),
+    SetVoltage(f32),
+    SetCurrent(f32),
+    SetOvp(f32),
+    SetOcp(f32),
+    Shutdown,
+}
+
+#[derive(Debug, Clone)]
+pub enum HanmatekEvent {
+    ConnectionStateChanged(ConnectionState),
+    PortsUpdated(Vec<String>),
+    SnapshotUpdated(HanmatekSnapshot),
+    Notice(String),
+}
+
+pub struct HanmatekRuntimeHandle {
+    sender: Sender<HanmatekCommand>,
+    receiver: Receiver<HanmatekEvent>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl HanmatekRuntimeHandle {
+    pub fn spawn(repaint_ctx: Context) -> Self {
+        let (command_tx, command_rx) = unbounded();
+        let (event_tx, event_rx) = unbounded();
+        let join = thread::spawn(move || worker_loop(command_rx, event_tx, repaint_ctx));
+
+        Self {
+            sender: command_tx,
+            receiver: event_rx,
+            join: Some(join),
+        }
+    }
+
+    pub fn send(&self, command: HanmatekCommand) {
+        let _ = self.sender.send(command);
+    }
+
+    pub fn receiver(&self) -> &Receiver<HanmatekEvent> {
+        &self.receiver
+    }
+}
+
+impl Drop for HanmatekRuntimeHandle {
+    fn drop(&mut self) {
+        let _ = self.sender.send(HanmatekCommand::Shutdown);
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+fn worker_loop(
+    receiver: Receiver<HanmatekCommand>,
+    sender: Sender<HanmatekEvent>,
+    repaint_ctx: Context,
+) {
+    let mut state = WorkerState::default();
+    loop {
+        let command = if state.device.is_some() {
+            match receiver.recv_timeout(POLL_INTERVAL) {
+                Ok(command) => Some(command),
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            match receiver.recv() {
+                Ok(command) => Some(command),
+                Err(_) => break,
+            }
+        };
+
+        match command {
+            Some(HanmatekCommand::Shutdown) => break,
+            Some(command) => handle_command(command, &mut state, &sender, &repaint_ctx),
+            None => {
+                if let Some(device) = state.device.as_mut() {
+                    match read_snapshot(device) {
+                        Ok(snapshot) => emit(
+                            &sender,
+                            &repaint_ctx,
+                            HanmatekEvent::SnapshotUpdated(snapshot),
+                        ),
+                        Err(error) => {
+                            state.device = None;
+                            emit(
+                                &sender,
+                                &repaint_ctx,
+                                HanmatekEvent::ConnectionStateChanged(ConnectionState::Error(
+                                    error.to_string(),
+                                )),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct WorkerState {
+    config: Option<HanmatekConfig>,
+    device: Option<HanmatekHm310t<SerialTransport>>,
+}
+
+fn emit(sender: &Sender<HanmatekEvent>, repaint_ctx: &Context, event: HanmatekEvent) {
+    let _ = sender.send(event);
+    repaint_ctx.request_repaint();
+}
+
+fn handle_command(
+    command: HanmatekCommand,
+    state: &mut WorkerState,
+    sender: &Sender<HanmatekEvent>,
+    repaint_ctx: &Context,
+) {
+    match command {
+        HanmatekCommand::RefreshPorts => {
+            let mut ports = SerialTransport::list_ports()
+                .map(|ports| {
+                    ports
+                        .into_iter()
+                        .map(|port| port.port_name)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            ports.sort();
+            emit(sender, repaint_ctx, HanmatekEvent::PortsUpdated(ports));
+        }
+        HanmatekCommand::Connect(config) => {
+            emit(
+                sender,
+                repaint_ctx,
+                HanmatekEvent::ConnectionStateChanged(ConnectionState::Connecting),
+            );
+            match HanmatekHm310t::connect(
+                config.port.clone(),
+                config.baud,
+                config.slave,
+                config.timeout(),
+            ) {
+                Ok(mut device) => match read_snapshot(&mut device) {
+                    Ok(snapshot) => {
+                        state.config = Some(config);
+                        state.device = Some(device);
+                        emit(
+                            sender,
+                            repaint_ctx,
+                            HanmatekEvent::ConnectionStateChanged(ConnectionState::Connected),
+                        );
+                        emit(
+                            sender,
+                            repaint_ctx,
+                            HanmatekEvent::SnapshotUpdated(snapshot),
+                        );
+                    }
+                    Err(error) => emit(
+                        sender,
+                        repaint_ctx,
+                        HanmatekEvent::ConnectionStateChanged(ConnectionState::Error(
+                            error.to_string(),
+                        )),
+                    ),
+                },
+                Err(error) => emit(
+                    sender,
+                    repaint_ctx,
+                    HanmatekEvent::ConnectionStateChanged(ConnectionState::Error(
+                        error.to_string(),
+                    )),
+                ),
+            }
+        }
+        HanmatekCommand::Disconnect => {
+            state.device = None;
+            emit(
+                sender,
+                repaint_ctx,
+                HanmatekEvent::ConnectionStateChanged(ConnectionState::Disconnected),
+            );
+        }
+        HanmatekCommand::RefreshNow => {
+            if let Some(device) = state.device.as_mut() {
+                match read_snapshot(device) {
+                    Ok(snapshot) => emit(
+                        sender,
+                        repaint_ctx,
+                        HanmatekEvent::SnapshotUpdated(snapshot),
+                    ),
+                    Err(error) => emit(
+                        sender,
+                        repaint_ctx,
+                        HanmatekEvent::Notice(format!("Refresh failed: {error}")),
+                    ),
+                }
+            } else {
+                emit(
+                    sender,
+                    repaint_ctx,
+                    HanmatekEvent::Notice("Hanmatek is not connected".to_string()),
+                );
+            }
+        }
+        HanmatekCommand::SetOutput(enabled) => with_device(state, sender, repaint_ctx, |device| {
+            device.set_output_enabled(enabled)?;
+            Ok(format!("Output set {}", if enabled { "ON" } else { "OFF" }))
+        }),
+        HanmatekCommand::SetVoltage(value) => with_device(state, sender, repaint_ctx, |device| {
+            device.set_voltage_setpoint(value)?;
+            Ok(format!("Voltage setpoint applied: {value:.2} V"))
+        }),
+        HanmatekCommand::SetCurrent(value) => with_device(state, sender, repaint_ctx, |device| {
+            device.set_current_setpoint(value)?;
+            Ok(format!("Current setpoint applied: {value:.3} A"))
+        }),
+        HanmatekCommand::SetOvp(value) => with_device(state, sender, repaint_ctx, |device| {
+            device.set_ovp(value)?;
+            Ok(format!("OVP applied: {value:.2} V"))
+        }),
+        HanmatekCommand::SetOcp(value) => with_device(state, sender, repaint_ctx, |device| {
+            device.set_ocp(value)?;
+            Ok(format!("OCP applied: {value:.2} A"))
+        }),
+        HanmatekCommand::Shutdown => {}
+    }
+}
+
+fn with_device<F>(
+    state: &mut WorkerState,
+    sender: &Sender<HanmatekEvent>,
+    repaint_ctx: &Context,
+    action: F,
+) where
+    F: FnOnce(&mut HanmatekHm310t<SerialTransport>) -> Result<String, DeviceError>,
+{
+    if let Some(device) = state.device.as_mut() {
+        match action(device) {
+            Ok(message) => {
+                emit(sender, repaint_ctx, HanmatekEvent::Notice(message));
+                match read_snapshot(device) {
+                    Ok(snapshot) => emit(
+                        sender,
+                        repaint_ctx,
+                        HanmatekEvent::SnapshotUpdated(snapshot),
+                    ),
+                    Err(error) => emit(
+                        sender,
+                        repaint_ctx,
+                        HanmatekEvent::Notice(format!("Readback failed: {error}")),
+                    ),
+                }
+            }
+            Err(error) => emit(
+                sender,
+                repaint_ctx,
+                HanmatekEvent::Notice(error.to_string()),
+            ),
+        }
+    } else {
+        emit(
+            sender,
+            repaint_ctx,
+            HanmatekEvent::Notice("Hanmatek is not connected".to_string()),
+        );
+    }
+}
+
+fn read_snapshot(
+    device: &mut HanmatekHm310t<SerialTransport>,
+) -> Result<HanmatekSnapshot, DeviceError> {
+    Ok(HanmatekSnapshot {
+        output_enabled: device.is_output_enabled()?,
+        voltage_setpoint: device.get_voltage_setpoint()?,
+        current_setpoint: device.get_current_setpoint()?,
+        voltage_display: device.get_voltage_display()?,
+        current_display: device.get_current_display()?,
+        power_display: device.get_power_display()?,
+        protection_status: device.get_protection_status()?,
+        communication_address: device.get_comm_address()?,
+        ovp: device.get_ovp()?,
+        ocp: device.get_ocp()?,
+        opp: device.get_opp()?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
+    use egui::Context;
+
+    #[test]
+    fn reports_unconnected_write_attempt() {
+        let runtime = HanmatekRuntimeHandle::spawn(Context::default());
+        runtime.send(HanmatekCommand::SetOutput(true));
+        match runtime.receiver().recv().unwrap() {
+            HanmatekEvent::Notice(message) => assert!(message.contains("not connected")),
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+}

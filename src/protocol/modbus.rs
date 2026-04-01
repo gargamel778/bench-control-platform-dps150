@@ -1,0 +1,363 @@
+use std::time::{Duration, Instant};
+
+#[cfg(test)]
+use std::collections::VecDeque;
+
+use thiserror::Error;
+
+use crate::transport::serial::{SerialError, Transport, format_bytes};
+
+const FN_READ_HOLDING_REGISTERS: u8 = 0x03;
+const FN_WRITE_SINGLE_REGISTER: u8 = 0x06;
+
+#[derive(Debug, Error)]
+pub enum ModbusError {
+    #[error(transparent)]
+    Serial(#[from] SerialError),
+    #[error("invalid register count {count}; expected 1..=125")]
+    InvalidRegisterCount { count: u16 },
+    #[error("short Modbus frame: expected at least {expected} bytes, received {actual}")]
+    ShortFrame { expected: usize, actual: usize },
+    #[error("CRC mismatch: expected {expected:#06x}, actual {actual:#06x}")]
+    InvalidCrc { expected: u16, actual: u16 },
+    #[error("unexpected slave address in response: expected {expected}, actual {actual}")]
+    UnexpectedSlave { expected: u8, actual: u8 },
+    #[error("unexpected function code in response: expected {expected:#04x}, actual {actual:#04x}")]
+    UnexpectedFunction { expected: u8, actual: u8 },
+    #[error("malformed payload: {details}")]
+    MalformedPayload { details: String },
+    #[error("Modbus exception {code:#04x}: {message}")]
+    Exception { code: u8, message: &'static str },
+}
+
+pub struct ModbusClient<T: Transport> {
+    slave: u8,
+    timeout: Duration,
+    transport: T,
+}
+
+impl<T: Transport> ModbusClient<T> {
+    pub fn new(transport: T, slave: u8, timeout: Duration) -> Self {
+        Self {
+            slave,
+            timeout,
+            transport,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn transport_mut(&mut self) -> &mut T {
+        &mut self.transport
+    }
+
+    pub fn read_holding_register(&mut self, address: u16) -> Result<u16, ModbusError> {
+        let values = self.read_holding_registers(address, 1)?;
+        Ok(values[0])
+    }
+
+    pub fn read_holding_registers(
+        &mut self,
+        address: u16,
+        count: u16,
+    ) -> Result<Vec<u16>, ModbusError> {
+        if !(1..=125).contains(&count) {
+            return Err(ModbusError::InvalidRegisterCount { count });
+        }
+
+        let request = build_read_request(self.slave, address, count);
+        let minimum_response_len = 5 + count as usize * 2;
+        let response = self.exchange(
+            &request,
+            minimum_response_len,
+            FN_READ_HOLDING_REGISTERS,
+            Some(count),
+        )?;
+
+        let byte_count = response[2] as usize;
+        let payload = &response[3..3 + byte_count];
+        Ok(payload
+            .chunks_exact(2)
+            .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
+            .collect())
+    }
+
+    pub fn write_single_register(&mut self, address: u16, value: u16) -> Result<(), ModbusError> {
+        let request = build_write_single_request(self.slave, address, value);
+        let response = self.exchange(&request, 8, FN_WRITE_SINGLE_REGISTER, None)?;
+
+        let echoed_address = u16::from_be_bytes([response[2], response[3]]);
+        let echoed_value = u16::from_be_bytes([response[4], response[5]]);
+        if echoed_address != address || echoed_value != value {
+            return Err(ModbusError::MalformedPayload {
+                details: format!(
+                    "write response echoed address/value {:04X}/{:04X} instead of {:04X}/{:04X}",
+                    echoed_address, echoed_value, address, value
+                ),
+            });
+        }
+
+        Ok(())
+    }
+
+    fn exchange(
+        &mut self,
+        request: &[u8],
+        minimum_response_len: usize,
+        expected_function: u8,
+        expected_count: Option<u16>,
+    ) -> Result<Vec<u8>, ModbusError> {
+        let started = Instant::now();
+        let response =
+            self.transport
+                .send_and_receive(request, minimum_response_len, self.timeout)?;
+        let parsed = parse_response(self.slave, expected_function, &response, expected_count)?;
+        tracing::debug!(
+            slave = self.slave,
+            function = expected_function,
+            elapsed_ms = started.elapsed().as_millis(),
+            request = %format_bytes(request),
+            response = %format_bytes(&response),
+            "modbus exchange complete"
+        );
+        Ok(parsed)
+    }
+}
+
+pub fn build_read_request(slave: u8, address: u16, count: u16) -> Vec<u8> {
+    let mut frame = vec![slave, FN_READ_HOLDING_REGISTERS];
+    frame.extend_from_slice(&address.to_be_bytes());
+    frame.extend_from_slice(&count.to_be_bytes());
+    append_crc(&mut frame);
+    frame
+}
+
+pub fn build_write_single_request(slave: u8, address: u16, value: u16) -> Vec<u8> {
+    let mut frame = vec![slave, FN_WRITE_SINGLE_REGISTER];
+    frame.extend_from_slice(&address.to_be_bytes());
+    frame.extend_from_slice(&value.to_be_bytes());
+    append_crc(&mut frame);
+    frame
+}
+
+pub fn parse_response(
+    expected_slave: u8,
+    expected_function: u8,
+    response: &[u8],
+    expected_count: Option<u16>,
+) -> Result<Vec<u8>, ModbusError> {
+    if response.len() < 5 {
+        return Err(ModbusError::ShortFrame {
+            expected: 5,
+            actual: response.len(),
+        });
+    }
+
+    let data_len = response.len() - 2;
+    let actual_crc = u16::from_le_bytes([response[data_len], response[data_len + 1]]);
+    let expected_crc = crc16_modbus(&response[..data_len]);
+    if actual_crc != expected_crc {
+        return Err(ModbusError::InvalidCrc {
+            expected: expected_crc,
+            actual: actual_crc,
+        });
+    }
+
+    let actual_slave = response[0];
+    if actual_slave != expected_slave {
+        return Err(ModbusError::UnexpectedSlave {
+            expected: expected_slave,
+            actual: actual_slave,
+        });
+    }
+
+    let actual_function = response[1];
+    if actual_function == (expected_function | 0x80) {
+        let code = *response.get(2).ok_or(ModbusError::ShortFrame {
+            expected: 5,
+            actual: response.len(),
+        })?;
+        return Err(ModbusError::Exception {
+            code,
+            message: exception_message(code),
+        });
+    }
+
+    if actual_function != expected_function {
+        return Err(ModbusError::UnexpectedFunction {
+            expected: expected_function,
+            actual: actual_function,
+        });
+    }
+
+    match expected_function {
+        FN_READ_HOLDING_REGISTERS => {
+            let byte_count = response[2] as usize;
+            let expected_len = 3 + byte_count + 2;
+            if response.len() != expected_len {
+                return Err(ModbusError::ShortFrame {
+                    expected: expected_len,
+                    actual: response.len(),
+                });
+            }
+            if let Some(count) = expected_count {
+                let expected_byte_count = count as usize * 2;
+                if byte_count != expected_byte_count {
+                    return Err(ModbusError::MalformedPayload {
+                        details: format!(
+                            "expected {} data bytes for {} registers, got {}",
+                            expected_byte_count, count, byte_count
+                        ),
+                    });
+                }
+            }
+        }
+        FN_WRITE_SINGLE_REGISTER => {
+            if response.len() != 8 {
+                return Err(ModbusError::ShortFrame {
+                    expected: 8,
+                    actual: response.len(),
+                });
+            }
+        }
+        _ => {}
+    }
+
+    Ok(response.to_vec())
+}
+
+pub fn append_crc(frame: &mut Vec<u8>) {
+    let crc = crc16_modbus(frame);
+    frame.extend_from_slice(&crc.to_le_bytes());
+}
+
+pub fn crc16_modbus(bytes: &[u8]) -> u16 {
+    let mut crc = 0xFFFF_u16;
+    for byte in bytes {
+        crc ^= u16::from(*byte);
+        for _ in 0..8 {
+            if crc & 1 == 1 {
+                crc = (crc >> 1) ^ 0xA001;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    crc
+}
+
+pub fn exception_message(code: u8) -> &'static str {
+    match code {
+        0x01 => "illegal function",
+        0x02 => "illegal data address",
+        0x03 => "illegal data value",
+        0x04 => "slave device failure",
+        0x05 => "acknowledge",
+        0x06 => "slave device busy",
+        0x08 => "memory parity error",
+        0x0A => "gateway path unavailable",
+        0x0B => "gateway target failed to respond",
+        _ => "unknown Modbus exception",
+    }
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub struct FakeTransport {
+    responses: VecDeque<Result<Vec<u8>, SerialError>>,
+    pub requests: Vec<Vec<u8>>,
+}
+
+#[cfg(test)]
+impl FakeTransport {
+    pub fn with_responses(responses: Vec<Result<Vec<u8>, SerialError>>) -> Self {
+        Self {
+            responses: responses.into(),
+            requests: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl Transport for FakeTransport {
+    fn send_and_receive(
+        &mut self,
+        request: &[u8],
+        _minimum_response_len: usize,
+        _timeout: Duration,
+    ) -> Result<Vec<u8>, SerialError> {
+        self.requests.push(request.to_vec());
+        self.responses.pop_front().unwrap_or_else(|| Ok(Vec::new()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{
+        FakeTransport, ModbusClient, build_read_request, build_write_single_request, crc16_modbus,
+        parse_response,
+    };
+    use crate::transport::serial::SerialError;
+
+    #[test]
+    fn crc_matches_known_vector() {
+        let crc = crc16_modbus(&[0x01, 0x03, 0x00, 0x01, 0x00, 0x01]);
+        assert_eq!(crc, 0xCAD5);
+    }
+
+    #[test]
+    fn builds_read_request_frame() {
+        assert_eq!(
+            build_read_request(1, 0x0010, 2),
+            vec![0x01, 0x03, 0x00, 0x10, 0x00, 0x02, 0xC5, 0xCE]
+        );
+    }
+
+    #[test]
+    fn builds_write_request_frame() {
+        assert_eq!(
+            build_write_single_request(1, 0x0030, 0x01F4),
+            vec![0x01, 0x06, 0x00, 0x30, 0x01, 0xF4, 0x89, 0xD2]
+        );
+    }
+
+    #[test]
+    fn parses_valid_read_response() {
+        let response = vec![0x01, 0x03, 0x02, 0x12, 0x34, 0xB5, 0x33];
+        let parsed = parse_response(1, 0x03, &response, Some(1)).unwrap();
+        assert_eq!(parsed, response);
+    }
+
+    #[test]
+    fn reads_single_register_through_client() {
+        let fake =
+            FakeTransport::with_responses(vec![Ok(vec![0x01, 0x03, 0x02, 0x00, 0x01, 0x79, 0x84])]);
+        let mut client = ModbusClient::new(fake, 1, Duration::from_millis(250));
+        let value = client.read_holding_register(0x0001).unwrap();
+        assert_eq!(value, 1);
+    }
+
+    #[test]
+    fn writes_single_register_through_client() {
+        let fake = FakeTransport::with_responses(vec![Ok(vec![
+            0x01, 0x06, 0x00, 0x30, 0x01, 0xF4, 0x89, 0xD2,
+        ])]);
+        let mut client = ModbusClient::new(fake, 1, Duration::from_millis(250));
+        client.write_single_register(0x0030, 0x01F4).unwrap();
+        assert_eq!(client.transport_mut().requests.len(), 1);
+    }
+
+    #[test]
+    fn propagates_transport_timeout() {
+        let fake = FakeTransport::with_responses(vec![Err(SerialError::Timeout {
+            timeout: Duration::from_millis(250),
+        })]);
+        let mut client = ModbusClient::new(fake, 1, Duration::from_millis(250));
+        let err = client.read_holding_register(0x0001).unwrap_err();
+        assert!(matches!(
+            err,
+            super::ModbusError::Serial(SerialError::Timeout { .. })
+        ));
+    }
+}
