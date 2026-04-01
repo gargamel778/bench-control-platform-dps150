@@ -1,12 +1,14 @@
 pub mod hanmatek;
 pub mod rigol;
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransportKind {
     LanScpi,
     SerialModbus,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CapabilityTag {
     Connect,
@@ -21,6 +23,7 @@ pub enum CapabilityTag {
     ProtectionControl,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct DeviceDescriptor {
     pub id: &'static str,
@@ -47,6 +50,7 @@ const HANMATEK_CAPABILITIES: &[CapabilityTag] = &[
     CapabilityTag::ProtectionControl,
 ];
 
+#[allow(dead_code)]
 pub fn supported_devices() -> Vec<DeviceDescriptor> {
     vec![
         DeviceDescriptor {

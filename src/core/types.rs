@@ -19,9 +19,18 @@ impl AppTab {
     pub fn label(self) -> &'static str {
         match self {
             Self::Overview => "Overview",
-            Self::Rigol => "Rigol",
-            Self::Hanmatek => "Hanmatek",
+            Self::Rigol => "Oscilloscope",
+            Self::Hanmatek => "Power Supply",
             Self::Logs => "Logs",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Overview => "\u{25C9}",   // ◉
+            Self::Rigol => "\u{223F}",      // ∿
+            Self::Hanmatek => "\u{26A1}",   // ⚡
+            Self::Logs => "\u{2630}",       // ☰
         }
     }
 }
