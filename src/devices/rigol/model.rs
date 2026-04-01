@@ -1,5 +1,5 @@
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
@@ -242,6 +242,36 @@ pub struct WaveformPreamble {
 }
 
 #[derive(Debug, Clone)]
+pub struct RigolWaveform {
+    pub channel: u8,
+    pub points: Vec<[f64; 2]>,
+    pub sample_count: usize,
+    pub x_increment: f64,
+    pub y_increment: f64,
+    pub x_origin: f64,
+    pub y_origin: f64,
+    #[allow(dead_code)]
+    pub fetched_at: SystemTime,
+}
+
+impl RigolWaveform {
+    pub fn time_range(&self) -> Option<(f64, f64)> {
+        let start = self.points.first().map(|point| point[0])?;
+        let end = self.points.last().map(|point| point[0])?;
+        Some((start, end))
+    }
+
+    pub fn voltage_range(&self) -> Option<(f64, f64)> {
+        let mut iter = self.points.iter().map(|point| point[1]);
+        let first = iter.next()?;
+        let (min, max) = iter.fold((first, first), |(min, max), value| {
+            (min.min(value), max.max(value))
+        });
+        Some((min, max))
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct Field<T> {
     pub value: Option<T>,
     pub error: Option<String>,
@@ -417,9 +447,70 @@ fn trim_numeric(value: String) -> String {
     }
 }
 
+pub fn decode_waveform_points(preamble: &WaveformPreamble, raw: &[u8]) -> Vec<[f64; 2]> {
+    raw.iter()
+        .enumerate()
+        .map(|(index, sample)| {
+            let time = preamble.x_origin + index as f64 * preamble.x_increment;
+            let voltage =
+                (*sample as f64 - preamble.y_reference) * preamble.y_increment + preamble.y_origin;
+            [time, voltage]
+        })
+        .collect()
+}
+
+pub fn downsample_waveform_points(points: &[[f64; 2]], max_points: usize) -> Vec<[f64; 2]> {
+    if points.len() <= max_points || max_points < 3 {
+        return points.to_vec();
+    }
+
+    let last_index = points.len() - 1;
+    let interior_target = max_points - 2;
+    let stride = (points.len() - 2) as f64 / interior_target as f64;
+
+    let mut downsampled = Vec::with_capacity(max_points);
+    downsampled.push(points[0]);
+
+    for slot in 0..interior_target {
+        let index = 1 + ((slot as f64 * stride).round() as usize).min(last_index - 1);
+        if downsampled.last().copied() != Some(points[index]) {
+            downsampled.push(points[index]);
+        }
+    }
+
+    if downsampled.last().copied() != Some(points[last_index]) {
+        downsampled.push(points[last_index]);
+    }
+
+    downsampled
+}
+
+pub fn build_waveform(
+    channel: u8,
+    preamble: &WaveformPreamble,
+    raw: &[u8],
+    max_points: usize,
+) -> RigolWaveform {
+    let decoded = decode_waveform_points(preamble, raw);
+    let points = downsample_waveform_points(&decoded, max_points);
+    RigolWaveform {
+        channel,
+        sample_count: raw.len(),
+        x_increment: preamble.x_increment,
+        y_increment: preamble.y_increment,
+        x_origin: preamble.x_origin,
+        y_origin: preamble.y_origin,
+        points,
+        fetched_at: SystemTime::now(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{MeasurementKind, format_compact_number, format_measurement_value};
+    use super::{
+        MeasurementKind, WaveformPreamble, build_waveform, decode_waveform_points,
+        downsample_waveform_points, format_compact_number, format_measurement_value,
+    };
 
     #[test]
     fn formats_compact_numbers_for_inputs() {
@@ -445,5 +536,52 @@ mod tests {
             format_measurement_value(MeasurementKind::Vpp, 0.0024),
             "2.4 mV"
         );
+    }
+
+    fn preamble() -> WaveformPreamble {
+        WaveformPreamble {
+            format: 0,
+            wave_type: 0,
+            points: 6,
+            count: 1,
+            x_increment: 0.5,
+            x_origin: 0.0,
+            x_reference: 0.0,
+            y_increment: 0.1,
+            y_origin: 0.0,
+            y_reference: 127.0,
+        }
+    }
+
+    #[test]
+    fn decodes_waveform_points_from_preamble_and_bytes() {
+        let points = decode_waveform_points(&preamble(), &[127, 128, 129]);
+        assert_eq!(points[0], [0.0, 0.0]);
+        assert_eq!(points[1], [0.5, 0.1]);
+        assert_eq!(points[2], [1.0, 0.2]);
+    }
+
+    #[test]
+    fn downsamples_without_losing_endpoints() {
+        let source = vec![
+            [0.0, 0.0],
+            [1.0, 1.0],
+            [2.0, 2.0],
+            [3.0, 3.0],
+            [4.0, 4.0],
+            [5.0, 5.0],
+        ];
+        let downsampled = downsample_waveform_points(&source, 4);
+        assert_eq!(downsampled.first().copied(), Some([0.0, 0.0]));
+        assert_eq!(downsampled.last().copied(), Some([5.0, 5.0]));
+        assert!(downsampled.len() <= 4);
+    }
+
+    #[test]
+    fn build_waveform_keeps_sample_count_and_caps_plot_points() {
+        let waveform = build_waveform(2, &preamble(), &[127, 128, 129, 130, 131, 132], 4);
+        assert_eq!(waveform.channel, 2);
+        assert_eq!(waveform.sample_count, 6);
+        assert!(waveform.points.len() <= 4);
     }
 }

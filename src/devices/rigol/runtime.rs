@@ -9,9 +9,9 @@ use crate::core::types::ConnectionState;
 use crate::devices::rigol::driver::{Dho900, RigolError};
 use crate::devices::rigol::model::{
     AcquireType, ChannelCoupling, ChannelSnapshot, Field, InstrumentIdentity,
-    MeasurementSlotConfig, MeasurementSlotResult, RigolConfig, RigolSnapshot, TimebaseSnapshot,
-    TriggerSnapshot, TriggerSource, TriggerSweep, WaveformPreamble, default_measurement_slots,
-    normalize_measurement_slots,
+    MeasurementSlotConfig, MeasurementSlotResult, RigolConfig, RigolSnapshot, RigolWaveform,
+    TimebaseSnapshot, TriggerSnapshot, TriggerSource, TriggerSweep, WaveformPreamble,
+    default_measurement_slots, normalize_measurement_slots,
 };
 use crate::protocol::scpi::ScpiClient;
 use crate::transport::tcp::TcpConnection;
@@ -23,6 +23,9 @@ pub enum RigolCommand {
     Connect(RigolConfig),
     Disconnect,
     RefreshStatus,
+    RefreshWaveform {
+        channel: u8,
+    },
     SetMeasurementSlots(Vec<MeasurementSlotConfig>),
     Run,
     Stop,
@@ -68,6 +71,8 @@ pub enum RigolCommand {
 pub enum RigolEvent {
     ConnectionStateChanged(ConnectionState),
     SnapshotUpdated(RigolSnapshot),
+    WaveformUpdated(RigolWaveform),
+    WaveformError(String),
     ScreenshotFetched(Vec<u8>),
     ScreenshotError(String),
     ConsoleResult {
@@ -241,6 +246,28 @@ fn handle_command(
                     sender,
                     repaint_ctx,
                     RigolEvent::Notice(format!("Refresh failed: {error}")),
+                );
+            }
+        }
+        RigolCommand::RefreshWaveform { channel } => {
+            if let Some(config) = state.config.clone() {
+                match connect_scope(&config).and_then(|mut scope| scope.capture_waveform(channel)) {
+                    Ok(waveform) => {
+                        emit(sender, repaint_ctx, RigolEvent::WaveformUpdated(waveform))
+                    }
+                    Err(error) => emit(
+                        sender,
+                        repaint_ctx,
+                        RigolEvent::WaveformError(format!(
+                            "Waveform refresh failed for CH{channel}: {error}"
+                        )),
+                    ),
+                }
+            } else {
+                emit(
+                    sender,
+                    repaint_ctx,
+                    RigolEvent::WaveformError("Rigol is not connected".to_string()),
                 );
             }
         }
@@ -663,6 +690,17 @@ mod tests {
         let event = runtime.receiver().recv().unwrap();
         match event {
             RigolEvent::Notice(message) => assert!(message.contains("not connected")),
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn worker_rejects_waveform_without_connection() {
+        let runtime = RigolRuntimeHandle::spawn(Context::default());
+        runtime.send(RigolCommand::RefreshWaveform { channel: 1 });
+        let event = runtime.receiver().recv().unwrap();
+        match event {
+            RigolEvent::WaveformError(message) => assert!(message.contains("not connected")),
             other => panic!("unexpected event: {other:?}"),
         }
     }

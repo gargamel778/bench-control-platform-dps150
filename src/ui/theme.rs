@@ -117,18 +117,18 @@ pub fn section_collapsible<R>(
         .corner_radius(CornerRadius::same(8))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
-            let arrow = if is_open { "\u{25BE}" } else { "\u{25B8}" };
-            let label = RichText::new(format!("{arrow} {title}"))
-                .size(13.0)
-                .strong()
-                .color(TEXT_SECONDARY);
-            let response = ui.add_sized(
-                [ui.available_width(), 22.0],
-                egui::Button::new(label)
-                    .fill(Color32::TRANSPARENT)
-                    .stroke(Stroke::NONE),
-            );
-            if response.clicked() {
+            let arrow = if is_open { "\u{2304}" } else { "\u{203A}" };
+            let button = egui::Button::new(
+                RichText::new(format!("{arrow}  {title}"))
+                    .size(13.0)
+                    .strong()
+                    .color(TEXT_SECONDARY),
+            )
+            .frame(false)
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::NONE)
+            .min_size(egui::vec2(ui.available_width(), 22.0));
+            if ui.add(button).clicked() {
                 is_open = !is_open;
                 ui.ctx().data_mut(|data| data.insert_persisted(id, is_open));
             }

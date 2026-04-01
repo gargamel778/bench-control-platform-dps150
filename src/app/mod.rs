@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, CentralPanel, Context, Layout, RichText, SidePanel, TopBottomPanel};
 use image::ImageReader;
@@ -13,8 +13,8 @@ use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::hanmatek::model::{HanmatekConfig, HanmatekSnapshot};
 use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
 use crate::devices::rigol::model::{
-    AcquireType, ChannelCoupling, MeasurementSlotConfig, RigolConfig, RigolSnapshot, TriggerSource,
-    TriggerSweep, format_compact_number,
+    AcquireType, ChannelCoupling, MeasurementSlotConfig, RigolConfig, RigolSnapshot, RigolWaveform,
+    TriggerSource, TriggerSweep, format_compact_number,
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
 use crate::ui;
@@ -38,6 +38,14 @@ pub(crate) enum ScreenshotStatus {
     Error,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WaveformStatus {
+    Idle,
+    Fetching,
+    Ready,
+    Error,
+}
+
 pub struct HomeControlApp {
     pub(crate) settings: AppSettings,
     pub(crate) settings_dirty: bool,
@@ -50,10 +58,18 @@ pub struct HomeControlApp {
     pub(crate) rigol_console_input: String,
     pub(crate) rigol_console_history: VecDeque<ConsoleEntry>,
     pub(crate) rigol_waveform_channel: u8,
+    pub(crate) rigol_waveform_live: bool,
+    pub(crate) rigol_waveform: Option<RigolWaveform>,
+    pub(crate) rigol_waveform_status: WaveformStatus,
+    pub(crate) rigol_waveform_error: Option<String>,
+    pub(crate) rigol_waveform_last_fetch: Option<Instant>,
+    pub(crate) rigol_waveform_popout_open: bool,
+    pub(crate) rigol_waveform_plot_hovered: bool,
     pub(crate) rigol_channel_scale_inputs: [String; 4],
     pub(crate) rigol_channel_offset_inputs: [String; 4],
     pub(crate) rigol_timebase_scale_input: String,
     pub(crate) rigol_timebase_offset_input: String,
+    pub(crate) rigol_trigger_source_channel: u8,
     pub(crate) rigol_trigger_level_input: String,
     // Screenshot preview
     pub(crate) screenshot_texture: Option<egui::TextureHandle>,
@@ -61,6 +77,7 @@ pub struct HomeControlApp {
     pub(crate) screenshot_error: Option<String>,
     pub(crate) screenshot_last_fetch: Option<Instant>,
     pub(crate) screenshot_auto_refresh: bool,
+    pub(crate) screenshot_popout_open: bool,
     pub(crate) screenshot_png_cache: Option<Vec<u8>>,
     // Hanmatek
     pub(crate) hanmatek_runtime: HanmatekRuntimeHandle,
@@ -93,16 +110,25 @@ impl HomeControlApp {
             rigol_console_input: String::new(),
             rigol_console_history: VecDeque::new(),
             rigol_waveform_channel: 1,
+            rigol_waveform_live: false,
+            rigol_waveform: None,
+            rigol_waveform_status: WaveformStatus::Idle,
+            rigol_waveform_error: None,
+            rigol_waveform_last_fetch: None,
+            rigol_waveform_popout_open: false,
+            rigol_waveform_plot_hovered: false,
             rigol_channel_scale_inputs: std::array::from_fn(|_| String::new()),
             rigol_channel_offset_inputs: std::array::from_fn(|_| String::new()),
             rigol_timebase_scale_input: String::new(),
             rigol_timebase_offset_input: String::new(),
+            rigol_trigger_source_channel: 1,
             rigol_trigger_level_input: String::new(),
             screenshot_texture: None,
             screenshot_status: ScreenshotStatus::Idle,
             screenshot_error: None,
             screenshot_last_fetch: None,
             screenshot_auto_refresh: false,
+            screenshot_popout_open: false,
             screenshot_png_cache: None,
             hanmatek_runtime: HanmatekRuntimeHandle::spawn(cc.egui_ctx.clone()),
             hanmatek_connection: ConnectionState::Disconnected,
@@ -142,6 +168,18 @@ impl HomeControlApp {
         self.settings_dirty = true;
     }
 
+    pub(crate) fn rigol_waveform_rate_hz(&self) -> u8 {
+        sanitize_rigol_waveform_rate_hz(self.settings.rigol_waveform_rate_hz)
+    }
+
+    pub(crate) fn set_rigol_waveform_rate_hz(&mut self, rate_hz: u8) {
+        let sanitized = sanitize_rigol_waveform_rate_hz(rate_hz);
+        if self.settings.rigol_waveform_rate_hz != sanitized {
+            self.settings.rigol_waveform_rate_hz = sanitized;
+            self.mark_settings_dirty();
+        }
+    }
+
     // --- Rigol ---
 
     pub(crate) fn connect_rigol(&mut self) {
@@ -165,6 +203,31 @@ impl HomeControlApp {
 
     pub(crate) fn refresh_rigol(&mut self) {
         self.rigol_runtime.send(RigolCommand::RefreshStatus);
+    }
+
+    pub(crate) fn refresh_rigol_waveform(&mut self) {
+        if self.rigol_waveform_status == WaveformStatus::Fetching {
+            return;
+        }
+        if !self.is_rigol_channel_enabled(self.rigol_waveform_channel) {
+            self.rigol_waveform = None;
+            self.rigol_waveform_status = WaveformStatus::Idle;
+            self.rigol_waveform_error = None;
+            self.status = format!("CH{} is disabled.", self.rigol_waveform_channel);
+            return;
+        }
+        self.rigol_waveform_status = WaveformStatus::Fetching;
+        self.rigol_waveform_error = None;
+        self.rigol_runtime.send(RigolCommand::RefreshWaveform {
+            channel: self.rigol_waveform_channel,
+        });
+    }
+
+    pub(crate) fn set_rigol_waveform_channel(&mut self, channel: u8) {
+        self.rigol_waveform_channel = channel;
+        if self.rigol_connection.is_connected() {
+            self.refresh_rigol_waveform();
+        }
     }
 
     pub(crate) fn rigol_run(&mut self) {
@@ -382,6 +445,11 @@ impl HomeControlApp {
                 self.rigol_trigger_level_input = format_compact_number(value);
             }
         }
+        if let Some(source) = snapshot.trigger.source.value.as_ref() {
+            if let Some(channel) = parse_channel_token(&source.to_string()) {
+                self.rigol_trigger_source_channel = channel;
+            }
+        }
     }
 
     fn clear_rigol_inputs(&mut self) {
@@ -390,6 +458,22 @@ impl HomeControlApp {
         self.rigol_timebase_scale_input.clear();
         self.rigol_timebase_offset_input.clear();
         self.rigol_trigger_level_input.clear();
+    }
+
+    pub(crate) fn is_rigol_channel_enabled(&self, channel: u8) -> bool {
+        self.rigol_snapshot
+            .as_ref()
+            .map(|snapshot| self.snapshot_channel_enabled(snapshot, channel))
+            .unwrap_or(false)
+    }
+
+    fn snapshot_channel_enabled(&self, snapshot: &RigolSnapshot, channel: u8) -> bool {
+        snapshot
+            .channels
+            .iter()
+            .find(|entry| entry.channel == channel)
+            .and_then(|entry| entry.enabled.value)
+            .unwrap_or(false)
     }
 
     fn decode_screenshot_png(&mut self, ctx: &Context, data: Vec<u8>) {
@@ -543,6 +627,10 @@ impl HomeControlApp {
                         ConnectionState::Disconnected => {
                             self.record("rigol", LogLevel::Info, "Disconnected");
                             self.screenshot_status = ScreenshotStatus::Idle;
+                            self.rigol_waveform_status = WaveformStatus::Idle;
+                            self.rigol_waveform = None;
+                            self.rigol_waveform_error = None;
+                            self.rigol_waveform_last_fetch = None;
                             self.rigol_snapshot = None;
                             self.clear_rigol_inputs();
                         }
@@ -555,7 +643,25 @@ impl HomeControlApp {
                 RigolEvent::SnapshotUpdated(snapshot) => {
                     self.seed_rigol_inputs(&snapshot);
                     self.status = "Rigol status refreshed.".to_string();
+                    if !self.snapshot_channel_enabled(&snapshot, self.rigol_waveform_channel) {
+                        self.rigol_waveform = None;
+                        self.rigol_waveform_status = WaveformStatus::Idle;
+                        self.rigol_waveform_error = None;
+                    }
                     self.rigol_snapshot = Some(snapshot);
+                }
+                RigolEvent::WaveformUpdated(waveform) => {
+                    self.status = format!("Rigol waveform updated for CH{}", waveform.channel);
+                    self.rigol_waveform = Some(waveform);
+                    self.rigol_waveform_status = WaveformStatus::Ready;
+                    self.rigol_waveform_error = None;
+                    self.rigol_waveform_last_fetch = Some(Instant::now());
+                }
+                RigolEvent::WaveformError(message) => {
+                    self.rigol_waveform_status = WaveformStatus::Error;
+                    self.rigol_waveform_error = Some(message.clone());
+                    self.status = message.clone();
+                    self.record("rigol", LogLevel::Error, message);
                 }
                 RigolEvent::ScreenshotFetched(data) => {
                     self.status = "Screenshot fetched.".to_string();
@@ -690,12 +796,44 @@ impl HomeControlApp {
             ctx.request_repaint_after(std::time::Duration::from_secs(2));
         }
     }
+
+    fn handle_waveform_auto_refresh(&mut self, ctx: &Context) {
+        let interval = rigol_waveform_poll_interval(self.rigol_waveform_rate_hz());
+
+        if self.settings.selected_tab != AppTab::Rigol
+            || !self.rigol_waveform_live
+            || !self.rigol_connection.is_connected()
+        {
+            return;
+        }
+        if self.rigol_waveform_status == WaveformStatus::Fetching {
+            ctx.request_repaint_after(Duration::from_millis(50));
+            return;
+        }
+        if !self.is_rigol_channel_enabled(self.rigol_waveform_channel) {
+            self.rigol_waveform = None;
+            self.rigol_waveform_status = WaveformStatus::Idle;
+            self.rigol_waveform_error = None;
+            ctx.request_repaint_after(interval);
+            return;
+        }
+        let should_refresh = match self.rigol_waveform_last_fetch {
+            Some(last) => last.elapsed() >= interval,
+            None => true,
+        };
+        if should_refresh {
+            self.refresh_rigol_waveform();
+        }
+        ctx.request_repaint_after(interval);
+    }
 }
 
 impl eframe::App for HomeControlApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.drain_runtime_events(ctx);
         self.handle_auto_refresh(ctx);
+        self.handle_waveform_auto_refresh(ctx);
+        self.rigol_waveform_plot_hovered = false;
 
         // ── Sidebar navigation ──
         SidePanel::left("nav_panel")
@@ -770,6 +908,9 @@ impl eframe::App for HomeControlApp {
             AppTab::Logs => ui::logs::show(self, ui),
         });
 
+        ui::rigol::show_waveform_window(self, ctx);
+        ui::rigol::show_screenshot_window(self, ctx);
+
         // ── Bottom status bar ──
         TopBottomPanel::bottom("status_bar")
             .exact_height(28.0)
@@ -796,4 +937,23 @@ fn rigol_channel_index(channel: u8) -> Option<usize> {
         .checked_sub(1)
         .map(usize::from)
         .filter(|index| *index < 4)
+}
+
+fn parse_channel_token(raw: &str) -> Option<u8> {
+    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+    digits
+        .parse::<u8>()
+        .ok()
+        .filter(|channel| (1..=4).contains(channel))
+}
+
+fn sanitize_rigol_waveform_rate_hz(rate_hz: u8) -> u8 {
+    match rate_hz {
+        2 | 4 | 8 | 12 | 20 => rate_hz,
+        _ => 4,
+    }
+}
+
+fn rigol_waveform_poll_interval(rate_hz: u8) -> Duration {
+    Duration::from_secs_f64(1.0 / sanitize_rigol_waveform_rate_hz(rate_hz) as f64)
 }

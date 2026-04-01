@@ -3,8 +3,8 @@ use std::time::Duration;
 use thiserror::Error;
 
 use crate::devices::rigol::model::{
-    AcquireType, ChannelCoupling, InstrumentIdentity, MeasurementKind, MeasurementResult, RunState,
-    TriggerSource, TriggerSweep, WaveformPreamble,
+    AcquireType, ChannelCoupling, InstrumentIdentity, MeasurementKind, MeasurementResult,
+    RigolWaveform, RunState, TriggerSource, TriggerSweep, WaveformPreamble, build_waveform,
 };
 use crate::protocol::scpi::{ScpiClient, ScpiError};
 use crate::transport::tcp::TcpError;
@@ -20,6 +20,8 @@ pub enum RigolError {
 }
 
 pub type Result<T> = std::result::Result<T, RigolError>;
+
+pub const MAX_PLOT_POINTS: usize = 1800;
 
 pub struct Dho900 {
     client: ScpiClient,
@@ -257,6 +259,12 @@ impl Dho900 {
         parse_waveform_preamble(&resp)
     }
 
+    pub fn capture_waveform(&mut self, channel: u8) -> Result<RigolWaveform> {
+        let preamble = self.query_waveform_preamble(channel)?;
+        let raw = self.capture_waveform_raw(channel)?;
+        Ok(build_waveform(channel, &preamble, &raw, MAX_PLOT_POINTS))
+    }
+
     pub fn scpi_mut(&mut self) -> &mut ScpiClient {
         &mut self.client
     }
@@ -430,9 +438,10 @@ pub fn parse_waveform_preamble(resp: &str) -> Result<WaveformPreamble> {
 #[cfg(test)]
 mod tests {
     use super::{
-        acquire_type_to_scpi, channel_coupling_to_scpi, parse_acquire_type_response,
-        parse_identity_response, parse_trigger_source_response, parse_trigger_sweep_response,
-        parse_waveform_preamble, trigger_source_to_scpi, trigger_sweep_to_scpi,
+        MAX_PLOT_POINTS, acquire_type_to_scpi, channel_coupling_to_scpi,
+        parse_acquire_type_response, parse_identity_response, parse_trigger_source_response,
+        parse_trigger_sweep_response, parse_waveform_preamble, trigger_source_to_scpi,
+        trigger_sweep_to_scpi,
     };
     use crate::devices::rigol::model::{AcquireType, ChannelCoupling, TriggerSource, TriggerSweep};
 
@@ -481,5 +490,11 @@ mod tests {
             trigger_sweep_to_scpi(TriggerSweep::Single).unwrap(),
             "SINGle"
         );
+    }
+
+    #[test]
+    fn plot_point_cap_is_reasonable() {
+        assert!(MAX_PLOT_POINTS >= 1500);
+        assert!(MAX_PLOT_POINTS <= 2000);
     }
 }

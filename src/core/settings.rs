@@ -9,6 +9,10 @@ use crate::devices::rigol::model::{
 
 const SETTINGS_FILE_NAME: &str = "settings.toml";
 
+fn default_rigol_waveform_rate_hz() -> u8 {
+    4
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppSettings {
     pub rigol_host: String,
@@ -16,6 +20,8 @@ pub struct AppSettings {
     pub rigol_timeout_ms: u64,
     #[serde(default = "default_measurement_slots")]
     pub rigol_measurement_slots: Vec<MeasurementSlotConfig>,
+    #[serde(default = "default_rigol_waveform_rate_hz")]
+    pub rigol_waveform_rate_hz: u8,
     pub hanmatek_port: String,
     pub hanmatek_baud: u32,
     pub hanmatek_slave: u8,
@@ -31,6 +37,7 @@ impl Default for AppSettings {
             rigol_port: 5555,
             rigol_timeout_ms: 3000,
             rigol_measurement_slots: default_measurement_slots(),
+            rigol_waveform_rate_hz: default_rigol_waveform_rate_hz(),
             hanmatek_port: String::new(),
             hanmatek_baud: 9_600,
             hanmatek_slave: 1,
@@ -145,6 +152,7 @@ mod tests {
                     kind: MeasurementKind::RiseTime,
                 },
             ],
+            rigol_waveform_rate_hz: 8,
             hanmatek_port: "/dev/cu.usbserial-XXXX".to_string(),
             hanmatek_baud: 9_600,
             hanmatek_slave: 1,
@@ -213,5 +221,24 @@ selected_tab = "Hanmatek"
             decoded.rigol_measurement_slots[1].kind,
             MeasurementKind::Period
         );
+    }
+
+    #[test]
+    fn settings_upgrade_missing_waveform_rate() {
+        let decoded = deserialize_settings(
+            r#"
+rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 2800
+hanmatek_port = "/dev/cu.usbserial-XXXX"
+hanmatek_baud = 9600
+hanmatek_slave = 1
+hanmatek_timeout_ms = 450
+selected_tab = "Rigol"
+"#,
+        )
+        .unwrap();
+
+        assert_eq!(decoded.rigol_waveform_rate_hz, 4);
     }
 }

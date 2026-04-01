@@ -9,6 +9,7 @@ crossbeam-channel = "0.5"
 dirs = "6"
 eframe = { version = "0.31", features = ["wgpu"] }
 egui = "0.31"
+egui_plot = "0.31"
 rfd = "0.17.2"
 serde = { version = "1", features = ["derive"] }
 serialport = "4.7"
