@@ -227,8 +227,7 @@ pub fn danger_button(ui: &mut Ui, text: &str) -> egui::Response {
 
 pub fn success_button(ui: &mut Ui, text: &str) -> egui::Response {
     ui.add(
-        egui::Button::new(RichText::new(text).color(OK).strong())
-            .stroke(Stroke::new(1.0, OK_DIM)),
+        egui::Button::new(RichText::new(text).color(OK).strong()).stroke(Stroke::new(1.0, OK_DIM)),
     )
 }
 

@@ -12,7 +12,10 @@ use crate::core::settings::{AppSettings, load_settings, save_settings};
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::hanmatek::model::{HanmatekConfig, HanmatekSnapshot};
 use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
-use crate::devices::rigol::model::{RigolConfig, RigolSnapshot};
+use crate::devices::rigol::model::{
+    AcquireType, ChannelCoupling, MeasurementSlotConfig, RigolConfig, RigolSnapshot, TriggerSource,
+    TriggerSweep,
+};
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
 use crate::ui;
 use crate::ui::theme;
@@ -47,6 +50,11 @@ pub struct HomeControlApp {
     pub(crate) rigol_console_input: String,
     pub(crate) rigol_console_history: VecDeque<ConsoleEntry>,
     pub(crate) rigol_waveform_channel: u8,
+    pub(crate) rigol_channel_scale_inputs: [String; 4],
+    pub(crate) rigol_channel_offset_inputs: [String; 4],
+    pub(crate) rigol_timebase_scale_input: String,
+    pub(crate) rigol_timebase_offset_input: String,
+    pub(crate) rigol_trigger_level_input: String,
     // Screenshot preview
     pub(crate) screenshot_texture: Option<egui::TextureHandle>,
     pub(crate) screenshot_status: ScreenshotStatus,
@@ -85,6 +93,11 @@ impl HomeControlApp {
             rigol_console_input: String::new(),
             rigol_console_history: VecDeque::new(),
             rigol_waveform_channel: 1,
+            rigol_channel_scale_inputs: std::array::from_fn(|_| String::new()),
+            rigol_channel_offset_inputs: std::array::from_fn(|_| String::new()),
+            rigol_timebase_scale_input: String::new(),
+            rigol_timebase_offset_input: String::new(),
+            rigol_trigger_level_input: String::new(),
             screenshot_texture: None,
             screenshot_status: ScreenshotStatus::Idle,
             screenshot_error: None,
@@ -109,6 +122,9 @@ impl HomeControlApp {
             );
         }
 
+        app.rigol_runtime.send(RigolCommand::SetMeasurementSlots(
+            app.settings.rigol_measurement_slots.clone(),
+        ));
         app.hanmatek_runtime.send(HanmatekCommand::RefreshPorts);
         app
     }
@@ -149,6 +165,119 @@ impl HomeControlApp {
 
     pub(crate) fn refresh_rigol(&mut self) {
         self.rigol_runtime.send(RigolCommand::RefreshStatus);
+    }
+
+    pub(crate) fn rigol_run(&mut self) {
+        self.rigol_runtime.send(RigolCommand::Run);
+    }
+
+    pub(crate) fn rigol_stop(&mut self) {
+        self.rigol_runtime.send(RigolCommand::Stop);
+    }
+
+    pub(crate) fn rigol_single(&mut self) {
+        self.rigol_runtime.send(RigolCommand::Single);
+    }
+
+    pub(crate) fn rigol_force_trigger(&mut self) {
+        self.rigol_runtime.send(RigolCommand::ForceTrigger);
+    }
+
+    pub(crate) fn rigol_autoset(&mut self) {
+        self.rigol_runtime.send(RigolCommand::Autoset);
+    }
+
+    pub(crate) fn set_rigol_acquire_type(&mut self, acquire_type: AcquireType) {
+        self.rigol_runtime
+            .send(RigolCommand::SetAcquireType(acquire_type));
+    }
+
+    pub(crate) fn set_rigol_channel_enabled(&mut self, channel: u8, enabled: bool) {
+        self.rigol_runtime
+            .send(RigolCommand::SetChannelEnabled { channel, enabled });
+    }
+
+    pub(crate) fn set_rigol_channel_coupling(&mut self, channel: u8, coupling: ChannelCoupling) {
+        self.rigol_runtime
+            .send(RigolCommand::SetChannelCoupling { channel, coupling });
+    }
+
+    pub(crate) fn apply_rigol_channel_scale(&mut self, channel: u8) {
+        let Some(index) = rigol_channel_index(channel) else {
+            return;
+        };
+        match self.rigol_channel_scale_inputs[index].trim().parse::<f64>() {
+            Ok(value) => self
+                .rigol_runtime
+                .send(RigolCommand::SetChannelScale { channel, value }),
+            Err(error) => self.report_parse_error(&format!("CH{channel} scale"), error),
+        }
+    }
+
+    pub(crate) fn apply_rigol_channel_offset(&mut self, channel: u8) {
+        let Some(index) = rigol_channel_index(channel) else {
+            return;
+        };
+        match self.rigol_channel_offset_inputs[index]
+            .trim()
+            .parse::<f64>()
+        {
+            Ok(value) => self
+                .rigol_runtime
+                .send(RigolCommand::SetChannelOffset { channel, value }),
+            Err(error) => self.report_parse_error(&format!("CH{channel} offset"), error),
+        }
+    }
+
+    pub(crate) fn apply_rigol_timebase_scale(&mut self) {
+        match self.rigol_timebase_scale_input.trim().parse::<f64>() {
+            Ok(value) => self
+                .rigol_runtime
+                .send(RigolCommand::SetTimebaseScale(value)),
+            Err(error) => self.report_parse_error("timebase scale", error),
+        }
+    }
+
+    pub(crate) fn apply_rigol_timebase_offset(&mut self) {
+        match self.rigol_timebase_offset_input.trim().parse::<f64>() {
+            Ok(value) => self
+                .rigol_runtime
+                .send(RigolCommand::SetTimebaseOffset(value)),
+            Err(error) => self.report_parse_error("timebase offset", error),
+        }
+    }
+
+    pub(crate) fn set_rigol_trigger_source(&mut self, source: TriggerSource) {
+        self.rigol_runtime
+            .send(RigolCommand::SetTriggerSource(source));
+    }
+
+    pub(crate) fn set_rigol_trigger_sweep(&mut self, sweep: TriggerSweep) {
+        self.rigol_runtime
+            .send(RigolCommand::SetTriggerSweep(sweep));
+    }
+
+    pub(crate) fn apply_rigol_trigger_level(&mut self) {
+        match self.rigol_trigger_level_input.trim().parse::<f64>() {
+            Ok(value) => self
+                .rigol_runtime
+                .send(RigolCommand::SetTriggerLevel(value)),
+            Err(error) => self.report_parse_error("trigger level", error),
+        }
+    }
+
+    pub(crate) fn update_rigol_measurement_slot(
+        &mut self,
+        slot_index: usize,
+        config: MeasurementSlotConfig,
+    ) {
+        if let Some(slot) = self.settings.rigol_measurement_slots.get_mut(slot_index) {
+            *slot = config;
+            self.mark_settings_dirty();
+            self.rigol_runtime.send(RigolCommand::SetMeasurementSlots(
+                self.settings.rigol_measurement_slots.clone(),
+            ));
+        }
     }
 
     pub(crate) fn send_rigol_query(&mut self) {
@@ -222,6 +351,47 @@ impl HomeControlApp {
         });
     }
 
+    fn seed_rigol_inputs(&mut self, snapshot: &RigolSnapshot) {
+        for channel in &snapshot.channels {
+            if let Some(index) = rigol_channel_index(channel.channel) {
+                if self.rigol_channel_scale_inputs[index].is_empty() {
+                    if let Some(value) = channel.scale_volts.value {
+                        self.rigol_channel_scale_inputs[index] = format!("{value:.6}");
+                    }
+                }
+                if self.rigol_channel_offset_inputs[index].is_empty() {
+                    if let Some(value) = channel.offset_volts.value {
+                        self.rigol_channel_offset_inputs[index] = format!("{value:.6}");
+                    }
+                }
+            }
+        }
+
+        if self.rigol_timebase_scale_input.is_empty() {
+            if let Some(value) = snapshot.timebase.scale_seconds.value {
+                self.rigol_timebase_scale_input = format!("{value:.12e}");
+            }
+        }
+        if self.rigol_timebase_offset_input.is_empty() {
+            if let Some(value) = snapshot.timebase.offset_seconds.value {
+                self.rigol_timebase_offset_input = format!("{value:.12e}");
+            }
+        }
+        if self.rigol_trigger_level_input.is_empty() {
+            if let Some(value) = snapshot.trigger.level_volts.value {
+                self.rigol_trigger_level_input = format!("{value:.6}");
+            }
+        }
+    }
+
+    fn clear_rigol_inputs(&mut self) {
+        self.rigol_channel_scale_inputs.fill(String::new());
+        self.rigol_channel_offset_inputs.fill(String::new());
+        self.rigol_timebase_scale_input.clear();
+        self.rigol_timebase_offset_input.clear();
+        self.rigol_trigger_level_input.clear();
+    }
+
     fn decode_screenshot_png(&mut self, ctx: &Context, data: Vec<u8>) {
         let cursor = std::io::Cursor::new(&data);
         match ImageReader::with_format(cursor, image::ImageFormat::Png).decode() {
@@ -248,7 +418,11 @@ impl HomeControlApp {
             Err(error) => {
                 self.screenshot_status = ScreenshotStatus::Error;
                 self.screenshot_error = Some(format!("PNG decode failed: {error}"));
-                self.record("rigol", LogLevel::Error, format!("Screenshot decode failed: {error}"));
+                self.record(
+                    "rigol",
+                    LogLevel::Error,
+                    format!("Screenshot decode failed: {error}"),
+                );
             }
         }
     }
@@ -369,6 +543,8 @@ impl HomeControlApp {
                         ConnectionState::Disconnected => {
                             self.record("rigol", LogLevel::Info, "Disconnected");
                             self.screenshot_status = ScreenshotStatus::Idle;
+                            self.rigol_snapshot = None;
+                            self.clear_rigol_inputs();
                         }
                         ConnectionState::Connecting => {
                             self.record("rigol", LogLevel::Info, "Connecting");
@@ -377,12 +553,17 @@ impl HomeControlApp {
                     self.rigol_connection = state;
                 }
                 RigolEvent::SnapshotUpdated(snapshot) => {
+                    self.seed_rigol_inputs(&snapshot);
                     self.status = "Rigol status refreshed.".to_string();
                     self.rigol_snapshot = Some(snapshot);
                 }
                 RigolEvent::ScreenshotFetched(data) => {
                     self.status = "Screenshot fetched.".to_string();
-                    self.record("rigol", LogLevel::Info, format!("Screenshot fetched ({} bytes)", data.len()));
+                    self.record(
+                        "rigol",
+                        LogLevel::Info,
+                        format!("Screenshot fetched ({} bytes)", data.len()),
+                    );
                     self.decode_screenshot_png(ctx, data);
                 }
                 RigolEvent::ScreenshotError(message) => {
@@ -540,8 +721,8 @@ impl eframe::App for HomeControlApp {
 
                 for tab in AppTab::ALL {
                     let is_selected = self.settings.selected_tab == tab;
-                    let label = RichText::new(format!("  {}  {}", tab.icon(), tab.label()))
-                        .size(13.0);
+                    let label =
+                        RichText::new(format!("  {}  {}", tab.icon(), tab.label())).size(13.0);
                     let label = if is_selected {
                         label.color(theme::ACCENT).strong()
                     } else {
@@ -595,11 +776,7 @@ impl eframe::App for HomeControlApp {
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(&self.status)
-                            .small()
-                            .color(theme::MUTED),
-                    );
+                    ui.label(RichText::new(&self.status).small().color(theme::MUTED));
                 });
             });
 
@@ -612,4 +789,11 @@ fn timestamp_string() -> String {
         .unwrap_or_else(|_| OffsetDateTime::now_utc())
         .format(&format_description!("[hour]:[minute]:[second]"))
         .unwrap_or_else(|_| "time".to_string())
+}
+
+fn rigol_channel_index(channel: u8) -> Option<usize> {
+    channel
+        .checked_sub(1)
+        .map(usize::from)
+        .filter(|index| *index < 4)
 }
