@@ -77,8 +77,9 @@ pub struct HomeControlApp {
     pub(crate) rigol_console_input: String,
     pub(crate) rigol_console_history: VecDeque<ConsoleEntry>,
     pub(crate) rigol_waveform_channel: u8,
+    pub(crate) rigol_waveform_visible_channels: [bool; 4],
     pub(crate) rigol_waveform_live: bool,
-    pub(crate) rigol_waveform: Option<RigolWaveform>,
+    pub(crate) rigol_waveforms: [Option<RigolWaveform>; 4],
     pub(crate) rigol_waveform_status: WaveformStatus,
     pub(crate) rigol_waveform_error: Option<String>,
     pub(crate) rigol_waveform_last_fetch: Option<Instant>,
@@ -132,8 +133,9 @@ impl HomeControlApp {
             rigol_console_input: String::new(),
             rigol_console_history: VecDeque::new(),
             rigol_waveform_channel: 1,
+            rigol_waveform_visible_channels: [true, false, false, false],
             rigol_waveform_live: false,
-            rigol_waveform: None,
+            rigol_waveforms: std::array::from_fn(|_| None),
             rigol_waveform_status: WaveformStatus::Idle,
             rigol_waveform_error: None,
             rigol_waveform_last_fetch: None,
@@ -234,23 +236,37 @@ impl HomeControlApp {
         if self.rigol_waveform_status == WaveformStatus::Fetching {
             return;
         }
-        if !self.is_rigol_channel_enabled(self.rigol_waveform_channel) {
-            self.rigol_waveform = None;
+        let channels = self.visible_enabled_rigol_waveform_channels();
+        if channels.is_empty() {
             self.rigol_waveform_status = WaveformStatus::Idle;
             self.rigol_waveform_error = None;
-            self.status = format!("CH{} is disabled.", self.rigol_waveform_channel);
+            self.status = "No visible enabled waveform channels.".to_string();
             return;
         }
         self.rigol_waveform_status = WaveformStatus::Fetching;
         self.rigol_waveform_error = None;
-        self.rigol_runtime.send(RigolCommand::RefreshWaveform {
-            channel: self.rigol_waveform_channel,
-        });
+        self.rigol_runtime
+            .send(RigolCommand::RefreshWaveforms { channels });
     }
 
     pub(crate) fn set_rigol_waveform_channel(&mut self, channel: u8) {
         self.rigol_waveform_channel = channel;
+        if let Some(index) = rigol_channel_index(channel) {
+            self.rigol_waveform_visible_channels[index] = true;
+        }
         if self.rigol_connection.is_connected() {
+            self.refresh_rigol_waveform();
+        }
+    }
+
+    pub(crate) fn set_rigol_waveform_channel_visible(&mut self, channel: u8, visible: bool) {
+        let Some(index) = rigol_channel_index(channel) else {
+            return;
+        };
+        self.rigol_waveform_visible_channels[index] = visible;
+        if !visible {
+            self.rigol_waveforms[index] = None;
+        } else if self.rigol_connection.is_connected() && self.is_rigol_channel_enabled(channel) {
             self.refresh_rigol_waveform();
         }
     }
@@ -267,7 +283,7 @@ impl HomeControlApp {
 
     pub(crate) fn reset_rigol_waveform_cursors(&mut self) {
         if let Some((time_cursors, voltage_cursors)) =
-            default_rigol_waveform_cursor_values(self.rigol_waveform.as_ref())
+            default_rigol_waveform_cursor_values(self.primary_rigol_waveform())
         {
             self.rigol_waveform_time_cursors = time_cursors.map(Some);
             self.rigol_waveform_voltage_cursors = voltage_cursors.map(Some);
@@ -537,18 +553,57 @@ impl HomeControlApp {
             .unwrap_or(false)
     }
 
+    pub(crate) fn is_rigol_waveform_channel_visible(&self, channel: u8) -> bool {
+        rigol_channel_index(channel)
+            .map(|index| self.rigol_waveform_visible_channels[index])
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn visible_enabled_rigol_waveform_channels(&self) -> Vec<u8> {
+        (1..=4)
+            .filter(|channel| {
+                self.is_rigol_waveform_channel_visible(*channel)
+                    && self.is_rigol_channel_enabled(*channel)
+            })
+            .collect()
+    }
+
+    pub(crate) fn cached_rigol_waveform(&self, channel: u8) -> Option<&RigolWaveform> {
+        let index = rigol_channel_index(channel)?;
+        self.rigol_waveforms[index].as_ref()
+    }
+
+    pub(crate) fn primary_rigol_waveform(&self) -> Option<&RigolWaveform> {
+        self.cached_rigol_waveform(self.rigol_waveform_channel)
+            .or_else(|| {
+                self.visible_enabled_rigol_waveform_channels()
+                    .into_iter()
+                    .find_map(|channel| self.cached_rigol_waveform(channel))
+            })
+    }
+
+    pub(crate) fn visible_rigol_waveforms(&self) -> Vec<&RigolWaveform> {
+        (1..=4)
+            .filter(|channel| self.is_rigol_waveform_channel_visible(*channel))
+            .filter_map(|channel| self.cached_rigol_waveform(channel))
+            .collect()
+    }
+
     fn sync_rigol_waveform_cursors(&mut self) {
         let Some((default_time, default_voltage)) =
-            default_rigol_waveform_cursor_values(self.rigol_waveform.as_ref())
+            default_rigol_waveform_cursor_values(self.primary_rigol_waveform())
         else {
             return;
         };
 
-        let Some(waveform) = self.rigol_waveform.as_ref() else {
+        let Some((time_range, voltage_range)) = self
+            .primary_rigol_waveform()
+            .map(|waveform| (waveform.time_range(), waveform.voltage_range()))
+        else {
             return;
         };
 
-        if let Some((start, end)) = waveform.time_range() {
+        if let Some((start, end)) = time_range {
             for (cursor, fallback) in self
                 .rigol_waveform_time_cursors
                 .iter_mut()
@@ -563,7 +618,7 @@ impl HomeControlApp {
             }
         }
 
-        if let Some((min, max)) = waveform.voltage_range() {
+        if let Some((min, max)) = voltage_range {
             for (cursor, fallback) in self
                 .rigol_waveform_voltage_cursors
                 .iter_mut()
@@ -731,7 +786,7 @@ impl HomeControlApp {
                             self.record("rigol", LogLevel::Info, "Disconnected");
                             self.screenshot_status = ScreenshotStatus::Idle;
                             self.rigol_waveform_status = WaveformStatus::Idle;
-                            self.rigol_waveform = None;
+                            self.rigol_waveforms.fill(None);
                             self.rigol_waveform_error = None;
                             self.rigol_waveform_last_fetch = None;
                             self.rigol_waveform_time_cursors = [None, None];
@@ -749,17 +804,27 @@ impl HomeControlApp {
                 RigolEvent::SnapshotUpdated(snapshot) => {
                     self.seed_rigol_inputs(&snapshot);
                     self.status = "Rigol status refreshed.".to_string();
-                    if !self.snapshot_channel_enabled(&snapshot, self.rigol_waveform_channel) {
-                        self.rigol_waveform = None;
+                    for channel in 1..=4 {
+                        if !self.snapshot_channel_enabled(&snapshot, channel)
+                            && let Some(index) = rigol_channel_index(channel)
+                        {
+                            self.rigol_waveforms[index] = None;
+                        }
+                    }
+                    if self.visible_enabled_rigol_waveform_channels().is_empty() {
                         self.rigol_waveform_status = WaveformStatus::Idle;
                         self.rigol_waveform_error = None;
                         self.rigol_waveform_cursor_target = None;
                     }
                     self.rigol_snapshot = Some(snapshot);
                 }
-                RigolEvent::WaveformUpdated(waveform) => {
-                    self.status = format!("Rigol waveform updated for CH{}", waveform.channel);
-                    self.rigol_waveform = Some(waveform);
+                RigolEvent::WaveformsUpdated(waveforms) => {
+                    for waveform in waveforms {
+                        self.status = format!("Rigol waveform updated for CH{}", waveform.channel);
+                        if let Some(index) = rigol_channel_index(waveform.channel) {
+                            self.rigol_waveforms[index] = Some(waveform);
+                        }
+                    }
                     self.sync_rigol_waveform_cursors();
                     self.rigol_waveform_status = WaveformStatus::Ready;
                     self.rigol_waveform_error = None;
@@ -919,7 +984,9 @@ impl HomeControlApp {
             return;
         }
         if !self.is_rigol_channel_enabled(self.rigol_waveform_channel) {
-            self.rigol_waveform = None;
+            if let Some(index) = rigol_channel_index(self.rigol_waveform_channel) {
+                self.rigol_waveforms[index] = None;
+            }
             self.rigol_waveform_status = WaveformStatus::Idle;
             self.rigol_waveform_error = None;
             ctx.request_repaint_after(interval);

@@ -23,8 +23,8 @@ pub enum RigolCommand {
     Connect(RigolConfig),
     Disconnect,
     RefreshStatus,
-    RefreshWaveform {
-        channel: u8,
+    RefreshWaveforms {
+        channels: Vec<u8>,
     },
     SetMeasurementSlots(Vec<MeasurementSlotConfig>),
     Run,
@@ -71,7 +71,7 @@ pub enum RigolCommand {
 pub enum RigolEvent {
     ConnectionStateChanged(ConnectionState),
     SnapshotUpdated(RigolSnapshot),
-    WaveformUpdated(RigolWaveform),
+    WaveformsUpdated(Vec<RigolWaveform>),
     WaveformError(String),
     ScreenshotFetched(Vec<u8>),
     ScreenshotError(String),
@@ -249,18 +249,16 @@ fn handle_command(
                 );
             }
         }
-        RigolCommand::RefreshWaveform { channel } => {
+        RigolCommand::RefreshWaveforms { channels } => {
             if let Some(config) = state.config.clone() {
-                match connect_scope(&config).and_then(|mut scope| scope.capture_waveform(channel)) {
-                    Ok(waveform) => {
-                        emit(sender, repaint_ctx, RigolEvent::WaveformUpdated(waveform))
+                match capture_waveforms(&config, &channels) {
+                    Ok(waveforms) => {
+                        emit(sender, repaint_ctx, RigolEvent::WaveformsUpdated(waveforms))
                     }
                     Err(error) => emit(
                         sender,
                         repaint_ctx,
-                        RigolEvent::WaveformError(format!(
-                            "Waveform refresh failed for CH{channel}: {error}"
-                        )),
+                        RigolEvent::WaveformError(format!("Waveform refresh failed: {error}")),
                     ),
                 }
             } else {
@@ -654,6 +652,24 @@ fn export_waveform_csv(
     export
 }
 
+fn capture_waveforms(
+    config: &RigolConfig,
+    channels: &[u8],
+) -> Result<Vec<RigolWaveform>, RigolError> {
+    let mut scope = connect_scope(config)?;
+    let mut waveforms = Vec::new();
+
+    for channel in channels
+        .iter()
+        .copied()
+        .filter(|channel| (1..=4).contains(channel))
+    {
+        waveforms.push(scope.capture_waveform(channel)?);
+    }
+
+    Ok(waveforms)
+}
+
 fn build_waveform_csv(preamble: &WaveformPreamble, raw: &[u8]) -> String {
     let mut csv = String::from("time_s,voltage_v\n");
     for (index, sample) in raw.iter().enumerate() {
@@ -695,9 +711,11 @@ mod tests {
     }
 
     #[test]
-    fn worker_rejects_waveform_without_connection() {
+    fn worker_rejects_waveform_batch_without_connection() {
         let runtime = RigolRuntimeHandle::spawn(Context::default());
-        runtime.send(RigolCommand::RefreshWaveform { channel: 1 });
+        runtime.send(RigolCommand::RefreshWaveforms {
+            channels: vec![1, 2],
+        });
         let event = runtime.receiver().recv().unwrap();
         match event {
             RigolEvent::WaveformError(message) => assert!(message.contains("not connected")),

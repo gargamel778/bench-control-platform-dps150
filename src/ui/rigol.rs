@@ -284,10 +284,12 @@ fn waveform_section(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
-    let channel_enabled = app.is_rigol_channel_enabled(app.rigol_waveform_channel);
+    let focus_enabled = app.is_rigol_channel_enabled(app.rigol_waveform_channel);
+    let has_visible_enabled_channels = !app.visible_enabled_rigol_waveform_channels().is_empty();
+    let has_cached_waveforms = app.primary_rigol_waveform().is_some();
 
     ui.horizontal_wrapped(|ui| {
-        ComboBox::from_label("Channel")
+        ComboBox::from_label("Focus")
             .selected_text(format!("CH{}", app.rigol_waveform_channel))
             .show_ui(ui, |ui| {
                 for ch in 1..=4 {
@@ -302,9 +304,9 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
         if ui
             .add_enabled(
                 app.rigol_connection.is_connected()
-                    && channel_enabled
+                    && has_visible_enabled_channels
                     && app.rigol_waveform_status != WaveformStatus::Fetching,
-                egui::Button::new("Refresh Waveform"),
+                egui::Button::new("Refresh Waveforms"),
             )
             .clicked()
         {
@@ -312,11 +314,12 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
         }
 
         let live_response = ui.add_enabled(
-            channel_enabled,
+            has_visible_enabled_channels,
             egui::Checkbox::new(&mut app.rigol_waveform_live, "Live plot"),
         );
-        if !channel_enabled {
-            live_response.on_hover_text("Enable the channel on the Rigol to plot its waveform.");
+        if !has_visible_enabled_channels {
+            live_response
+                .on_hover_text("Make at least one enabled channel visible to plot waveforms.");
         }
         if app.rigol_waveform_live {
             theme::muted(ui, &format!("({} Hz)", app.rigol_waveform_rate_hz()));
@@ -336,9 +339,42 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
 
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Visible").size(12.0).color(theme::MUTED));
+        for channel in 1..=4 {
+            let visible = app.is_rigol_waveform_channel_visible(channel);
+            let enabled = app.is_rigol_channel_enabled(channel);
+            let label = if enabled {
+                format!("CH{channel}")
+            } else {
+                format!("CH{channel} off")
+            };
+            if ui
+                .add(
+                    egui::Button::new(label)
+                        .selected(visible)
+                        .stroke(egui::Stroke::new(1.0, waveform_trace_color(channel))),
+                )
+                .clicked()
+            {
+                app.set_rigol_waveform_channel_visible(channel, !visible);
+            }
+        }
+        if !focus_enabled {
+            theme::muted(
+                ui,
+                &format!(
+                    "Focused CH{} is disabled on the Rigol",
+                    app.rigol_waveform_channel
+                ),
+            );
+        }
+    });
+
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Cursors").size(12.0).color(theme::MUTED));
 
-        let can_place_cursors = channel_enabled && app.rigol_waveform.is_some();
+        let can_place_cursors = has_cached_waveforms;
         for target in [
             WaveformCursorTarget::TimeA,
             WaveformCursorTarget::TimeB,
@@ -373,16 +409,13 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, plot_height: f32) {
-    let channel_enabled = app.is_rigol_channel_enabled(app.rigol_waveform_channel);
+    let visible_waveforms: Vec<RigolWaveform> =
+        app.visible_rigol_waveforms().into_iter().cloned().collect();
+    let primary_waveform = app.primary_rigol_waveform().cloned();
+    let visible_enabled_channels = app.visible_enabled_rigol_waveform_channels();
 
-    match &app.rigol_waveform {
-        Some(waveform) if channel_enabled && !waveform.points.is_empty() => {
-            let waveform = waveform.clone();
-            let points = PlotPoints::from_iter(waveform.points.iter().copied());
-            let line = Line::new(points)
-                .name(format!("CH{}", waveform.channel))
-                .color(theme::ACCENT_WARM)
-                .width(1.75);
+    match primary_waveform {
+        Some(waveform) if !visible_waveforms.is_empty() => {
             let time_cursors = app.rigol_waveform_time_cursors;
             let voltage_cursors = app.rigol_waveform_voltage_cursors;
             let active_cursor = app.rigol_waveform_cursor_target;
@@ -394,7 +427,22 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
                 .allow_drag(active_cursor.is_none())
                 .allow_scroll(true)
                 .show(ui, |plot_ui| {
-                    plot_ui.line(line);
+                    for trace in &visible_waveforms {
+                        if trace.points.is_empty() {
+                            continue;
+                        }
+                        let points = PlotPoints::from_iter(trace.points.iter().copied());
+                        plot_ui.line(
+                            Line::new(points)
+                                .name(format!("CH{}", trace.channel))
+                                .color(waveform_trace_color(trace.channel))
+                                .width(if trace.channel == app.rigol_waveform_channel {
+                                    2.2
+                                } else {
+                                    1.5
+                                }),
+                        );
+                    }
                     render_plot_cursors(plot_ui, time_cursors, voltage_cursors, active_cursor);
 
                     if let Some(target) = active_cursor {
@@ -424,7 +472,7 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
             }
 
             ui.add_space(6.0);
-            render_waveform_meta(ui, &waveform);
+            render_waveform_meta(ui, &waveform, &visible_waveforms);
             ui.add_space(8.0);
             render_waveform_cursor_readouts(app, ui, &waveform);
         }
@@ -445,10 +493,10 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                if app.rigol_connection.is_connected() && !channel_enabled {
-                    format!("CH{} is disabled on the Rigol", app.rigol_waveform_channel)
+                if app.rigol_connection.is_connected() && visible_enabled_channels.is_empty() {
+                    "Enable and show at least one Rigol channel to render an overlay".to_string()
                 } else if app.rigol_connection.is_connected() {
-                    "Refresh the waveform or enable live plot to render a native trace".to_string()
+                    "Refresh the waveform or enable live plot to render native traces".to_string()
                 } else {
                     "Connect to the Rigol to start waveform plotting".to_string()
                 },
@@ -519,8 +567,18 @@ fn waveform_rate_selector(app: &mut HomeControlApp, ui: &mut Ui) {
         });
 }
 
-fn render_waveform_meta(ui: &mut Ui, waveform: &RigolWaveform) {
+fn render_waveform_meta(
+    ui: &mut Ui,
+    waveform: &RigolWaveform,
+    visible_waveforms: &[RigolWaveform],
+) {
     ui.horizontal_wrapped(|ui| {
+        let channels = visible_waveforms
+            .iter()
+            .map(|trace| format!("CH{}", trace.channel))
+            .collect::<Vec<_>>()
+            .join(", ");
+        theme::muted(ui, &format!("Visible: {channels}"));
         theme::muted(ui, &format!("Samples: {}", waveform.sample_count));
         theme::muted(ui, &format!("dt: {}", format_time(waveform.x_increment)));
         theme::muted(ui, &format!("dv: {:.4} V", waveform.y_increment));
@@ -542,6 +600,16 @@ fn render_waveform_meta(ui: &mut Ui, waveform: &RigolWaveform) {
             theme::muted(ui, &format!("Voltage: {min:.3} V to {max:.3} V"));
         }
     });
+}
+
+fn waveform_trace_color(channel: u8) -> egui::Color32 {
+    match channel {
+        1 => theme::ACCENT_WARM,
+        2 => egui::Color32::from_rgb(92, 208, 132),
+        3 => egui::Color32::from_rgb(104, 182, 255),
+        4 => egui::Color32::from_rgb(232, 210, 92),
+        _ => theme::TEXT_SECONDARY,
+    }
 }
 
 fn render_waveform_cursor_readouts(app: &HomeControlApp, ui: &mut Ui, waveform: &RigolWaveform) {
