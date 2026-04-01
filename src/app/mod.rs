@@ -46,6 +46,25 @@ pub(crate) enum WaveformStatus {
     Error,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WaveformCursorTarget {
+    TimeA,
+    TimeB,
+    VoltageA,
+    VoltageB,
+}
+
+impl WaveformCursorTarget {
+    pub(crate) fn short_label(self) -> &'static str {
+        match self {
+            Self::TimeA => "T1",
+            Self::TimeB => "T2",
+            Self::VoltageA => "V1",
+            Self::VoltageB => "V2",
+        }
+    }
+}
+
 pub struct HomeControlApp {
     pub(crate) settings: AppSettings,
     pub(crate) settings_dirty: bool,
@@ -65,6 +84,9 @@ pub struct HomeControlApp {
     pub(crate) rigol_waveform_last_fetch: Option<Instant>,
     pub(crate) rigol_waveform_popout_open: bool,
     pub(crate) rigol_waveform_plot_hovered: bool,
+    pub(crate) rigol_waveform_time_cursors: [Option<f64>; 2],
+    pub(crate) rigol_waveform_voltage_cursors: [Option<f64>; 2],
+    pub(crate) rigol_waveform_cursor_target: Option<WaveformCursorTarget>,
     pub(crate) rigol_channel_scale_inputs: [String; 4],
     pub(crate) rigol_channel_offset_inputs: [String; 4],
     pub(crate) rigol_timebase_scale_input: String,
@@ -117,6 +139,9 @@ impl HomeControlApp {
             rigol_waveform_last_fetch: None,
             rigol_waveform_popout_open: false,
             rigol_waveform_plot_hovered: false,
+            rigol_waveform_time_cursors: [None, None],
+            rigol_waveform_voltage_cursors: [None, None],
+            rigol_waveform_cursor_target: None,
             rigol_channel_scale_inputs: std::array::from_fn(|_| String::new()),
             rigol_channel_offset_inputs: std::array::from_fn(|_| String::new()),
             rigol_timebase_scale_input: String::new(),
@@ -227,6 +252,42 @@ impl HomeControlApp {
         self.rigol_waveform_channel = channel;
         if self.rigol_connection.is_connected() {
             self.refresh_rigol_waveform();
+        }
+    }
+
+    pub(crate) fn set_rigol_waveform_cursor_target(
+        &mut self,
+        target: Option<WaveformCursorTarget>,
+    ) {
+        self.rigol_waveform_cursor_target = match (self.rigol_waveform_cursor_target, target) {
+            (Some(current), Some(next)) if current == next => None,
+            (_, next) => next,
+        };
+    }
+
+    pub(crate) fn reset_rigol_waveform_cursors(&mut self) {
+        if let Some((time_cursors, voltage_cursors)) =
+            default_rigol_waveform_cursor_values(self.rigol_waveform.as_ref())
+        {
+            self.rigol_waveform_time_cursors = time_cursors.map(Some);
+            self.rigol_waveform_voltage_cursors = voltage_cursors.map(Some);
+        } else {
+            self.rigol_waveform_time_cursors = [None, None];
+            self.rigol_waveform_voltage_cursors = [None, None];
+        }
+    }
+
+    pub(crate) fn place_rigol_waveform_cursor(
+        &mut self,
+        target: WaveformCursorTarget,
+        x: f64,
+        y: f64,
+    ) {
+        match target {
+            WaveformCursorTarget::TimeA => self.rigol_waveform_time_cursors[0] = Some(x),
+            WaveformCursorTarget::TimeB => self.rigol_waveform_time_cursors[1] = Some(x),
+            WaveformCursorTarget::VoltageA => self.rigol_waveform_voltage_cursors[0] = Some(y),
+            WaveformCursorTarget::VoltageB => self.rigol_waveform_voltage_cursors[1] = Some(y),
         }
     }
 
@@ -476,6 +537,48 @@ impl HomeControlApp {
             .unwrap_or(false)
     }
 
+    fn sync_rigol_waveform_cursors(&mut self) {
+        let Some((default_time, default_voltage)) =
+            default_rigol_waveform_cursor_values(self.rigol_waveform.as_ref())
+        else {
+            return;
+        };
+
+        let Some(waveform) = self.rigol_waveform.as_ref() else {
+            return;
+        };
+
+        if let Some((start, end)) = waveform.time_range() {
+            for (cursor, fallback) in self
+                .rigol_waveform_time_cursors
+                .iter_mut()
+                .zip(default_time.into_iter())
+            {
+                if cursor
+                    .map(|value| value < start || value > end)
+                    .unwrap_or(true)
+                {
+                    *cursor = Some(fallback);
+                }
+            }
+        }
+
+        if let Some((min, max)) = waveform.voltage_range() {
+            for (cursor, fallback) in self
+                .rigol_waveform_voltage_cursors
+                .iter_mut()
+                .zip(default_voltage.into_iter())
+            {
+                if cursor
+                    .map(|value| value < min || value > max)
+                    .unwrap_or(true)
+                {
+                    *cursor = Some(fallback);
+                }
+            }
+        }
+    }
+
     fn decode_screenshot_png(&mut self, ctx: &Context, data: Vec<u8>) {
         let cursor = std::io::Cursor::new(&data);
         match ImageReader::with_format(cursor, image::ImageFormat::Png).decode() {
@@ -631,6 +734,9 @@ impl HomeControlApp {
                             self.rigol_waveform = None;
                             self.rigol_waveform_error = None;
                             self.rigol_waveform_last_fetch = None;
+                            self.rigol_waveform_time_cursors = [None, None];
+                            self.rigol_waveform_voltage_cursors = [None, None];
+                            self.rigol_waveform_cursor_target = None;
                             self.rigol_snapshot = None;
                             self.clear_rigol_inputs();
                         }
@@ -647,12 +753,14 @@ impl HomeControlApp {
                         self.rigol_waveform = None;
                         self.rigol_waveform_status = WaveformStatus::Idle;
                         self.rigol_waveform_error = None;
+                        self.rigol_waveform_cursor_target = None;
                     }
                     self.rigol_snapshot = Some(snapshot);
                 }
                 RigolEvent::WaveformUpdated(waveform) => {
                     self.status = format!("Rigol waveform updated for CH{}", waveform.channel);
                     self.rigol_waveform = Some(waveform);
+                    self.sync_rigol_waveform_cursors();
                     self.rigol_waveform_status = WaveformStatus::Ready;
                     self.rigol_waveform_error = None;
                     self.rigol_waveform_last_fetch = Some(Instant::now());
@@ -956,4 +1064,56 @@ fn sanitize_rigol_waveform_rate_hz(rate_hz: u8) -> u8 {
 
 fn rigol_waveform_poll_interval(rate_hz: u8) -> Duration {
     Duration::from_secs_f64(1.0 / sanitize_rigol_waveform_rate_hz(rate_hz) as f64)
+}
+
+fn default_rigol_waveform_cursor_values(
+    waveform: Option<&RigolWaveform>,
+) -> Option<([f64; 2], [f64; 2])> {
+    let waveform = waveform?;
+    let (time_start, time_end) = waveform.time_range()?;
+    let (voltage_min, voltage_max) = waveform.voltage_range()?;
+
+    let time_span = time_end - time_start;
+    let voltage_span = voltage_max - voltage_min;
+
+    Some((
+        [time_start + time_span * 0.30, time_start + time_span * 0.70],
+        [
+            voltage_min + voltage_span * 0.35,
+            voltage_min + voltage_span * 0.65,
+        ],
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::SystemTime;
+
+    use super::default_rigol_waveform_cursor_values;
+    use crate::devices::rigol::model::RigolWaveform;
+
+    #[test]
+    fn default_waveform_cursor_values_land_inside_ranges() {
+        let waveform = RigolWaveform {
+            channel: 1,
+            points: vec![[-0.5, -2.0], [0.0, 0.0], [0.5, 4.0]],
+            sample_count: 3,
+            x_increment: 0.5,
+            y_increment: 2.0,
+            x_origin: -0.5,
+            y_origin: -2.0,
+            fetched_at: SystemTime::UNIX_EPOCH,
+        };
+
+        let Some((time_cursors, voltage_cursors)) =
+            default_rigol_waveform_cursor_values(Some(&waveform))
+        else {
+            panic!("expected default cursor values");
+        };
+
+        assert!(time_cursors[0] > -0.5 && time_cursors[0] < 0.5);
+        assert!(time_cursors[1] > time_cursors[0] && time_cursors[1] < 0.5);
+        assert!(voltage_cursors[0] > -2.0 && voltage_cursors[0] < 4.0);
+        assert!(voltage_cursors[1] > voltage_cursors[0] && voltage_cursors[1] < 4.0);
+    }
 }

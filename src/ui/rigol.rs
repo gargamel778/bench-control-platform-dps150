@@ -1,9 +1,9 @@
 use std::fmt::Display;
 
 use eframe::egui::{self, ComboBox, Context, RichText, ScrollArea, TextEdit, Ui};
-use egui_plot::{Legend, Line, Plot, PlotPoints};
+use egui_plot::{HLine, Legend, Line, LineStyle, Plot, PlotPoints, VLine};
 
-use crate::app::{HomeControlApp, ScreenshotStatus, WaveformStatus};
+use crate::app::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
 use crate::devices::rigol::model::{
     AcquireType, ChannelCoupling, Field, MeasurementKind, MeasurementResult, MeasurementSlotConfig,
     RigolWaveform, TriggerSource, TriggerSweep, format_measurement_value, format_time,
@@ -333,6 +333,43 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
             waveform_status_label(app, ui);
         });
     });
+
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Cursors").size(12.0).color(theme::MUTED));
+
+        let can_place_cursors = channel_enabled && app.rigol_waveform.is_some();
+        for target in [
+            WaveformCursorTarget::TimeA,
+            WaveformCursorTarget::TimeB,
+            WaveformCursorTarget::VoltageA,
+            WaveformCursorTarget::VoltageB,
+        ] {
+            let selected = app.rigol_waveform_cursor_target == Some(target);
+            if ui
+                .add_enabled(
+                    can_place_cursors,
+                    egui::Button::new(target.short_label()).selected(selected),
+                )
+                .clicked()
+            {
+                app.set_rigol_waveform_cursor_target(Some(target));
+            }
+        }
+
+        if ui
+            .add_enabled(can_place_cursors, egui::Button::new("Reset"))
+            .clicked()
+        {
+            app.reset_rigol_waveform_cursors();
+        }
+
+        let hint = match app.rigol_waveform_cursor_target {
+            Some(target) => format!("{} armed: click or drag in the plot", target.short_label()),
+            None => "Arm a cursor to place it without panning the plot".to_string(),
+        };
+        theme::muted(ui, &hint);
+    });
 }
 
 fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, plot_height: f32) {
@@ -340,21 +377,43 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
 
     match &app.rigol_waveform {
         Some(waveform) if channel_enabled && !waveform.points.is_empty() => {
+            let waveform = waveform.clone();
             let points = PlotPoints::from_iter(waveform.points.iter().copied());
             let line = Line::new(points)
                 .name(format!("CH{}", waveform.channel))
                 .color(theme::ACCENT_WARM)
                 .width(1.75);
+            let time_cursors = app.rigol_waveform_time_cursors;
+            let voltage_cursors = app.rigol_waveform_voltage_cursors;
+            let active_cursor = app.rigol_waveform_cursor_target;
 
             let plot_response = Plot::new(plot_id)
                 .height(plot_height)
                 .legend(Legend::default())
                 .allow_boxed_zoom(false)
-                .allow_drag(true)
+                .allow_drag(active_cursor.is_none())
                 .allow_scroll(true)
                 .show(ui, |plot_ui| {
                     plot_ui.line(line);
+                    render_plot_cursors(plot_ui, time_cursors, voltage_cursors, active_cursor);
+
+                    if let Some(target) = active_cursor {
+                        if let Some(pointer) = plot_ui.pointer_coordinate() {
+                            let response = plot_ui.response();
+                            if response.dragged_by(egui::PointerButton::Primary)
+                                || response.clicked_by(egui::PointerButton::Primary)
+                            {
+                                return Some((target, pointer.x, pointer.y));
+                            }
+                        }
+                    }
+
+                    None
                 });
+
+            if let Some((target, x, y)) = plot_response.inner {
+                app.place_rigol_waveform_cursor(target, x, y);
+            }
 
             if plot_response.response.contains_pointer() {
                 app.rigol_waveform_plot_hovered = true;
@@ -365,7 +424,9 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
             }
 
             ui.add_space(6.0);
-            render_waveform_meta(ui, waveform);
+            render_waveform_meta(ui, &waveform);
+            ui.add_space(8.0);
+            render_waveform_cursor_readouts(app, ui, &waveform);
         }
         _ => {
             let (rect, response) = ui.allocate_exact_size(
@@ -393,6 +454,49 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
                 },
                 egui::FontId::proportional(13.0),
                 theme::MUTED,
+            );
+        }
+    }
+}
+
+fn render_plot_cursors(
+    plot_ui: &mut egui_plot::PlotUi<'_>,
+    time_cursors: [Option<f64>; 2],
+    voltage_cursors: [Option<f64>; 2],
+    active_cursor: Option<WaveformCursorTarget>,
+) {
+    for (index, value) in time_cursors.into_iter().enumerate() {
+        if let Some(value) = value {
+            let is_active = active_cursor
+                == Some(if index == 0 {
+                    WaveformCursorTarget::TimeA
+                } else {
+                    WaveformCursorTarget::TimeB
+                });
+            plot_ui.vline(
+                VLine::new(value)
+                    .allow_hover(false)
+                    .width(if is_active { 2.0 } else { 1.25 })
+                    .color(theme::ACCENT)
+                    .style(LineStyle::dashed_dense()),
+            );
+        }
+    }
+
+    for (index, value) in voltage_cursors.into_iter().enumerate() {
+        if let Some(value) = value {
+            let is_active = active_cursor
+                == Some(if index == 0 {
+                    WaveformCursorTarget::VoltageA
+                } else {
+                    WaveformCursorTarget::VoltageB
+                });
+            plot_ui.hline(
+                HLine::new(value)
+                    .allow_hover(false)
+                    .width(if is_active { 2.0 } else { 1.25 })
+                    .color(theme::OK)
+                    .style(LineStyle::dashed_dense()),
             );
         }
     }
@@ -438,6 +542,165 @@ fn render_waveform_meta(ui: &mut Ui, waveform: &RigolWaveform) {
             theme::muted(ui, &format!("Voltage: {min:.3} V to {max:.3} V"));
         }
     });
+}
+
+fn render_waveform_cursor_readouts(app: &HomeControlApp, ui: &mut Ui, waveform: &RigolWaveform) {
+    let t1 = app.rigol_waveform_time_cursors[0];
+    let t2 = app.rigol_waveform_time_cursors[1];
+    let v1 = app.rigol_waveform_voltage_cursors[0];
+    let v2 = app.rigol_waveform_voltage_cursors[1];
+    let dt = match (t1, t2) {
+        (Some(a), Some(b)) => Some((b - a).abs()),
+        _ => None,
+    };
+    let dv = match (v1, v2) {
+        (Some(a), Some(b)) => Some((b - a).abs()),
+        _ => None,
+    };
+
+    theme::card(ui, |ui| {
+        if ui.available_width() >= 720.0 {
+            ui.columns(2, |cols| {
+                render_cursor_group(
+                    &mut cols[0],
+                    "Time Cursors",
+                    [
+                        (
+                            "T1",
+                            t1.map(format_time).unwrap_or_else(|| "--".to_string()),
+                        ),
+                        (
+                            "T2",
+                            t2.map(format_time).unwrap_or_else(|| "--".to_string()),
+                        ),
+                        (
+                            "dT",
+                            dt.map(format_time).unwrap_or_else(|| "--".to_string()),
+                        ),
+                        (
+                            "1/dT",
+                            dt.filter(|value| *value > 0.0)
+                                .map(|value| {
+                                    format_measurement_value(
+                                        MeasurementKind::Frequency,
+                                        1.0 / value,
+                                    )
+                                })
+                                .unwrap_or_else(|| "--".to_string()),
+                        ),
+                    ],
+                );
+                render_cursor_group(
+                    &mut cols[1],
+                    "Voltage Cursors",
+                    [
+                        (
+                            "V1",
+                            v1.map(|value| format_measurement_value(MeasurementKind::Vrms, value))
+                                .unwrap_or_else(|| "--".to_string()),
+                        ),
+                        (
+                            "V2",
+                            v2.map(|value| format_measurement_value(MeasurementKind::Vrms, value))
+                                .unwrap_or_else(|| "--".to_string()),
+                        ),
+                        (
+                            "dV",
+                            dv.map(|value| format_measurement_value(MeasurementKind::Vpp, value))
+                                .unwrap_or_else(|| "--".to_string()),
+                        ),
+                        (
+                            "Span",
+                            waveform
+                                .voltage_range()
+                                .map(|(min, max)| {
+                                    format_measurement_value(
+                                        MeasurementKind::Vpp,
+                                        (max - min).abs(),
+                                    )
+                                })
+                                .unwrap_or_else(|| "--".to_string()),
+                        ),
+                    ],
+                );
+            });
+        } else {
+            render_cursor_group(
+                ui,
+                "Time Cursors",
+                [
+                    (
+                        "T1",
+                        t1.map(format_time).unwrap_or_else(|| "--".to_string()),
+                    ),
+                    (
+                        "T2",
+                        t2.map(format_time).unwrap_or_else(|| "--".to_string()),
+                    ),
+                    (
+                        "dT",
+                        dt.map(format_time).unwrap_or_else(|| "--".to_string()),
+                    ),
+                    (
+                        "1/dT",
+                        dt.filter(|value| *value > 0.0)
+                            .map(|value| {
+                                format_measurement_value(MeasurementKind::Frequency, 1.0 / value)
+                            })
+                            .unwrap_or_else(|| "--".to_string()),
+                    ),
+                ],
+            );
+            ui.add_space(6.0);
+            render_cursor_group(
+                ui,
+                "Voltage Cursors",
+                [
+                    (
+                        "V1",
+                        v1.map(|value| format_measurement_value(MeasurementKind::Vrms, value))
+                            .unwrap_or_else(|| "--".to_string()),
+                    ),
+                    (
+                        "V2",
+                        v2.map(|value| format_measurement_value(MeasurementKind::Vrms, value))
+                            .unwrap_or_else(|| "--".to_string()),
+                    ),
+                    (
+                        "dV",
+                        dv.map(|value| format_measurement_value(MeasurementKind::Vpp, value))
+                            .unwrap_or_else(|| "--".to_string()),
+                    ),
+                    (
+                        "Span",
+                        waveform
+                            .voltage_range()
+                            .map(|(min, max)| {
+                                format_measurement_value(MeasurementKind::Vpp, (max - min).abs())
+                            })
+                            .unwrap_or_else(|| "--".to_string()),
+                    ),
+                ],
+            );
+        }
+    });
+}
+
+fn render_cursor_group(ui: &mut Ui, title: &str, values: [(&str, String); 4]) {
+    ui.label(
+        RichText::new(title)
+            .size(12.5)
+            .strong()
+            .color(theme::TEXT_SECONDARY),
+    );
+    ui.add_space(4.0);
+
+    for (label, value) in values {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(label).size(12.0).color(theme::MUTED));
+            ui.label(RichText::new(value).size(14.0).strong().color(theme::TEXT));
+        });
+    }
 }
 
 fn waveform_status_label(app: &HomeControlApp, ui: &mut Ui) {
