@@ -8,7 +8,7 @@ use egui::Context;
 use crate::core::types::ConnectionState;
 use crate::devices::rigol::driver::{Dho900, RigolError};
 use crate::devices::rigol::model::{
-    AcquireType, ChannelSnapshot, ChannelCoupling, Field, InstrumentIdentity,
+    AcquireType, ChannelCoupling, ChannelSnapshot, Field, InstrumentIdentity,
     MeasurementSlotConfig, MeasurementSlotResult, RigolConfig, RigolSnapshot, TimebaseSnapshot,
     TriggerSnapshot, TriggerSource, TriggerSweep, WaveformPreamble, default_measurement_slots,
     normalize_measurement_slots,
@@ -30,10 +30,22 @@ pub enum RigolCommand {
     ForceTrigger,
     Autoset,
     SetAcquireType(AcquireType),
-    SetChannelEnabled { channel: u8, enabled: bool },
-    SetChannelCoupling { channel: u8, coupling: ChannelCoupling },
-    SetChannelScale { channel: u8, value: f64 },
-    SetChannelOffset { channel: u8, value: f64 },
+    SetChannelEnabled {
+        channel: u8,
+        enabled: bool,
+    },
+    SetChannelCoupling {
+        channel: u8,
+        coupling: ChannelCoupling,
+    },
+    SetChannelScale {
+        channel: u8,
+        value: f64,
+    },
+    SetChannelOffset {
+        channel: u8,
+        value: f64,
+    },
     SetTimebaseScale(f64),
     SetTimebaseOffset(f64),
     SetTriggerSource(TriggerSource),
@@ -42,8 +54,13 @@ pub enum RigolCommand {
     SendScpi(String),
     QueryScpi(String),
     FetchScreenshot,
-    CaptureScreenshot { path: PathBuf },
-    ExportWaveform { channel: u8, path: PathBuf },
+    CaptureScreenshot {
+        path: PathBuf,
+    },
+    ExportWaveform {
+        channel: u8,
+        path: PathBuf,
+    },
     Shutdown,
 }
 
@@ -498,11 +515,8 @@ fn emit_snapshot(
     repaint_ctx: &Context,
 ) -> Result<(), RigolError> {
     if let Some(config) = state.config.as_ref() {
-        let snapshot = read_status_snapshot(
-            config,
-            state.identity.clone(),
-            &state.measurement_slots,
-        )?;
+        let snapshot =
+            read_status_snapshot(config, state.identity.clone(), &state.measurement_slots)?;
         emit(sender, repaint_ctx, RigolEvent::SnapshotUpdated(snapshot));
         Ok(())
     } else {
@@ -548,7 +562,9 @@ fn read_status_snapshot(
         .collect();
 
     let trigger = TriggerSnapshot {
-        source: read_field(config, "trigger-source", |scope| scope.query_trigger_source()),
+        source: read_field(config, "trigger-source", |scope| {
+            scope.query_trigger_source()
+        }),
         level_volts: read_field(config, "trigger-level", |scope| scope.query_trigger_level()),
         sweep_mode: read_field(config, "trigger-sweep", |scope| scope.query_trigger_sweep()),
     };

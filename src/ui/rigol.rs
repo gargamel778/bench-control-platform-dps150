@@ -14,13 +14,23 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
 
     ScrollArea::vertical().show(ui, |ui| {
         connection_section(app, ui);
-        acquisition_section(app, ui);
+        if ui.available_width() >= 1100.0 {
+            ui.columns(2, |cols| {
+                acquisition_section(app, &mut cols[0]);
+                screenshot_section(app, &mut cols[1]);
+                timebase_section(app, &mut cols[0]);
+                export_section(app, &mut cols[1]);
+                trigger_section(app, &mut cols[0]);
+            });
+        } else {
+            acquisition_section(app, ui);
+            timebase_section(app, ui);
+            trigger_section(app, ui);
+            screenshot_section(app, ui);
+            export_section(app, ui);
+        }
         channel_controls_section(app, ui);
-        timebase_section(app, ui);
-        trigger_section(app, ui);
         measurements_section(app, ui);
-        screenshot_section(app, ui);
-        export_section(app, ui);
         console_section(app, ui);
     });
 }
@@ -202,93 +212,16 @@ fn channel_controls_section(app: &mut HomeControlApp, ui: &mut Ui) {
             return;
         };
 
-        for channel in &snapshot.channels {
-            let index = usize::from(channel.channel.saturating_sub(1));
-            theme::card(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(format!("CH{}", channel.channel))
-                            .size(14.0)
-                            .strong()
-                            .color(theme::TEXT_SECONDARY),
-                    );
-
-                    let enabled_now = channel.enabled.value.unwrap_or(false);
-                    if ui
-                        .add_enabled(
-                            app.rigol_connection.is_connected(),
-                            egui::Button::new(if enabled_now { "Enabled" } else { "Disabled" })
-                                .selected(enabled_now),
-                        )
-                        .clicked()
-                    {
-                        app.set_rigol_channel_enabled(channel.channel, !enabled_now);
-                    }
-
-                    ComboBox::from_id_salt(format!("rigol_coupling_{}", channel.channel))
-                        .selected_text(field_text(&channel.coupling))
-                        .show_ui(ui, |ui| {
-                            for coupling in [
-                                ChannelCoupling::Dc,
-                                ChannelCoupling::Ac,
-                                ChannelCoupling::Gnd,
-                            ] {
-                                if ui
-                                    .add_enabled(
-                                        app.rigol_connection.is_connected(),
-                                        egui::Button::new(coupling.to_string())
-                                            .selected(channel.coupling.value == Some(coupling)),
-                                    )
-                                    .clicked()
-                                {
-                                    app.set_rigol_channel_coupling(channel.channel, coupling);
-                                    ui.close_menu();
-                                }
-                            }
-                        });
-
-                    ui.label(RichText::new("Scale").size(12.0).color(theme::MUTED));
-                    ui.add(
-                        TextEdit::singleline(&mut app.rigol_channel_scale_inputs[index])
-                            .desired_width(90.0),
-                    );
-                    if theme::accent_button(ui, "Apply").clicked() {
-                        app.apply_rigol_channel_scale(channel.channel);
-                    }
-                    theme::muted(
-                        ui,
-                        &format!(
-                            "Current {}",
-                            field_text_with(&channel.scale_volts, |v| format!("{v:.3} V/div"))
-                        ),
-                    );
-
-                    ui.label(RichText::new("Offset").size(12.0).color(theme::MUTED));
-                    ui.add(
-                        TextEdit::singleline(&mut app.rigol_channel_offset_inputs[index])
-                            .desired_width(90.0),
-                    );
-                    if theme::accent_button(ui, "Apply").clicked() {
-                        app.apply_rigol_channel_offset(channel.channel);
-                    }
-                    theme::muted(
-                        ui,
-                        &format!(
-                            "Current {}",
-                            field_text_with(&channel.offset_volts, |v| format!("{v:.3} V"))
-                        ),
-                    );
-                });
-
-                ui.add_space(4.0);
-                theme::muted(
-                    ui,
-                    &format!(
-                        "Probe {}",
-                        field_text_with(&channel.probe_ratio, |v| format!("{v:.0}x"))
-                    ),
-                );
+        if ui.available_width() >= 900.0 {
+            ui.columns(2, |cols| {
+                for (index, channel) in snapshot.channels.iter().enumerate() {
+                    render_channel_card(app, &mut cols[index % 2], channel);
+                }
             });
+        } else {
+            for channel in &snapshot.channels {
+                render_channel_card(app, ui, channel);
+            }
         }
     });
 }
@@ -414,87 +347,17 @@ fn trigger_section(app: &mut HomeControlApp, ui: &mut Ui) {
 
 fn measurements_section(app: &mut HomeControlApp, ui: &mut Ui) {
     theme::section(ui, "Live Measurements", |ui| {
-        for (index, slot_config) in app
-            .settings
-            .rigol_measurement_slots
-            .clone()
-            .into_iter()
-            .enumerate()
-        {
-            let result_text = app
-                .rigol_snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.measurements.get(index))
-                .map(|slot| measurement_text(Some(slot)))
-                .unwrap_or_else(|| "--".to_string());
-            let result_meta = app
-                .rigol_snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.measurements.get(index))
-                .map(|slot| {
-                    slot.result
-                        .value
-                        .as_ref()
-                        .map(|value| format!("{} on CH{}", value.kind, value.channel))
-                        .unwrap_or_else(|| {
-                            format!("{} on CH{}", slot.config.kind, slot.config.channel)
-                        })
-                })
-                .unwrap_or_else(|| "Waiting for live data".to_string());
-            theme::card(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(format!("Slot {}", index + 1))
-                            .size(13.0)
-                            .strong()
-                            .color(theme::TEXT_SECONDARY),
-                    );
-
-                    ComboBox::from_id_salt(format!("rigol_measure_channel_{index}"))
-                        .selected_text(format!("CH{}", slot_config.channel))
-                        .show_ui(ui, |ui| {
-                            for channel in 1..=4 {
-                                if ui
-                                    .selectable_label(
-                                        slot_config.channel == channel,
-                                        format!("CH{channel}"),
-                                    )
-                                    .clicked()
-                                {
-                                    let mut next = slot_config.clone();
-                                    next.channel = channel;
-                                    app.update_rigol_measurement_slot(index, next);
-                                    ui.close_menu();
-                                }
-                            }
-                        });
-
-                    ComboBox::from_id_salt(format!("rigol_measure_kind_{index}"))
-                        .selected_text(slot_config.kind.to_string())
-                        .show_ui(ui, |ui| {
-                            for kind in MeasurementKind::ALL {
-                                if ui
-                                    .selectable_label(slot_config.kind == kind, kind.to_string())
-                                    .clicked()
-                                {
-                                    let mut next = slot_config.clone();
-                                    next.kind = kind;
-                                    app.update_rigol_measurement_slot(index, next);
-                                    ui.close_menu();
-                                }
-                            }
-                        });
-                });
-
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(result_text.clone())
-                        .size(22.0)
-                        .strong()
-                        .color(theme::TEXT),
-                );
-                theme::muted(ui, &result_meta);
+        let slots = app.settings.rigol_measurement_slots.clone();
+        if ui.available_width() >= 900.0 {
+            ui.columns(2, |cols| {
+                for (index, slot_config) in slots.iter().cloned().enumerate() {
+                    render_measurement_card(app, &mut cols[index % 2], index, slot_config);
+                }
             });
+        } else {
+            for (index, slot_config) in slots.iter().cloned().enumerate() {
+                render_measurement_card(app, ui, index, slot_config);
+            }
         }
     });
 }
@@ -684,6 +547,186 @@ fn console_section(app: &mut HomeControlApp, ui: &mut Ui) {
                     ui.add_space(2.0);
                 }
             });
+    });
+}
+
+fn render_channel_card(
+    app: &mut HomeControlApp,
+    ui: &mut Ui,
+    channel: &crate::devices::rigol::model::ChannelSnapshot,
+) {
+    let index = usize::from(channel.channel.saturating_sub(1));
+    theme::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("CH{}", channel.channel))
+                    .size(14.0)
+                    .strong()
+                    .color(theme::TEXT_SECONDARY),
+            );
+            ui.add_space(8.0);
+
+            let enabled_now = channel.enabled.value.unwrap_or(false);
+            if ui
+                .add_enabled(
+                    app.rigol_connection.is_connected(),
+                    egui::Button::new(if enabled_now { "Enabled" } else { "Disabled" })
+                        .selected(enabled_now),
+                )
+                .clicked()
+            {
+                app.set_rigol_channel_enabled(channel.channel, !enabled_now);
+            }
+
+            ComboBox::from_id_salt(format!("rigol_coupling_{}", channel.channel))
+                .selected_text(field_text(&channel.coupling))
+                .show_ui(ui, |ui| {
+                    for coupling in [
+                        ChannelCoupling::Dc,
+                        ChannelCoupling::Ac,
+                        ChannelCoupling::Gnd,
+                    ] {
+                        if ui
+                            .add_enabled(
+                                app.rigol_connection.is_connected(),
+                                egui::Button::new(coupling.to_string())
+                                    .selected(channel.coupling.value == Some(coupling)),
+                            )
+                            .clicked()
+                        {
+                            app.set_rigol_channel_coupling(channel.channel, coupling);
+                            ui.close_menu();
+                        }
+                    }
+                });
+        });
+
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Scale").size(12.0).color(theme::MUTED));
+            ui.add(
+                TextEdit::singleline(&mut app.rigol_channel_scale_inputs[index])
+                    .desired_width(110.0),
+            );
+            if theme::accent_button(ui, "Apply").clicked() {
+                app.apply_rigol_channel_scale(channel.channel);
+            }
+            theme::muted(
+                ui,
+                &format!(
+                    "Current {}",
+                    field_text_with(&channel.scale_volts, |v| format!("{v:.3} V/div"))
+                ),
+            );
+        });
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Offset").size(12.0).color(theme::MUTED));
+            ui.add(
+                TextEdit::singleline(&mut app.rigol_channel_offset_inputs[index])
+                    .desired_width(110.0),
+            );
+            if theme::accent_button(ui, "Apply").clicked() {
+                app.apply_rigol_channel_offset(channel.channel);
+            }
+            theme::muted(
+                ui,
+                &format!(
+                    "Current {}",
+                    field_text_with(&channel.offset_volts, |v| format!("{v:.3} V"))
+                ),
+            );
+        });
+
+        ui.add_space(4.0);
+        theme::muted(
+            ui,
+            &format!(
+                "Probe {}",
+                field_text_with(&channel.probe_ratio, |v| format!("{v:.0}x"))
+            ),
+        );
+    });
+}
+
+fn render_measurement_card(
+    app: &mut HomeControlApp,
+    ui: &mut Ui,
+    index: usize,
+    slot_config: crate::devices::rigol::model::MeasurementSlotConfig,
+) {
+    let result_text = app
+        .rigol_snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.measurements.get(index))
+        .map(|slot| measurement_text(Some(slot)))
+        .unwrap_or_else(|| "--".to_string());
+    let result_meta = app
+        .rigol_snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.measurements.get(index))
+        .map(|slot| {
+            slot.result
+                .value
+                .as_ref()
+                .map(|value| format!("{} on CH{}", value.kind, value.channel))
+                .unwrap_or_else(|| format!("{} on CH{}", slot.config.kind, slot.config.channel))
+        })
+        .unwrap_or_else(|| "Waiting for live data".to_string());
+
+    theme::card(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("Slot {}", index + 1))
+                    .size(13.0)
+                    .strong()
+                    .color(theme::TEXT_SECONDARY),
+            );
+
+            ComboBox::from_id_salt(format!("rigol_measure_channel_{index}"))
+                .selected_text(format!("CH{}", slot_config.channel))
+                .show_ui(ui, |ui| {
+                    for channel in 1..=4 {
+                        if ui
+                            .selectable_label(
+                                slot_config.channel == channel,
+                                format!("CH{channel}"),
+                            )
+                            .clicked()
+                        {
+                            let mut next = slot_config.clone();
+                            next.channel = channel;
+                            app.update_rigol_measurement_slot(index, next);
+                            ui.close_menu();
+                        }
+                    }
+                });
+
+            ComboBox::from_id_salt(format!("rigol_measure_kind_{index}"))
+                .selected_text(slot_config.kind.to_string())
+                .show_ui(ui, |ui| {
+                    for kind in MeasurementKind::ALL {
+                        if ui
+                            .selectable_label(slot_config.kind == kind, kind.to_string())
+                            .clicked()
+                        {
+                            let mut next = slot_config.clone();
+                            next.kind = kind;
+                            app.update_rigol_measurement_slot(index, next);
+                            ui.close_menu();
+                        }
+                    }
+                });
+        });
+
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(result_text)
+                .size(18.0)
+                .strong()
+                .color(theme::TEXT),
+        );
+        theme::muted(ui, &result_meta);
     });
 }
 

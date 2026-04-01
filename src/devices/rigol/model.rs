@@ -347,24 +347,103 @@ pub fn format_time(seconds: f64) -> String {
     }
 }
 
+pub fn format_compact_number(value: f64) -> String {
+    if !value.is_finite() {
+        return "--".to_string();
+    }
+
+    let abs = value.abs();
+    if abs == 0.0 {
+        return "0".to_string();
+    }
+
+    if (1e-4..1e6).contains(&abs) {
+        trim_numeric(format!("{value:.6}"))
+    } else {
+        trim_numeric(format!("{value:.6e}"))
+    }
+}
+
+pub fn is_invalid_measurement_value(value: f64) -> bool {
+    !value.is_finite() || value.abs() >= 9.9e37 * 0.99
+}
+
 pub fn format_measurement_value(kind: MeasurementKind, value: f64) -> String {
+    if is_invalid_measurement_value(value) {
+        return "--".to_string();
+    }
+
     match kind {
         MeasurementKind::Frequency => {
-            if value.abs() >= 1e6 {
-                format!("{:.3} MHz", value / 1e6)
+            if value.abs() >= 1e9 {
+                format!("{} GHz", trim_numeric(format!("{:.3}", value / 1e9)))
+            } else if value.abs() >= 1e6 {
+                format!("{} MHz", trim_numeric(format!("{:.3}", value / 1e6)))
             } else if value.abs() >= 1e3 {
-                format!("{:.3} kHz", value / 1e3)
+                format!("{} kHz", trim_numeric(format!("{:.3}", value / 1e3)))
             } else {
-                format!("{value:.3} Hz")
+                format!("{} Hz", trim_numeric(format!("{value:.3}")))
             }
         }
         MeasurementKind::Period | MeasurementKind::RiseTime | MeasurementKind::FallTime => {
             format_time(value)
         }
-        MeasurementKind::DutyCycle => format!("{value:.3} %"),
+        MeasurementKind::DutyCycle => format!("{} %", trim_numeric(format!("{value:.3}"))),
         MeasurementKind::Vpp
         | MeasurementKind::Vrms
         | MeasurementKind::Vmax
-        | MeasurementKind::Vmin => format!("{value:.4} V"),
+        | MeasurementKind::Vmin => {
+            if value.abs() >= 1.0 {
+                format!("{} V", trim_numeric(format!("{value:.4}")))
+            } else if value.abs() >= 1e-3 {
+                format!("{} mV", trim_numeric(format!("{:.4}", value * 1e3)))
+            } else {
+                format!("{} uV", trim_numeric(format!("{:.4}", value * 1e6)))
+            }
+        }
+    }
+}
+
+fn trim_numeric(value: String) -> String {
+    if let Some((mantissa, exponent)) = value.split_once('e') {
+        let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+        let exponent = exponent.trim_start_matches('+');
+        format!("{mantissa}e{exponent}")
+    } else {
+        value
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MeasurementKind, format_compact_number, format_measurement_value};
+
+    #[test]
+    fn formats_compact_numbers_for_inputs() {
+        assert_eq!(format_compact_number(0.005), "0.005");
+        assert_eq!(format_compact_number(0.0), "0");
+    }
+
+    #[test]
+    fn hides_invalid_measurement_sentinel_values() {
+        assert_eq!(
+            format_measurement_value(MeasurementKind::Frequency, 9.9e37),
+            "--"
+        );
+    }
+
+    #[test]
+    fn formats_measurements_human_readably() {
+        assert_eq!(
+            format_measurement_value(MeasurementKind::Frequency, 1_250_000.0),
+            "1.25 MHz"
+        );
+        assert_eq!(
+            format_measurement_value(MeasurementKind::Vpp, 0.0024),
+            "2.4 mV"
+        );
     }
 }

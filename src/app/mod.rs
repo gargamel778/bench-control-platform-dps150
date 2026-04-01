@@ -14,7 +14,7 @@ use crate::devices::hanmatek::model::{HanmatekConfig, HanmatekSnapshot};
 use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
 use crate::devices::rigol::model::{
     AcquireType, ChannelCoupling, MeasurementSlotConfig, RigolConfig, RigolSnapshot, TriggerSource,
-    TriggerSweep,
+    TriggerSweep, format_compact_number,
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
 use crate::ui;
@@ -356,12 +356,12 @@ impl HomeControlApp {
             if let Some(index) = rigol_channel_index(channel.channel) {
                 if self.rigol_channel_scale_inputs[index].is_empty() {
                     if let Some(value) = channel.scale_volts.value {
-                        self.rigol_channel_scale_inputs[index] = format!("{value:.6}");
+                        self.rigol_channel_scale_inputs[index] = format_compact_number(value);
                     }
                 }
                 if self.rigol_channel_offset_inputs[index].is_empty() {
                     if let Some(value) = channel.offset_volts.value {
-                        self.rigol_channel_offset_inputs[index] = format!("{value:.6}");
+                        self.rigol_channel_offset_inputs[index] = format_compact_number(value);
                     }
                 }
             }
@@ -369,17 +369,17 @@ impl HomeControlApp {
 
         if self.rigol_timebase_scale_input.is_empty() {
             if let Some(value) = snapshot.timebase.scale_seconds.value {
-                self.rigol_timebase_scale_input = format!("{value:.12e}");
+                self.rigol_timebase_scale_input = format_compact_number(value);
             }
         }
         if self.rigol_timebase_offset_input.is_empty() {
             if let Some(value) = snapshot.timebase.offset_seconds.value {
-                self.rigol_timebase_offset_input = format!("{value:.12e}");
+                self.rigol_timebase_offset_input = format_compact_number(value);
             }
         }
         if self.rigol_trigger_level_input.is_empty() {
             if let Some(value) = snapshot.trigger.level_volts.value {
-                self.rigol_trigger_level_input = format!("{value:.6}");
+                self.rigol_trigger_level_input = format_compact_number(value);
             }
         }
     }
