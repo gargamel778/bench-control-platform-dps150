@@ -15,5 +15,6 @@ serialport = "4.7"
 thiserror = "2"
 time = { version = "0.3", features = ["formatting", "local-offset", "macros"] }
 toml = "0.8"
+image = { version = "0.25", default-features = false, features = ["png"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }

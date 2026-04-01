@@ -1,49 +1,69 @@
-use eframe::egui::{self, RichText, ScrollArea, Ui};
+use eframe::egui::{RichText, ScrollArea, Ui};
 
 use crate::app::HomeControlApp;
 use crate::core::logging::LogLevel;
+use crate::ui::theme;
 
 pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
-    ui.heading("Logs and Diagnostics");
-    ui.add_space(10.0);
+    theme::page_header(ui, "Logs", "Activity and diagnostics");
 
-    crate::ui::theme::section(ui, "Recent Activity", |ui| {
-        ui.horizontal(|ui| {
-            if ui.button("Copy All").clicked() {
-                ui.ctx().copy_text(app.logs.to_plain_text());
-            }
-            if ui.button("Clear").clicked() {
-                app.logs.clear();
-            }
-        });
+    // Toolbar
+    ui.horizontal(|ui| {
+        if ui.button("Copy All").clicked() {
+            ui.ctx().copy_text(app.logs.to_plain_text());
+        }
+        if theme::danger_button(ui, "Clear").clicked() {
+            app.logs.clear();
+        }
         ui.add_space(8.0);
-        ScrollArea::vertical().show(ui, |ui| {
-            if app.logs.entries().is_empty() {
-                crate::ui::theme::muted(ui, "No log entries yet.");
-            }
-            for entry in app.logs.entries().iter().rev() {
-                ui.group(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(&entry.timestamp).monospace().small());
-                        ui.label(
-                            RichText::new(entry.level.label())
-                                .small()
-                                .color(level_color(entry.level)),
-                        );
-                        ui.label(RichText::new(&entry.source).small().monospace());
-                    });
-                    ui.label(&entry.message);
-                });
-                ui.add_space(6.0);
-            }
-        });
+        let entry_count = app.logs.entries().len();
+        theme::muted(ui, &format!("{entry_count} entries"));
     });
-}
+    ui.add_space(4.0);
 
-fn level_color(level: LogLevel) -> egui::Color32 {
-    match level {
-        LogLevel::Info => crate::ui::theme::ACCENT,
-        LogLevel::Warn => crate::ui::theme::WARN,
-        LogLevel::Error => crate::ui::theme::ERROR,
-    }
+    // Log entries
+    ScrollArea::vertical().show(ui, |ui| {
+        if app.logs.entries().is_empty() {
+            ui.add_space(20.0);
+            ui.vertical_centered(|ui| {
+                theme::muted(ui, "No log entries yet.");
+            });
+            return;
+        }
+
+        for entry in app.logs.entries().iter().rev() {
+            let level_color = match entry.level {
+                LogLevel::Info => theme::MUTED,
+                LogLevel::Warn => theme::WARN,
+                LogLevel::Error => theme::ERROR,
+            };
+
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(&entry.timestamp)
+                        .size(11.0)
+                        .monospace()
+                        .color(theme::MUTED),
+                );
+                ui.label(
+                    RichText::new(entry.level.label())
+                        .size(11.0)
+                        .monospace()
+                        .strong()
+                        .color(level_color),
+                );
+                ui.label(
+                    RichText::new(&entry.source)
+                        .size(11.0)
+                        .monospace()
+                        .color(theme::ACCENT_WARM),
+                );
+                ui.label(
+                    RichText::new(&entry.message)
+                        .size(11.0)
+                        .color(theme::TEXT_SECONDARY),
+                );
+            });
+        }
+    });
 }

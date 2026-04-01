@@ -1,7 +1,9 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::time::Instant;
 
-use eframe::egui::{self, CentralPanel, Context, Layout, RichText, TopBottomPanel};
+use eframe::egui::{self, CentralPanel, Context, Layout, RichText, SidePanel, TopBottomPanel};
+use image::ImageReader;
 use rfd::FileDialog;
 use time::{OffsetDateTime, macros::format_description};
 
@@ -13,6 +15,7 @@ use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, Hanmatek
 use crate::devices::rigol::model::{RigolConfig, RigolSnapshot};
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
 use crate::ui;
+use crate::ui::theme;
 
 const MAX_CONSOLE_HISTORY: usize = 80;
 
@@ -24,17 +27,34 @@ pub(crate) struct ConsoleEntry {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScreenshotStatus {
+    Idle,
+    Fetching,
+    Ready,
+    Error,
+}
+
 pub struct HomeControlApp {
     pub(crate) settings: AppSettings,
     pub(crate) settings_dirty: bool,
     pub(crate) status: String,
     pub(crate) logs: LogStore,
+    // Rigol
     pub(crate) rigol_runtime: RigolRuntimeHandle,
     pub(crate) rigol_connection: ConnectionState,
     pub(crate) rigol_snapshot: Option<RigolSnapshot>,
     pub(crate) rigol_console_input: String,
     pub(crate) rigol_console_history: VecDeque<ConsoleEntry>,
     pub(crate) rigol_waveform_channel: u8,
+    // Screenshot preview
+    pub(crate) screenshot_texture: Option<egui::TextureHandle>,
+    pub(crate) screenshot_status: ScreenshotStatus,
+    pub(crate) screenshot_error: Option<String>,
+    pub(crate) screenshot_last_fetch: Option<Instant>,
+    pub(crate) screenshot_auto_refresh: bool,
+    pub(crate) screenshot_png_cache: Option<Vec<u8>>,
+    // Hanmatek
     pub(crate) hanmatek_runtime: HanmatekRuntimeHandle,
     pub(crate) hanmatek_connection: ConnectionState,
     pub(crate) hanmatek_ports: Vec<String>,
@@ -65,6 +85,12 @@ impl HomeControlApp {
             rigol_console_input: String::new(),
             rigol_console_history: VecDeque::new(),
             rigol_waveform_channel: 1,
+            screenshot_texture: None,
+            screenshot_status: ScreenshotStatus::Idle,
+            screenshot_error: None,
+            screenshot_last_fetch: None,
+            screenshot_auto_refresh: false,
+            screenshot_png_cache: None,
             hanmatek_runtime: HanmatekRuntimeHandle::spawn(cc.egui_ctx.clone()),
             hanmatek_connection: ConnectionState::Disconnected,
             hanmatek_ports: Vec::new(),
@@ -99,6 +125,8 @@ impl HomeControlApp {
     pub(crate) fn mark_settings_dirty(&mut self) {
         self.settings_dirty = true;
     }
+
+    // --- Rigol ---
 
     pub(crate) fn connect_rigol(&mut self) {
         let config = RigolConfig {
@@ -143,6 +171,39 @@ impl HomeControlApp {
         self.rigol_console_input.clear();
     }
 
+    pub(crate) fn fetch_screenshot(&mut self) {
+        if self.screenshot_status == ScreenshotStatus::Fetching {
+            return;
+        }
+        self.screenshot_status = ScreenshotStatus::Fetching;
+        self.screenshot_error = None;
+        self.rigol_runtime.send(RigolCommand::FetchScreenshot);
+    }
+
+    pub(crate) fn save_screenshot_to_file(&mut self) {
+        let Some(png_data) = self.screenshot_png_cache.clone() else {
+            self.status = "No screenshot to save. Fetch one first.".to_string();
+            return;
+        };
+        let Some(path) = self.pick_save_file("rigol-screenshot.png") else {
+            return;
+        };
+        match std::fs::write(&path, &png_data) {
+            Ok(()) => {
+                self.status = format!("Screenshot saved to {}", path.display());
+                self.record(
+                    "rigol",
+                    LogLevel::Info,
+                    format!("Screenshot saved to {}", path.display()),
+                );
+            }
+            Err(error) => {
+                self.status = format!("Failed to save screenshot: {error}");
+                self.record("rigol", LogLevel::Error, self.status.clone());
+            }
+        }
+    }
+
     pub(crate) fn save_rigol_screenshot(&mut self) {
         let Some(path) = self.pick_save_file("rigol-screenshot.png") else {
             return;
@@ -160,6 +221,39 @@ impl HomeControlApp {
             path,
         });
     }
+
+    fn decode_screenshot_png(&mut self, ctx: &Context, data: Vec<u8>) {
+        let cursor = std::io::Cursor::new(&data);
+        match ImageReader::with_format(cursor, image::ImageFormat::Png).decode() {
+            Ok(img) => {
+                let rgba = img.to_rgba8();
+                let size = [rgba.width() as usize, rgba.height() as usize];
+                let pixels = rgba.as_flat_samples();
+                let color_image = egui::ColorImage::from_rgba_unmultiplied(size, pixels.as_slice());
+
+                if let Some(texture) = &mut self.screenshot_texture {
+                    texture.set(color_image, egui::TextureOptions::LINEAR);
+                } else {
+                    self.screenshot_texture = Some(ctx.load_texture(
+                        "rigol-screenshot",
+                        color_image,
+                        egui::TextureOptions::LINEAR,
+                    ));
+                }
+                self.screenshot_status = ScreenshotStatus::Ready;
+                self.screenshot_last_fetch = Some(Instant::now());
+                self.screenshot_png_cache = Some(data);
+                self.screenshot_error = None;
+            }
+            Err(error) => {
+                self.screenshot_status = ScreenshotStatus::Error;
+                self.screenshot_error = Some(format!("PNG decode failed: {error}"));
+                self.record("rigol", LogLevel::Error, format!("Screenshot decode failed: {error}"));
+            }
+        }
+    }
+
+    // --- Hanmatek ---
 
     pub(crate) fn refresh_hanmatek_ports(&mut self) {
         self.hanmatek_runtime.send(HanmatekCommand::RefreshPorts);
@@ -260,7 +354,7 @@ impl HomeControlApp {
         Some(path)
     }
 
-    fn drain_runtime_events(&mut self) {
+    fn drain_runtime_events(&mut self, ctx: &Context) {
         while let Ok(event) = self.rigol_runtime.receiver().try_recv() {
             match event {
                 RigolEvent::ConnectionStateChanged(state) => {
@@ -274,6 +368,7 @@ impl HomeControlApp {
                         }
                         ConnectionState::Disconnected => {
                             self.record("rigol", LogLevel::Info, "Disconnected");
+                            self.screenshot_status = ScreenshotStatus::Idle;
                         }
                         ConnectionState::Connecting => {
                             self.record("rigol", LogLevel::Info, "Connecting");
@@ -284,6 +379,17 @@ impl HomeControlApp {
                 RigolEvent::SnapshotUpdated(snapshot) => {
                     self.status = "Rigol status refreshed.".to_string();
                     self.rigol_snapshot = Some(snapshot);
+                }
+                RigolEvent::ScreenshotFetched(data) => {
+                    self.status = "Screenshot fetched.".to_string();
+                    self.record("rigol", LogLevel::Info, format!("Screenshot fetched ({} bytes)", data.len()));
+                    self.decode_screenshot_png(ctx, data);
+                }
+                RigolEvent::ScreenshotError(message) => {
+                    self.screenshot_status = ScreenshotStatus::Error;
+                    self.screenshot_error = Some(message.clone());
+                    self.status = message.clone();
+                    self.record("rigol", LogLevel::Error, message);
                 }
                 RigolEvent::ConsoleResult {
                     command,
@@ -386,30 +492,96 @@ impl HomeControlApp {
             }
         }
     }
+
+    fn handle_auto_refresh(&mut self, ctx: &Context) {
+        if !self.screenshot_auto_refresh || !self.rigol_connection.is_connected() {
+            return;
+        }
+        if self.screenshot_status == ScreenshotStatus::Fetching {
+            return;
+        }
+        let should_refresh = match self.screenshot_last_fetch {
+            Some(last) => last.elapsed().as_secs() >= 2,
+            None => true,
+        };
+        if should_refresh {
+            self.fetch_screenshot();
+            ctx.request_repaint_after(std::time::Duration::from_secs(2));
+        }
+    }
 }
 
 impl eframe::App for HomeControlApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
-        self.drain_runtime_events();
+        self.drain_runtime_events(ctx);
+        self.handle_auto_refresh(ctx);
 
-        TopBottomPanel::top("top_bar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
+        // ── Sidebar navigation ──
+        SidePanel::left("nav_panel")
+            .exact_width(180.0)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.add_space(12.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new("homeControlPlatform")
+                            .strong()
+                            .size(13.0)
+                            .color(theme::ACCENT),
+                    );
+                });
+                ui.add_space(4.0);
+                ui.vertical_centered(|ui| {
+                    theme::muted(ui, "Bench Control v0.2");
+                });
+                ui.add_space(16.0);
+                ui.separator();
+                ui.add_space(8.0);
+
                 for tab in AppTab::ALL {
-                    if ui
-                        .selectable_label(self.settings.selected_tab == tab, tab.label())
-                        .clicked()
-                    {
+                    let is_selected = self.settings.selected_tab == tab;
+                    let label = RichText::new(format!("  {}  {}", tab.icon(), tab.label()))
+                        .size(13.0);
+                    let label = if is_selected {
+                        label.color(theme::ACCENT).strong()
+                    } else {
+                        label.color(theme::MUTED)
+                    };
+
+                    let response = ui.add(
+                        egui::Button::new(label)
+                            .fill(if is_selected {
+                                egui::Color32::from_rgb(40, 30, 24)
+                            } else {
+                                egui::Color32::TRANSPARENT
+                            })
+                            .stroke(egui::Stroke::NONE)
+                            .min_size(egui::vec2(160.0, 32.0)),
+                    );
+                    if response.clicked() {
                         self.settings.selected_tab = tab;
                         self.mark_settings_dirty();
                     }
                 }
 
-                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new("homeControlPlatform").strong());
+                ui.add_space(16.0);
+                ui.separator();
+                ui.add_space(8.0);
+
+                // Connection indicators in sidebar
+                theme::connection_indicator(ui, "Rigol", &self.rigol_connection);
+                ui.add_space(4.0);
+                theme::connection_indicator(ui, "Hanmatek", &self.hanmatek_connection);
+
+                // Push to bottom
+                ui.with_layout(Layout::bottom_up(egui::Align::Center), |ui| {
+                    ui.add_space(8.0);
+                    theme::muted(ui, "Rust / egui");
+                    ui.add_space(2.0);
                 });
             });
-        });
 
+        // ── Central content ──
         CentralPanel::default().show(ctx, |ui| match self.settings.selected_tab {
             AppTab::Overview => ui::overview::show(self, ui),
             AppTab::Rigol => ui::rigol::show(self, ui),
@@ -417,15 +589,19 @@ impl eframe::App for HomeControlApp {
             AppTab::Logs => ui::logs::show(self, ui),
         });
 
-        TopBottomPanel::bottom("status_bar").show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(&self.status);
-                ui.separator();
-                ui.label(format!("Rigol: {}", self.rigol_connection.label()));
-                ui.separator();
-                ui.label(format!("Hanmatek: {}", self.hanmatek_connection.label()));
+        // ── Bottom status bar ──
+        TopBottomPanel::bottom("status_bar")
+            .exact_height(28.0)
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(&self.status)
+                            .small()
+                            .color(theme::MUTED),
+                    );
+                });
             });
-        });
 
         self.persist_settings_if_needed();
     }

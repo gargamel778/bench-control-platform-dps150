@@ -20,6 +20,7 @@ pub enum RigolCommand {
     RefreshStatus,
     SendScpi(String),
     QueryScpi(String),
+    FetchScreenshot,
     CaptureScreenshot { path: PathBuf },
     ExportWaveform { channel: u8, path: PathBuf },
     Shutdown,
@@ -29,6 +30,8 @@ pub enum RigolCommand {
 pub enum RigolEvent {
     ConnectionStateChanged(ConnectionState),
     SnapshotUpdated(RigolSnapshot),
+    ScreenshotFetched(Vec<u8>),
+    ScreenshotError(String),
     ConsoleResult {
         command: String,
         response: Option<String>,
@@ -240,6 +243,24 @@ fn handle_command(
                 }
             };
             emit(sender, repaint_ctx, event);
+        }
+        RigolCommand::FetchScreenshot => {
+            if let Some(config) = state.config.clone() {
+                match connect_scope(&config).and_then(|mut scope| scope.capture_screenshot()) {
+                    Ok(data) => emit(sender, repaint_ctx, RigolEvent::ScreenshotFetched(data)),
+                    Err(error) => emit(
+                        sender,
+                        repaint_ctx,
+                        RigolEvent::ScreenshotError(format!("Screenshot fetch failed: {error}")),
+                    ),
+                }
+            } else {
+                emit(
+                    sender,
+                    repaint_ctx,
+                    RigolEvent::ScreenshotError("Rigol is not connected".to_string()),
+                );
+            }
         }
         RigolCommand::CaptureScreenshot { path } => {
             if let Some(config) = state.config.clone() {
