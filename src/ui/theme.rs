@@ -118,15 +118,17 @@ pub fn section_collapsible<R>(
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
             let arrow = if is_open { "\u{25BE}" } else { "\u{25B8}" };
-            let header = ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("{arrow} {title}"))
-                        .size(13.0)
-                        .strong()
-                        .color(TEXT_SECONDARY),
-                );
-            });
-            if header.response.interact(egui::Sense::click()).clicked() {
+            let label = RichText::new(format!("{arrow} {title}"))
+                .size(13.0)
+                .strong()
+                .color(TEXT_SECONDARY);
+            let response = ui.add_sized(
+                [ui.available_width(), 22.0],
+                egui::Button::new(label)
+                    .fill(Color32::TRANSPARENT)
+                    .stroke(Stroke::NONE),
+            );
+            if response.clicked() {
                 is_open = !is_open;
                 ui.ctx().data_mut(|data| data.insert_persisted(id, is_open));
             }
@@ -227,8 +229,7 @@ pub fn danger_button(ui: &mut Ui, text: &str) -> egui::Response {
 
 pub fn success_button(ui: &mut Ui, text: &str) -> egui::Response {
     ui.add(
-        egui::Button::new(RichText::new(text).color(OK).strong())
-            .stroke(Stroke::new(1.0, OK_DIM)),
+        egui::Button::new(RichText::new(text).color(OK).strong()).stroke(Stroke::new(1.0, OK_DIM)),
     )
 }
 

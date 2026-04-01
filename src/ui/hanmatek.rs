@@ -45,7 +45,10 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
                 }
                 ui.label(RichText::new("Baud").size(12.0).color(theme::MUTED));
                 if ui
-                    .add(egui::DragValue::new(&mut app.settings.hanmatek_baud).range(1_200..=115_200))
+                    .add(
+                        egui::DragValue::new(&mut app.settings.hanmatek_baud)
+                            .range(1_200..=115_200),
+                    )
                     .changed()
                 {
                     app.mark_settings_dirty();
@@ -181,10 +184,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
                         app.apply_hanmatek_voltage();
                     }
                     ui.add_space(8.0);
-                    theme::muted(
-                        ui,
-                        &format!("Current: {:.2} V", snapshot.voltage_setpoint),
-                    );
+                    theme::muted(ui, &format!("Current: {:.2} V", snapshot.voltage_setpoint));
                 });
 
                 ui.horizontal(|ui| {
@@ -197,26 +197,18 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
                         app.apply_hanmatek_current();
                     }
                     ui.add_space(8.0);
-                    theme::muted(
-                        ui,
-                        &format!("Current: {:.3} A", snapshot.current_setpoint),
-                    );
+                    theme::muted(ui, &format!("Current: {:.3} A", snapshot.current_setpoint));
                 });
             });
 
             // ── Protection settings ──
             theme::section_collapsible(ui, "Protection Settings", true, |ui| {
-                theme::muted(
-                    ui,
-                    "Over-voltage and over-current protection thresholds.",
-                );
+                theme::muted(ui, "Over-voltage and over-current protection thresholds.");
                 ui.add_space(4.0);
 
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("OVP").size(12.0).color(theme::MUTED));
-                    ui.add(
-                        TextEdit::singleline(&mut app.hanmatek_ovp_input).desired_width(80.0),
-                    );
+                    ui.add(TextEdit::singleline(&mut app.hanmatek_ovp_input).desired_width(80.0));
                     ui.label(RichText::new("V").size(12.0).color(theme::MUTED));
                     if theme::accent_button(ui, "Apply").clicked() {
                         app.apply_hanmatek_ovp();
@@ -227,9 +219,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
 
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("OCP").size(12.0).color(theme::MUTED));
-                    ui.add(
-                        TextEdit::singleline(&mut app.hanmatek_ocp_input).desired_width(80.0),
-                    );
+                    ui.add(TextEdit::singleline(&mut app.hanmatek_ocp_input).desired_width(80.0));
                     ui.label(RichText::new("A").size(12.0).color(theme::MUTED));
                     if theme::accent_button(ui, "Apply").clicked() {
                         app.apply_hanmatek_ocp();
@@ -254,11 +244,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
                     "Comm Address",
                     snapshot.communication_address.to_string(),
                 );
-                theme::kv_row(
-                    ui,
-                    "Serial Port",
-                    app.settings.hanmatek_port.clone(),
-                );
+                theme::kv_row(ui, "Serial Port", app.settings.hanmatek_port.clone());
                 theme::kv_row(ui, "Baud Rate", app.settings.hanmatek_baud.to_string());
             });
         } else {

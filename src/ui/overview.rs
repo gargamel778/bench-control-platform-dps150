@@ -131,11 +131,7 @@ fn hanmatek_card(app: &mut HomeControlApp, ui: &mut Ui) {
             } else {
                 theme::ERROR
             };
-            let output_text = if snapshot.output_enabled {
-                "ON"
-            } else {
-                "OFF"
-            };
+            let output_text = if snapshot.output_enabled { "ON" } else { "OFF" };
             ui.horizontal(|ui| {
                 ui.add_sized(
                     [140.0, 18.0],
@@ -149,21 +145,9 @@ fn hanmatek_card(app: &mut HomeControlApp, ui: &mut Ui) {
                 );
             });
 
-            theme::kv_row(
-                ui,
-                "Voltage",
-                format!("{:.2} V", snapshot.voltage_display),
-            );
-            theme::kv_row(
-                ui,
-                "Current",
-                format!("{:.3} A", snapshot.current_display),
-            );
-            theme::kv_row(
-                ui,
-                "Power",
-                format!("{:.3} W", snapshot.power_display),
-            );
+            theme::kv_row(ui, "Voltage", format!("{:.2} V", snapshot.voltage_display));
+            theme::kv_row(ui, "Current", format!("{:.3} A", snapshot.current_display));
+            theme::kv_row(ui, "Power", format!("{:.3} W", snapshot.power_display));
         } else {
             ui.add_space(4.0);
             theme::muted(ui, "Not connected or no data.");

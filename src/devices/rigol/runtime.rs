@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::Context;
@@ -7,22 +8,59 @@ use egui::Context;
 use crate::core::types::ConnectionState;
 use crate::devices::rigol::driver::{Dho900, RigolError};
 use crate::devices::rigol::model::{
-    ChannelSnapshot, Field, InstrumentIdentity, RigolConfig, RigolMeasurements, RigolSnapshot,
-    TimebaseSnapshot, TriggerSnapshot, WaveformPreamble,
+    AcquireType, ChannelCoupling, ChannelSnapshot, Field, InstrumentIdentity,
+    MeasurementSlotConfig, MeasurementSlotResult, RigolConfig, RigolSnapshot, TimebaseSnapshot,
+    TriggerSnapshot, TriggerSource, TriggerSweep, WaveformPreamble, default_measurement_slots,
+    normalize_measurement_slots,
 };
 use crate::protocol::scpi::ScpiClient;
 use crate::transport::tcp::TcpConnection;
+
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone)]
 pub enum RigolCommand {
     Connect(RigolConfig),
     Disconnect,
     RefreshStatus,
+    SetMeasurementSlots(Vec<MeasurementSlotConfig>),
+    Run,
+    Stop,
+    Single,
+    ForceTrigger,
+    Autoset,
+    SetAcquireType(AcquireType),
+    SetChannelEnabled {
+        channel: u8,
+        enabled: bool,
+    },
+    SetChannelCoupling {
+        channel: u8,
+        coupling: ChannelCoupling,
+    },
+    SetChannelScale {
+        channel: u8,
+        value: f64,
+    },
+    SetChannelOffset {
+        channel: u8,
+        value: f64,
+    },
+    SetTimebaseScale(f64),
+    SetTimebaseOffset(f64),
+    SetTriggerSource(TriggerSource),
+    SetTriggerLevel(f64),
+    SetTriggerSweep(TriggerSweep),
     SendScpi(String),
     QueryScpi(String),
     FetchScreenshot,
-    CaptureScreenshot { path: PathBuf },
-    ExportWaveform { channel: u8, path: PathBuf },
+    CaptureScreenshot {
+        path: PathBuf,
+    },
+    ExportWaveform {
+        channel: u8,
+        path: PathBuf,
+    },
     Shutdown,
 }
 
@@ -84,11 +122,34 @@ impl Drop for RigolRuntimeHandle {
 
 fn worker_loop(receiver: Receiver<RigolCommand>, sender: Sender<RigolEvent>, repaint_ctx: Context) {
     let mut state = WorkerState::default();
-    while let Ok(command) = receiver.recv() {
-        if matches!(command, RigolCommand::Shutdown) {
-            break;
+
+    loop {
+        let command = if state.connected {
+            match receiver.recv_timeout(POLL_INTERVAL) {
+                Ok(command) => Some(command),
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            match receiver.recv() {
+                Ok(command) => Some(command),
+                Err(_) => break,
+            }
+        };
+
+        match command {
+            Some(RigolCommand::Shutdown) => break,
+            Some(command) => handle_command(command, &mut state, &sender, &repaint_ctx),
+            None => {
+                if let Err(error) = emit_snapshot(&state, &sender, &repaint_ctx) {
+                    emit(
+                        &sender,
+                        &repaint_ctx,
+                        RigolEvent::Notice(format!("Live refresh failed: {error}")),
+                    );
+                }
+            }
         }
-        handle_command(command, &mut state, &sender, &repaint_ctx);
     }
 }
 
@@ -97,6 +158,7 @@ struct WorkerState {
     config: Option<RigolConfig>,
     identity: Option<InstrumentIdentity>,
     connected: bool,
+    measurement_slots: Vec<MeasurementSlotConfig>,
 }
 
 fn emit(sender: &Sender<RigolEvent>, repaint_ctx: &Context, event: RigolEvent) {
@@ -110,6 +172,10 @@ fn handle_command(
     sender: &Sender<RigolEvent>,
     repaint_ctx: &Context,
 ) {
+    if state.measurement_slots.is_empty() {
+        state.measurement_slots = default_measurement_slots();
+    }
+
     match command {
         RigolCommand::Connect(config) => {
             emit(
@@ -120,7 +186,7 @@ fn handle_command(
 
             match connect_scope(&config).and_then(|mut scope| scope.identify()) {
                 Ok(identity) => {
-                    state.config = Some(config.clone());
+                    state.config = Some(config);
                     state.identity = Some(identity.clone());
                     state.connected = true;
                     emit(
@@ -133,17 +199,14 @@ fn handle_command(
                         repaint_ctx,
                         RigolEvent::Notice(format!("Connected to {identity}")),
                     );
-                    match read_status_snapshot(&config, Some(identity)) {
-                        Ok(snapshot) => {
-                            emit(sender, repaint_ctx, RigolEvent::SnapshotUpdated(snapshot))
-                        }
-                        Err(error) => emit(
+                    if let Err(error) = emit_snapshot(state, sender, repaint_ctx) {
+                        emit(
                             sender,
                             repaint_ctx,
                             RigolEvent::Notice(format!(
                                 "Initial Rigol status refresh failed: {error}"
                             )),
-                        ),
+                        );
                     }
                 }
                 Err(error) => {
@@ -173,26 +236,103 @@ fn handle_command(
             );
         }
         RigolCommand::RefreshStatus => {
-            if let Some(config) = state.config.clone() {
-                match read_status_snapshot(&config, state.identity.clone()) {
-                    Ok(snapshot) => {
-                        emit(sender, repaint_ctx, RigolEvent::SnapshotUpdated(snapshot))
-                    }
-                    Err(error) => emit(
-                        sender,
-                        repaint_ctx,
-                        RigolEvent::ConnectionStateChanged(ConnectionState::Error(
-                            error.to_string(),
-                        )),
-                    ),
-                }
-            } else {
+            if let Err(error) = emit_snapshot(state, sender, repaint_ctx) {
                 emit(
                     sender,
                     repaint_ctx,
-                    RigolEvent::Notice("Rigol is not connected".to_string()),
+                    RigolEvent::Notice(format!("Refresh failed: {error}")),
                 );
             }
+        }
+        RigolCommand::SetMeasurementSlots(slots) => {
+            state.measurement_slots = normalize_measurement_slots(&slots);
+            if state.connected {
+                let _ = emit_snapshot(state, sender, repaint_ctx);
+            }
+        }
+        RigolCommand::Run => with_configured_scope(state, sender, repaint_ctx, |scope| {
+            scope.run()?;
+            Ok("Acquisition running".to_string())
+        }),
+        RigolCommand::Stop => with_configured_scope(state, sender, repaint_ctx, |scope| {
+            scope.stop()?;
+            Ok("Acquisition stopped".to_string())
+        }),
+        RigolCommand::Single => with_configured_scope(state, sender, repaint_ctx, |scope| {
+            scope.single()?;
+            Ok("Single acquisition armed".to_string())
+        }),
+        RigolCommand::ForceTrigger => with_configured_scope(state, sender, repaint_ctx, |scope| {
+            scope.force_trigger()?;
+            Ok("Force trigger sent".to_string())
+        }),
+        RigolCommand::Autoset => with_configured_scope(state, sender, repaint_ctx, |scope| {
+            scope.autoset()?;
+            Ok("Autoset started".to_string())
+        }),
+        RigolCommand::SetAcquireType(acquire_type) => {
+            with_configured_scope(state, sender, repaint_ctx, |scope| {
+                let label = acquire_type.to_string();
+                scope.set_acquire_type(acquire_type)?;
+                Ok(format!("Acquire type set to {label}"))
+            })
+        }
+        RigolCommand::SetChannelEnabled { channel, enabled } => {
+            with_configured_scope(state, sender, repaint_ctx, |scope| {
+                scope.set_channel_enabled(channel, enabled)?;
+                Ok(format!(
+                    "CH{channel} {}",
+                    if enabled { "enabled" } else { "disabled" }
+                ))
+            })
+        }
+        RigolCommand::SetChannelCoupling { channel, coupling } => {
+            with_configured_scope(state, sender, repaint_ctx, |scope| {
+                scope.set_channel_coupling(channel, coupling)?;
+                Ok(format!("CH{channel} coupling set to {coupling}"))
+            })
+        }
+        RigolCommand::SetChannelScale { channel, value } => {
+            with_configured_scope(state, sender, repaint_ctx, |scope| {
+                scope.set_channel_scale(channel, value)?;
+                Ok(format!("CH{channel} scale set to {value:.6} V/div"))
+            })
+        }
+        RigolCommand::SetChannelOffset { channel, value } => {
+            with_configured_scope(state, sender, repaint_ctx, |scope| {
+                scope.set_channel_offset(channel, value)?;
+                Ok(format!("CH{channel} offset set to {value:.6} V"))
+            })
+        }
+        RigolCommand::SetTimebaseScale(value) => {
+            with_configured_scope(state, sender, repaint_ctx, |scope| {
+                scope.set_timebase_scale(value)?;
+                Ok(format!("Timebase scale set to {value:.6} s/div"))
+            })
+        }
+        RigolCommand::SetTimebaseOffset(value) => {
+            with_configured_scope(state, sender, repaint_ctx, |scope| {
+                scope.set_timebase_offset(value)?;
+                Ok(format!("Timebase offset set to {value:.6} s"))
+            })
+        }
+        RigolCommand::SetTriggerSource(source) => {
+            with_configured_scope(state, sender, repaint_ctx, |scope| {
+                scope.set_trigger_source(source.clone())?;
+                Ok(format!("Trigger source set to {source}"))
+            })
+        }
+        RigolCommand::SetTriggerLevel(value) => {
+            with_configured_scope(state, sender, repaint_ctx, |scope| {
+                scope.set_trigger_level(value)?;
+                Ok(format!("Trigger level set to {value:.6} V"))
+            })
+        }
+        RigolCommand::SetTriggerSweep(sweep) => {
+            with_configured_scope(state, sender, repaint_ctx, |scope| {
+                scope.set_trigger_sweep(sweep)?;
+                Ok(format!("Trigger sweep set to {sweep}"))
+            })
         }
         RigolCommand::SendScpi(command) => {
             let event = if let Some(config) = state.config.clone() {
@@ -218,6 +358,9 @@ fn handle_command(
                 }
             };
             emit(sender, repaint_ctx, event);
+            if state.connected {
+                let _ = emit_snapshot(state, sender, repaint_ctx);
+            }
         }
         RigolCommand::QueryScpi(command) => {
             let event = if let Some(config) = state.config.clone() {
@@ -297,14 +440,19 @@ fn handle_command(
         RigolCommand::ExportWaveform { channel, path } => {
             if let Some(config) = state.config.clone() {
                 match export_waveform_csv(&config, channel, &path) {
-                    Ok(()) => emit(
-                        sender,
-                        repaint_ctx,
-                        RigolEvent::FileSaved {
-                            kind: format!("Rigol CH{channel} waveform CSV"),
-                            path,
-                        },
-                    ),
+                    Ok(()) => {
+                        emit(
+                            sender,
+                            repaint_ctx,
+                            RigolEvent::FileSaved {
+                                kind: format!("Rigol CH{channel} waveform CSV"),
+                                path,
+                            },
+                        );
+                        if state.connected {
+                            let _ = emit_snapshot(state, sender, repaint_ctx);
+                        }
+                    }
                     Err(error) => emit(
                         sender,
                         repaint_ctx,
@@ -323,14 +471,63 @@ fn handle_command(
     }
 }
 
+fn with_configured_scope<F>(
+    state: &mut WorkerState,
+    sender: &Sender<RigolEvent>,
+    repaint_ctx: &Context,
+    action: F,
+) where
+    F: FnOnce(&mut Dho900) -> Result<String, RigolError>,
+{
+    if let Some(config) = state.config.clone() {
+        match connect_scope(&config).and_then(|mut scope| action(&mut scope)) {
+            Ok(message) => {
+                emit(sender, repaint_ctx, RigolEvent::Notice(message));
+                if state.connected {
+                    if let Err(error) = emit_snapshot(state, sender, repaint_ctx) {
+                        emit(
+                            sender,
+                            repaint_ctx,
+                            RigolEvent::Notice(format!("Readback failed: {error}")),
+                        );
+                    }
+                }
+            }
+            Err(error) => emit(sender, repaint_ctx, RigolEvent::Notice(error.to_string())),
+        }
+    } else {
+        emit(
+            sender,
+            repaint_ctx,
+            RigolEvent::Notice("Rigol is not connected".to_string()),
+        );
+    }
+}
+
 fn connect_scope(config: &RigolConfig) -> Result<Dho900, RigolError> {
     let conn = TcpConnection::connect(&config.host, config.port, config.timeout())?;
     Ok(Dho900::new(ScpiClient::new(conn)))
 }
 
+fn emit_snapshot(
+    state: &WorkerState,
+    sender: &Sender<RigolEvent>,
+    repaint_ctx: &Context,
+) -> Result<(), RigolError> {
+    if let Some(config) = state.config.as_ref() {
+        let snapshot =
+            read_status_snapshot(config, state.identity.clone(), &state.measurement_slots)?;
+        emit(sender, repaint_ctx, RigolEvent::SnapshotUpdated(snapshot));
+        Ok(())
+    } else {
+        Ok(())
+    }
+}
+
 fn read_status_snapshot(
     config: &RigolConfig,
     identity: Option<InstrumentIdentity>,
+    measurement_slots: &[MeasurementSlotConfig],
 ) -> Result<RigolSnapshot, RigolError> {
     let run_state = read_field(config, "run-state", |scope| scope.query_run_state());
     let acquire_type = read_field(config, "acquire-type", |scope| scope.query_acquire_type());
@@ -369,20 +566,25 @@ fn read_status_snapshot(
             scope.query_trigger_source()
         }),
         level_volts: read_field(config, "trigger-level", |scope| scope.query_trigger_level()),
-        mode: read_field(config, "trigger-mode", |scope| scope.query_trigger_mode()),
+        sweep_mode: read_field(config, "trigger-sweep", |scope| scope.query_trigger_sweep()),
     };
 
-    let measurements = RigolMeasurements {
-        frequency_ch1: read_field(config, "measurement-frequency-ch1", |scope| {
-            scope.query_measurement("FREQuency", 1)
-        }),
-        vpp_ch1: read_field(config, "measurement-vpp-ch1", |scope| {
-            scope.query_measurement("VPP", 1)
-        }),
-        vrms_ch1: read_field(config, "measurement-vrms-ch1", |scope| {
-            scope.query_measurement("VRMS", 1)
-        }),
-    };
+    let measurements = measurement_slots
+        .iter()
+        .cloned()
+        .map(|config_slot| MeasurementSlotResult {
+            config: config_slot.clone(),
+            result: read_field(
+                config,
+                &format!(
+                    "measurement-{}-ch{}",
+                    config_slot.kind.scpi_name(),
+                    config_slot.channel
+                ),
+                |scope| scope.query_measurement(config_slot.kind, config_slot.channel),
+            ),
+        })
+        .collect();
 
     Ok(RigolSnapshot {
         identity,
@@ -450,6 +652,17 @@ mod tests {
             RigolEvent::ConsoleResult { error, .. } => {
                 assert!(error.unwrap().contains("not connected"));
             }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn worker_rejects_typed_write_without_connection() {
+        let runtime = RigolRuntimeHandle::spawn(Context::default());
+        runtime.send(RigolCommand::Run);
+        let event = runtime.receiver().recv().unwrap();
+        match event {
+            RigolEvent::Notice(message) => assert!(message.contains("not connected")),
             other => panic!("unexpected event: {other:?}"),
         }
     }
