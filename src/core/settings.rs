@@ -1,3 +1,8 @@
+//! Persistent application settings.
+//!
+//! The settings layer is intentionally small and TOML-based so contributors can
+//! evolve the schema without introducing a database or migration framework.
+
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -69,6 +74,10 @@ pub fn load_settings() -> Result<AppSettings, String> {
     load_settings_from_path(&path)
 }
 
+/// Writes settings atomically by using a temporary file and rename step.
+///
+/// The extra replace logic helps on platforms where renaming over an existing
+/// file may fail.
 pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
     let path = settings_path()?;
     save_settings_to_path(&path, settings)

@@ -1,3 +1,8 @@
+//! High-level device descriptors and capability metadata.
+//!
+//! This module is the lightest-weight place to register new supported device
+//! families before wiring their full runtime and UI integration.
+
 pub mod hanmatek;
 pub mod rigol;
 

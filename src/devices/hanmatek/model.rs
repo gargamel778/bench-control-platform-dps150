@@ -1,3 +1,5 @@
+//! Hanmatek device configuration and snapshot types.
+
 use std::fmt;
 use std::time::Duration;
 
@@ -53,6 +55,7 @@ impl fmt::Display for ProtectionStatus {
     }
 }
 
+/// Snapshot of the values shown on the Hanmatek page.
 #[derive(Debug, Clone)]
 pub struct HanmatekSnapshot {
     pub output_enabled: bool,

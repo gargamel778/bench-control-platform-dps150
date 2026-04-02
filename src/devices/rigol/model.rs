@@ -1,3 +1,9 @@
+//! Rigol domain models and waveform helpers.
+//!
+//! The types here are intentionally UI-friendly snapshots rather than direct
+//! protocol frames so the runtime can surface partial-read failures without
+//! collapsing the entire page state.
+
 use std::fmt;
 use std::time::{Duration, SystemTime};
 
@@ -278,6 +284,7 @@ pub struct Field<T> {
 }
 
 impl<T> Field<T> {
+    /// Wraps a successful read while preserving the same shape as error results.
     pub fn ok(value: T) -> Self {
         Self {
             value: Some(value),
@@ -285,6 +292,7 @@ impl<T> Field<T> {
         }
     }
 
+    /// Records a per-field read failure without aborting the entire snapshot.
     pub fn err(error: impl Into<String>) -> Self {
         Self {
             value: None,
@@ -348,6 +356,10 @@ pub fn default_measurement_slots() -> Vec<MeasurementSlotConfig> {
     ]
 }
 
+/// Normalizes persisted measurement slots to a fixed-length, valid channel list.
+///
+/// This lets the app accept older settings files and partially invalid manual
+/// edits without special migration code.
 pub fn normalize_measurement_slots(slots: &[MeasurementSlotConfig]) -> Vec<MeasurementSlotConfig> {
     let defaults = default_measurement_slots();
     defaults
@@ -459,6 +471,10 @@ pub fn decode_waveform_points(preamble: &WaveformPreamble, raw: &[u8]) -> Vec<[f
         .collect()
 }
 
+/// Reduces large waveforms to a bounded plot size while preserving endpoints.
+///
+/// The current algorithm is intentionally simple and deterministic so the UI can
+/// render quickly without introducing a more complex resampling dependency.
 pub fn downsample_waveform_points(points: &[[f64; 2]], max_points: usize) -> Vec<[f64; 2]> {
     if points.len() <= max_points || max_points < 3 {
         return points.to_vec();
@@ -485,6 +501,7 @@ pub fn downsample_waveform_points(points: &[[f64; 2]], max_points: usize) -> Vec
     downsampled
 }
 
+/// Builds a plot-ready waveform object from the raw SCPI byte stream.
 pub fn build_waveform(
     channel: u8,
     preamble: &WaveformPreamble,

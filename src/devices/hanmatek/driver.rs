@@ -1,3 +1,8 @@
+//! Hanmatek HM310T driver.
+//!
+//! This driver maps engineering values from the UI onto the device's Modbus
+//! register map and vice versa.
+
 use std::time::Duration;
 
 use thiserror::Error;
@@ -32,6 +37,7 @@ pub enum DeviceError {
     InvalidCommAddress { value: u16 },
 }
 
+/// Typed access to the HM310T register map on top of a generic transport.
 pub struct HanmatekHm310t<T: Transport> {
     client: ModbusClient<T>,
 }
@@ -148,6 +154,8 @@ fn clamp_and_encode(
     scale: f32,
     field: &'static str,
 ) -> Result<u16, DeviceError> {
+    // The device expects scaled integer register values. Clamping here keeps UI
+    // inputs safe while still preserving the user's intent near the supported limit.
     let clamped = validate_and_clamp(value, max, field)?;
     let encoded = (clamped * scale).round();
     if encoded < 0.0 || encoded > u16::MAX as f32 {

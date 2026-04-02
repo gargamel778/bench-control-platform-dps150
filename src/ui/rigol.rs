@@ -437,39 +437,38 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
             if should_reset {
                 plot = plot.reset();
             }
-            let plot_response = plot
-                .show(ui, |plot_ui| {
-                    for trace in &visible_waveforms {
-                        if trace.points.is_empty() {
-                            continue;
-                        }
-                        let points = PlotPoints::from_iter(trace.points.iter().copied());
-                        plot_ui.line(
-                            Line::new(points)
-                                .name(format!("CH{}", trace.channel))
-                                .color(waveform_trace_color(trace.channel))
-                                .width(if trace.channel == app.rigol_waveform_channel {
-                                    2.2
-                                } else {
-                                    1.5
-                                }),
-                        );
+            let plot_response = plot.show(ui, |plot_ui| {
+                for trace in &visible_waveforms {
+                    if trace.points.is_empty() {
+                        continue;
                     }
-                    render_plot_cursors(plot_ui, time_cursors, voltage_cursors, active_cursor);
+                    let points = PlotPoints::from_iter(trace.points.iter().copied());
+                    plot_ui.line(
+                        Line::new(points)
+                            .name(format!("CH{}", trace.channel))
+                            .color(waveform_trace_color(trace.channel))
+                            .width(if trace.channel == app.rigol_waveform_channel {
+                                2.2
+                            } else {
+                                1.5
+                            }),
+                    );
+                }
+                render_plot_cursors(plot_ui, time_cursors, voltage_cursors, active_cursor);
 
-                    if let Some(target) = active_cursor {
-                        if let Some(pointer) = plot_ui.pointer_coordinate() {
-                            let response = plot_ui.response();
-                            if response.dragged_by(egui::PointerButton::Primary)
-                                || response.clicked_by(egui::PointerButton::Primary)
-                            {
-                                return Some((target, pointer.x, pointer.y));
-                            }
+                if let Some(target) = active_cursor {
+                    if let Some(pointer) = plot_ui.pointer_coordinate() {
+                        let response = plot_ui.response();
+                        if response.dragged_by(egui::PointerButton::Primary)
+                            || response.clicked_by(egui::PointerButton::Primary)
+                        {
+                            return Some((target, pointer.x, pointer.y));
                         }
                     }
+                }
 
-                    None
-                });
+                None
+            });
 
             if let Some((target, x, y)) = plot_response.inner {
                 app.place_rigol_waveform_cursor(target, x, y);

@@ -1,3 +1,9 @@
+//! Rigol worker runtime.
+//!
+//! The runtime isolates all blocking scope communication on a dedicated thread.
+//! The UI talks to it through `RigolCommand` and consumes `RigolEvent` updates
+//! during `HomeControlApp::update`.
+
 use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -18,6 +24,7 @@ use crate::transport::tcp::TcpConnection;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
+/// Commands sent from the UI thread to the Rigol worker thread.
 #[derive(Debug, Clone)]
 pub enum RigolCommand {
     Connect(RigolConfig),
@@ -67,6 +74,7 @@ pub enum RigolCommand {
     Shutdown,
 }
 
+/// Events emitted by the Rigol worker thread back to the UI.
 #[derive(Debug, Clone)]
 pub enum RigolEvent {
     ConnectionStateChanged(ConnectionState),
@@ -129,6 +137,8 @@ fn worker_loop(receiver: Receiver<RigolCommand>, sender: Sender<RigolEvent>, rep
     let mut state = WorkerState::default();
 
     loop {
+        // When connected, wake up periodically to publish fresh status snapshots.
+        // When disconnected, block until the UI sends the next command.
         let command = if state.connected {
             match receiver.recv_timeout(POLL_INTERVAL) {
                 Ok(command) => Some(command),
@@ -505,6 +515,9 @@ fn with_configured_scope<F>(
     F: FnOnce(&mut Dho900) -> Result<String, RigolError>,
 {
     if let Some(config) = state.config.clone() {
+        // Typed write operations reconnect for each action today. That keeps the
+        // worker logic simple and ensures every readback starts from a known-good
+        // client state, at the cost of extra round trips.
         match connect_scope(&config).and_then(|mut scope| action(&mut scope)) {
             Ok(message) => {
                 emit(sender, repaint_ctx, RigolEvent::Notice(message));
@@ -626,6 +639,8 @@ fn read_field<T, F>(config: &RigolConfig, operation: &str, f: F) -> Field<T>
 where
     F: FnOnce(&mut Dho900) -> Result<T, RigolError>,
 {
+    // Reads are performed independently so a single bad SCPI response appears as
+    // a per-field error in the UI instead of blanking the entire snapshot.
     match connect_scope(config).and_then(|mut scope| f(&mut scope)) {
         Ok(value) => {
             tracing::debug!(operation, "Rigol fresh read complete");
@@ -648,6 +663,8 @@ fn export_waveform_csv(
         let csv = build_waveform_csv(&preamble, &raw);
         std::fs::write(path, csv).map_err(|error| RigolError::MalformedResponse(error.to_string()))
     })();
+    // Resume acquisition even when export fails so the instrument is not left in
+    // an unexpected stopped state after a user action.
     let _ = scope.run();
     export
 }

@@ -1,3 +1,5 @@
+//! TCP transport wrapper for line-based SCPI communication.
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
@@ -23,6 +25,8 @@ pub struct TcpConnection {
 }
 
 impl TcpConnection {
+    /// Opens a TCP connection with the same timeout applied to connect, read,
+    /// and write operations.
     pub fn connect(host: &str, port: u16, timeout: Duration) -> Result<Self> {
         let addr = format!("{host}:{port}");
         let socket_addr = addr
@@ -53,6 +57,8 @@ impl TcpConnection {
     pub fn send(&mut self, data: &[u8]) -> Result<()> {
         self.stream.write_all(data)?;
         if !data.ends_with(b"\n") {
+            // Most SCPI instruments expect newline-terminated commands, so the
+            // transport normalizes callers that pass raw command bytes.
             self.stream.write_all(b"\n")?;
         }
         self.stream.flush()?;

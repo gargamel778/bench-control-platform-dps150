@@ -1,3 +1,9 @@
+//! Application orchestration layer.
+//!
+//! `HomeControlApp` owns the egui-facing state, persists user settings, forwards
+//! commands to device worker threads, and translates runtime events back into
+//! UI-ready state.
+
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -65,6 +71,11 @@ impl WaveformCursorTarget {
     }
 }
 
+/// Central application state for the desktop UI.
+///
+/// The struct intentionally keeps transport and protocol logic out of the UI
+/// layer. Blocking device work is delegated to runtime handles, while this type
+/// focuses on presentation state, cached snapshots, and user input buffers.
 pub struct HomeControlApp {
     pub(crate) settings: AppSettings,
     pub(crate) settings_dirty: bool,
@@ -611,6 +622,8 @@ impl HomeControlApp {
                 .iter_mut()
                 .zip(default_time.into_iter())
             {
+                // Preserve an existing cursor when it still fits inside the
+                // latest waveform bounds, otherwise snap it back into range.
                 if cursor
                     .map(|value| value < start || value > end)
                     .unwrap_or(true)
@@ -645,6 +658,8 @@ impl HomeControlApp {
                 let pixels = rgba.as_flat_samples();
                 let color_image = egui::ColorImage::from_rgba_unmultiplied(size, pixels.as_slice());
 
+                // Reuse the existing texture when possible so repeated refreshes
+                // do not churn GPU resources.
                 if let Some(texture) = &mut self.screenshot_texture {
                     texture.set(color_image, egui::TextureOptions::LINEAR);
                 } else {
@@ -773,6 +788,8 @@ impl HomeControlApp {
     }
 
     fn drain_runtime_events(&mut self, ctx: &Context) {
+        // Drain all pending worker events each frame so the UI can fold multiple
+        // device updates into one paint without ever blocking on I/O.
         while let Ok(event) = self.rigol_runtime.receiver().try_recv() {
             match event {
                 RigolEvent::ConnectionStateChanged(state) => {
@@ -967,6 +984,8 @@ impl HomeControlApp {
             None => true,
         };
         if should_refresh {
+            // The UI schedules refresh cadence; the network fetch still happens
+            // entirely inside the Rigol runtime thread.
             self.fetch_screenshot();
             ctx.request_repaint_after(std::time::Duration::from_secs(2));
         }
@@ -1135,6 +1154,10 @@ fn rigol_waveform_poll_interval(rate_hz: u8) -> Duration {
     Duration::from_secs_f64(1.0 / sanitize_rigol_waveform_rate_hz(rate_hz) as f64)
 }
 
+/// Picks default cursor positions well inside the current waveform bounds.
+///
+/// The defaults intentionally avoid the exact plot edges so the initial deltas
+/// are immediately useful when the user enables cursor mode.
 fn default_rigol_waveform_cursor_values(
     waveform: Option<&RigolWaveform>,
 ) -> Option<([f64; 2], [f64; 2])> {

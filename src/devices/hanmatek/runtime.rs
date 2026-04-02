@@ -1,3 +1,8 @@
+//! Hanmatek worker runtime.
+//!
+//! The power-supply runtime keeps a live serial connection open and polls the
+//! instrument at a fixed interval while connected.
+
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -11,6 +16,7 @@ use crate::transport::serial::SerialTransport;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
+/// Commands sent from the UI thread to the Hanmatek worker.
 #[derive(Debug, Clone)]
 pub enum HanmatekCommand {
     RefreshPorts,
@@ -25,6 +31,7 @@ pub enum HanmatekCommand {
     Shutdown,
 }
 
+/// Events emitted by the Hanmatek worker back to the UI.
 #[derive(Debug, Clone)]
 pub enum HanmatekEvent {
     ConnectionStateChanged(ConnectionState),
@@ -77,6 +84,8 @@ fn worker_loop(
 ) {
     let mut state = WorkerState::default();
     loop {
+        // Once connected, the runtime alternates between handling explicit UI
+        // commands and polling the instrument for fresh measurements.
         let command = if state.device.is_some() {
             match receiver.recv_timeout(POLL_INTERVAL) {
                 Ok(command) => Some(command),
@@ -258,6 +267,8 @@ fn with_device<F>(
         match action(device) {
             Ok(message) => {
                 emit(sender, repaint_ctx, HanmatekEvent::Notice(message));
+                // Read back the full snapshot after every write so the UI reflects
+                // device-side clamping or any value the hardware normalizes.
                 match read_snapshot(device) {
                     Ok(snapshot) => emit(
                         sender,

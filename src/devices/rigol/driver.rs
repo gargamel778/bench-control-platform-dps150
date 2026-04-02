@@ -1,3 +1,8 @@
+//! Rigol DHO900-series device driver.
+//!
+//! This layer converts typed operations into SCPI commands and parses the
+//! returned strings or binary blocks into Rust types used by the runtime and UI.
+
 use std::time::Duration;
 
 use thiserror::Error;
@@ -23,6 +28,7 @@ pub type Result<T> = std::result::Result<T, RigolError>;
 
 pub const MAX_PLOT_POINTS: usize = 1800;
 
+/// Thin typed wrapper around a SCPI client for the supported Rigol feature set.
 pub struct Dho900 {
     client: ScpiClient,
 }
@@ -241,6 +247,8 @@ impl Dho900 {
         self.client.command(":WAVeform:FORMat BYTE")?;
         self.client.command(":WAVeform:STARt 1")?;
 
+        // Ask the instrument how many points are currently available so the
+        // follow-up binary transfer uses the active acquisition depth.
         let points_str = self.client.query_text(":WAVeform:POINts?")?;
         let points: u32 = points_str.trim().parse().unwrap_or(1000);
         self.client.command(&format!(":WAVeform:STOP {points}"))?;
@@ -421,6 +429,8 @@ pub fn parse_waveform_preamble(resp: &str) -> Result<WaveformPreamble> {
         )));
     }
 
+    // The DHO preamble is a fixed-position CSV payload, so parsing by index is
+    // clearer here than introducing an intermediate mapping type.
     Ok(WaveformPreamble {
         format: parse_u32(parts[0])?,
         wave_type: parse_u32(parts[1])?,
