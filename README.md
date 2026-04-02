@@ -75,15 +75,6 @@ last export directory.
 Each device runtime owns a worker thread. The UI sends commands over channels,
 the worker performs blocking I/O, and the UI consumes events on the next frame.
 
-## Documentation
-
-- [`docs/architecture.md`](./docs/architecture.md) for the overall system layout
-- [`docs/implementation-reference.md`](./docs/implementation-reference.md) for module and function-level implementation notes
-- [`docs/adding-devices.md`](./docs/adding-devices.md) for the exact new-device integration workflow
-- [`docs/platform-notes.md`](./docs/platform-notes.md) for macOS and Linux development notes
-- [`docs/development-workflow.md`](./docs/development-workflow.md) for local development expectations
-- [`docs/roadmap.md`](./docs/roadmap.md) for the proposed roadmap
-
 ## Current Limitations
 
 - macOS is the only platform tested so far
