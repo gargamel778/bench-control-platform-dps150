@@ -1,22 +1,43 @@
+//! Persistent application settings.
+//!
+//! The settings layer is intentionally small and TOML-based so contributors can
+//! evolve the schema without introducing a database or migration framework.
+
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::core::types::AppTab;
+use crate::devices::rigol::model::{
+    MeasurementSlotConfig, default_measurement_slots, normalize_measurement_slots,
+};
+use crate::ui::card_layout::{CardLayouts, LayoutProfiles};
 
 const SETTINGS_FILE_NAME: &str = "settings.toml";
+
+fn default_rigol_waveform_rate_hz() -> u8 {
+    4
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppSettings {
     pub rigol_host: String,
     pub rigol_port: u16,
     pub rigol_timeout_ms: u64,
+    #[serde(default = "default_measurement_slots")]
+    pub rigol_measurement_slots: Vec<MeasurementSlotConfig>,
+    #[serde(default = "default_rigol_waveform_rate_hz")]
+    pub rigol_waveform_rate_hz: u8,
     pub hanmatek_port: String,
     pub hanmatek_baud: u32,
     pub hanmatek_slave: u8,
     pub hanmatek_timeout_ms: u64,
     pub selected_tab: AppTab,
     pub export_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub card_layouts: CardLayouts,
+    #[serde(default)]
+    pub layout_profiles: LayoutProfiles,
 }
 
 impl Default for AppSettings {
@@ -25,13 +46,24 @@ impl Default for AppSettings {
             rigol_host: String::new(),
             rigol_port: 5555,
             rigol_timeout_ms: 3000,
+            rigol_measurement_slots: default_measurement_slots(),
+            rigol_waveform_rate_hz: default_rigol_waveform_rate_hz(),
             hanmatek_port: String::new(),
             hanmatek_baud: 9_600,
             hanmatek_slave: 1,
             hanmatek_timeout_ms: 400,
             selected_tab: AppTab::Overview,
             export_dir: None,
+            card_layouts: CardLayouts::default(),
+            layout_profiles: LayoutProfiles::default(),
         }
+    }
+}
+
+impl AppSettings {
+    pub fn normalized(mut self) -> Self {
+        self.rigol_measurement_slots = normalize_measurement_slots(&self.rigol_measurement_slots);
+        self
     }
 }
 
@@ -49,6 +81,10 @@ pub fn load_settings() -> Result<AppSettings, String> {
     load_settings_from_path(&path)
 }
 
+/// Writes settings atomically by using a temporary file and rename step.
+///
+/// The extra replace logic helps on platforms where renaming over an existing
+/// file may fail.
 pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
     let path = settings_path()?;
     save_settings_to_path(&path, settings)
@@ -56,7 +92,7 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
 
 pub fn load_settings_from_path(path: &Path) -> Result<AppSettings, String> {
     if !path.exists() {
-        return Ok(AppSettings::default());
+        return Ok(AppSettings::default().normalized());
     }
 
     let contents = std::fs::read_to_string(path)
@@ -92,7 +128,9 @@ pub fn save_settings_to_path(path: &Path, settings: &AppSettings) -> Result<(), 
 }
 
 pub fn deserialize_settings(contents: &str) -> Result<AppSettings, String> {
-    toml::from_str(contents).map_err(|error| format!("failed to parse settings: {error}"))
+    toml::from_str::<AppSettings>(contents)
+        .map(|settings| settings.normalized())
+        .map_err(|error| format!("failed to parse settings: {error}"))
 }
 
 pub fn serialize_settings(settings: &AppSettings) -> Result<String, String> {
@@ -104,6 +142,8 @@ pub fn serialize_settings(settings: &AppSettings) -> Result<String, String> {
 mod tests {
     use super::{AppSettings, deserialize_settings, serialize_settings};
     use crate::core::types::AppTab;
+    use crate::devices::rigol::model::{MeasurementKind, MeasurementSlotConfig};
+    use crate::ui::card_layout::{CardLayouts, LayoutProfiles};
 
     #[test]
     fn settings_round_trip() {
@@ -111,17 +151,113 @@ mod tests {
             rigol_host: "192.0.2.10".to_string(),
             rigol_port: 5555,
             rigol_timeout_ms: 2800,
+            rigol_measurement_slots: vec![
+                MeasurementSlotConfig {
+                    channel: 1,
+                    kind: MeasurementKind::Frequency,
+                },
+                MeasurementSlotConfig {
+                    channel: 2,
+                    kind: MeasurementKind::Vpp,
+                },
+                MeasurementSlotConfig {
+                    channel: 3,
+                    kind: MeasurementKind::DutyCycle,
+                },
+                MeasurementSlotConfig {
+                    channel: 4,
+                    kind: MeasurementKind::RiseTime,
+                },
+            ],
+            rigol_waveform_rate_hz: 8,
             hanmatek_port: "/dev/cu.usbserial-XXXX".to_string(),
             hanmatek_baud: 9_600,
             hanmatek_slave: 1,
             hanmatek_timeout_ms: 450,
             selected_tab: AppTab::Hanmatek,
             export_dir: Some("/tmp".into()),
+            card_layouts: CardLayouts::default(),
+            layout_profiles: LayoutProfiles::default(),
         };
 
         let encoded = serialize_settings(&settings).unwrap();
         let decoded = deserialize_settings(&encoded).unwrap();
 
         assert_eq!(decoded, settings);
+    }
+
+    #[test]
+    fn settings_upgrade_missing_measurement_slots() {
+        let decoded = deserialize_settings(
+            r#"
+rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 2800
+hanmatek_port = "/dev/cu.usbserial-XXXX"
+hanmatek_baud = 9600
+hanmatek_slave = 1
+hanmatek_timeout_ms = 450
+selected_tab = "Hanmatek"
+"#,
+        )
+        .unwrap();
+
+        assert_eq!(decoded.rigol_measurement_slots.len(), 4);
+        assert_eq!(
+            decoded.rigol_measurement_slots[0].kind,
+            MeasurementKind::Frequency
+        );
+    }
+
+    #[test]
+    fn settings_normalize_partial_measurement_slots() {
+        let decoded = deserialize_settings(
+            r#"
+rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 2800
+rigol_measurement_slots = [
+  { channel = 2, kind = "Vmax" },
+  { channel = 7, kind = "Period" },
+]
+hanmatek_port = "/dev/cu.usbserial-XXXX"
+hanmatek_baud = 9600
+hanmatek_slave = 1
+hanmatek_timeout_ms = 450
+selected_tab = "Hanmatek"
+"#,
+        )
+        .unwrap();
+
+        assert_eq!(decoded.rigol_measurement_slots.len(), 4);
+        assert_eq!(decoded.rigol_measurement_slots[0].channel, 2);
+        assert_eq!(
+            decoded.rigol_measurement_slots[0].kind,
+            MeasurementKind::Vmax
+        );
+        assert_eq!(decoded.rigol_measurement_slots[1].channel, 1);
+        assert_eq!(
+            decoded.rigol_measurement_slots[1].kind,
+            MeasurementKind::Period
+        );
+    }
+
+    #[test]
+    fn settings_upgrade_missing_waveform_rate() {
+        let decoded = deserialize_settings(
+            r#"
+rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 2800
+hanmatek_port = "/dev/cu.usbserial-XXXX"
+hanmatek_baud = 9600
+hanmatek_slave = 1
+hanmatek_timeout_ms = 450
+selected_tab = "Rigol"
+"#,
+        )
+        .unwrap();
+
+        assert_eq!(decoded.rigol_waveform_rate_hz, 4);
     }
 }

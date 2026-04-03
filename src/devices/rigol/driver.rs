@@ -1,9 +1,23 @@
+//! Rigol DHO900-series device driver.
+//!
+//! This layer converts typed operations into SCPI commands and parses the
+//! returned strings or binary blocks into Rust types used by the runtime and UI.
+//!
+//! **Connection model:** The DHO900 firmware supports multiple SCPI exchanges on
+//! one connection only when write-only commands are interleaved between queries.
+//! Back-to-back queries (no intervening command) cause the second query to time
+//! out.  Waveform capture exploits the interleaved pattern; status snapshot reads
+//! use one fresh connection per query.  See the runtime module docs for details.
+
 use std::time::Duration;
 
+use tracing::warn;
 use thiserror::Error;
 
 use crate::devices::rigol::model::{
-    AcquireType, InstrumentIdentity, MeasurementResult, RunState, WaveformPreamble,
+    AcquireType, BandwidthLimit, ChannelCoupling, InstrumentIdentity, MeasurementKind,
+    MeasurementResult, MemoryDepth, RigolWaveform, RunState, TriggerSlope, TriggerSource,
+    TriggerSweep, WaveformPreamble, build_waveform,
 };
 use crate::protocol::scpi::{ScpiClient, ScpiError};
 use crate::transport::tcp::TcpError;
@@ -16,12 +30,26 @@ pub enum RigolError {
     Scpi(#[from] ScpiError),
     #[error("malformed response: {0}")]
     MalformedResponse(String),
+    #[error("file I/O error: {0}")]
+    FileIo(String),
 }
 
 pub type Result<T> = std::result::Result<T, RigolError>;
 
+pub const MAX_PLOT_POINTS: usize = 1800;
+
+/// Thin typed wrapper around a SCPI client for the supported Rigol feature set.
 pub struct Dho900 {
     client: ScpiClient,
+}
+
+fn validate_channel(channel: u8) -> Result<()> {
+    if !(1..=4).contains(&channel) {
+        return Err(RigolError::MalformedResponse(format!(
+            "channel must be 1..=4, got {channel}"
+        )));
+    }
+    Ok(())
 }
 
 impl Dho900 {
@@ -43,11 +71,28 @@ impl Dho900 {
         parse_f64(&self.client.query_text(":TIMebase:MAIN:SCALe?")?)
     }
 
+    pub fn set_timebase_scale(&mut self, value: f64) -> Result<()> {
+        self.client.command(&format!(
+            ":TIMebase:MAIN:SCALe {}",
+            format_scpi_float(value)?
+        ))?;
+        Ok(())
+    }
+
     pub fn query_timebase_offset(&mut self) -> Result<f64> {
         parse_f64(&self.client.query_text(":TIMebase:MAIN:OFFSet?")?)
     }
 
+    pub fn set_timebase_offset(&mut self, value: f64) -> Result<()> {
+        self.client.command(&format!(
+            ":TIMebase:MAIN:OFFSet {}",
+            format_scpi_float(value)?
+        ))?;
+        Ok(())
+    }
+
     pub fn query_channel_enabled(&mut self, channel: u8) -> Result<bool> {
+        validate_channel(channel)?;
         parse_bool(
             &self
                 .client
@@ -55,7 +100,17 @@ impl Dho900 {
         )
     }
 
+    pub fn set_channel_enabled(&mut self, channel: u8, enabled: bool) -> Result<()> {
+        validate_channel(channel)?;
+        self.client.command(&format!(
+            ":CHANnel{channel}:DISPlay {}",
+            if enabled { "ON" } else { "OFF" }
+        ))?;
+        Ok(())
+    }
+
     pub fn query_channel_scale(&mut self, channel: u8) -> Result<f64> {
+        validate_channel(channel)?;
         parse_f64(
             &self
                 .client
@@ -63,7 +118,17 @@ impl Dho900 {
         )
     }
 
+    pub fn set_channel_scale(&mut self, channel: u8, value: f64) -> Result<()> {
+        validate_channel(channel)?;
+        self.client.command(&format!(
+            ":CHANnel{channel}:SCALe {}",
+            format_scpi_float(value)?
+        ))?;
+        Ok(())
+    }
+
     pub fn query_channel_offset(&mut self, channel: u8) -> Result<f64> {
+        validate_channel(channel)?;
         parse_f64(
             &self
                 .client
@@ -71,15 +136,35 @@ impl Dho900 {
         )
     }
 
-    pub fn query_channel_coupling(&mut self, channel: u8) -> Result<String> {
-        Ok(self
-            .client
-            .query_text(&format!(":CHANnel{channel}:COUPling?"))?
-            .trim()
-            .to_string())
+    pub fn set_channel_offset(&mut self, channel: u8, value: f64) -> Result<()> {
+        validate_channel(channel)?;
+        self.client.command(&format!(
+            ":CHANnel{channel}:OFFSet {}",
+            format_scpi_float(value)?
+        ))?;
+        Ok(())
+    }
+
+    pub fn query_channel_coupling(&mut self, channel: u8) -> Result<ChannelCoupling> {
+        validate_channel(channel)?;
+        Ok(parse_channel_coupling_response(
+            &self
+                .client
+                .query_text(&format!(":CHANnel{channel}:COUPling?"))?,
+        ))
+    }
+
+    pub fn set_channel_coupling(&mut self, channel: u8, coupling: ChannelCoupling) -> Result<()> {
+        validate_channel(channel)?;
+        self.client.command(&format!(
+            ":CHANnel{channel}:COUPling {}",
+            channel_coupling_to_scpi(coupling)?
+        ))?;
+        Ok(())
     }
 
     pub fn query_channel_probe(&mut self, channel: u8) -> Result<f64> {
+        validate_channel(channel)?;
         parse_f64(
             &self
                 .client
@@ -93,30 +178,146 @@ impl Dho900 {
         ))
     }
 
-    pub fn query_trigger_source(&mut self) -> Result<String> {
-        Ok(self
-            .client
-            .query_text(":TRIGger:EDGe:SOURce?")?
-            .trim()
-            .to_string())
+    pub fn set_acquire_type(&mut self, acquire_type: AcquireType) -> Result<()> {
+        self.client.command(&format!(
+            ":ACQuire:TYPE {}",
+            acquire_type_to_scpi(&acquire_type)?
+        ))?;
+        Ok(())
+    }
+
+    pub fn query_trigger_source(&mut self) -> Result<TriggerSource> {
+        Ok(parse_trigger_source_response(
+            &self.client.query_text(":TRIGger:EDGe:SOURce?")?,
+        ))
+    }
+
+    pub fn set_trigger_source(&mut self, source: TriggerSource) -> Result<()> {
+        self.client.command(&format!(
+            ":TRIGger:EDGe:SOURce {}",
+            trigger_source_to_scpi(&source)?
+        ))?;
+        Ok(())
     }
 
     pub fn query_trigger_level(&mut self) -> Result<f64> {
         parse_f64(&self.client.query_text(":TRIGger:EDGe:LEVel?")?)
     }
 
-    pub fn query_trigger_mode(&mut self) -> Result<String> {
-        Ok(self
-            .client
-            .query_text(":TRIGger:SWEep?")?
-            .trim()
-            .to_string())
+    pub fn set_trigger_level(&mut self, value: f64) -> Result<()> {
+        self.client
+            .command(&format!(":TRIGger:EDGe:LEVel {}", format_scpi_float(value)?))?;
+        Ok(())
     }
 
-    pub fn query_measurement(&mut self, item: &str, channel: u8) -> Result<MeasurementResult> {
-        let cmd = format!(":MEASure:ITEM? {item},CHANnel{channel}");
+    pub fn query_trigger_sweep(&mut self) -> Result<TriggerSweep> {
+        Ok(parse_trigger_sweep_response(
+            &self.client.query_text(":TRIGger:SWEep?")?,
+        ))
+    }
+
+    pub fn set_trigger_sweep(&mut self, sweep: TriggerSweep) -> Result<()> {
+        self.client
+            .command(&format!(":TRIGger:SWEep {}", trigger_sweep_to_scpi(sweep)?))?;
+        Ok(())
+    }
+
+    pub fn query_trigger_slope(&mut self) -> Result<TriggerSlope> {
+        Ok(parse_trigger_slope_response(
+            &self.client.query_text(":TRIGger:EDGe:SLOPe?")?,
+        ))
+    }
+
+    pub fn set_trigger_slope(&mut self, slope: TriggerSlope) -> Result<()> {
+        self.client.command(&format!(
+            ":TRIGger:EDGe:SLOPe {}",
+            trigger_slope_to_scpi(slope)?
+        ))?;
+        Ok(())
+    }
+
+    pub fn query_channel_bandwidth_limit(&mut self, channel: u8) -> Result<BandwidthLimit> {
+        validate_channel(channel)?;
+        Ok(parse_bandwidth_limit_response(
+            &self
+                .client
+                .query_text(&format!(":CHANnel{channel}:BWLimit?"))?,
+        ))
+    }
+
+    pub fn set_channel_bandwidth_limit(
+        &mut self,
+        channel: u8,
+        limit: BandwidthLimit,
+    ) -> Result<()> {
+        validate_channel(channel)?;
+        self.client.command(&format!(
+            ":CHANnel{channel}:BWLimit {}",
+            bandwidth_limit_to_scpi(limit)?
+        ))?;
+        Ok(())
+    }
+
+    pub fn query_channel_inverted(&mut self, channel: u8) -> Result<bool> {
+        validate_channel(channel)?;
+        parse_bool(
+            &self
+                .client
+                .query_text(&format!(":CHANnel{channel}:INVert?"))?,
+        )
+    }
+
+    pub fn set_channel_inverted(&mut self, channel: u8, inverted: bool) -> Result<()> {
+        validate_channel(channel)?;
+        self.client.command(&format!(
+            ":CHANnel{channel}:INVert {}",
+            if inverted { "ON" } else { "OFF" }
+        ))?;
+        Ok(())
+    }
+
+    pub fn query_memory_depth(&mut self) -> Result<MemoryDepth> {
+        Ok(parse_memory_depth_response(
+            &self.client.query_text(":ACQuire:MDEPth?")?,
+        ))
+    }
+
+    pub fn set_memory_depth(&mut self, depth: MemoryDepth) -> Result<()> {
+        self.client.command(&format!(
+            ":ACQuire:MDEPth {}",
+            memory_depth_to_scpi(depth)?
+        ))?;
+        Ok(())
+    }
+
+    pub fn query_sample_rate(&mut self) -> Result<f64> {
+        parse_f64(&self.client.query_text(":ACQuire:SRATe?")?)
+    }
+
+    pub fn query_averages(&mut self) -> Result<u32> {
+        parse_u32(&self.client.query_text(":ACQuire:AVERages?")?)
+    }
+
+    pub fn set_averages(&mut self, count: u32) -> Result<()> {
+        if !(2..=65536).contains(&count) || !count.is_power_of_two() {
+            return Err(RigolError::MalformedResponse(format!(
+                "averages must be a power of 2 in 2..=65536, got {count}"
+            )));
+        }
+        self.client
+            .command(&format!(":ACQuire:AVERages {count}"))?;
+        Ok(())
+    }
+
+    pub fn query_measurement(
+        &mut self,
+        kind: MeasurementKind,
+        channel: u8,
+    ) -> Result<MeasurementResult> {
+        validate_channel(channel)?;
+        let cmd = format!(":MEASure:ITEM? {},CHANnel{channel}", kind.scpi_name());
         Ok(MeasurementResult {
-            item: item.to_string(),
+            kind,
             channel,
             value: parse_f64(&self.client.query_text(&cmd)?)?,
         })
@@ -124,8 +325,8 @@ impl Dho900 {
 
     pub fn capture_screenshot(&mut self) -> Result<Vec<u8>> {
         self.client
-            .with_timeout(Duration::from_secs(10), |client| {
-                client.query_binary_block(":DISPlay:DATA?")
+            .with_timeout(Duration::from_secs(20), |client| {
+                client.query_binary_block(":DISPlay:DATA? PNG")
             })
             .map_err(Into::into)
     }
@@ -140,15 +341,39 @@ impl Dho900 {
         Ok(())
     }
 
+    pub fn single(&mut self) -> Result<()> {
+        self.client.command(":SINGle")?;
+        Ok(())
+    }
+
+    pub fn force_trigger(&mut self) -> Result<()> {
+        self.client.command(":TFORce")?;
+        Ok(())
+    }
+
+    pub fn autoset(&mut self) -> Result<()> {
+        self.client.command(":AUToset")?;
+        Ok(())
+    }
+
     pub fn capture_waveform_raw(&mut self, channel: u8) -> Result<Vec<u8>> {
+        validate_channel(channel)?;
         self.client
             .command(&format!(":WAVeform:SOURce CHANnel{channel}"))?;
         self.client.command(":WAVeform:MODE NORMal")?;
         self.client.command(":WAVeform:FORMat BYTE")?;
         self.client.command(":WAVeform:STARt 1")?;
 
+        // Ask the instrument how many points are currently available so the
+        // follow-up binary transfer uses the active acquisition depth.
         let points_str = self.client.query_text(":WAVeform:POINts?")?;
-        let points: u32 = points_str.trim().parse().unwrap_or(1000);
+        let points: u32 = match points_str.trim().parse() {
+            Ok(n) => n,
+            Err(e) => {
+                warn!("failed to parse waveform point count '{}': {e}, defaulting to 1000", points_str.trim());
+                1000
+            }
+        };
         self.client.command(&format!(":WAVeform:STOP {points}"))?;
 
         self.client
@@ -159,10 +384,17 @@ impl Dho900 {
     }
 
     pub fn query_waveform_preamble(&mut self, channel: u8) -> Result<WaveformPreamble> {
+        validate_channel(channel)?;
         self.client
             .command(&format!(":WAVeform:SOURce CHANnel{channel}"))?;
         let resp = self.client.query_text(":WAVeform:PREamble?")?;
         parse_waveform_preamble(&resp)
+    }
+
+    pub fn capture_waveform(&mut self, channel: u8) -> Result<RigolWaveform> {
+        let preamble = self.query_waveform_preamble(channel)?;
+        let raw = self.capture_waveform_raw(channel)?;
+        Ok(build_waveform(channel, &preamble, &raw, MAX_PLOT_POINTS))
     }
 
     pub fn scpi_mut(&mut self) -> &mut ScpiClient {
@@ -192,6 +424,64 @@ fn parse_u32(raw: &str) -> Result<u32> {
         .map_err(|error| RigolError::MalformedResponse(format!("expected integer: {error}")))
 }
 
+fn format_scpi_float(value: f64) -> Result<String> {
+    if !value.is_finite() {
+        return Err(RigolError::MalformedResponse(format!(
+            "cannot send non-finite value {value} to instrument"
+        )));
+    }
+    Ok(format!("{value:.12e}"))
+}
+
+pub fn acquire_type_to_scpi(acquire_type: &AcquireType) -> Result<&'static str> {
+    match acquire_type {
+        AcquireType::Normal => Ok("NORMal"),
+        AcquireType::Average => Ok("AVERages"),
+        AcquireType::Peak => Ok("PEAK"),
+        AcquireType::Ultra => Ok("ULTRa"),
+        AcquireType::HighResolution | AcquireType::Unknown(_) => Err(
+            RigolError::MalformedResponse("unsupported acquire type for set command".to_string()),
+        ),
+    }
+}
+
+pub fn channel_coupling_to_scpi(coupling: ChannelCoupling) -> Result<&'static str> {
+    match coupling {
+        ChannelCoupling::Dc => Ok("DC"),
+        ChannelCoupling::Ac => Ok("AC"),
+        ChannelCoupling::Gnd => Ok("GND"),
+        ChannelCoupling::Unknown => Err(RigolError::MalformedResponse(
+            "unsupported channel coupling for set command".to_string(),
+        )),
+    }
+}
+
+pub fn trigger_source_to_scpi(source: &TriggerSource) -> Result<String> {
+    match source {
+        TriggerSource::Channel(channel) if (1..=4).contains(channel) => {
+            Ok(format!("CHANnel{channel}"))
+        }
+        TriggerSource::Ext => Ok("EXT".to_string()),
+        TriggerSource::Channel(channel) => Err(RigolError::MalformedResponse(format!(
+            "unsupported trigger source channel: {channel}"
+        ))),
+        TriggerSource::Unknown(raw) => Err(RigolError::MalformedResponse(format!(
+            "unsupported trigger source for set command: {raw}"
+        ))),
+    }
+}
+
+pub fn trigger_sweep_to_scpi(sweep: TriggerSweep) -> Result<&'static str> {
+    match sweep {
+        TriggerSweep::Auto => Ok("AUTO"),
+        TriggerSweep::Normal => Ok("NORMal"),
+        TriggerSweep::Single => Ok("SINGle"),
+        TriggerSweep::Unknown => Err(RigolError::MalformedResponse(
+            "unsupported trigger sweep for set command".to_string(),
+        )),
+    }
+}
+
 pub fn parse_identity_response(resp: &str) -> Result<InstrumentIdentity> {
     let parts: Vec<&str> = resp.splitn(4, ',').collect();
     if parts.len() < 4 {
@@ -219,14 +509,132 @@ pub fn parse_run_state_response(resp: &str) -> RunState {
     }
 }
 
+pub fn parse_channel_coupling_response(resp: &str) -> ChannelCoupling {
+    match resp.trim().to_uppercase().as_str() {
+        "DC" => ChannelCoupling::Dc,
+        "AC" => ChannelCoupling::Ac,
+        "GND" => ChannelCoupling::Gnd,
+        other => {
+            warn!("unknown channel coupling response: '{other}'");
+            ChannelCoupling::Unknown
+        }
+    }
+}
+
 pub fn parse_acquire_type_response(resp: &str) -> AcquireType {
     match resp.trim().to_uppercase().as_str() {
         "NORM" | "NORMAL" => AcquireType::Normal,
         "AVER" | "AVERAGE" | "AVERAGES" => AcquireType::Average,
         "PEAK" => AcquireType::Peak,
-        "ULTRA" => AcquireType::Ultra,
+        "ULTR" | "ULTRA" => AcquireType::Ultra,
         "HRES" | "HIGHRESOLUTION" => AcquireType::HighResolution,
         other => AcquireType::Unknown(other.to_string()),
+    }
+}
+
+pub fn parse_trigger_source_response(resp: &str) -> TriggerSource {
+    match resp.trim().to_uppercase().as_str() {
+        "CHAN1" | "CHANNEL1" => TriggerSource::Channel(1),
+        "CHAN2" | "CHANNEL2" => TriggerSource::Channel(2),
+        "CHAN3" | "CHANNEL3" => TriggerSource::Channel(3),
+        "CHAN4" | "CHANNEL4" => TriggerSource::Channel(4),
+        "EXT" => TriggerSource::Ext,
+        other => TriggerSource::Unknown(other.to_string()),
+    }
+}
+
+pub fn parse_trigger_sweep_response(resp: &str) -> TriggerSweep {
+    match resp.trim().to_uppercase().as_str() {
+        "AUTO" => TriggerSweep::Auto,
+        "NORM" | "NORMAL" => TriggerSweep::Normal,
+        "SING" | "SINGLE" => TriggerSweep::Single,
+        other => {
+            warn!("unknown trigger sweep response: '{other}'");
+            TriggerSweep::Unknown
+        }
+    }
+}
+
+pub fn parse_trigger_slope_response(resp: &str) -> TriggerSlope {
+    match resp.trim().to_uppercase().as_str() {
+        "POS" | "POSITIVE" => TriggerSlope::Rising,
+        "NEG" | "NEGATIVE" => TriggerSlope::Falling,
+        "RFAL" | "RFALL" => TriggerSlope::Either,
+        other => {
+            warn!("unknown trigger slope response: '{other}'");
+            TriggerSlope::Unknown
+        }
+    }
+}
+
+pub fn trigger_slope_to_scpi(slope: TriggerSlope) -> Result<&'static str> {
+    match slope {
+        TriggerSlope::Rising => Ok("POSitive"),
+        TriggerSlope::Falling => Ok("NEGative"),
+        TriggerSlope::Either => Ok("RFALl"),
+        TriggerSlope::Unknown => Err(RigolError::MalformedResponse(
+            "unsupported trigger slope for set command".to_string(),
+        )),
+    }
+}
+
+pub fn parse_bandwidth_limit_response(resp: &str) -> BandwidthLimit {
+    match resp.trim().to_uppercase().as_str() {
+        "OFF" | "0" => BandwidthLimit::Off,
+        "20M" => BandwidthLimit::Mhz20,
+        other => {
+            warn!("unknown bandwidth limit response: '{other}'");
+            BandwidthLimit::Unknown
+        }
+    }
+}
+
+pub fn bandwidth_limit_to_scpi(limit: BandwidthLimit) -> Result<&'static str> {
+    match limit {
+        BandwidthLimit::Off => Ok("OFF"),
+        BandwidthLimit::Mhz20 => Ok("20M"),
+        BandwidthLimit::Unknown => Err(RigolError::MalformedResponse(
+            "unsupported bandwidth limit for set command".to_string(),
+        )),
+    }
+}
+
+pub fn parse_memory_depth_response(resp: &str) -> MemoryDepth {
+    let trimmed = resp.trim().to_uppercase();
+    if trimmed == "AUTO" {
+        return MemoryDepth::Auto;
+    }
+    // The instrument returns memory depth in scientific notation (e.g. "1.000E+6").
+    if let Ok(value) = trimmed.parse::<f64>() {
+        let rounded = value.round() as u64;
+        match rounded {
+            1_000 => MemoryDepth::K1,
+            10_000 => MemoryDepth::K10,
+            100_000 => MemoryDepth::K100,
+            1_000_000 => MemoryDepth::M1,
+            10_000_000 => MemoryDepth::M10,
+            25_000_000 => MemoryDepth::M25,
+            50_000_000 => MemoryDepth::M50,
+            _ => MemoryDepth::Unknown,
+        }
+    } else {
+        MemoryDepth::Unknown
+    }
+}
+
+pub fn memory_depth_to_scpi(depth: MemoryDepth) -> Result<&'static str> {
+    match depth {
+        MemoryDepth::Auto => Ok("AUTO"),
+        MemoryDepth::K1 => Ok("1000"),
+        MemoryDepth::K10 => Ok("10000"),
+        MemoryDepth::K100 => Ok("100000"),
+        MemoryDepth::M1 => Ok("1000000"),
+        MemoryDepth::M10 => Ok("10000000"),
+        MemoryDepth::M25 => Ok("25000000"),
+        MemoryDepth::M50 => Ok("50000000"),
+        MemoryDepth::Unknown => Err(RigolError::MalformedResponse(
+            "unsupported memory depth for set command".to_string(),
+        )),
     }
 }
 
@@ -239,6 +647,8 @@ pub fn parse_waveform_preamble(resp: &str) -> Result<WaveformPreamble> {
         )));
     }
 
+    // The DHO preamble is a fixed-position CSV payload, so parsing by index is
+    // clearer here than introducing an intermediate mapping type.
     Ok(WaveformPreamble {
         format: parse_u32(parts[0])?,
         wave_type: parse_u32(parts[1])?,
@@ -255,8 +665,15 @@ pub fn parse_waveform_preamble(resp: &str) -> Result<WaveformPreamble> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_acquire_type_response, parse_identity_response, parse_waveform_preamble};
-    use crate::devices::rigol::model::AcquireType;
+    use super::{
+        MAX_PLOT_POINTS, acquire_type_to_scpi, channel_coupling_to_scpi,
+        parse_acquire_type_response, parse_identity_response, parse_memory_depth_response,
+        parse_run_state_response, parse_trigger_source_response, parse_trigger_sweep_response,
+        parse_waveform_preamble, trigger_source_to_scpi, trigger_sweep_to_scpi,
+    };
+    use crate::devices::rigol::model::{
+        AcquireType, ChannelCoupling, MemoryDepth, RunState, TriggerSource, TriggerSweep,
+    };
 
     #[test]
     fn parses_identity_response() {
@@ -273,9 +690,75 @@ mod tests {
     }
 
     #[test]
+    fn parses_trigger_fields() {
+        assert_eq!(
+            parse_trigger_source_response("CHAN1"),
+            TriggerSource::Channel(1)
+        );
+        assert_eq!(parse_trigger_sweep_response("NORM"), TriggerSweep::Normal);
+    }
+
+    #[test]
     fn parses_waveform_preamble() {
         let preamble = parse_waveform_preamble("0,2,1000,1,1.0e-9,0.0,0.0,0.01,0.0,127.0").unwrap();
         assert_eq!(preamble.points, 1000);
         assert!((preamble.y_increment - 0.01).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn maps_known_scpi_values() {
+        assert_eq!(
+            acquire_type_to_scpi(&AcquireType::Average).unwrap(),
+            "AVERages"
+        );
+        assert_eq!(channel_coupling_to_scpi(ChannelCoupling::Ac).unwrap(), "AC");
+        assert_eq!(
+            trigger_source_to_scpi(&TriggerSource::Channel(3)).unwrap(),
+            "CHANnel3"
+        );
+        assert_eq!(
+            trigger_sweep_to_scpi(TriggerSweep::Single).unwrap(),
+            "SINGle"
+        );
+    }
+
+    #[test]
+    fn plot_point_cap_is_reasonable() {
+        assert!(MAX_PLOT_POINTS >= 1500);
+        assert!(MAX_PLOT_POINTS <= 2000);
+    }
+
+    #[test]
+    fn parses_acquire_type_ultr() {
+        assert_eq!(parse_acquire_type_response("ULTR"), AcquireType::Ultra);
+        assert_eq!(parse_acquire_type_response("ULTRa"), AcquireType::Ultra);
+        assert_eq!(parse_acquire_type_response("NORM"), AcquireType::Normal);
+        assert_eq!(parse_acquire_type_response("AVER"), AcquireType::Average);
+        assert_eq!(parse_acquire_type_response("PEAK"), AcquireType::Peak);
+        assert_eq!(parse_acquire_type_response("HRES"), AcquireType::HighResolution);
+    }
+
+    #[test]
+    fn parses_run_state_all_variants() {
+        assert_eq!(parse_run_state_response("RUN"), RunState::Run);
+        assert_eq!(parse_run_state_response("TD"), RunState::Run);
+        assert_eq!(parse_run_state_response("WAIT"), RunState::Run);
+        assert_eq!(parse_run_state_response("AUTO"), RunState::Auto);
+        assert_eq!(parse_run_state_response("STOP"), RunState::Stop);
+        assert_eq!(parse_run_state_response("SING"), RunState::Single);
+        assert_eq!(parse_run_state_response("SINGLE"), RunState::Single);
+    }
+
+    #[test]
+    fn parses_memory_depth_scientific_notation() {
+        assert_eq!(parse_memory_depth_response("AUTO"), MemoryDepth::Auto);
+        assert_eq!(parse_memory_depth_response("1.000E+3"), MemoryDepth::K1);
+        assert_eq!(parse_memory_depth_response("1.000E+4"), MemoryDepth::K10);
+        assert_eq!(parse_memory_depth_response("1.000E+5"), MemoryDepth::K100);
+        assert_eq!(parse_memory_depth_response("1.000E+6"), MemoryDepth::M1);
+        assert_eq!(parse_memory_depth_response("1.000E+7"), MemoryDepth::M10);
+        assert_eq!(parse_memory_depth_response("2.500E+7"), MemoryDepth::M25);
+        assert_eq!(parse_memory_depth_response("5.000E+7"), MemoryDepth::M50);
+        assert_eq!(parse_memory_depth_response("9.999E+9"), MemoryDepth::Unknown);
     }
 }

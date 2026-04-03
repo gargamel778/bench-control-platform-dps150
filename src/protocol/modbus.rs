@@ -1,3 +1,9 @@
+//! Modbus RTU client and frame helpers.
+//!
+//! The Hanmatek integration currently uses only holding-register reads and
+//! single-register writes, but the transport and parser are structured so new
+//! serial Modbus devices can reuse this layer.
+
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -152,6 +158,8 @@ pub fn parse_response(
         });
     }
 
+    // Validate the CRC before trusting any framing fields so garbage bytes or
+    // partial serial reads do not look like valid payloads.
     let data_len = response.len() - 2;
     let actual_crc = u16::from_le_bytes([response[data_len], response[data_len + 1]]);
     let expected_crc = crc16_modbus(&response[..data_len]);
@@ -230,6 +238,7 @@ pub fn append_crc(frame: &mut Vec<u8>) {
     frame.extend_from_slice(&crc.to_le_bytes());
 }
 
+/// Standard Modbus CRC-16 implementation used for RTU frames.
 pub fn crc16_modbus(bytes: &[u8]) -> u16 {
     let mut crc = 0xFFFF_u16;
     for byte in bytes {

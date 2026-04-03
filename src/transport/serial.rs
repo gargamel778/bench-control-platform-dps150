@@ -1,3 +1,5 @@
+//! Serial transport abstraction used by Modbus RTU devices.
+
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
@@ -48,6 +50,7 @@ pub trait Transport {
     ) -> Result<Vec<u8>, SerialError>;
 }
 
+/// Concrete serial transport backed by the `serialport` crate.
 pub struct SerialTransport {
     config: SerialConfig,
     port: Box<dyn SerialPort>,
@@ -116,6 +119,8 @@ impl Transport for SerialTransport {
                     }
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                    // A timeout after some bytes were already received is treated
+                    // as end-of-frame so upper layers can validate the payload.
                     if response.is_empty() {
                         return Err(SerialError::Timeout { timeout });
                     }

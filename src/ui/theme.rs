@@ -77,72 +77,6 @@ pub fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
     ui.add_space(8.0);
 }
 
-pub fn section<R>(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
-    ui.add_space(2.0);
-    let result = Frame::group(ui.style())
-        .fill(CARD)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(egui::Margin::same(14))
-        .show(ui, |ui| {
-            ui.label(
-                RichText::new(title)
-                    .size(13.0)
-                    .strong()
-                    .color(TEXT_SECONDARY),
-            );
-            ui.add_space(6.0);
-            add_contents(ui)
-        })
-        .inner;
-    ui.add_space(4.0);
-    result
-}
-
-pub fn section_collapsible<R>(
-    ui: &mut Ui,
-    title: &str,
-    default_open: bool,
-    add_contents: impl FnOnce(&mut Ui) -> R,
-) -> Option<R> {
-    ui.add_space(2.0);
-    let id = ui.make_persistent_id(title);
-    let mut is_open = ui
-        .ctx()
-        .data_mut(|data| *data.get_persisted_mut_or(id, default_open));
-
-    let result = Frame::group(ui.style())
-        .fill(CARD)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(egui::Margin::same(14))
-        .show(ui, |ui| {
-            let arrow = if is_open { "\u{25BE}" } else { "\u{25B8}" };
-            let header = ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("{arrow} {title}"))
-                        .size(13.0)
-                        .strong()
-                        .color(TEXT_SECONDARY),
-                );
-            });
-            if header.response.interact(egui::Sense::click()).clicked() {
-                is_open = !is_open;
-                ui.ctx().data_mut(|data| data.insert_persisted(id, is_open));
-            }
-
-            if is_open {
-                ui.add_space(6.0);
-                Some(add_contents(ui))
-            } else {
-                None
-            }
-        })
-        .inner;
-
-    ui.add_space(4.0);
-    result
-}
 
 pub fn card<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::group(ui.style())
@@ -227,8 +161,7 @@ pub fn danger_button(ui: &mut Ui, text: &str) -> egui::Response {
 
 pub fn success_button(ui: &mut Ui, text: &str) -> egui::Response {
     ui.add(
-        egui::Button::new(RichText::new(text).color(OK).strong())
-            .stroke(Stroke::new(1.0, OK_DIM)),
+        egui::Button::new(RichText::new(text).color(OK).strong()).stroke(Stroke::new(1.0, OK_DIM)),
     )
 }
 

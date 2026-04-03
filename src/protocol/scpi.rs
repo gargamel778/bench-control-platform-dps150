@@ -1,3 +1,8 @@
+//! Minimal SCPI client helpers.
+//!
+//! The Rigol driver uses this client for line-based text commands and for IEEE
+//! 488.2 style binary block transfers such as screenshots and waveform data.
+
 use std::time::{Duration, Instant};
 
 use thiserror::Error;
@@ -53,6 +58,8 @@ impl ScpiClient {
         let started = Instant::now();
         self.conn.send(cmd.as_bytes())?;
 
+        // Binary responses use the `#<digits><len><payload>` block framing
+        // defined by SCPI/IEEE 488.2.
         let hash = self.conn.receive_byte()?;
         if hash != b'#' {
             return Err(ScpiError::BinaryParse(format!(
@@ -95,6 +102,9 @@ impl ScpiClient {
         F: FnOnce(&mut Self) -> Result<T>,
     {
         let saved = self.conn.timeout();
+        // Certain operations such as screenshots and waveform fetches are much
+        // slower than simple status reads, so callers can temporarily widen the
+        // transport timeout without rebuilding the client.
         self.conn.set_timeout(timeout)?;
         let result = f(self);
         self.conn.set_timeout(saved)?;

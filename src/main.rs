@@ -25,6 +25,9 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "homeControlPlatform",
         options,
-        Box::new(|cc| Ok(Box::new(app::HomeControlApp::new(cc)))),
+        Box::new(|cc| {
+            egui_material_icons::initialize(&cc.egui_ctx);
+            Ok(Box::new(app::HomeControlApp::new(cc)))
+        }),
     )
 }

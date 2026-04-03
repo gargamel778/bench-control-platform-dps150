@@ -1,3 +1,8 @@
+//! Hanmatek worker runtime.
+//!
+//! The power-supply runtime keeps a live serial connection open and polls the
+//! instrument at a fixed interval while connected.
+
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -6,11 +11,14 @@ use egui::Context;
 
 use crate::core::types::ConnectionState;
 use crate::devices::hanmatek::driver::{DeviceError, HanmatekHm310t};
-use crate::devices::hanmatek::model::{HanmatekConfig, HanmatekSnapshot};
+use crate::devices::hanmatek::model::{
+    HanmatekConfig, HanmatekSnapshot, MemoryPreset, PRESET_COUNT,
+};
 use crate::transport::serial::SerialTransport;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
+/// Commands sent from the UI thread to the Hanmatek worker.
 #[derive(Debug, Clone)]
 pub enum HanmatekCommand {
     RefreshPorts,
@@ -22,9 +30,16 @@ pub enum HanmatekCommand {
     SetCurrent(f32),
     SetOvp(f32),
     SetOcp(f32),
+    SetOpp(f32),
+    SetBuzzer(bool),
+    /// Save current V/I setpoints into preset slot (0-based index).
+    SavePreset(u8, MemoryPreset),
+    /// Load preset slot values into the active setpoints.
+    RecallPreset(u8),
     Shutdown,
 }
 
+/// Events emitted by the Hanmatek worker back to the UI.
 #[derive(Debug, Clone)]
 pub enum HanmatekEvent {
     ConnectionStateChanged(ConnectionState),
@@ -77,6 +92,8 @@ fn worker_loop(
 ) {
     let mut state = WorkerState::default();
     loop {
+        // Once connected, the runtime alternates between handling explicit UI
+        // commands and polling the instrument for fresh measurements.
         let command = if state.device.is_some() {
             match receiver.recv_timeout(POLL_INTERVAL) {
                 Ok(command) => Some(command),
@@ -94,8 +111,11 @@ fn worker_loop(
             Some(HanmatekCommand::Shutdown) => break,
             Some(command) => handle_command(command, &mut state, &sender, &repaint_ctx),
             None => {
-                if let Some(device) = state.device.as_mut() {
-                    match read_snapshot(device) {
+                if let (Some(device), Some(extras)) =
+                    (state.device.as_mut(), state.extras.as_ref())
+                {
+                    let extras = extras.clone();
+                    match read_snapshot(device, &extras) {
                         Ok(snapshot) => emit(
                             &sender,
                             &repaint_ctx,
@@ -103,6 +123,7 @@ fn worker_loop(
                         ),
                         Err(error) => {
                             state.device = None;
+                            state.extras = None;
                             emit(
                                 &sender,
                                 &repaint_ctx,
@@ -118,10 +139,31 @@ fn worker_loop(
     }
 }
 
+/// Cached values that don't change during normal operation (model, buzzer,
+/// presets). These are read once on connect and refreshed after relevant
+/// commands to avoid hammering the serial bus on every poll cycle.
+#[derive(Clone)]
+struct DeviceExtras {
+    model_id: u16,
+    buzzer_enabled: Option<bool>,
+    presets: [MemoryPreset; PRESET_COUNT],
+}
+
+impl DeviceExtras {
+    fn read(device: &mut HanmatekHm310t<SerialTransport>) -> Result<Self, DeviceError> {
+        Ok(Self {
+            model_id: device.get_model()?,
+            buzzer_enabled: device.try_get_buzzer(),
+            presets: device.get_all_presets()?,
+        })
+    }
+}
+
 #[derive(Default)]
 struct WorkerState {
     config: Option<HanmatekConfig>,
     device: Option<HanmatekHm310t<SerialTransport>>,
+    extras: Option<DeviceExtras>,
 }
 
 fn emit(sender: &Sender<HanmatekEvent>, repaint_ctx: &Context, event: HanmatekEvent) {
@@ -160,9 +202,14 @@ fn handle_command(
                 config.slave,
                 config.timeout(),
             ) {
-                Ok(mut device) => match read_snapshot(&mut device) {
-                    Ok(snapshot) => {
+                Ok(mut device) => match DeviceExtras::read(&mut device)
+                    .and_then(|extras| {
+                        let snapshot = read_snapshot(&mut device, &extras)?;
+                        Ok((extras, snapshot))
+                    }) {
+                    Ok((extras, snapshot)) => {
                         state.config = Some(config);
+                        state.extras = Some(extras);
                         state.device = Some(device);
                         emit(
                             sender,
@@ -194,6 +241,7 @@ fn handle_command(
         }
         HanmatekCommand::Disconnect => {
             state.device = None;
+            state.extras = None;
             emit(
                 sender,
                 repaint_ctx,
@@ -202,12 +250,19 @@ fn handle_command(
         }
         HanmatekCommand::RefreshNow => {
             if let Some(device) = state.device.as_mut() {
-                match read_snapshot(device) {
-                    Ok(snapshot) => emit(
-                        sender,
-                        repaint_ctx,
-                        HanmatekEvent::SnapshotUpdated(snapshot),
-                    ),
+                // Full refresh: re-read extras (presets, buzzer, model) too.
+                match DeviceExtras::read(device).and_then(|extras| {
+                    let snapshot = read_snapshot(device, &extras)?;
+                    Ok((extras, snapshot))
+                }) {
+                    Ok((extras, snapshot)) => {
+                        state.extras = Some(extras);
+                        emit(
+                            sender,
+                            repaint_ctx,
+                            HanmatekEvent::SnapshotUpdated(snapshot),
+                        );
+                    }
                     Err(error) => emit(
                         sender,
                         repaint_ctx,
@@ -242,6 +297,43 @@ fn handle_command(
             device.set_ocp(value)?;
             Ok(format!("OCP applied: {value:.2} A"))
         }),
+        HanmatekCommand::SetOpp(value) => with_device(state, sender, repaint_ctx, |device| {
+            device.set_opp(value)?;
+            Ok(format!("OPP applied: {value:.2} W"))
+        }),
+        HanmatekCommand::SetBuzzer(enabled) => {
+            with_device_refresh_extras(state, sender, repaint_ctx, |device| {
+                device.set_buzzer(enabled)?;
+                Ok(format!(
+                    "Buzzer {}",
+                    if enabled { "enabled" } else { "disabled" }
+                ))
+            })
+        }
+        HanmatekCommand::SavePreset(slot, preset) => {
+            with_device_refresh_extras(state, sender, repaint_ctx, |device| {
+                device.set_preset(slot, &preset)?;
+                Ok(format!(
+                    "Preset M{} saved: {:.2} V / {:.3} A",
+                    slot + 1,
+                    preset.voltage,
+                    preset.current
+                ))
+            })
+        }
+        HanmatekCommand::RecallPreset(slot) => {
+            with_device_refresh_extras(state, sender, repaint_ctx, |device| {
+                let preset = device.get_preset(slot)?;
+                device.set_voltage_setpoint(preset.voltage)?;
+                device.set_current_setpoint(preset.current)?;
+                Ok(format!(
+                    "Preset M{} recalled: {:.2} V / {:.3} A",
+                    slot + 1,
+                    preset.voltage,
+                    preset.current
+                ))
+            })
+        }
         HanmatekCommand::Shutdown => {}
     }
 }
@@ -254,11 +346,14 @@ fn with_device<F>(
 ) where
     F: FnOnce(&mut HanmatekHm310t<SerialTransport>) -> Result<String, DeviceError>,
 {
-    if let Some(device) = state.device.as_mut() {
+    if let (Some(device), Some(extras)) = (state.device.as_mut(), state.extras.as_ref()) {
+        let extras = extras.clone();
         match action(device) {
             Ok(message) => {
                 emit(sender, repaint_ctx, HanmatekEvent::Notice(message));
-                match read_snapshot(device) {
+                // Read back the full snapshot after every write so the UI reflects
+                // device-side clamping or any value the hardware normalizes.
+                match read_snapshot(device, &extras) {
                     Ok(snapshot) => emit(
                         sender,
                         repaint_ctx,
@@ -286,8 +381,58 @@ fn with_device<F>(
     }
 }
 
+/// Like `with_device`, but also re-reads the cached extras (presets, buzzer,
+/// model) after the action succeeds.  Used for commands that modify those
+/// slow-changing values.
+fn with_device_refresh_extras<F>(
+    state: &mut WorkerState,
+    sender: &Sender<HanmatekEvent>,
+    repaint_ctx: &Context,
+    action: F,
+) where
+    F: FnOnce(&mut HanmatekHm310t<SerialTransport>) -> Result<String, DeviceError>,
+{
+    if let Some(device) = state.device.as_mut() {
+        match action(device) {
+            Ok(message) => {
+                emit(sender, repaint_ctx, HanmatekEvent::Notice(message));
+                match DeviceExtras::read(device).and_then(|extras| {
+                    let snapshot = read_snapshot(device, &extras)?;
+                    Ok((extras, snapshot))
+                }) {
+                    Ok((extras, snapshot)) => {
+                        state.extras = Some(extras);
+                        emit(
+                            sender,
+                            repaint_ctx,
+                            HanmatekEvent::SnapshotUpdated(snapshot),
+                        );
+                    }
+                    Err(error) => emit(
+                        sender,
+                        repaint_ctx,
+                        HanmatekEvent::Notice(format!("Readback failed: {error}")),
+                    ),
+                }
+            }
+            Err(error) => emit(
+                sender,
+                repaint_ctx,
+                HanmatekEvent::Notice(error.to_string()),
+            ),
+        }
+    } else {
+        emit(
+            sender,
+            repaint_ctx,
+            HanmatekEvent::Notice("Hanmatek is not connected".to_string()),
+        );
+    }
+}
+
 fn read_snapshot(
     device: &mut HanmatekHm310t<SerialTransport>,
+    extras: &DeviceExtras,
 ) -> Result<HanmatekSnapshot, DeviceError> {
     Ok(HanmatekSnapshot {
         output_enabled: device.is_output_enabled()?,
@@ -301,6 +446,9 @@ fn read_snapshot(
         ovp: device.get_ovp()?,
         ocp: device.get_ocp()?,
         opp: device.get_opp()?,
+        model_id: extras.model_id,
+        buzzer_enabled: extras.buzzer_enabled,
+        presets: extras.presets,
     })
 }
 

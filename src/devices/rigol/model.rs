@@ -1,5 +1,13 @@
+//! Rigol domain models and waveform helpers.
+//!
+//! The types here are intentionally UI-friendly snapshots rather than direct
+//! protocol frames so the runtime can surface partial-read failures without
+//! collapsing the entire page state.
+
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
+
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RigolConfig {
@@ -76,11 +84,312 @@ impl fmt::Display for AcquireType {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelCoupling {
+    Dc,
+    Ac,
+    Gnd,
+    Unknown,
+}
+
+impl fmt::Display for ChannelCoupling {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Dc => write!(f, "DC"),
+            Self::Ac => write!(f, "AC"),
+            Self::Gnd => write!(f, "GND"),
+            Self::Unknown => write!(f, "Unknown"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TriggerSource {
+    Channel(u8),
+    Ext,
+    Unknown(String),
+}
+
+impl fmt::Display for TriggerSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Channel(channel) => write!(f, "CH{channel}"),
+            Self::Ext => write!(f, "EXT"),
+            Self::Unknown(raw) => write!(f, "{raw}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TriggerSweep {
+    Auto,
+    Normal,
+    Single,
+    Unknown,
+}
+
+impl fmt::Display for TriggerSweep {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Auto => write!(f, "Auto"),
+            Self::Normal => write!(f, "Normal"),
+            Self::Single => write!(f, "Single"),
+            Self::Unknown => write!(f, "Unknown"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TriggerSlope {
+    Rising,
+    Falling,
+    Either,
+    Unknown,
+}
+
+impl fmt::Display for TriggerSlope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Rising => write!(f, "Rising"),
+            Self::Falling => write!(f, "Falling"),
+            Self::Either => write!(f, "Either"),
+            Self::Unknown => write!(f, "Unknown"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BandwidthLimit {
+    Off,
+    Mhz20,
+    Unknown,
+}
+
+impl fmt::Display for BandwidthLimit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Off => write!(f, "Full"),
+            Self::Mhz20 => write!(f, "20 MHz"),
+            Self::Unknown => write!(f, "Unknown"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryDepth {
+    Auto,
+    K1,
+    K10,
+    K100,
+    M1,
+    M10,
+    M25,
+    M50,
+    Unknown,
+}
+
+impl fmt::Display for MemoryDepth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Auto => write!(f, "Auto"),
+            Self::K1 => write!(f, "1k"),
+            Self::K10 => write!(f, "10k"),
+            Self::K100 => write!(f, "100k"),
+            Self::M1 => write!(f, "1M"),
+            Self::M10 => write!(f, "10M"),
+            Self::M25 => write!(f, "25M"),
+            Self::M50 => write!(f, "50M"),
+            Self::Unknown => write!(f, "Unknown"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MeasurementKind {
+    // Timing
+    Frequency,
+    Period,
+    RiseTime,
+    FallTime,
+    PositiveWidth,
+    NegativeWidth,
+    DutyCycle,
+    NegativeDuty,
+    TvMax,
+    TvMin,
+    // Voltage
+    Vpp,
+    Vrms,
+    PeriodicVrms,
+    Vmax,
+    Vmin,
+    Vtop,
+    Vbase,
+    Vamp,
+    /// Average voltage. The PDF uses "VAVG" as the SCPI item name, which maps to
+    /// the arithmetic mean of the waveform voltage (not to be confused with the
+    /// "ACRMs" item which measures RMS of the AC component only).
+    Vavg,
+    Variance,
+    Overshoot,
+    Preshoot,
+    // Count
+    PositivePulses,
+    NegativePulses,
+    PositiveEdges,
+    NegativeEdges,
+    // Other
+    PositiveSlewRate,
+    NegativeSlewRate,
+    Area,
+    PeriodArea,
+}
+
+impl MeasurementKind {
+    pub const ALL: &'static [MeasurementKind] = &[
+        // Timing
+        MeasurementKind::Frequency,
+        MeasurementKind::Period,
+        MeasurementKind::RiseTime,
+        MeasurementKind::FallTime,
+        MeasurementKind::PositiveWidth,
+        MeasurementKind::NegativeWidth,
+        MeasurementKind::DutyCycle,
+        MeasurementKind::NegativeDuty,
+        MeasurementKind::TvMax,
+        MeasurementKind::TvMin,
+        // Voltage
+        MeasurementKind::Vpp,
+        MeasurementKind::Vrms,
+        MeasurementKind::PeriodicVrms,
+        MeasurementKind::Vmax,
+        MeasurementKind::Vmin,
+        MeasurementKind::Vtop,
+        MeasurementKind::Vbase,
+        MeasurementKind::Vamp,
+        MeasurementKind::Vavg,
+        MeasurementKind::Variance,
+        MeasurementKind::Overshoot,
+        MeasurementKind::Preshoot,
+        // Count
+        MeasurementKind::PositivePulses,
+        MeasurementKind::NegativePulses,
+        MeasurementKind::PositiveEdges,
+        MeasurementKind::NegativeEdges,
+        // Other
+        MeasurementKind::PositiveSlewRate,
+        MeasurementKind::NegativeSlewRate,
+        MeasurementKind::Area,
+        MeasurementKind::PeriodArea,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Frequency => "Frequency",
+            Self::Period => "Period",
+            Self::RiseTime => "Rise Time",
+            Self::FallTime => "Fall Time",
+            Self::PositiveWidth => "+Width",
+            Self::NegativeWidth => "-Width",
+            Self::DutyCycle => "+Duty",
+            Self::NegativeDuty => "-Duty",
+            Self::TvMax => "Tvmax",
+            Self::TvMin => "Tvmin",
+            Self::Vpp => "Vpp",
+            Self::Vrms => "VRMS",
+            Self::PeriodicVrms => "Per.VRMS",
+            Self::Vmax => "Vmax",
+            Self::Vmin => "Vmin",
+            Self::Vtop => "Vtop",
+            Self::Vbase => "Vbase",
+            Self::Vamp => "Vamp",
+            Self::Vavg => "Vavg",
+            Self::Variance => "Variance",
+            Self::Overshoot => "Overshoot",
+            Self::Preshoot => "Preshoot",
+            Self::PositivePulses => "+Pulses",
+            Self::NegativePulses => "-Pulses",
+            Self::PositiveEdges => "+Edges",
+            Self::NegativeEdges => "-Edges",
+            Self::PositiveSlewRate => "+Slew Rate",
+            Self::NegativeSlewRate => "-Slew Rate",
+            Self::Area => "Area",
+            Self::PeriodArea => "Period Area",
+        }
+    }
+
+    pub fn scpi_name(self) -> &'static str {
+        match self {
+            Self::Frequency => "FREQuency",
+            Self::Period => "PERiod",
+            Self::RiseTime => "RTIMe",
+            Self::FallTime => "FTIMe",
+            Self::PositiveWidth => "PWIDth",
+            Self::NegativeWidth => "NWIDth",
+            Self::DutyCycle => "PDUTy",
+            Self::NegativeDuty => "NDUTy",
+            Self::TvMax => "TVMAX",
+            Self::TvMin => "TVMIN",
+            Self::Vpp => "VPP",
+            Self::Vrms => "VRMS",
+            Self::PeriodicVrms => "PVRMs",
+            Self::Vmax => "VMAX",
+            Self::Vmin => "VMIN",
+            Self::Vtop => "VTOP",
+            Self::Vbase => "VBASe",
+            Self::Vamp => "VAMP",
+            Self::Vavg => "VAVG",
+            Self::Variance => "VARiance",
+            Self::Overshoot => "OVERshoot",
+            Self::Preshoot => "PREShoot",
+            Self::PositivePulses => "PPULses",
+            Self::NegativePulses => "NPULses",
+            Self::PositiveEdges => "PEDGes",
+            Self::NegativeEdges => "NEDGes",
+            Self::PositiveSlewRate => "PSLewrate",
+            Self::NegativeSlewRate => "NSLewrate",
+            Self::Area => "MARea",
+            Self::PeriodArea => "MPARea",
+        }
+    }
+}
+
+impl fmt::Display for MeasurementKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.label())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeasurementSlotConfig {
+    pub channel: u8,
+    pub kind: MeasurementKind,
+}
+
+impl MeasurementSlotConfig {
+    pub fn normalized(self, fallback: &MeasurementSlotConfig) -> Self {
+        Self {
+            channel: if (1..=4).contains(&self.channel) {
+                self.channel
+            } else {
+                fallback.channel
+            },
+            kind: self.kind,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct MeasurementResult {
-    pub item: String,
+    pub kind: MeasurementKind,
     pub channel: u8,
     pub value: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct MeasurementSlotResult {
+    pub config: MeasurementSlotConfig,
+    pub result: Field<MeasurementResult>,
 }
 
 #[derive(Debug, Clone)]
@@ -99,12 +408,43 @@ pub struct WaveformPreamble {
 }
 
 #[derive(Debug, Clone)]
+pub struct RigolWaveform {
+    pub channel: u8,
+    pub points: Vec<[f64; 2]>,
+    pub sample_count: usize,
+    pub x_increment: f64,
+    pub y_increment: f64,
+    pub x_origin: f64,
+    pub y_origin: f64,
+    #[allow(dead_code)]
+    pub fetched_at: SystemTime,
+}
+
+impl RigolWaveform {
+    pub fn time_range(&self) -> Option<(f64, f64)> {
+        let start = self.points.first().map(|point| point[0])?;
+        let end = self.points.last().map(|point| point[0])?;
+        Some((start, end))
+    }
+
+    pub fn voltage_range(&self) -> Option<(f64, f64)> {
+        let mut iter = self.points.iter().map(|point| point[1]);
+        let first = iter.next()?;
+        let (min, max) = iter.fold((first, first), |(min, max), value| {
+            (min.min(value), max.max(value))
+        });
+        Some((min, max))
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct Field<T> {
     pub value: Option<T>,
     pub error: Option<String>,
 }
 
 impl<T> Field<T> {
+    /// Wraps a successful read while preserving the same shape as error results.
     pub fn ok(value: T) -> Self {
         Self {
             value: Some(value),
@@ -112,6 +452,7 @@ impl<T> Field<T> {
         }
     }
 
+    /// Records a per-field read failure without aborting the entire snapshot.
     pub fn err(error: impl Into<String>) -> Self {
         Self {
             value: None,
@@ -128,9 +469,10 @@ pub struct TimebaseSnapshot {
 
 #[derive(Debug, Clone)]
 pub struct TriggerSnapshot {
-    pub source: Field<String>,
+    pub source: Field<TriggerSource>,
     pub level_volts: Field<f64>,
-    pub mode: Field<String>,
+    pub sweep_mode: Field<TriggerSweep>,
+    pub slope: Field<TriggerSlope>,
 }
 
 #[derive(Debug, Clone)]
@@ -139,15 +481,10 @@ pub struct ChannelSnapshot {
     pub enabled: Field<bool>,
     pub scale_volts: Field<f64>,
     pub offset_volts: Field<f64>,
-    pub coupling: Field<String>,
+    pub coupling: Field<ChannelCoupling>,
     pub probe_ratio: Field<f64>,
-}
-
-#[derive(Debug, Clone)]
-pub struct RigolMeasurements {
-    pub frequency_ch1: Field<MeasurementResult>,
-    pub vpp_ch1: Field<MeasurementResult>,
-    pub vrms_ch1: Field<MeasurementResult>,
+    pub bandwidth_limit: Field<BandwidthLimit>,
+    pub inverted: Field<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -155,10 +492,53 @@ pub struct RigolSnapshot {
     pub identity: Option<InstrumentIdentity>,
     pub run_state: Field<RunState>,
     pub acquire_type: Field<AcquireType>,
+    pub memory_depth: Field<MemoryDepth>,
+    pub sample_rate: Field<f64>,
+    pub averages: Field<u32>,
     pub timebase: TimebaseSnapshot,
     pub channels: Vec<ChannelSnapshot>,
     pub trigger: TriggerSnapshot,
-    pub measurements: RigolMeasurements,
+    pub measurements: Vec<MeasurementSlotResult>,
+}
+
+pub fn default_measurement_slots() -> Vec<MeasurementSlotConfig> {
+    vec![
+        MeasurementSlotConfig {
+            channel: 1,
+            kind: MeasurementKind::Frequency,
+        },
+        MeasurementSlotConfig {
+            channel: 1,
+            kind: MeasurementKind::Vpp,
+        },
+        MeasurementSlotConfig {
+            channel: 1,
+            kind: MeasurementKind::Vrms,
+        },
+        MeasurementSlotConfig {
+            channel: 1,
+            kind: MeasurementKind::DutyCycle,
+        },
+    ]
+}
+
+/// Normalizes persisted measurement slots to a fixed-length, valid channel list.
+///
+/// This lets the app accept older settings files and partially invalid manual
+/// edits without special migration code.
+pub fn normalize_measurement_slots(slots: &[MeasurementSlotConfig]) -> Vec<MeasurementSlotConfig> {
+    let defaults = default_measurement_slots();
+    defaults
+        .iter()
+        .enumerate()
+        .map(|(index, fallback)| {
+            slots
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| fallback.clone())
+                .normalized(fallback)
+        })
+        .collect()
 }
 
 pub fn format_time(seconds: f64) -> String {
@@ -172,5 +552,300 @@ pub fn format_time(seconds: f64) -> String {
         format!("{sign}{:.3} us", abs * 1e6)
     } else {
         format!("{sign}{:.3} ns", abs * 1e9)
+    }
+}
+
+pub fn format_compact_number(value: f64) -> String {
+    if !value.is_finite() {
+        return "--".to_string();
+    }
+
+    let abs = value.abs();
+    if abs == 0.0 {
+        return "0".to_string();
+    }
+
+    if (1e-4..1e6).contains(&abs) {
+        trim_numeric(format!("{value:.6}"))
+    } else {
+        trim_numeric(format!("{value:.6e}"))
+    }
+}
+
+pub fn is_invalid_measurement_value(value: f64) -> bool {
+    !value.is_finite() || value.abs() >= 9.9e37 * 0.99
+}
+
+pub fn format_measurement_value(kind: MeasurementKind, value: f64) -> String {
+    if is_invalid_measurement_value(value) {
+        return "--".to_string();
+    }
+
+    match kind {
+        MeasurementKind::Frequency => format_frequency(value),
+        MeasurementKind::Period
+        | MeasurementKind::RiseTime
+        | MeasurementKind::FallTime
+        | MeasurementKind::PositiveWidth
+        | MeasurementKind::NegativeWidth
+        | MeasurementKind::TvMax
+        | MeasurementKind::TvMin => format_time(value),
+        MeasurementKind::DutyCycle
+        | MeasurementKind::NegativeDuty
+        | MeasurementKind::Overshoot
+        | MeasurementKind::Preshoot => {
+            format!("{} %", trim_numeric(format!("{value:.3}")))
+        }
+        MeasurementKind::Vpp
+        | MeasurementKind::Vrms
+        | MeasurementKind::PeriodicVrms
+        | MeasurementKind::Vmax
+        | MeasurementKind::Vmin
+        | MeasurementKind::Vtop
+        | MeasurementKind::Vbase
+        | MeasurementKind::Vamp
+        | MeasurementKind::Vavg
+        | MeasurementKind::Variance => format_voltage(value),
+        MeasurementKind::PositivePulses
+        | MeasurementKind::NegativePulses
+        | MeasurementKind::PositiveEdges
+        | MeasurementKind::NegativeEdges => {
+            format!("{}", value as u64)
+        }
+        MeasurementKind::PositiveSlewRate | MeasurementKind::NegativeSlewRate => {
+            format_slew_rate(value)
+        }
+        MeasurementKind::Area | MeasurementKind::PeriodArea => {
+            format!("{} V*s", trim_numeric(format!("{value:.6e}")))
+        }
+    }
+}
+
+fn format_frequency(value: f64) -> String {
+    if value.abs() >= 1e9 {
+        format!("{} GHz", trim_numeric(format!("{:.3}", value / 1e9)))
+    } else if value.abs() >= 1e6 {
+        format!("{} MHz", trim_numeric(format!("{:.3}", value / 1e6)))
+    } else if value.abs() >= 1e3 {
+        format!("{} kHz", trim_numeric(format!("{:.3}", value / 1e3)))
+    } else {
+        format!("{} Hz", trim_numeric(format!("{value:.3}")))
+    }
+}
+
+fn format_voltage(value: f64) -> String {
+    if value.abs() >= 1.0 {
+        format!("{} V", trim_numeric(format!("{value:.4}")))
+    } else if value.abs() >= 1e-3 {
+        format!("{} mV", trim_numeric(format!("{:.4}", value * 1e3)))
+    } else {
+        format!("{} uV", trim_numeric(format!("{:.4}", value * 1e6)))
+    }
+}
+
+fn format_slew_rate(value: f64) -> String {
+    let abs = value.abs();
+    if abs >= 1e9 {
+        format!("{} GV/s", trim_numeric(format!("{:.3}", value / 1e9)))
+    } else if abs >= 1e6 {
+        format!("{} MV/s", trim_numeric(format!("{:.3}", value / 1e6)))
+    } else if abs >= 1e3 {
+        format!("{} kV/s", trim_numeric(format!("{:.3}", value / 1e3)))
+    } else {
+        format!("{} V/s", trim_numeric(format!("{value:.3}")))
+    }
+}
+
+pub fn format_sample_rate(value: f64) -> String {
+    if value >= 1e9 {
+        format!("{} GSa/s", trim_numeric(format!("{:.3}", value / 1e9)))
+    } else if value >= 1e6 {
+        format!("{} MSa/s", trim_numeric(format!("{:.3}", value / 1e6)))
+    } else if value >= 1e3 {
+        format!("{} kSa/s", trim_numeric(format!("{:.3}", value / 1e3)))
+    } else {
+        format!("{} Sa/s", trim_numeric(format!("{value:.3}")))
+    }
+}
+
+fn trim_numeric(value: String) -> String {
+    if let Some((mantissa, exponent)) = value.split_once('e') {
+        let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+        let exponent = exponent.trim_start_matches('+');
+        format!("{mantissa}e{exponent}")
+    } else {
+        value
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_string()
+    }
+}
+
+pub fn decode_waveform_points(preamble: &WaveformPreamble, raw: &[u8]) -> Vec<[f64; 2]> {
+    raw.iter()
+        .enumerate()
+        .map(|(index, sample)| {
+            let time = preamble.x_origin + index as f64 * preamble.x_increment;
+            let voltage =
+                (*sample as f64 - preamble.y_origin - preamble.y_reference) * preamble.y_increment;
+            [time, voltage]
+        })
+        .collect()
+}
+
+/// Reduces large waveforms to a bounded plot size while preserving endpoints.
+///
+/// The current algorithm is intentionally simple and deterministic so the UI can
+/// render quickly without introducing a more complex resampling dependency.
+pub fn downsample_waveform_points(points: &[[f64; 2]], max_points: usize) -> Vec<[f64; 2]> {
+    if points.len() <= max_points || max_points < 3 {
+        return points.to_vec();
+    }
+
+    let last_index = points.len() - 1;
+    let interior_target = max_points - 2;
+    let stride = (points.len() - 2) as f64 / interior_target as f64;
+
+    let mut downsampled = Vec::with_capacity(max_points);
+    downsampled.push(points[0]);
+
+    for slot in 0..interior_target {
+        let index = 1 + ((slot as f64 * stride).round() as usize).min(last_index - 1);
+        if downsampled.last().copied() != Some(points[index]) {
+            downsampled.push(points[index]);
+        }
+    }
+
+    if downsampled.last().copied() != Some(points[last_index]) {
+        downsampled.push(points[last_index]);
+    }
+
+    downsampled
+}
+
+/// Builds a plot-ready waveform object from the raw SCPI byte stream.
+pub fn build_waveform(
+    channel: u8,
+    preamble: &WaveformPreamble,
+    raw: &[u8],
+    max_points: usize,
+) -> RigolWaveform {
+    let decoded = decode_waveform_points(preamble, raw);
+    let points = downsample_waveform_points(&decoded, max_points);
+    RigolWaveform {
+        channel,
+        sample_count: raw.len(),
+        x_increment: preamble.x_increment,
+        y_increment: preamble.y_increment,
+        x_origin: preamble.x_origin,
+        y_origin: preamble.y_origin,
+        points,
+        fetched_at: SystemTime::now(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        MeasurementKind, WaveformPreamble, build_waveform, decode_waveform_points,
+        downsample_waveform_points, format_compact_number, format_measurement_value,
+    };
+
+    #[test]
+    fn formats_compact_numbers_for_inputs() {
+        assert_eq!(format_compact_number(0.005), "0.005");
+        assert_eq!(format_compact_number(0.0), "0");
+    }
+
+    #[test]
+    fn hides_invalid_measurement_sentinel_values() {
+        assert_eq!(
+            format_measurement_value(MeasurementKind::Frequency, 9.9e37),
+            "--"
+        );
+    }
+
+    #[test]
+    fn formats_measurements_human_readably() {
+        assert_eq!(
+            format_measurement_value(MeasurementKind::Frequency, 1_250_000.0),
+            "1.25 MHz"
+        );
+        assert_eq!(
+            format_measurement_value(MeasurementKind::Vpp, 0.0024),
+            "2.4 mV"
+        );
+    }
+
+    fn preamble() -> WaveformPreamble {
+        WaveformPreamble {
+            format: 0,
+            wave_type: 0,
+            points: 6,
+            count: 1,
+            x_increment: 0.5,
+            x_origin: 0.0,
+            x_reference: 0.0,
+            y_increment: 0.1,
+            y_origin: 0.0,
+            y_reference: 127.0,
+        }
+    }
+
+    #[test]
+    fn decodes_waveform_points_from_preamble_and_bytes() {
+        let points = decode_waveform_points(&preamble(), &[127, 128, 129]);
+        assert_eq!(points[0], [0.0, 0.0]);
+        assert_eq!(points[1], [0.5, 0.1]);
+        assert_eq!(points[2], [1.0, 0.2]);
+    }
+
+    #[test]
+    fn downsamples_without_losing_endpoints() {
+        let source = vec![
+            [0.0, 0.0],
+            [1.0, 1.0],
+            [2.0, 2.0],
+            [3.0, 3.0],
+            [4.0, 4.0],
+            [5.0, 5.0],
+        ];
+        let downsampled = downsample_waveform_points(&source, 4);
+        assert_eq!(downsampled.first().copied(), Some([0.0, 0.0]));
+        assert_eq!(downsampled.last().copied(), Some([5.0, 5.0]));
+        assert!(downsampled.len() <= 4);
+    }
+
+    #[test]
+    fn build_waveform_keeps_sample_count_and_caps_plot_points() {
+        let waveform = build_waveform(2, &preamble(), &[127, 128, 129, 130, 131, 132], 4);
+        assert_eq!(waveform.channel, 2);
+        assert_eq!(waveform.sample_count, 6);
+        assert!(waveform.points.len() <= 4);
+    }
+
+    #[test]
+    fn decodes_waveform_with_nonzero_y_origin() {
+        // Simulates a channel with vertical offset: y_origin = VerticalOffset / y_increment.
+        // Per the PDF formula: voltage = (raw - y_origin - y_reference) * y_increment
+        let p = WaveformPreamble {
+            format: 0,
+            wave_type: 0,
+            points: 3,
+            count: 1,
+            x_increment: 1e-6,
+            x_origin: 0.0,
+            x_reference: 0.0,
+            y_increment: 0.01,
+            y_origin: 20.0,
+            y_reference: 127.0,
+        };
+        let points = decode_waveform_points(&p, &[147, 148, 127]);
+        // sample 147: (147 - 20 - 127) * 0.01 = 0.0
+        assert!((points[0][1] - 0.0).abs() < 1e-12);
+        // sample 148: (148 - 20 - 127) * 0.01 = 0.01
+        assert!((points[1][1] - 0.01).abs() < 1e-12);
+        // sample 127: (127 - 20 - 127) * 0.01 = -0.20
+        assert!((points[2][1] - (-0.20)).abs() < 1e-12);
     }
 }
