@@ -14,10 +14,10 @@ use egui::Context;
 use crate::core::types::ConnectionState;
 use crate::devices::rigol::driver::{Dho900, RigolError};
 use crate::devices::rigol::model::{
-    AcquireType, ChannelCoupling, ChannelSnapshot, Field, InstrumentIdentity,
-    MeasurementSlotConfig, MeasurementSlotResult, RigolConfig, RigolSnapshot, RigolWaveform,
-    TimebaseSnapshot, TriggerSnapshot, TriggerSource, TriggerSweep, WaveformPreamble,
-    default_measurement_slots, normalize_measurement_slots,
+    AcquireType, BandwidthLimit, ChannelCoupling, ChannelSnapshot, Field, InstrumentIdentity,
+    MeasurementSlotConfig, MeasurementSlotResult, MemoryDepth, RigolConfig, RigolSnapshot,
+    RigolWaveform, TimebaseSnapshot, TriggerSlope, TriggerSnapshot, TriggerSource, TriggerSweep,
+    WaveformPreamble, default_measurement_slots, normalize_measurement_slots,
 };
 use crate::protocol::scpi::ScpiClient;
 use crate::transport::tcp::TcpConnection;
@@ -61,6 +61,17 @@ pub enum RigolCommand {
     SetTriggerSource(TriggerSource),
     SetTriggerLevel(f64),
     SetTriggerSweep(TriggerSweep),
+    SetTriggerSlope(TriggerSlope),
+    SetChannelBandwidthLimit {
+        channel: u8,
+        limit: BandwidthLimit,
+    },
+    SetChannelInverted {
+        channel: u8,
+        inverted: bool,
+    },
+    SetMemoryDepth(MemoryDepth),
+    SetAverages(u32),
     SendScpi(String),
     QueryScpi(String),
     FetchScreenshot,
@@ -369,6 +380,39 @@ fn handle_command(
                 Ok(format!("Trigger sweep set to {sweep}"))
             })
         }
+        RigolCommand::SetTriggerSlope(slope) => {
+            with_configured_scope(state, sender, repaint_ctx, |scope| {
+                scope.set_trigger_slope(slope)?;
+                Ok(format!("Trigger slope set to {slope}"))
+            })
+        }
+        RigolCommand::SetChannelBandwidthLimit { channel, limit } => {
+            with_configured_scope(state, sender, repaint_ctx, |scope| {
+                scope.set_channel_bandwidth_limit(channel, limit)?;
+                Ok(format!("CH{channel} bandwidth limit set to {limit}"))
+            })
+        }
+        RigolCommand::SetChannelInverted { channel, inverted } => {
+            with_configured_scope(state, sender, repaint_ctx, |scope| {
+                scope.set_channel_inverted(channel, inverted)?;
+                Ok(format!(
+                    "CH{channel} invert {}",
+                    if inverted { "enabled" } else { "disabled" }
+                ))
+            })
+        }
+        RigolCommand::SetMemoryDepth(depth) => {
+            with_configured_scope(state, sender, repaint_ctx, |scope| {
+                scope.set_memory_depth(depth)?;
+                Ok(format!("Memory depth set to {depth}"))
+            })
+        }
+        RigolCommand::SetAverages(count) => {
+            with_configured_scope(state, sender, repaint_ctx, |scope| {
+                scope.set_averages(count)?;
+                Ok(format!("Averages set to {count}"))
+            })
+        }
         RigolCommand::SendScpi(command) => {
             let event = if let Some(config) = state.config.clone() {
                 match connect_scope(&config)
@@ -569,6 +613,9 @@ fn read_status_snapshot(
 ) -> Result<RigolSnapshot, RigolError> {
     let run_state = read_field(config, "run-state", |scope| scope.query_run_state());
     let acquire_type = read_field(config, "acquire-type", |scope| scope.query_acquire_type());
+    let memory_depth = read_field(config, "memory-depth", |scope| scope.query_memory_depth());
+    let sample_rate = read_field(config, "sample-rate", |scope| scope.query_sample_rate());
+    let averages = read_field(config, "averages", |scope| scope.query_averages());
     let timebase = TimebaseSnapshot {
         scale_seconds: read_field(config, "timebase-scale", |scope| {
             scope.query_timebase_scale()
@@ -596,6 +643,12 @@ fn read_status_snapshot(
             probe_ratio: read_field(config, &format!("ch{channel}-probe"), |scope| {
                 scope.query_channel_probe(channel)
             }),
+            bandwidth_limit: read_field(config, &format!("ch{channel}-bwlimit"), |scope| {
+                scope.query_channel_bandwidth_limit(channel)
+            }),
+            inverted: read_field(config, &format!("ch{channel}-invert"), |scope| {
+                scope.query_channel_inverted(channel)
+            }),
         })
         .collect();
 
@@ -605,6 +658,7 @@ fn read_status_snapshot(
         }),
         level_volts: read_field(config, "trigger-level", |scope| scope.query_trigger_level()),
         sweep_mode: read_field(config, "trigger-sweep", |scope| scope.query_trigger_sweep()),
+        slope: read_field(config, "trigger-slope", |scope| scope.query_trigger_slope()),
     };
 
     let measurements = measurement_slots
@@ -628,6 +682,9 @@ fn read_status_snapshot(
         identity,
         run_state,
         acquire_type,
+        memory_depth,
+        sample_rate,
+        averages,
         timebase,
         channels,
         trigger,

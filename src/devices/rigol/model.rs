@@ -139,43 +139,180 @@ impl fmt::Display for TriggerSweep {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TriggerSlope {
+    Rising,
+    Falling,
+    Either,
+    Unknown,
+}
+
+impl fmt::Display for TriggerSlope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Rising => write!(f, "Rising"),
+            Self::Falling => write!(f, "Falling"),
+            Self::Either => write!(f, "Either"),
+            Self::Unknown => write!(f, "Unknown"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BandwidthLimit {
+    Off,
+    Mhz20,
+    Mhz100,
+    Mhz200,
+    Unknown,
+}
+
+impl fmt::Display for BandwidthLimit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Off => write!(f, "Off"),
+            Self::Mhz20 => write!(f, "20 MHz"),
+            Self::Mhz100 => write!(f, "100 MHz"),
+            Self::Mhz200 => write!(f, "200 MHz"),
+            Self::Unknown => write!(f, "Unknown"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryDepth {
+    Auto,
+    K1,
+    K10,
+    K100,
+    M1,
+    M10,
+    M25,
+    M50,
+    Unknown,
+}
+
+impl fmt::Display for MemoryDepth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Auto => write!(f, "Auto"),
+            Self::K1 => write!(f, "1k"),
+            Self::K10 => write!(f, "10k"),
+            Self::K100 => write!(f, "100k"),
+            Self::M1 => write!(f, "1M"),
+            Self::M10 => write!(f, "10M"),
+            Self::M25 => write!(f, "25M"),
+            Self::M50 => write!(f, "50M"),
+            Self::Unknown => write!(f, "Unknown"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MeasurementKind {
+    // Timing
     Frequency,
     Period,
-    Vpp,
-    Vrms,
-    Vmax,
-    Vmin,
-    DutyCycle,
     RiseTime,
     FallTime,
+    PositiveWidth,
+    NegativeWidth,
+    DutyCycle,
+    NegativeDuty,
+    TvMax,
+    TvMin,
+    // Voltage
+    Vpp,
+    Vrms,
+    PeriodicVrms,
+    Vmax,
+    Vmin,
+    Vtop,
+    Vbase,
+    Vamp,
+    Vavg,
+    Overshoot,
+    Preshoot,
+    // Count
+    PositivePulses,
+    NegativePulses,
+    PositiveEdges,
+    NegativeEdges,
+    // Other
+    PositiveSlewRate,
+    NegativeSlewRate,
+    Area,
+    PeriodArea,
 }
 
 impl MeasurementKind {
-    pub const ALL: [MeasurementKind; 9] = [
+    pub const ALL: &'static [MeasurementKind] = &[
+        // Timing
         MeasurementKind::Frequency,
         MeasurementKind::Period,
-        MeasurementKind::Vpp,
-        MeasurementKind::Vrms,
-        MeasurementKind::Vmax,
-        MeasurementKind::Vmin,
-        MeasurementKind::DutyCycle,
         MeasurementKind::RiseTime,
         MeasurementKind::FallTime,
+        MeasurementKind::PositiveWidth,
+        MeasurementKind::NegativeWidth,
+        MeasurementKind::DutyCycle,
+        MeasurementKind::NegativeDuty,
+        MeasurementKind::TvMax,
+        MeasurementKind::TvMin,
+        // Voltage
+        MeasurementKind::Vpp,
+        MeasurementKind::Vrms,
+        MeasurementKind::PeriodicVrms,
+        MeasurementKind::Vmax,
+        MeasurementKind::Vmin,
+        MeasurementKind::Vtop,
+        MeasurementKind::Vbase,
+        MeasurementKind::Vamp,
+        MeasurementKind::Vavg,
+        MeasurementKind::Overshoot,
+        MeasurementKind::Preshoot,
+        // Count
+        MeasurementKind::PositivePulses,
+        MeasurementKind::NegativePulses,
+        MeasurementKind::PositiveEdges,
+        MeasurementKind::NegativeEdges,
+        // Other
+        MeasurementKind::PositiveSlewRate,
+        MeasurementKind::NegativeSlewRate,
+        MeasurementKind::Area,
+        MeasurementKind::PeriodArea,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Frequency => "Frequency",
             Self::Period => "Period",
-            Self::Vpp => "Vpp",
-            Self::Vrms => "Vrms",
-            Self::Vmax => "Vmax",
-            Self::Vmin => "Vmin",
-            Self::DutyCycle => "Duty Cycle",
             Self::RiseTime => "Rise Time",
             Self::FallTime => "Fall Time",
+            Self::PositiveWidth => "+Width",
+            Self::NegativeWidth => "-Width",
+            Self::DutyCycle => "+Duty",
+            Self::NegativeDuty => "-Duty",
+            Self::TvMax => "Tvmax",
+            Self::TvMin => "Tvmin",
+            Self::Vpp => "Vpp",
+            Self::Vrms => "VRMS",
+            Self::PeriodicVrms => "Per.VRMS",
+            Self::Vmax => "Vmax",
+            Self::Vmin => "Vmin",
+            Self::Vtop => "Vtop",
+            Self::Vbase => "Vbase",
+            Self::Vamp => "Vamp",
+            Self::Vavg => "Vavg",
+            Self::Overshoot => "Overshoot",
+            Self::Preshoot => "Preshoot",
+            Self::PositivePulses => "+Pulses",
+            Self::NegativePulses => "-Pulses",
+            Self::PositiveEdges => "+Edges",
+            Self::NegativeEdges => "-Edges",
+            Self::PositiveSlewRate => "+Slew Rate",
+            Self::NegativeSlewRate => "-Slew Rate",
+            Self::Area => "Area",
+            Self::PeriodArea => "Period Area",
         }
     }
 
@@ -183,13 +320,33 @@ impl MeasurementKind {
         match self {
             Self::Frequency => "FREQuency",
             Self::Period => "PERiod",
-            Self::Vpp => "VPP",
-            Self::Vrms => "VRMS",
-            Self::Vmax => "VMAX",
-            Self::Vmin => "VMIN",
-            Self::DutyCycle => "PDUTy",
             Self::RiseTime => "RTIMe",
             Self::FallTime => "FTIMe",
+            Self::PositiveWidth => "PWIDth",
+            Self::NegativeWidth => "NWIDth",
+            Self::DutyCycle => "PDUTy",
+            Self::NegativeDuty => "NDUTy",
+            Self::TvMax => "TVMAX",
+            Self::TvMin => "TVMIN",
+            Self::Vpp => "VPP",
+            Self::Vrms => "VRMS",
+            Self::PeriodicVrms => "PVRMs",
+            Self::Vmax => "VMAX",
+            Self::Vmin => "VMIN",
+            Self::Vtop => "VTOP",
+            Self::Vbase => "VBASe",
+            Self::Vamp => "VAMP",
+            Self::Vavg => "VAVG",
+            Self::Overshoot => "OVERshoot",
+            Self::Preshoot => "PREShoot",
+            Self::PositivePulses => "PPULses",
+            Self::NegativePulses => "NPULses",
+            Self::PositiveEdges => "PEDGes",
+            Self::NegativeEdges => "NEDGes",
+            Self::PositiveSlewRate => "PSLewrate",
+            Self::NegativeSlewRate => "NSLewrate",
+            Self::Area => "MARea",
+            Self::PeriodArea => "MPARea",
         }
     }
 }
@@ -312,6 +469,7 @@ pub struct TriggerSnapshot {
     pub source: Field<TriggerSource>,
     pub level_volts: Field<f64>,
     pub sweep_mode: Field<TriggerSweep>,
+    pub slope: Field<TriggerSlope>,
 }
 
 #[derive(Debug, Clone)]
@@ -322,6 +480,8 @@ pub struct ChannelSnapshot {
     pub offset_volts: Field<f64>,
     pub coupling: Field<ChannelCoupling>,
     pub probe_ratio: Field<f64>,
+    pub bandwidth_limit: Field<BandwidthLimit>,
+    pub inverted: Field<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -329,6 +489,9 @@ pub struct RigolSnapshot {
     pub identity: Option<InstrumentIdentity>,
     pub run_state: Field<RunState>,
     pub acquire_type: Field<AcquireType>,
+    pub memory_depth: Field<MemoryDepth>,
+    pub sample_rate: Field<f64>,
+    pub averages: Field<u32>,
     pub timebase: TimebaseSnapshot,
     pub channels: Vec<ChannelSnapshot>,
     pub trigger: TriggerSnapshot,
@@ -416,33 +579,88 @@ pub fn format_measurement_value(kind: MeasurementKind, value: f64) -> String {
     }
 
     match kind {
-        MeasurementKind::Frequency => {
-            if value.abs() >= 1e9 {
-                format!("{} GHz", trim_numeric(format!("{:.3}", value / 1e9)))
-            } else if value.abs() >= 1e6 {
-                format!("{} MHz", trim_numeric(format!("{:.3}", value / 1e6)))
-            } else if value.abs() >= 1e3 {
-                format!("{} kHz", trim_numeric(format!("{:.3}", value / 1e3)))
-            } else {
-                format!("{} Hz", trim_numeric(format!("{value:.3}")))
-            }
+        MeasurementKind::Frequency => format_frequency(value),
+        MeasurementKind::Period
+        | MeasurementKind::RiseTime
+        | MeasurementKind::FallTime
+        | MeasurementKind::PositiveWidth
+        | MeasurementKind::NegativeWidth
+        | MeasurementKind::TvMax
+        | MeasurementKind::TvMin => format_time(value),
+        MeasurementKind::DutyCycle
+        | MeasurementKind::NegativeDuty
+        | MeasurementKind::Overshoot
+        | MeasurementKind::Preshoot => {
+            format!("{} %", trim_numeric(format!("{value:.3}")))
         }
-        MeasurementKind::Period | MeasurementKind::RiseTime | MeasurementKind::FallTime => {
-            format_time(value)
-        }
-        MeasurementKind::DutyCycle => format!("{} %", trim_numeric(format!("{value:.3}"))),
         MeasurementKind::Vpp
         | MeasurementKind::Vrms
+        | MeasurementKind::PeriodicVrms
         | MeasurementKind::Vmax
-        | MeasurementKind::Vmin => {
-            if value.abs() >= 1.0 {
-                format!("{} V", trim_numeric(format!("{value:.4}")))
-            } else if value.abs() >= 1e-3 {
-                format!("{} mV", trim_numeric(format!("{:.4}", value * 1e3)))
-            } else {
-                format!("{} uV", trim_numeric(format!("{:.4}", value * 1e6)))
-            }
+        | MeasurementKind::Vmin
+        | MeasurementKind::Vtop
+        | MeasurementKind::Vbase
+        | MeasurementKind::Vamp
+        | MeasurementKind::Vavg => format_voltage(value),
+        MeasurementKind::PositivePulses
+        | MeasurementKind::NegativePulses
+        | MeasurementKind::PositiveEdges
+        | MeasurementKind::NegativeEdges => {
+            format!("{}", value as u64)
         }
+        MeasurementKind::PositiveSlewRate | MeasurementKind::NegativeSlewRate => {
+            format_slew_rate(value)
+        }
+        MeasurementKind::Area | MeasurementKind::PeriodArea => {
+            format!("{} V*s", trim_numeric(format!("{value:.6e}")))
+        }
+    }
+}
+
+fn format_frequency(value: f64) -> String {
+    if value.abs() >= 1e9 {
+        format!("{} GHz", trim_numeric(format!("{:.3}", value / 1e9)))
+    } else if value.abs() >= 1e6 {
+        format!("{} MHz", trim_numeric(format!("{:.3}", value / 1e6)))
+    } else if value.abs() >= 1e3 {
+        format!("{} kHz", trim_numeric(format!("{:.3}", value / 1e3)))
+    } else {
+        format!("{} Hz", trim_numeric(format!("{value:.3}")))
+    }
+}
+
+fn format_voltage(value: f64) -> String {
+    if value.abs() >= 1.0 {
+        format!("{} V", trim_numeric(format!("{value:.4}")))
+    } else if value.abs() >= 1e-3 {
+        format!("{} mV", trim_numeric(format!("{:.4}", value * 1e3)))
+    } else {
+        format!("{} uV", trim_numeric(format!("{:.4}", value * 1e6)))
+    }
+}
+
+fn format_slew_rate(value: f64) -> String {
+    let abs = value.abs();
+    if abs >= 1e9 {
+        format!("{} GV/s", trim_numeric(format!("{:.3}", value / 1e9)))
+    } else if abs >= 1e6 {
+        format!("{} MV/s", trim_numeric(format!("{:.3}", value / 1e6)))
+    } else if abs >= 1e3 {
+        format!("{} kV/s", trim_numeric(format!("{:.3}", value / 1e3)))
+    } else {
+        format!("{} V/s", trim_numeric(format!("{value:.3}")))
+    }
+}
+
+pub fn format_sample_rate(value: f64) -> String {
+    if value >= 1e9 {
+        format!("{} GSa/s", trim_numeric(format!("{:.3}", value / 1e9)))
+    } else if value >= 1e6 {
+        format!("{} MSa/s", trim_numeric(format!("{:.3}", value / 1e6)))
+    } else if value >= 1e3 {
+        format!("{} kSa/s", trim_numeric(format!("{:.3}", value / 1e3)))
+    } else {
+        format!("{} Sa/s", trim_numeric(format!("{value:.3}")))
     }
 }
 

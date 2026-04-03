@@ -5,8 +5,9 @@ use egui_plot::{HLine, Legend, Line, LineStyle, Plot, PlotPoints, VLine};
 
 use crate::app::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
 use crate::devices::rigol::model::{
-    AcquireType, ChannelCoupling, Field, MeasurementKind, MeasurementResult, MeasurementSlotConfig,
-    RigolWaveform, TriggerSource, TriggerSweep, format_measurement_value, format_time,
+    AcquireType, BandwidthLimit, ChannelCoupling, Field, MeasurementKind, MeasurementResult,
+    MeasurementSlotConfig, MemoryDepth, RigolWaveform, TriggerSlope, TriggerSource, TriggerSweep,
+    format_measurement_value, format_sample_rate, format_time,
 };
 use crate::ui::theme;
 
@@ -190,6 +191,11 @@ fn acquisition_section(app: &mut HomeControlApp, ui: &mut Ui) {
             .as_ref()
             .and_then(|snapshot| snapshot.acquire_type.value.clone());
 
+        let current_mdepth = app
+            .rigol_snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.memory_depth.value);
+
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Acquire Type").size(12.0).color(theme::MUTED));
             ComboBox::from_id_salt("rigol_acquire_type")
@@ -219,7 +225,64 @@ fn acquisition_section(app: &mut HomeControlApp, ui: &mut Ui) {
                         }
                     }
                 });
+
+            ui.label(RichText::new("Memory").size(12.0).color(theme::MUTED));
+            ComboBox::from_id_salt("rigol_memory_depth")
+                .selected_text(
+                    current_mdepth
+                        .map(|value| value.to_string())
+                        .unwrap_or_else(|| "--".to_string()),
+                )
+                .show_ui(ui, |ui| {
+                    for depth in [
+                        MemoryDepth::Auto,
+                        MemoryDepth::K1,
+                        MemoryDepth::K10,
+                        MemoryDepth::K100,
+                        MemoryDepth::M1,
+                        MemoryDepth::M10,
+                        MemoryDepth::M25,
+                        MemoryDepth::M50,
+                    ] {
+                        if ui
+                            .add_enabled(
+                                connected,
+                                egui::Button::new(depth.to_string())
+                                    .selected(current_mdepth == Some(depth)),
+                            )
+                            .clicked()
+                        {
+                            app.set_rigol_memory_depth(depth);
+                            ui.close_menu();
+                        }
+                    }
+                });
         });
+
+        if matches!(
+            current_acquire.as_ref(),
+            Some(AcquireType::Average)
+        ) {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Averages").size(12.0).color(theme::MUTED));
+                ui.add(
+                    TextEdit::singleline(&mut app.rigol_averages_input).desired_width(80.0),
+                );
+                if theme::accent_button(ui, "Apply").clicked() {
+                    app.apply_rigol_averages();
+                }
+                theme::muted(
+                    ui,
+                    &format!(
+                        "Current {}",
+                        app.rigol_snapshot
+                            .as_ref()
+                            .map(|snapshot| field_text(&snapshot.averages))
+                            .unwrap_or_else(|| "--".to_string())
+                    ),
+                );
+            });
+        }
     });
 }
 
@@ -244,12 +307,33 @@ fn instrument_section(app: &mut HomeControlApp, ui: &mut Ui) {
                 ui,
                 "Trigger",
                 format!(
-                    "{} | {} | {}",
+                    "{} | {} | {} | {}",
                     field_text(&snapshot.trigger.source),
                     field_text_with(&snapshot.trigger.level_volts, |v| format!("{v:.3} V")),
-                    field_text(&snapshot.trigger.sweep_mode)
+                    field_text(&snapshot.trigger.sweep_mode),
+                    field_text(&snapshot.trigger.slope)
                 ),
             );
+            theme::kv_row(
+                ui,
+                "Sample Rate",
+                field_text_with(&snapshot.sample_rate, |v| format_sample_rate(*v)),
+            );
+            theme::kv_row(
+                ui,
+                "Memory Depth",
+                field_text(&snapshot.memory_depth),
+            );
+            if matches!(
+                snapshot.acquire_type.value.as_ref(),
+                Some(AcquireType::Average)
+            ) {
+                theme::kv_row(
+                    ui,
+                    "Averages",
+                    field_text(&snapshot.averages),
+                );
+            }
         } else {
             theme::muted(ui, "Connect to start live Rigol polling and controls.");
         }
@@ -901,6 +985,10 @@ fn trigger_section(app: &mut HomeControlApp, ui: &mut Ui) {
             );
         });
 
+        let current_slope = snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.trigger.slope.value);
+
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Sweep").size(12.0).color(theme::MUTED));
             ComboBox::from_id_salt("rigol_trigger_sweep")
@@ -924,6 +1012,33 @@ fn trigger_section(app: &mut HomeControlApp, ui: &mut Ui) {
                             .clicked()
                         {
                             app.set_rigol_trigger_sweep(sweep);
+                            ui.close_menu();
+                        }
+                    }
+                });
+
+            ui.label(RichText::new("Slope").size(12.0).color(theme::MUTED));
+            ComboBox::from_id_salt("rigol_trigger_slope")
+                .selected_text(
+                    current_slope
+                        .map(|value| value.to_string())
+                        .unwrap_or_else(|| "--".to_string()),
+                )
+                .show_ui(ui, |ui| {
+                    for slope in [
+                        TriggerSlope::Rising,
+                        TriggerSlope::Falling,
+                        TriggerSlope::Either,
+                    ] {
+                        if ui
+                            .add_enabled(
+                                app.rigol_connection.is_connected(),
+                                egui::Button::new(slope.to_string())
+                                    .selected(current_slope == Some(slope)),
+                            )
+                            .clicked()
+                        {
+                            app.set_rigol_trigger_slope(slope);
                             ui.close_menu();
                         }
                     }
@@ -1221,6 +1336,44 @@ fn render_channel_card(
                         }
                     }
                 });
+
+            ComboBox::from_id_salt(format!("rigol_bwlimit_{}", channel.channel))
+                .selected_text(format!(
+                    "BW: {}",
+                    field_text(&channel.bandwidth_limit)
+                ))
+                .show_ui(ui, |ui| {
+                    for limit in [
+                        BandwidthLimit::Off,
+                        BandwidthLimit::Mhz20,
+                        BandwidthLimit::Mhz100,
+                        BandwidthLimit::Mhz200,
+                    ] {
+                        if ui
+                            .add_enabled(
+                                app.rigol_connection.is_connected(),
+                                egui::Button::new(limit.to_string())
+                                    .selected(channel.bandwidth_limit.value == Some(limit)),
+                            )
+                            .clicked()
+                        {
+                            app.set_rigol_channel_bandwidth_limit(channel.channel, limit);
+                            ui.close_menu();
+                        }
+                    }
+                });
+
+            let inverted_now = channel.inverted.value.unwrap_or(false);
+            if ui
+                .add_enabled(
+                    app.rigol_connection.is_connected(),
+                    egui::Button::new(if inverted_now { "Inv: On" } else { "Inv: Off" })
+                        .selected(inverted_now),
+                )
+                .clicked()
+            {
+                app.set_rigol_channel_inverted(channel.channel, !inverted_now);
+            }
         });
 
         ui.add_space(8.0);
@@ -1327,7 +1480,7 @@ fn render_measurement_card(
             ComboBox::from_id_salt(format!("rigol_measure_kind_{index}"))
                 .selected_text(slot_config.kind.to_string())
                 .show_ui(ui, |ui| {
-                    for kind in MeasurementKind::ALL {
+                    for &kind in MeasurementKind::ALL {
                         if ui
                             .selectable_label(slot_config.kind == kind, kind.to_string())
                             .clicked()

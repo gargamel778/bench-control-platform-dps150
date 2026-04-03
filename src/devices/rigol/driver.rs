@@ -8,8 +8,9 @@ use std::time::Duration;
 use thiserror::Error;
 
 use crate::devices::rigol::model::{
-    AcquireType, ChannelCoupling, InstrumentIdentity, MeasurementKind, MeasurementResult,
-    RigolWaveform, RunState, TriggerSource, TriggerSweep, WaveformPreamble, build_waveform,
+    AcquireType, BandwidthLimit, ChannelCoupling, InstrumentIdentity, MeasurementKind,
+    MeasurementResult, MemoryDepth, RigolWaveform, RunState, TriggerSlope, TriggerSource,
+    TriggerSweep, WaveformPreamble, build_waveform,
 };
 use crate::protocol::scpi::{ScpiClient, ScpiError};
 use crate::transport::tcp::TcpError;
@@ -191,6 +192,84 @@ impl Dho900 {
     pub fn set_trigger_sweep(&mut self, sweep: TriggerSweep) -> Result<()> {
         self.client
             .command(&format!(":TRIGger:SWEep {}", trigger_sweep_to_scpi(sweep)?))?;
+        Ok(())
+    }
+
+    pub fn query_trigger_slope(&mut self) -> Result<TriggerSlope> {
+        Ok(parse_trigger_slope_response(
+            &self.client.query_text(":TRIGger:EDGe:SLOPe?")?,
+        ))
+    }
+
+    pub fn set_trigger_slope(&mut self, slope: TriggerSlope) -> Result<()> {
+        self.client.command(&format!(
+            ":TRIGger:EDGe:SLOPe {}",
+            trigger_slope_to_scpi(slope)?
+        ))?;
+        Ok(())
+    }
+
+    pub fn query_channel_bandwidth_limit(&mut self, channel: u8) -> Result<BandwidthLimit> {
+        Ok(parse_bandwidth_limit_response(
+            &self
+                .client
+                .query_text(&format!(":CHANnel{channel}:BWLimit?"))?,
+        ))
+    }
+
+    pub fn set_channel_bandwidth_limit(
+        &mut self,
+        channel: u8,
+        limit: BandwidthLimit,
+    ) -> Result<()> {
+        self.client.command(&format!(
+            ":CHANnel{channel}:BWLimit {}",
+            bandwidth_limit_to_scpi(limit)?
+        ))?;
+        Ok(())
+    }
+
+    pub fn query_channel_inverted(&mut self, channel: u8) -> Result<bool> {
+        parse_bool(
+            &self
+                .client
+                .query_text(&format!(":CHANnel{channel}:INVert?"))?,
+        )
+    }
+
+    pub fn set_channel_inverted(&mut self, channel: u8, inverted: bool) -> Result<()> {
+        self.client.command(&format!(
+            ":CHANnel{channel}:INVert {}",
+            if inverted { "ON" } else { "OFF" }
+        ))?;
+        Ok(())
+    }
+
+    pub fn query_memory_depth(&mut self) -> Result<MemoryDepth> {
+        Ok(parse_memory_depth_response(
+            &self.client.query_text(":ACQuire:MDEPth?")?,
+        ))
+    }
+
+    pub fn set_memory_depth(&mut self, depth: MemoryDepth) -> Result<()> {
+        self.client.command(&format!(
+            ":ACQuire:MDEPth {}",
+            memory_depth_to_scpi(depth)?
+        ))?;
+        Ok(())
+    }
+
+    pub fn query_sample_rate(&mut self) -> Result<f64> {
+        parse_f64(&self.client.query_text(":ACQuire:SRATe?")?)
+    }
+
+    pub fn query_averages(&mut self) -> Result<u32> {
+        parse_u32(&self.client.query_text(":ACQuire:AVERages?")?)
+    }
+
+    pub fn set_averages(&mut self, count: u32) -> Result<()> {
+        self.client
+            .command(&format!(":ACQuire:AVERages {count}"))?;
         Ok(())
     }
 
@@ -417,6 +496,78 @@ pub fn parse_trigger_sweep_response(resp: &str) -> TriggerSweep {
         "NORM" | "NORMAL" => TriggerSweep::Normal,
         "SING" | "SINGLE" => TriggerSweep::Single,
         _ => TriggerSweep::Unknown,
+    }
+}
+
+pub fn parse_trigger_slope_response(resp: &str) -> TriggerSlope {
+    match resp.trim().to_uppercase().as_str() {
+        "POS" | "POSITIVE" => TriggerSlope::Rising,
+        "NEG" | "NEGATIVE" => TriggerSlope::Falling,
+        "RFAL" | "RFALL" => TriggerSlope::Either,
+        _ => TriggerSlope::Unknown,
+    }
+}
+
+pub fn trigger_slope_to_scpi(slope: TriggerSlope) -> Result<&'static str> {
+    match slope {
+        TriggerSlope::Rising => Ok("POSitive"),
+        TriggerSlope::Falling => Ok("NEGative"),
+        TriggerSlope::Either => Ok("RFALl"),
+        TriggerSlope::Unknown => Err(RigolError::MalformedResponse(
+            "unsupported trigger slope for set command".to_string(),
+        )),
+    }
+}
+
+pub fn parse_bandwidth_limit_response(resp: &str) -> BandwidthLimit {
+    match resp.trim().to_uppercase().as_str() {
+        "OFF" | "0" => BandwidthLimit::Off,
+        "20M" => BandwidthLimit::Mhz20,
+        "100M" => BandwidthLimit::Mhz100,
+        "200M" => BandwidthLimit::Mhz200,
+        _ => BandwidthLimit::Unknown,
+    }
+}
+
+pub fn bandwidth_limit_to_scpi(limit: BandwidthLimit) -> Result<&'static str> {
+    match limit {
+        BandwidthLimit::Off => Ok("OFF"),
+        BandwidthLimit::Mhz20 => Ok("20M"),
+        BandwidthLimit::Mhz100 => Ok("100M"),
+        BandwidthLimit::Mhz200 => Ok("200M"),
+        BandwidthLimit::Unknown => Err(RigolError::MalformedResponse(
+            "unsupported bandwidth limit for set command".to_string(),
+        )),
+    }
+}
+
+pub fn parse_memory_depth_response(resp: &str) -> MemoryDepth {
+    match resp.trim().to_uppercase().as_str() {
+        "AUTO" => MemoryDepth::Auto,
+        "1000" => MemoryDepth::K1,
+        "10000" => MemoryDepth::K10,
+        "100000" => MemoryDepth::K100,
+        "1000000" => MemoryDepth::M1,
+        "10000000" => MemoryDepth::M10,
+        "25000000" => MemoryDepth::M25,
+        "50000000" => MemoryDepth::M50,
+        _ => MemoryDepth::Unknown,
+    }
+}
+
+pub fn memory_depth_to_scpi(depth: MemoryDepth) -> Result<&'static str> {
+    match depth {
+        MemoryDepth::Auto => Ok("AUTO"),
+        MemoryDepth::K1 => Ok("1000"),
+        MemoryDepth::K10 => Ok("10000"),
+        MemoryDepth::K100 => Ok("100000"),
+        MemoryDepth::M1 => Ok("1000000"),
+        MemoryDepth::M10 => Ok("10000000"),
+        MemoryDepth::M25 => Ok("25000000"),
+        MemoryDepth::M50 => Ok("50000000"),
+        MemoryDepth::Unknown => Err(RigolError::MalformedResponse(
+            "unsupported memory depth for set command".to_string(),
+        )),
     }
 }
 
