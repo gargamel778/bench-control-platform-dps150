@@ -16,62 +16,64 @@ use crate::ui::theme;
 pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     let mut layout = app.settings.card_layouts.tab_mut("rigol").clone();
 
+    // Row 1 — always open
     snapping_card(ctx, &mut layout, "rigol_connection", "Connection", ICON_CABLE,
-        CardState::new(200.0, 40.0, 540.0, 180.0), |ui| {
+        CardState::new(200.0, 20.0, 500.0, 180.0), true, |ui| {
         connection_content(app, ui);
     });
 
-    snapping_card(ctx, &mut layout, "rigol_acquisition", "Acquisition", ICON_TUNE,
-        CardState::new(200.0, 240.0, 540.0, 220.0), |ui| {
-        acquisition_content(app, ui);
-    });
-
     snapping_card(ctx, &mut layout, "rigol_instrument", "Identity and Status", ICON_INFO,
-        CardState::new(760.0, 40.0, 540.0, 300.0), |ui| {
+        CardState::new(720.0, 20.0, 520.0, 300.0), true, |ui| {
         instrument_content(app, ui);
     });
 
+    // Row 2 — collapsed by default
+    snapping_card(ctx, &mut layout, "rigol_acquisition", "Acquisition", ICON_TUNE,
+        CardState::new(200.0, 220.0, 500.0, 220.0), false, |ui| {
+        acquisition_content(app, ui);
+    });
+
     snapping_card(ctx, &mut layout, "rigol_waveform", "Waveform Plot", ICON_SHOW_CHART,
-        CardState::new(200.0, 480.0, 980.0, 620.0), |ui| {
+        CardState::new(200.0, 260.0, 980.0, 620.0), false, |ui| {
         render_waveform_toolbar(app, ui);
         ui.add_space(8.0);
         render_waveform_plot(app, ui, "rigol_waveform_plot", 480.0);
     });
 
     snapping_card(ctx, &mut layout, "rigol_measurements", "Live Measurements", ICON_SPEED,
-        CardState::new(200.0, 1120.0, 800.0, 300.0), |ui| {
+        CardState::new(200.0, 300.0, 800.0, 300.0), false, |ui| {
         render_measurements_content(app, ui);
     });
 
     snapping_card(ctx, &mut layout, "rigol_timebase", "Timebase", ICON_ACCESS_TIME,
-        CardState::new(200.0, 1440.0, 480.0, 160.0), |ui| {
+        CardState::new(200.0, 340.0, 480.0, 160.0), false, |ui| {
         render_timebase_content(app, ui);
     });
 
     snapping_card(ctx, &mut layout, "rigol_trigger", "Trigger", ICON_BOLT,
-        CardState::new(700.0, 1440.0, 580.0, 160.0), |ui| {
+        CardState::new(700.0, 340.0, 540.0, 160.0), false, |ui| {
         render_trigger_content(app, ui);
     });
 
     snapping_card(ctx, &mut layout, "rigol_channels", "Channels", ICON_GRAPHIC_EQ,
-        CardState::new(200.0, 1620.0, 700.0, 400.0), |ui| {
+        CardState::new(200.0, 380.0, 700.0, 400.0), false, |ui| {
         render_channels_content(app, ui);
     });
 
     snapping_card(ctx, &mut layout, "rigol_screenshot", "Screen Preview", ICON_MONITOR,
-        CardState::new(920.0, 1620.0, 600.0, 340.0), |ui| {
+        CardState::new(920.0, 380.0, 560.0, 340.0), false, |ui| {
         render_screenshot_toolbar(app, ui);
         ui.add_space(6.0);
-        render_screenshot_image(app, ui, 560.0, 240.0);
+        render_screenshot_image(app, ui, 520.0, 240.0);
     });
 
     snapping_card(ctx, &mut layout, "rigol_export", "Data Export", ICON_DOWNLOAD,
-        CardState::new(200.0, 2040.0, 580.0, 140.0), |ui| {
+        CardState::new(200.0, 420.0, 540.0, 140.0), false, |ui| {
         export_content(app, ui);
     });
 
     snapping_card(ctx, &mut layout, "rigol_console", "SCPI Console", ICON_TERMINAL,
-        CardState::new(800.0, 2040.0, 580.0, 340.0), |ui| {
+        CardState::new(760.0, 420.0, 540.0, 340.0), false, |ui| {
         console_content(app, ui);
     });
 

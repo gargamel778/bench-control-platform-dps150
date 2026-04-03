@@ -10,7 +10,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     let mut layout = app.settings.card_layouts.tab_mut("hanmatek").clone();
 
     snapping_card(ctx, &mut layout, "hanmatek_connection", "Connection", ICON_CABLE,
-        CardState::new(200.0, 40.0, 580.0, 240.0), |ui| {
+        CardState::new(200.0, 20.0, 560.0, 240.0), true, |ui| {
         connection_content(app, ui);
     });
 
@@ -18,38 +18,38 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
         let snapshot = snapshot.clone();
 
         snapping_card(ctx, &mut layout, "hanmatek_measurements", "Live Measurements", ICON_SPEED,
-            CardState::new(200.0, 300.0, 580.0, 160.0), |ui| {
+            CardState::new(780.0, 20.0, 460.0, 160.0), true, |ui| {
             measurements_content(&snapshot, ui);
         });
 
         snapping_card(ctx, &mut layout, "hanmatek_output", "Output State", ICON_POWER_SETTINGS_NEW,
-            CardState::new(200.0, 480.0, 480.0, 140.0), |ui| {
+            CardState::new(200.0, 280.0, 460.0, 140.0), true, |ui| {
             output_state_content(app, &snapshot, ui);
         });
 
         snapping_card(ctx, &mut layout, "hanmatek_setpoints", "Setpoints", ICON_TUNE,
-            CardState::new(700.0, 480.0, 480.0, 180.0), |ui| {
+            CardState::new(680.0, 200.0, 460.0, 180.0), false, |ui| {
             setpoints_content(app, &snapshot, ui);
         });
 
         snapping_card(ctx, &mut layout, "hanmatek_protection", "Protection Settings", ICON_SHIELD,
-            CardState::new(200.0, 640.0, 580.0, 260.0), |ui| {
+            CardState::new(200.0, 440.0, 540.0, 260.0), false, |ui| {
             protection_content(app, &snapshot, ui);
         });
 
         snapping_card(ctx, &mut layout, "hanmatek_presets", "Memory Presets", ICON_SAVE,
-            CardState::new(800.0, 640.0, 420.0, 300.0), |ui| {
+            CardState::new(760.0, 240.0, 420.0, 300.0), false, |ui| {
             presets_content(app, &snapshot, ui);
         });
 
         snapping_card(ctx, &mut layout, "hanmatek_details", "Device Details", ICON_INFO,
-            CardState::new(700.0, 40.0, 480.0, 240.0), |ui| {
+            CardState::new(200.0, 480.0, 460.0, 240.0), false, |ui| {
             device_details_content(app, &snapshot, ui);
         });
     } else {
         // Show a placeholder when not connected
         snapping_card(ctx, &mut layout, "hanmatek_placeholder", "Status", ICON_INFO,
-            CardState::new(200.0, 300.0, 580.0, 100.0), |ui| {
+            CardState::new(200.0, 280.0, 560.0, 100.0), true, |ui| {
             ui.label(
                 RichText::new("Connect to the power supply to see live data and controls.")
                     .size(13.0)

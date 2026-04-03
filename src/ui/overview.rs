@@ -9,17 +9,17 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     let mut layout = app.settings.card_layouts.tab_mut("overview").clone();
 
     snapping_card(ctx, &mut layout, "overview_rigol", "Rigol DHO924S", ICON_SHOW_CHART,
-        CardState::new(200.0, 40.0, 460.0, 340.0), |ui| {
+        CardState::new(200.0, 20.0, 460.0, 340.0), true, |ui| {
         rigol_content(app, ui);
     });
 
     snapping_card(ctx, &mut layout, "overview_hanmatek", "Hanmatek HM310T", ICON_ELECTRIC_BOLT,
-        CardState::new(680.0, 40.0, 460.0, 340.0), |ui| {
+        CardState::new(680.0, 20.0, 460.0, 340.0), true, |ui| {
         hanmatek_content(app, ui);
     });
 
     snapping_card(ctx, &mut layout, "overview_actions", "Quick Actions", ICON_PLAY_ARROW,
-        CardState::new(200.0, 400.0, 460.0, 100.0), |ui| {
+        CardState::new(200.0, 380.0, 460.0, 100.0), true, |ui| {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Connect Rigol").clicked() {
                 app.connect_rigol();
@@ -38,7 +38,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     });
 
     snapping_card(ctx, &mut layout, "overview_activity", "Recent Activity", ICON_SCHEDULE,
-        CardState::new(680.0, 400.0, 460.0, 300.0), |ui| {
+        CardState::new(680.0, 380.0, 460.0, 300.0), true, |ui| {
         let entries = app.logs.entries();
         if entries.is_empty() {
             theme::muted(ui, "No activity yet.");

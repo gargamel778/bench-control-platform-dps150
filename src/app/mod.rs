@@ -1201,6 +1201,64 @@ impl eframe::App for HomeControlApp {
                 ui.add_space(4.0);
                 theme::connection_indicator(ui, "Hanmatek", &self.hanmatek_connection);
 
+                // ── Layout profiles ──
+                ui.add_space(16.0);
+                ui.separator();
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new("Layout Profiles")
+                        .size(11.0)
+                        .color(theme::MUTED),
+                );
+                ui.add_space(4.0);
+
+                let profile_count = self.settings.layout_profiles.slots.len();
+                for slot in 0..profile_count {
+                    let has_data = self.settings.layout_profiles.slots[slot].layouts.is_some();
+                    let name = self.settings.layout_profiles.slots[slot].name.clone();
+                    ui.horizontal(|ui| {
+                        ui.set_min_width(150.0);
+                        ui.label(
+                            RichText::new(&name)
+                                .size(11.0)
+                                .color(if has_data { theme::TEXT_SECONDARY } else { theme::MUTED }),
+                        );
+                        ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Save").size(10.0).color(theme::ACCENT),
+                                    )
+                                    .frame(false),
+                                )
+                                .clicked()
+                            {
+                                self.settings
+                                    .layout_profiles
+                                    .save_to_slot(slot, &self.settings.card_layouts);
+                                self.mark_settings_dirty();
+                            }
+                            if ui
+                                .add_enabled(
+                                    has_data,
+                                    egui::Button::new(
+                                        RichText::new("Load").size(10.0).color(theme::OK),
+                                    )
+                                    .frame(false),
+                                )
+                                .clicked()
+                            {
+                                if let Some(layouts) =
+                                    self.settings.layout_profiles.load_from_slot(slot).cloned()
+                                {
+                                    self.settings.card_layouts = layouts;
+                                    self.mark_settings_dirty();
+                                }
+                            }
+                        });
+                    });
+                }
+
                 // Bottom spacer
                 ui.with_layout(Layout::bottom_up(egui::Align::Center), |ui| {
                     ui.add_space(8.0);
