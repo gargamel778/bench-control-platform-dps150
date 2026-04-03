@@ -34,7 +34,7 @@ pub struct AppSettings {
     pub hanmatek_timeout_ms: u64,
     pub selected_tab: AppTab,
     pub export_dir: Option<PathBuf>,
-    #[serde(default)]
+    #[serde(default = "CardLayouts::factory_default")]
     pub card_layouts: CardLayouts,
     #[serde(default)]
     pub layout_profiles: LayoutProfiles,
@@ -54,7 +54,7 @@ impl Default for AppSettings {
             hanmatek_timeout_ms: 400,
             selected_tab: AppTab::Overview,
             export_dir: None,
-            card_layouts: CardLayouts::default(),
+            card_layouts: CardLayouts::factory_default(),
             layout_profiles: LayoutProfiles::default(),
         }
     }
@@ -176,7 +176,7 @@ mod tests {
             hanmatek_timeout_ms: 450,
             selected_tab: AppTab::Hanmatek,
             export_dir: Some("/tmp".into()),
-            card_layouts: CardLayouts::default(),
+            card_layouts: CardLayouts::factory_default(),
             layout_profiles: LayoutProfiles::default(),
         };
 

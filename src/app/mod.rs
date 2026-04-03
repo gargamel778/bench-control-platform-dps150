@@ -80,6 +80,9 @@ impl WaveformCursorTarget {
 pub struct HomeControlApp {
     pub(crate) settings: AppSettings,
     pub(crate) settings_dirty: bool,
+    /// When `true`, the next frame will use `current_pos()` and disable
+    /// egui's window constraint to force cards to their stored positions.
+    /// Set on startup, Reset Layout, and Load Profile.
     pub(crate) card_layout_force_reposition: bool,
     pub(crate) status: String,
     pub(crate) logs: LogStore,
@@ -142,7 +145,7 @@ impl HomeControlApp {
         let mut app = Self {
             settings,
             settings_dirty: false,
-            card_layout_force_reposition: false,
+            card_layout_force_reposition: true,
             status: "Ready".to_string(),
             logs: LogStore::default(),
             rigol_runtime: RigolRuntimeHandle::spawn(cc.egui_ctx.clone()),
@@ -189,11 +192,18 @@ impl HomeControlApp {
             hanmatek_opp_input: String::new(),
         };
 
-        // Apply startup profile if one is configured.
-        if let Some(layouts) = app.settings.layout_profiles.startup_layouts() {
-            app.settings.card_layouts = layouts;
-            app.card_layout_force_reposition = true;
-        }
+        // Always start with factory-default card positions so the first
+        // frame is clean. A startup profile overrides this if configured.
+        // The user's TOML positions are intentionally NOT reused for initial
+        // placement — they are only updated as the user drags/resizes during
+        // the session. This avoids stale positions from old app versions.
+        app.settings.card_layouts = if let Some(layouts) =
+            app.settings.layout_profiles.startup_layouts()
+        {
+            layouts
+        } else {
+            ui::card_layout::CardLayouts::factory_default()
+        };
 
         if let Some(message) = startup_log {
             app.record(
@@ -1230,7 +1240,7 @@ impl eframe::App for HomeControlApp {
                     .on_hover_text("Clear all card positions and reset to defaults")
                     .clicked()
                 {
-                    self.settings.card_layouts = ui::card_layout::CardLayouts::default();
+                    self.settings.card_layouts = ui::card_layout::CardLayouts::factory_default();
                     self.card_layout_force_reposition = true;
                     self.mark_settings_dirty();
                 }
@@ -1363,7 +1373,7 @@ impl eframe::App for HomeControlApp {
                 });
             });
 
-        // Clear the force-reposition flag so it only applies for one frame.
+        // Clear after one frame — positions have been applied.
         self.card_layout_force_reposition = false;
 
         self.persist_settings_if_needed();

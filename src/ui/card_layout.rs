@@ -52,6 +52,17 @@ impl CardState {
         }
     }
 
+    /// Create a card that starts collapsed (title bar only).
+    pub fn new_collapsed(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self {
+            x,
+            y,
+            w,
+            h,
+            collapsed: true,
+        }
+    }
+
     fn snapped(&self) -> Self {
         Self {
             x: snap(self.x.max(MIN_X), GRID_SIZE),
@@ -93,6 +104,45 @@ pub struct CardLayouts {
 impl CardLayouts {
     pub fn tab_mut(&mut self, tab: &str) -> &mut TabLayout {
         self.tabs.entry(tab.to_string()).or_default()
+    }
+
+    /// Factory-default card layout — the curated arrangement for a fresh install.
+    /// Used by `Default` and by "Reset Layout".
+    pub fn factory_default() -> Self {
+        let mut layouts = Self::default();
+
+        // ── Overview ──────────────────────────────────────────────
+        let ov = layouts.tab_mut("overview");
+        ov.cards.insert("overview_rigol".into(),      CardState::new(200.0, 20.0, 280.0, 280.0));
+        ov.cards.insert("overview_hanmatek".into(),    CardState::new(680.0, 20.0, 320.0, 260.0));
+        ov.cards.insert("overview_actions".into(),     CardState::new(200.0, 380.0, 480.0, 100.0));
+        ov.cards.insert("overview_activity".into(),    CardState::new(680.0, 380.0, 540.0, 200.0));
+
+        // ── Rigol / Oscilloscope ──────────────────────────────────
+        let ri = layouts.tab_mut("rigol");
+        ri.cards.insert("rigol_connection".into(),     CardState::new(200.0, 20.0, 480.0, 140.0));
+        ri.cards.insert("rigol_instrument".into(),     CardState::new_collapsed(700.0, 20.0, 560.0, 300.0));
+        ri.cards.insert("rigol_waveform".into(),       CardState::new(200.0, 220.0, 920.0, 620.0));
+        ri.cards.insert("rigol_acquisition".into(),    CardState::new_collapsed(980.0, 20.0, 220.0, 220.0));
+        ri.cards.insert("rigol_trigger".into(),        CardState::new_collapsed(1200.0, 20.0, 180.0, 160.0));
+        ri.cards.insert("rigol_timebase".into(),       CardState::new_collapsed(1200.0, 80.0, 200.0, 160.0));
+        ri.cards.insert("rigol_measurements".into(),   CardState::new_collapsed(1160.0, 220.0, 300.0, 300.0));
+        ri.cards.insert("rigol_screenshot".into(),     CardState::new_collapsed(420.0, 880.0, 260.0, 340.0));
+        ri.cards.insert("rigol_export".into(),         CardState::new_collapsed(200.0, 880.0, 340.0, 140.0));
+        ri.cards.insert("rigol_console".into(),        CardState::new_collapsed(680.0, 880.0, 620.0, 340.0));
+        ri.cards.insert("rigol_channels".into(),       CardState::new_collapsed(900.0, 880.0, 500.0, 400.0));
+
+        // ── Hanmatek / Power Supply ──────────────────────────────
+        let hm = layouts.tab_mut("hanmatek");
+        hm.cards.insert("hanmatek_connection".into(),  CardState::new(200.0, 20.0, 360.0, 200.0));
+        hm.cards.insert("hanmatek_measurements".into(),CardState::new(760.0, 20.0, 500.0, 140.0));
+        hm.cards.insert("hanmatek_output".into(),      CardState::new(200.0, 260.0, 260.0, 120.0));
+        hm.cards.insert("hanmatek_setpoints".into(),   CardState::new(760.0, 200.0, 320.0, 160.0));
+        hm.cards.insert("hanmatek_protection".into(),  CardState::new(200.0, 420.0, 340.0, 200.0));
+        hm.cards.insert("hanmatek_presets".into(),     CardState::new(760.0, 400.0, 300.0, 280.0));
+        hm.cards.insert("hanmatek_details".into(),     CardState::new_collapsed(200.0, 700.0, 220.0, 240.0));
+
+        layouts
     }
 }
 
@@ -212,7 +262,7 @@ pub fn snapping_card<R>(
     let pos = egui::pos2(state.x.max(MIN_X), state.y.max(0.0));
     let size = egui::vec2(state.w, state.h);
 
-    // Force egui's internal collapse state to match our saved state when
+    // Force egui's internal state to match our saved state when
     // loading a profile / resetting, or when the card is brand new.
     if force_reposition || is_new_card {
         let collapsing_id = window_id.with("collapsing");
@@ -232,6 +282,7 @@ pub fn snapping_card<R>(
         .default_open(!state.collapsed)
         .resizable(true)
         .collapsible(true)
+        .constrain(!force_reposition)
         .frame(
             egui::Frame::window(&ctx.style())
                 .fill(theme::CARD)
