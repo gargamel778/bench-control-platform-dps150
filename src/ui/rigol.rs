@@ -1,6 +1,7 @@
 use std::fmt::Display;
 
 use eframe::egui::{self, ComboBox, Context, RichText, ScrollArea, TextEdit, Ui};
+use egui_material_icons::icons::*;
 use egui_plot::{HLine, Legend, Line, LineStyle, Plot, PlotPoints, VLine};
 
 use crate::app::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
@@ -161,7 +162,7 @@ fn popout_placeholder(ui: &mut Ui, message: &str, popout_open: &mut bool) {
 }
 
 fn connection_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, "Connection", |ui| {
+    theme::section(ui, ICON_CABLE, "Connection", |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Host").size(12.0).color(theme::MUTED));
             if ui
@@ -221,7 +222,7 @@ fn connection_section(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn acquisition_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, "Acquisition", |ui| {
+    theme::section(ui, ICON_TUNE, "Acquisition", |ui| {
         let connected = app.rigol_connection.is_connected();
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -369,7 +370,7 @@ fn acquisition_section(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn instrument_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, "Identity and Status", |ui| {
+    theme::section(ui, ICON_INFO, "Identity and Status", |ui| {
         if let Some(snapshot) = &app.rigol_snapshot {
             if let Some(identity) = &snapshot.identity {
                 theme::kv_row(ui, "Identity", identity.to_string());
@@ -437,7 +438,7 @@ fn instrument_section(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn waveform_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, "Waveform Plot", |ui| {
+    theme::section(ui, ICON_SHOW_CHART, "Waveform Plot", |ui| {
         render_waveform_toolbar(app, ui);
 
         if app.rigol_waveform_popout_open {
@@ -984,7 +985,7 @@ fn waveform_status_label(app: &HomeControlApp, ui: &mut Ui) {
 }
 
 fn timebase_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section_collapsible(ui, "Timebase", true, |ui| {
+    theme::section_collapsible(ui, ICON_ACCESS_TIME, "Timebase", true, |ui| {
         if app.rigol_timebase_popout_open {
             popout_placeholder(ui, "Timebase is open in a separate window.", &mut app.rigol_timebase_popout_open);
             return;
@@ -1031,7 +1032,7 @@ fn render_timebase_content(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn trigger_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section_collapsible(ui, "Trigger", true, |ui| {
+    theme::section_collapsible(ui, ICON_BOLT, "Trigger", true, |ui| {
         if app.rigol_trigger_popout_open {
             popout_placeholder(ui, "Trigger is open in a separate window.", &mut app.rigol_trigger_popout_open);
             return;
@@ -1162,7 +1163,7 @@ fn render_trigger_content(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn channel_controls_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section_collapsible(ui, "Channels", true, |ui| {
+    theme::section_collapsible(ui, ICON_GRAPHIC_EQ, "Channels", true, |ui| {
         if app.rigol_channels_popout_open {
             popout_placeholder(ui, "Channels is open in a separate window.", &mut app.rigol_channels_popout_open);
             return;
@@ -1197,7 +1198,7 @@ fn render_channels_content(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn measurements_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, "Live Measurements", |ui| {
+    theme::section(ui, ICON_SPEED, "Live Measurements", |ui| {
         if app.rigol_measurements_popout_open {
             popout_placeholder(ui, "Live Measurements is open in a separate window.", &mut app.rigol_measurements_popout_open);
             return;
@@ -1228,7 +1229,7 @@ fn render_measurements_content(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn screenshot_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, "Screen Preview", |ui| {
+    theme::section(ui, ICON_MONITOR, "Screen Preview", |ui| {
         render_screenshot_toolbar(app, ui);
         ui.add_space(6.0);
         render_screenshot_image(app, ui, 560.0, 240.0);
@@ -1328,7 +1329,7 @@ fn render_screenshot_image(app: &HomeControlApp, ui: &mut Ui, max_width: f32, em
 }
 
 fn export_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section_collapsible(ui, "Data Export", true, |ui| {
+    theme::section_collapsible(ui, ICON_DOWNLOAD, "Data Export", true, |ui| {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Save Screenshot to File").clicked() {
                 app.save_rigol_screenshot();
@@ -1358,7 +1359,7 @@ fn export_section(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn console_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section_collapsible(ui, "SCPI Console", false, |ui| {
+    theme::section_collapsible(ui, ICON_TERMINAL, "SCPI Console", false, |ui| {
         ui.horizontal(|ui| {
             let response = ui.add(
                 TextEdit::singleline(&mut app.rigol_console_input)

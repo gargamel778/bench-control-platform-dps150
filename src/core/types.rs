@@ -26,11 +26,12 @@ impl AppTab {
     }
 
     pub fn icon(self) -> &'static str {
+        use egui_material_icons::icons::*;
         match self {
-            Self::Overview => "\u{263C}", // ☼ sun/radiance — overview
-            Self::Rigol => "\u{2652}",   // Aquarius wavy lines — waveform/oscilloscope
-            Self::Hanmatek => "\u{26A1}", // ⚡
-            Self::Logs => "\u{2630}",     // ☰
+            Self::Overview => ICON_DASHBOARD,
+            Self::Rigol => ICON_SHOW_CHART,
+            Self::Hanmatek => ICON_ELECTRIC_BOLT,
+            Self::Logs => ICON_RECEIPT_LONG,
         }
     }
 }

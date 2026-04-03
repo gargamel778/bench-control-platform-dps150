@@ -77,7 +77,7 @@ pub fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
     ui.add_space(8.0);
 }
 
-pub fn section<R>(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+pub fn section<R>(ui: &mut Ui, icon: &str, title: &str, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
     ui.add_space(2.0);
     let result = Frame::group(ui.style())
         .fill(CARD)
@@ -85,12 +85,15 @@ pub fn section<R>(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui) -
         .corner_radius(CornerRadius::same(8))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
-            ui.label(
-                RichText::new(title)
-                    .size(13.0)
-                    .strong()
-                    .color(TEXT_SECONDARY),
-            );
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon).size(15.0).color(ACCENT));
+                ui.label(
+                    RichText::new(title)
+                        .size(13.0)
+                        .strong()
+                        .color(TEXT_SECONDARY),
+                );
+            });
             ui.add_space(6.0);
             add_contents(ui)
         })
@@ -101,10 +104,13 @@ pub fn section<R>(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui) -
 
 pub fn section_collapsible<R>(
     ui: &mut Ui,
+    icon: &str,
     title: &str,
     default_open: bool,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
+    use egui_material_icons::icons::{ICON_CHEVRON_RIGHT, ICON_EXPAND_MORE};
+
     ui.add_space(2.0);
     let id = ui.make_persistent_id(title);
     let mut is_open = ui
@@ -117,9 +123,9 @@ pub fn section_collapsible<R>(
         .corner_radius(CornerRadius::same(8))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
-            let arrow = if is_open { "\u{2304}" } else { "\u{203A}" };
+            let arrow = if is_open { ICON_EXPAND_MORE } else { ICON_CHEVRON_RIGHT };
             let button = egui::Button::new(
-                RichText::new(format!("{arrow}  {title}"))
+                RichText::new(format!("{arrow}  {icon}  {title}"))
                     .size(13.0)
                     .strong()
                     .color(TEXT_SECONDARY),

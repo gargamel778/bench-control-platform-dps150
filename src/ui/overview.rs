@@ -1,4 +1,5 @@
 use eframe::egui::{self, RichText, ScrollArea, Ui};
+use egui_material_icons::icons::*;
 
 use crate::app::HomeControlApp;
 use crate::ui::theme;
@@ -16,7 +17,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
         ui.add_space(4.0);
 
         // ── Quick actions ──
-        theme::section(ui, "Quick Actions", |ui| {
+        theme::section(ui, ICON_PLAY_ARROW, "Quick Actions", |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Connect Rigol").clicked() {
                     app.connect_rigol();
@@ -35,7 +36,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
         });
 
         // ── Recent activity ──
-        theme::section(ui, "Recent Activity", |ui| {
+        theme::section(ui, ICON_SCHEDULE, "Recent Activity", |ui| {
             let entries = app.logs.entries();
             if entries.is_empty() {
                 theme::muted(ui, "No activity yet.");
@@ -73,7 +74,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn rigol_card(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, "Rigol DHO924S  \u{2652}", |ui| {
+    theme::section(ui, ICON_SHOW_CHART, "Rigol DHO924S", |ui| {
         theme::status_badge(ui, &app.rigol_connection);
         ui.add_space(4.0);
 
@@ -119,7 +120,7 @@ fn rigol_card(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn hanmatek_card(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, "Hanmatek HM310T  \u{26A1}", |ui| {
+    theme::section(ui, ICON_ELECTRIC_BOLT, "Hanmatek HM310T", |ui| {
         theme::status_badge(ui, &app.hanmatek_connection);
         ui.add_space(4.0);
 

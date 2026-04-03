@@ -1,4 +1,5 @@
 use eframe::egui::{self, ComboBox, RichText, ScrollArea, TextEdit, Ui};
+use egui_material_icons::icons::*;
 
 use crate::app::HomeControlApp;
 use crate::devices::hanmatek::model::PRESET_COUNT;
@@ -47,7 +48,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn connection_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, "Connection", |ui| {
+    theme::section(ui, ICON_CABLE, "Connection", |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Port").size(12.0).color(theme::MUTED));
             ComboBox::from_id_salt("hanmatek_port_select")
@@ -152,7 +153,7 @@ fn output_state_section(
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
 ) {
-    theme::section(ui, "Output State", |ui| {
+    theme::section(ui, ICON_POWER_SETTINGS_NEW, "Output State", |ui| {
         let (output_color, output_bg, output_text) = if snapshot.output_enabled {
             (theme::OK, theme::OK_DIM, "OUTPUT  ON")
         } else {
@@ -192,7 +193,7 @@ fn measurements_section(
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
 ) {
-    theme::section(ui, "Live Measurements", |ui| {
+    theme::section(ui, ICON_SPEED, "Live Measurements", |ui| {
         ui.columns(3, |cols| {
             theme::metric_card(
                 &mut cols[0],
@@ -221,7 +222,7 @@ fn setpoints_section(
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
 ) {
-    theme::section(ui, "Setpoints", |ui| {
+    theme::section(ui, ICON_TUNE, "Setpoints", |ui| {
         theme::muted(
             ui,
             "Values are only applied when you click the Apply button.",
@@ -255,7 +256,7 @@ fn protection_section(
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
 ) {
-    theme::section(ui, "Protection Settings", |ui| {
+    theme::section(ui, ICON_SHIELD, "Protection Settings", |ui| {
         if setpoint_row(
             ui,
             "OVP",
@@ -324,7 +325,7 @@ fn presets_section(
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
 ) {
-    theme::section(ui, "Memory Presets", |ui| {
+    theme::section(ui, ICON_SAVE, "Memory Presets", |ui| {
         theme::muted(
             ui,
             "Save current setpoints or recall stored presets (M1–M6).",
@@ -365,7 +366,7 @@ fn device_details_section(
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
 ) {
-    theme::section_collapsible(ui, "Device Details", false, |ui| {
+    theme::section_collapsible(ui, ICON_INFO, "Device Details", false, |ui| {
         theme::kv_row(ui, "Model", format!("{}", snapshot.model_id));
         theme::kv_row(
             ui,
