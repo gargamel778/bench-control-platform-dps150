@@ -27,30 +27,39 @@ impl ProtectionStatus {
         Self { raw }
     }
 
-    pub fn active_bits(&self) -> Vec<String> {
-        (0..16)
-            .filter(|bit| self.raw & (1 << bit) != 0)
-            .map(|bit| format!("bit{bit}"))
-            .collect()
+    pub fn is_ok(&self) -> bool {
+        self.raw == 0
+    }
+
+    /// Returns named labels for any active protection bits.
+    pub fn active_labels(&self) -> Vec<&'static str> {
+        let known_bits: &[(u16, &str)] = &[
+            (0, "OVP"),
+            (1, "OCP"),
+            (2, "OPP"),
+        ];
+        let mut labels: Vec<&str> = known_bits
+            .iter()
+            .filter(|(bit, _)| self.raw & (1 << bit) != 0)
+            .map(|(_, label)| *label)
+            .collect();
+        // Flag any unknown bits beyond bit 2
+        for bit in 3..16 {
+            if self.raw & (1 << bit) != 0 {
+                labels.push("UNKNOWN");
+                break;
+            }
+        }
+        labels
     }
 }
 
 impl fmt::Display for ProtectionStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let bits = self.active_bits();
-        if bits.is_empty() {
-            write!(
-                f,
-                "0x{:04X} (no active protection bits; decoding provisional)",
-                self.raw
-            )
+        if self.is_ok() {
+            write!(f, "OK")
         } else {
-            write!(
-                f,
-                "0x{:04X} (active: {}; decoding provisional)",
-                self.raw,
-                bits.join(", ")
-            )
+            write!(f, "{}", self.active_labels().join(" | "))
         }
     }
 }

@@ -6,8 +6,8 @@ use egui_plot::{HLine, Legend, Line, LineStyle, Plot, PlotPoints, VLine};
 use crate::app::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
 use crate::devices::rigol::model::{
     AcquireType, BandwidthLimit, ChannelCoupling, Field, MeasurementKind, MeasurementResult,
-    MeasurementSlotConfig, MemoryDepth, RigolWaveform, TriggerSlope, TriggerSource, TriggerSweep,
-    format_measurement_value, format_sample_rate, format_time,
+    MeasurementSlotConfig, MemoryDepth, RigolWaveform, RunState, TriggerSlope, TriggerSource,
+    TriggerSweep, format_measurement_value, format_sample_rate, format_time,
 };
 use crate::ui::theme;
 
@@ -263,24 +263,35 @@ fn acquisition_section(app: &mut HomeControlApp, ui: &mut Ui) {
             current_acquire.as_ref(),
             Some(AcquireType::Average)
         ) {
+            let current_averages = app
+                .rigol_snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.averages.value);
+
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Averages").size(12.0).color(theme::MUTED));
-                ui.add(
-                    TextEdit::singleline(&mut app.rigol_averages_input).desired_width(80.0),
-                );
-                if theme::accent_button(ui, "Apply").clicked() {
-                    app.apply_rigol_averages();
-                }
-                theme::muted(
-                    ui,
-                    &format!(
-                        "Current {}",
-                        app.rigol_snapshot
-                            .as_ref()
-                            .map(|snapshot| field_text(&snapshot.averages))
-                            .unwrap_or_else(|| "--".to_string())
-                    ),
-                );
+                ComboBox::from_id_salt("rigol_averages")
+                    .selected_text(
+                        current_averages
+                            .map(|v| v.to_string())
+                            .unwrap_or_else(|| "--".to_string()),
+                    )
+                    .show_ui(ui, |ui| {
+                        for n in 1..=16u32 {
+                            let count = 1u32 << n;
+                            if ui
+                                .add_enabled(
+                                    connected,
+                                    egui::Button::new(count.to_string())
+                                        .selected(current_averages == Some(count)),
+                                )
+                                .clicked()
+                            {
+                                app.set_rigol_averages(count);
+                                ui.close_menu();
+                            }
+                        }
+                    });
             });
         }
     });
@@ -292,7 +303,21 @@ fn instrument_section(app: &mut HomeControlApp, ui: &mut Ui) {
             if let Some(identity) = &snapshot.identity {
                 theme::kv_row(ui, "Identity", identity.to_string());
             }
-            theme::kv_row(ui, "Run State", field_text(&snapshot.run_state));
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [140.0, 18.0],
+                    egui::Label::new(RichText::new("Run State").size(12.0).color(theme::MUTED)),
+                );
+                let (color, text) = match &snapshot.run_state.value {
+                    Some(RunState::Run) => (theme::OK, "Run"),
+                    Some(RunState::Auto) => (theme::OK, "Auto"),
+                    Some(RunState::Single) => (theme::WARN, "Single"),
+                    Some(RunState::Stop) => (theme::ERROR, "Stop"),
+                    Some(RunState::Unknown(raw)) => (theme::MUTED, raw.as_str()),
+                    None => (theme::MUTED, "--"),
+                };
+                ui.label(RichText::new(text).size(12.0).strong().color(color));
+            });
             theme::kv_row(ui, "Acquire Type", field_text(&snapshot.acquire_type));
             theme::kv_row(
                 ui,
@@ -1226,6 +1251,9 @@ fn console_section(app: &mut HomeControlApp, ui: &mut Ui) {
             if ui.button("Send").clicked() {
                 app.send_rigol_command();
             }
+            if ui.button("Clear").clicked() {
+                app.rigol_console_history.clear();
+            }
         });
         theme::muted(
             ui,
@@ -1283,13 +1311,26 @@ fn render_channel_card(
     channel: &crate::devices::rigol::model::ChannelSnapshot,
 ) {
     let index = usize::from(channel.channel.saturating_sub(1));
-    theme::card(ui, |ui| {
+    let ch_color = match channel.channel {
+        1 => egui::Color32::from_rgb(255, 220, 50),  // yellow
+        2 => egui::Color32::from_rgb(80, 220, 255),   // cyan
+        3 => egui::Color32::from_rgb(220, 100, 255),  // magenta
+        _ => egui::Color32::from_rgb(80, 140, 255),   // blue
+    };
+    egui::Frame::group(ui.style())
+        .fill(theme::SURFACE_RAISED)
+        .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
         ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(3.0, 18.0), egui::Sense::hover());
+            ui.painter().rect_filled(rect, egui::CornerRadius::same(1), ch_color);
             ui.label(
                 RichText::new(format!("CH{}", channel.channel))
                     .size(14.0)
                     .strong()
-                    .color(theme::TEXT_SECONDARY),
+                    .color(ch_color),
             );
             ui.add_space(8.0);
 
