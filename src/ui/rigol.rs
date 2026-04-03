@@ -1366,6 +1366,14 @@ fn console_section(app: &mut HomeControlApp, ui: &mut Ui) {
                     .desired_width(400.0)
                     .hint_text("Enter SCPI command..."),
             );
+            if response.has_focus() {
+                if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+                    app.console_history_up();
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                    app.console_history_down();
+                }
+            }
             if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 if app.rigol_console_input.trim().ends_with('?') {
                     app.send_rigol_query();

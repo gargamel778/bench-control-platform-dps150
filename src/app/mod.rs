@@ -88,6 +88,9 @@ pub struct HomeControlApp {
     pub(crate) rigol_snapshot: Option<RigolSnapshot>,
     pub(crate) rigol_console_input: String,
     pub(crate) rigol_console_history: VecDeque<ConsoleEntry>,
+    pub(crate) rigol_console_cmd_history: Vec<String>,
+    pub(crate) rigol_console_cmd_index: Option<usize>,
+    pub(crate) rigol_console_cmd_draft: String,
     pub(crate) rigol_waveform_channel: u8,
     pub(crate) rigol_waveform_visible_channels: [bool; 4],
     pub(crate) rigol_waveform_live: bool,
@@ -151,6 +154,9 @@ impl HomeControlApp {
             rigol_snapshot: None,
             rigol_console_input: String::new(),
             rigol_console_history: VecDeque::new(),
+            rigol_console_cmd_history: Vec::new(),
+            rigol_console_cmd_index: None,
+            rigol_console_cmd_draft: String::new(),
             rigol_waveform_channel: 1,
             rigol_waveform_visible_channels: [true, false, false, false],
             rigol_waveform_live: false,
@@ -480,6 +486,7 @@ impl HomeControlApp {
         if command.is_empty() {
             return;
         }
+        self.push_console_cmd(&command);
         self.rigol_runtime
             .send(RigolCommand::QueryScpi(command.clone()));
         self.rigol_console_input.clear();
@@ -490,9 +497,51 @@ impl HomeControlApp {
         if command.is_empty() {
             return;
         }
+        self.push_console_cmd(&command);
         self.rigol_runtime
             .send(RigolCommand::SendScpi(command.clone()));
         self.rigol_console_input.clear();
+    }
+
+    fn push_console_cmd(&mut self, cmd: &str) {
+        if self.rigol_console_cmd_history.last().map_or(true, |last| last != cmd) {
+            self.rigol_console_cmd_history.push(cmd.to_string());
+        }
+        self.rigol_console_cmd_index = None;
+        self.rigol_console_cmd_draft.clear();
+    }
+
+    pub(crate) fn console_history_up(&mut self) {
+        let len = self.rigol_console_cmd_history.len();
+        if len == 0 {
+            return;
+        }
+        let new_index = match self.rigol_console_cmd_index {
+            None => {
+                self.rigol_console_cmd_draft = self.rigol_console_input.clone();
+                len - 1
+            }
+            Some(i) if i > 0 => i - 1,
+            Some(i) => i,
+        };
+        self.rigol_console_cmd_index = Some(new_index);
+        self.rigol_console_input = self.rigol_console_cmd_history[new_index].clone();
+    }
+
+    pub(crate) fn console_history_down(&mut self) {
+        let len = self.rigol_console_cmd_history.len();
+        match self.rigol_console_cmd_index {
+            None => {}
+            Some(i) if i + 1 < len => {
+                let new_index = i + 1;
+                self.rigol_console_cmd_index = Some(new_index);
+                self.rigol_console_input = self.rigol_console_cmd_history[new_index].clone();
+            }
+            Some(_) => {
+                self.rigol_console_cmd_index = None;
+                self.rigol_console_input = self.rigol_console_cmd_draft.clone();
+            }
+        }
     }
 
     pub(crate) fn fetch_screenshot(&mut self) {
