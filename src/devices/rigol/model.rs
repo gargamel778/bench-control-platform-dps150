@@ -226,7 +226,11 @@ pub enum MeasurementKind {
     Vtop,
     Vbase,
     Vamp,
+    /// Average voltage. The PDF uses "VAVG" as the SCPI item name, which maps to
+    /// the arithmetic mean of the waveform voltage (not to be confused with the
+    /// "ACRMs" item which measures RMS of the AC component only).
     Vavg,
+    Variance,
     Overshoot,
     Preshoot,
     // Count
@@ -264,6 +268,7 @@ impl MeasurementKind {
         MeasurementKind::Vbase,
         MeasurementKind::Vamp,
         MeasurementKind::Vavg,
+        MeasurementKind::Variance,
         MeasurementKind::Overshoot,
         MeasurementKind::Preshoot,
         // Count
@@ -299,6 +304,7 @@ impl MeasurementKind {
             Self::Vbase => "Vbase",
             Self::Vamp => "Vamp",
             Self::Vavg => "Vavg",
+            Self::Variance => "Variance",
             Self::Overshoot => "Overshoot",
             Self::Preshoot => "Preshoot",
             Self::PositivePulses => "+Pulses",
@@ -333,6 +339,7 @@ impl MeasurementKind {
             Self::Vbase => "VBASe",
             Self::Vamp => "VAMP",
             Self::Vavg => "VAVG",
+            Self::Variance => "VARiance",
             Self::Overshoot => "OVERshoot",
             Self::Preshoot => "PREShoot",
             Self::PositivePulses => "PPULses",
@@ -597,7 +604,8 @@ pub fn format_measurement_value(kind: MeasurementKind, value: f64) -> String {
         | MeasurementKind::Vtop
         | MeasurementKind::Vbase
         | MeasurementKind::Vamp
-        | MeasurementKind::Vavg => format_voltage(value),
+        | MeasurementKind::Vavg
+        | MeasurementKind::Variance => format_voltage(value),
         MeasurementKind::PositivePulses
         | MeasurementKind::NegativePulses
         | MeasurementKind::PositiveEdges
@@ -679,7 +687,7 @@ pub fn decode_waveform_points(preamble: &WaveformPreamble, raw: &[u8]) -> Vec<[f
         .map(|(index, sample)| {
             let time = preamble.x_origin + index as f64 * preamble.x_increment;
             let voltage =
-                (*sample as f64 - preamble.y_reference) * preamble.y_increment + preamble.y_origin;
+                (*sample as f64 - preamble.y_origin - preamble.y_reference) * preamble.y_increment;
             [time, voltage]
         })
         .collect()
@@ -814,5 +822,30 @@ mod tests {
         assert_eq!(waveform.channel, 2);
         assert_eq!(waveform.sample_count, 6);
         assert!(waveform.points.len() <= 4);
+    }
+
+    #[test]
+    fn decodes_waveform_with_nonzero_y_origin() {
+        // Simulates a channel with vertical offset: y_origin = VerticalOffset / y_increment.
+        // Per the PDF formula: voltage = (raw - y_origin - y_reference) * y_increment
+        let p = WaveformPreamble {
+            format: 0,
+            wave_type: 0,
+            points: 3,
+            count: 1,
+            x_increment: 1e-6,
+            x_origin: 0.0,
+            x_reference: 0.0,
+            y_increment: 0.01,
+            y_origin: 20.0,
+            y_reference: 127.0,
+        };
+        let points = decode_waveform_points(&p, &[147, 148, 127]);
+        // sample 147: (147 - 20 - 127) * 0.01 = 0.0
+        assert!((points[0][1] - 0.0).abs() < 1e-12);
+        // sample 148: (148 - 20 - 127) * 0.01 = 0.01
+        assert!((points[1][1] - 0.01).abs() < 1e-12);
+        // sample 127: (127 - 20 - 127) * 0.01 = -0.20
+        assert!((points[2][1] - (-0.20)).abs() < 1e-12);
     }
 }

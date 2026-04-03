@@ -729,7 +729,7 @@ fn export_waveform_csv(
         let preamble = scope.query_waveform_preamble(channel)?;
         let raw = scope.capture_waveform_raw(channel)?;
         let csv = build_waveform_csv(&preamble, &raw);
-        std::fs::write(path, csv).map_err(|error| RigolError::MalformedResponse(error.to_string()))
+        std::fs::write(path, csv).map_err(|error| RigolError::FileIo(error.to_string()))
     })();
     // Resume acquisition even when export fails so the instrument is not left in
     // an unexpected stopped state after a user action.
@@ -760,7 +760,7 @@ fn build_waveform_csv(preamble: &WaveformPreamble, raw: &[u8]) -> String {
     for (index, sample) in raw.iter().enumerate() {
         let time = preamble.x_origin + index as f64 * preamble.x_increment;
         let voltage =
-            (*sample as f64 - preamble.y_reference) * preamble.y_increment + preamble.y_origin;
+            (*sample as f64 - preamble.y_origin - preamble.y_reference) * preamble.y_increment;
         csv.push_str(&format!("{time:.12e},{voltage:.6e}\n"));
     }
     csv

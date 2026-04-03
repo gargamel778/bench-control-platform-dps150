@@ -106,7 +106,6 @@ pub struct HomeControlApp {
     pub(crate) rigol_timebase_offset_input: String,
     pub(crate) rigol_trigger_source_channel: u8,
     pub(crate) rigol_trigger_level_input: String,
-    pub(crate) rigol_averages_input: String,
     // Screenshot preview
     pub(crate) screenshot_texture: Option<egui::TextureHandle>,
     pub(crate) screenshot_status: ScreenshotStatus,
@@ -163,7 +162,6 @@ impl HomeControlApp {
             rigol_timebase_offset_input: String::new(),
             rigol_trigger_source_channel: 1,
             rigol_trigger_level_input: String::new(),
-            rigol_averages_input: String::new(),
             screenshot_texture: None,
             screenshot_status: ScreenshotStatus::Idle,
             screenshot_error: None,
@@ -435,11 +433,9 @@ impl HomeControlApp {
             .send(RigolCommand::SetMemoryDepth(depth));
     }
 
-    pub(crate) fn apply_rigol_averages(&mut self) {
-        match self.rigol_averages_input.trim().parse::<u32>() {
-            Ok(value) => self.rigol_runtime.send(RigolCommand::SetAverages(value)),
-            Err(error) => self.report_parse_error("averages", error),
-        }
+    pub(crate) fn set_rigol_averages(&mut self, count: u32) {
+        self.rigol_runtime
+            .send(RigolCommand::SetAverages(count));
     }
 
     pub(crate) fn apply_rigol_trigger_level(&mut self) {
@@ -580,7 +576,6 @@ impl HomeControlApp {
         self.rigol_timebase_scale_input.clear();
         self.rigol_timebase_offset_input.clear();
         self.rigol_trigger_level_input.clear();
-        self.rigol_averages_input.clear();
     }
 
     pub(crate) fn is_rigol_channel_enabled(&self, channel: u8) -> bool {
