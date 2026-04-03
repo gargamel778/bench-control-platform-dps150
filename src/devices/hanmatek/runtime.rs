@@ -11,7 +11,7 @@ use egui::Context;
 
 use crate::core::types::ConnectionState;
 use crate::devices::hanmatek::driver::{DeviceError, HanmatekHm310t};
-use crate::devices::hanmatek::model::{HanmatekConfig, HanmatekSnapshot};
+use crate::devices::hanmatek::model::{HanmatekConfig, HanmatekSnapshot, MemoryPreset};
 use crate::transport::serial::SerialTransport;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -28,6 +28,12 @@ pub enum HanmatekCommand {
     SetCurrent(f32),
     SetOvp(f32),
     SetOcp(f32),
+    SetOpp(f32),
+    SetBuzzer(bool),
+    /// Save current V/I setpoints into preset slot (0-based index).
+    SavePreset(u8, MemoryPreset),
+    /// Load preset slot values into the active setpoints.
+    RecallPreset(u8),
     Shutdown,
 }
 
@@ -251,6 +257,43 @@ fn handle_command(
             device.set_ocp(value)?;
             Ok(format!("OCP applied: {value:.2} A"))
         }),
+        HanmatekCommand::SetOpp(value) => with_device(state, sender, repaint_ctx, |device| {
+            device.set_opp(value)?;
+            Ok(format!("OPP applied: {value:.2} W"))
+        }),
+        HanmatekCommand::SetBuzzer(enabled) => {
+            with_device(state, sender, repaint_ctx, |device| {
+                device.set_buzzer(enabled)?;
+                Ok(format!(
+                    "Buzzer {}",
+                    if enabled { "enabled" } else { "disabled" }
+                ))
+            })
+        }
+        HanmatekCommand::SavePreset(slot, preset) => {
+            with_device(state, sender, repaint_ctx, |device| {
+                device.set_preset(slot, &preset)?;
+                Ok(format!(
+                    "Preset M{} saved: {:.2} V / {:.3} A",
+                    slot + 1,
+                    preset.voltage,
+                    preset.current
+                ))
+            })
+        }
+        HanmatekCommand::RecallPreset(slot) => {
+            with_device(state, sender, repaint_ctx, |device| {
+                let preset = device.get_preset(slot)?;
+                device.set_voltage_setpoint(preset.voltage)?;
+                device.set_current_setpoint(preset.current)?;
+                Ok(format!(
+                    "Preset M{} recalled: {:.2} V / {:.3} A",
+                    slot + 1,
+                    preset.voltage,
+                    preset.current
+                ))
+            })
+        }
         HanmatekCommand::Shutdown => {}
     }
 }
@@ -312,6 +355,9 @@ fn read_snapshot(
         ovp: device.get_ovp()?,
         ocp: device.get_ocp()?,
         opp: device.get_opp()?,
+        model_id: device.get_model()?,
+        buzzer_enabled: device.get_buzzer()?,
+        presets: device.get_all_presets()?,
     })
 }
 

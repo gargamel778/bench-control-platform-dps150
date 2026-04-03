@@ -37,14 +37,16 @@ impl ProtectionStatus {
             (0, "OVP"),
             (1, "OCP"),
             (2, "OPP"),
+            (3, "OTP"),
+            (4, "SCP"),
         ];
         let mut labels: Vec<&str> = known_bits
             .iter()
             .filter(|(bit, _)| self.raw & (1 << bit) != 0)
             .map(|(_, label)| *label)
             .collect();
-        // Flag any unknown bits beyond bit 2
-        for bit in 3..16 {
+        // Flag any unknown bits beyond bit 4
+        for bit in 5..16 {
             if self.raw & (1 << bit) != 0 {
                 labels.push("UNKNOWN");
                 break;
@@ -64,6 +66,25 @@ impl fmt::Display for ProtectionStatus {
     }
 }
 
+/// Number of memory preset slots on the device.
+pub const PRESET_COUNT: usize = 6;
+
+/// A single memory preset slot (M1–M6) stored on the device.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MemoryPreset {
+    pub voltage: f32,
+    pub current: f32,
+}
+
+impl Default for MemoryPreset {
+    fn default() -> Self {
+        Self {
+            voltage: 0.0,
+            current: 0.0,
+        }
+    }
+}
+
 /// Snapshot of the values shown on the Hanmatek page.
 #[derive(Debug, Clone)]
 pub struct HanmatekSnapshot {
@@ -78,4 +99,7 @@ pub struct HanmatekSnapshot {
     pub ovp: f32,
     pub ocp: f32,
     pub opp: f32,
+    pub model_id: u16,
+    pub buzzer_enabled: bool,
+    pub presets: [MemoryPreset; PRESET_COUNT],
 }
