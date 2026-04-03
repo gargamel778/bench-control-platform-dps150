@@ -19,8 +19,9 @@ use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::hanmatek::model::{HanmatekConfig, HanmatekSnapshot};
 use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
 use crate::devices::rigol::model::{
-    AcquireType, ChannelCoupling, MeasurementSlotConfig, RigolConfig, RigolSnapshot, RigolWaveform,
-    TriggerSource, TriggerSweep, format_compact_number,
+    AcquireType, BandwidthLimit, ChannelCoupling, MeasurementSlotConfig, MemoryDepth, RigolConfig,
+    RigolSnapshot, RigolWaveform, TriggerSlope, TriggerSource, TriggerSweep,
+    format_compact_number,
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
 use crate::ui;
@@ -96,7 +97,6 @@ pub struct HomeControlApp {
     pub(crate) rigol_waveform_last_fetch: Option<Instant>,
     pub(crate) rigol_waveform_popout_open: bool,
     pub(crate) rigol_waveform_plot_hovered: bool,
-    pub(crate) rigol_waveform_plot_reset: bool,
     pub(crate) rigol_waveform_time_cursors: [Option<f64>; 2],
     pub(crate) rigol_waveform_voltage_cursors: [Option<f64>; 2],
     pub(crate) rigol_waveform_cursor_target: Option<WaveformCursorTarget>,
@@ -106,6 +106,7 @@ pub struct HomeControlApp {
     pub(crate) rigol_timebase_offset_input: String,
     pub(crate) rigol_trigger_source_channel: u8,
     pub(crate) rigol_trigger_level_input: String,
+    pub(crate) rigol_averages_input: String,
     // Screenshot preview
     pub(crate) screenshot_texture: Option<egui::TextureHandle>,
     pub(crate) screenshot_status: ScreenshotStatus,
@@ -153,7 +154,6 @@ impl HomeControlApp {
             rigol_waveform_last_fetch: None,
             rigol_waveform_popout_open: false,
             rigol_waveform_plot_hovered: false,
-            rigol_waveform_plot_reset: false,
             rigol_waveform_time_cursors: [None, None],
             rigol_waveform_voltage_cursors: [None, None],
             rigol_waveform_cursor_target: None,
@@ -163,6 +163,7 @@ impl HomeControlApp {
             rigol_timebase_offset_input: String::new(),
             rigol_trigger_source_channel: 1,
             rigol_trigger_level_input: String::new(),
+            rigol_averages_input: String::new(),
             screenshot_texture: None,
             screenshot_status: ScreenshotStatus::Idle,
             screenshot_error: None,
@@ -410,6 +411,37 @@ impl HomeControlApp {
             .send(RigolCommand::SetTriggerSweep(sweep));
     }
 
+    pub(crate) fn set_rigol_trigger_slope(&mut self, slope: TriggerSlope) {
+        self.rigol_runtime
+            .send(RigolCommand::SetTriggerSlope(slope));
+    }
+
+    pub(crate) fn set_rigol_channel_bandwidth_limit(
+        &mut self,
+        channel: u8,
+        limit: BandwidthLimit,
+    ) {
+        self.rigol_runtime
+            .send(RigolCommand::SetChannelBandwidthLimit { channel, limit });
+    }
+
+    pub(crate) fn set_rigol_channel_inverted(&mut self, channel: u8, inverted: bool) {
+        self.rigol_runtime
+            .send(RigolCommand::SetChannelInverted { channel, inverted });
+    }
+
+    pub(crate) fn set_rigol_memory_depth(&mut self, depth: MemoryDepth) {
+        self.rigol_runtime
+            .send(RigolCommand::SetMemoryDepth(depth));
+    }
+
+    pub(crate) fn apply_rigol_averages(&mut self) {
+        match self.rigol_averages_input.trim().parse::<u32>() {
+            Ok(value) => self.rigol_runtime.send(RigolCommand::SetAverages(value)),
+            Err(error) => self.report_parse_error("averages", error),
+        }
+    }
+
     pub(crate) fn apply_rigol_trigger_level(&mut self) {
         match self.rigol_trigger_level_input.trim().parse::<f64>() {
             Ok(value) => self
@@ -548,6 +580,7 @@ impl HomeControlApp {
         self.rigol_timebase_scale_input.clear();
         self.rigol_timebase_offset_input.clear();
         self.rigol_trigger_level_input.clear();
+        self.rigol_averages_input.clear();
     }
 
     pub(crate) fn is_rigol_channel_enabled(&self, channel: u8) -> bool {
