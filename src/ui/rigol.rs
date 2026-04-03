@@ -30,15 +30,15 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
 
     // Row 2 — open: waveform plot (main working area)
     snapping_card(ctx, &mut layout, "rigol_waveform", "Waveform Plot", ICON_SHOW_CHART,
-        CardState::new(200.0, 220.0, 1040.0, 560.0), true, force, |ui| {
+        CardState::new(200.0, 220.0, 860.0, 560.0), true, force, |ui| {
         render_waveform_toolbar(app, ui);
         ui.add_space(8.0);
         render_waveform_plot(app, ui, "rigol_waveform_plot", 420.0);
     });
 
-    // Right of waveform — collapsed cards stacked vertically with 40px spacing.
-    // x=1260 sits just right of the waveform plot (200 + 1040 + 20 margin).
-    let col_x = 1260.0;
+    // Right-aligned collapsed cards — pinned to right window edge.
+    let collapsed_w = 400.0;
+    let col_x = (ctx.screen_rect().width() - collapsed_w - 8.0).max(1080.0);
     let mut row_y = 220.0;
     let row_step = 40.0;
 
