@@ -1168,7 +1168,7 @@ impl eframe::App for HomeControlApp {
                 });
                 ui.add_space(4.0);
                 ui.vertical_centered(|ui| {
-                    theme::muted(ui, "Bench Control v0.2");
+                    theme::muted(ui, "Bench Control v0.5");
                 });
                 ui.add_space(16.0);
                 ui.separator();

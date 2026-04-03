@@ -30,18 +30,26 @@ fn snap(v: f32, grid: f32) -> f32 {
     (v / grid).round() * grid
 }
 
-/// Position and size state for a single card.
+/// Position, size and collapse state for a single card.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CardState {
     pub x: f32,
     pub y: f32,
     pub w: f32,
     pub h: f32,
+    #[serde(default)]
+    pub collapsed: bool,
 }
 
 impl CardState {
     pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
-        Self { x, y, w, h }
+        Self {
+            x,
+            y,
+            w,
+            h,
+            collapsed: false,
+        }
     }
 
     fn snapped(&self) -> Self {
@@ -50,6 +58,7 @@ impl CardState {
             y: snap(self.y.max(0.0), GRID_SIZE),
             w: snap(self.w, GRID_SIZE).max(GRID_SIZE * 5.0),
             h: snap(self.h, GRID_SIZE).max(GRID_SIZE * 3.0),
+            collapsed: self.collapsed,
         }
     }
 }
@@ -168,10 +177,10 @@ impl LayoutProfiles {
 /// Render a single snapping card window.
 ///
 /// - `default_open`: if `true` the card starts expanded; if `false` it starts
-///   collapsed (title bar only). egui persists the collapsed state per window
-///   ID, so this only applies on first appearance.
+///   collapsed (title bar only). Only used when the card has no saved state.
 /// - `force_reposition`: when `true`, overrides egui's remembered position
-///   with the stored/default position. Used after Reset Layout or Load Profile.
+///   and collapse state with the stored values. Used after Reset Layout or
+///   Load Profile.
 /// - The sidebar safe zone (left 184 px) is enforced: card X is clamped.
 pub fn snapping_card<R>(
     ctx: &Context,
@@ -184,12 +193,18 @@ pub fn snapping_card<R>(
     force_reposition: bool,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
-    // When force-repositioning, drop the cached entry so defaults are re-used.
-    if force_reposition {
-        layout.cards.remove(id);
-    }
-
+    let is_new_card = !layout.cards.contains_key(id);
     let state = layout.get_or_insert(id, default).clone();
+
+    // For new cards, initialise `collapsed` from the caller's default_open.
+    let state = if is_new_card {
+        let mut s = state;
+        s.collapsed = !default_open;
+        layout.set(id, s.clone());
+        s
+    } else {
+        state
+    };
 
     let window_id = egui::Id::new(id);
     let title_text = format!("{icon}  {title}");
@@ -197,10 +212,24 @@ pub fn snapping_card<R>(
     let pos = egui::pos2(state.x.max(MIN_X), state.y.max(0.0));
     let size = egui::vec2(state.w, state.h);
 
+    // Force egui's internal collapse state to match our saved state when
+    // loading a profile / resetting, or when the card is brand new.
+    if force_reposition || is_new_card {
+        let collapsing_id = window_id.with("collapsing");
+        let mut collapsing =
+            egui::collapsing_header::CollapsingState::load_with_default_open(
+                ctx,
+                collapsing_id,
+                !state.collapsed,
+            );
+        collapsing.set_open(!state.collapsed);
+        collapsing.store(ctx);
+    }
+
     let mut win = egui::Window::new(title_text)
         .id(window_id)
         .default_size(size)
-        .default_open(default_open)
+        .default_open(!state.collapsed)
         .resizable(true)
         .collapsible(true)
         .frame(
@@ -220,18 +249,30 @@ pub fn snapping_card<R>(
 
     let response = win.show(ctx, add_contents);
 
-    // Read back actual rect and snap it into the layout for persistence.
+    // Read back actual rect and collapse state for persistence.
     if let Some(resp) = &response {
         let rect = resp.response.rect;
-        layout.set(
-            id,
-            CardState {
-                x: rect.min.x,
-                y: rect.min.y,
-                w: rect.width(),
-                h: rect.height(),
-            },
-        );
+        let is_collapsed = resp.inner.is_none();
+
+        if is_collapsed {
+            // Only update position; preserve saved w/h for when expanded again.
+            let mut current = layout.cards.get(id).cloned().unwrap_or(state);
+            current.x = rect.min.x;
+            current.y = rect.min.y;
+            current.collapsed = true;
+            layout.set(id, current);
+        } else {
+            layout.set(
+                id,
+                CardState {
+                    x: rect.min.x,
+                    y: rect.min.y,
+                    w: rect.width(),
+                    h: rect.height(),
+                    collapsed: false,
+                },
+            );
+        }
     }
 
     response.and_then(|r| r.inner)

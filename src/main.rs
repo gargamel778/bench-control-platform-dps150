@@ -18,7 +18,7 @@ fn main() -> eframe::Result<()> {
 
     let options = NativeOptions {
         renderer: eframe::Renderer::Wgpu,
-        viewport: ViewportBuilder::default().with_inner_size([1440.0, 920.0]),
+        viewport: ViewportBuilder::default().with_inner_size([1440.0, 1080.0]),
         ..NativeOptions::default()
     };
 
