@@ -101,6 +101,7 @@ pub struct HomeControlApp {
     pub(crate) rigol_waveform_voltage_cursors: [Option<f64>; 2],
     pub(crate) rigol_waveform_cursor_target: Option<WaveformCursorTarget>,
     pub(crate) rigol_waveform_auto_fit: bool,
+    pub(crate) rigol_waveform_user_panned: bool,
     pub(crate) rigol_channel_scale_inputs: [String; 4],
     pub(crate) rigol_channel_offset_inputs: [String; 4],
     pub(crate) rigol_timebase_scale_input: String,
@@ -162,6 +163,7 @@ impl HomeControlApp {
             rigol_waveform_voltage_cursors: [None, None],
             rigol_waveform_cursor_target: None,
             rigol_waveform_auto_fit: true,
+            rigol_waveform_user_panned: false,
             rigol_channel_scale_inputs: std::array::from_fn(|_| String::new()),
             rigol_channel_offset_inputs: std::array::from_fn(|_| String::new()),
             rigol_timebase_scale_input: String::new(),
@@ -883,7 +885,9 @@ impl HomeControlApp {
                         }
                     }
                     self.sync_rigol_waveform_cursors();
-                    self.rigol_waveform_auto_fit = true;
+                    if !self.rigol_waveform_user_panned {
+                        self.rigol_waveform_auto_fit = true;
+                    }
                     self.rigol_waveform_status = WaveformStatus::Ready;
                     self.rigol_waveform_error = None;
                     self.rigol_waveform_last_fetch = Some(Instant::now());

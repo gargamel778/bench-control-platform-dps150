@@ -646,6 +646,15 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
                 app.place_rigol_waveform_cursor(target, x, y);
             }
 
+            if plot_response.response.dragged_by(egui::PointerButton::Primary) {
+                app.rigol_waveform_user_panned = true;
+            }
+
+            if plot_response.response.clicked_by(egui::PointerButton::Middle) {
+                app.rigol_waveform_user_panned = false;
+                app.rigol_waveform_auto_fit = true;
+            }
+
             app.rigol_waveform_plot_hovered =
                 plot_response.response.contains_pointer();
 
