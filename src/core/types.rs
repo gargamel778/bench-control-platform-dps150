@@ -27,8 +27,8 @@ impl AppTab {
 
     pub fn icon(self) -> &'static str {
         match self {
-            Self::Overview => "\u{25C9}", // ◉
-            Self::Rigol => "\u{223F}",    // ∿
+            Self::Overview => "\u{263C}", // ☼ sun/radiance — overview
+            Self::Rigol => "\u{2652}",   // Aquarius wavy lines — waveform/oscilloscope
             Self::Hanmatek => "\u{26A1}", // ⚡
             Self::Logs => "\u{2630}",     // ☰
         }

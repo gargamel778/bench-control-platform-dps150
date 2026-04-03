@@ -73,7 +73,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn rigol_card(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, "Rigol DHO924S  \u{223F}", |ui| {
+    theme::section(ui, "Rigol DHO924S  \u{2652}", |ui| {
         theme::status_badge(ui, &app.rigol_connection);
         ui.add_space(4.0);
 
