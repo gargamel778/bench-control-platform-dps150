@@ -19,6 +19,8 @@ and expanding beyond the currently tested macOS setup.
 
 - Connect over LAN with configurable host, port, and timeout
 - Refresh identity, trigger, timebase, channel, and measurement state
+- Configure acquisition type, memory depth, averaging, trigger slope, and
+  bandwidth limit
 - Capture and preview screenshots in-app
 - Export screenshots and waveform CSV files
 - Fetch and render live waveforms with multi-channel visibility

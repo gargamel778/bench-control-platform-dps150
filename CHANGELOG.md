@@ -1,4 +1,18 @@
 # Changelog
+## 2026-04-03
+
+### Advanced Rigol acquisition controls
+
+- Added controls for trigger slope, bandwidth limit, memory depth, acquisition
+  type, and averaging.
+- Improved measurement formatting for more readable numeric displays.
+
+### Rigol snapshot and UI refinements
+
+- Simplified bandwidth limit options to a practical subset.
+- Added inter-query delay to prevent response scrambling during snapshot reads.
+- Refined UI interactions across configuration sections.
+
 ## 2026-04-02
 
 ### Rigol waveform visualization
