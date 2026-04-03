@@ -10,6 +10,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
         // ── Connection ──
         theme::section(ui, "Connection", |ui| {
             ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Port").size(12.0).color(theme::MUTED));
                 ComboBox::from_id_salt("hanmatek_port_select")
                     .selected_text(if app.settings.hanmatek_port.is_empty() {
                         "Select Port".to_string()
@@ -36,13 +37,17 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
 
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Manual").size(12.0).color(theme::MUTED));
+                ui.label(RichText::new("or type path").size(11.0).color(theme::MUTED));
                 if ui
                     .add(TextEdit::singleline(&mut app.settings.hanmatek_port).desired_width(200.0))
                     .changed()
                 {
                     app.mark_settings_dirty();
                 }
+            });
+
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Baud").size(12.0).color(theme::MUTED));
                 if ui
                     .add(
@@ -176,28 +181,46 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
 
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Voltage").size(12.0).color(theme::MUTED));
+                    let valid = app.hanmatek_voltage_input.is_empty()
+                        || app.hanmatek_voltage_input.trim().parse::<f32>().is_ok();
+                    let text_color = if valid { theme::TEXT } else { theme::ERROR };
                     ui.add(
-                        TextEdit::singleline(&mut app.hanmatek_voltage_input).desired_width(80.0),
+                        TextEdit::singleline(&mut app.hanmatek_voltage_input)
+                            .desired_width(80.0)
+                            .text_color(text_color),
                     );
                     ui.label(RichText::new("V").size(12.0).color(theme::MUTED));
-                    if theme::accent_button(ui, "Apply").clicked() {
+                    if ui
+                        .add_enabled(valid && !app.hanmatek_voltage_input.is_empty(), egui::Button::new(RichText::new("Apply").color(theme::ACCENT).strong())
+                            .stroke(egui::Stroke::new(1.0, theme::ACCENT_DIM)))
+                        .clicked()
+                    {
                         app.apply_hanmatek_voltage();
                     }
                     ui.add_space(8.0);
-                    theme::muted(ui, &format!("Current: {:.2} V", snapshot.voltage_setpoint));
+                    theme::muted(ui, &format!("Set: {:.2} V", snapshot.voltage_setpoint));
                 });
 
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Current").size(12.0).color(theme::MUTED));
+                    let valid = app.hanmatek_current_input.is_empty()
+                        || app.hanmatek_current_input.trim().parse::<f32>().is_ok();
+                    let text_color = if valid { theme::TEXT } else { theme::ERROR };
                     ui.add(
-                        TextEdit::singleline(&mut app.hanmatek_current_input).desired_width(80.0),
+                        TextEdit::singleline(&mut app.hanmatek_current_input)
+                            .desired_width(80.0)
+                            .text_color(text_color),
                     );
                     ui.label(RichText::new("A").size(12.0).color(theme::MUTED));
-                    if theme::accent_button(ui, "Apply").clicked() {
+                    if ui
+                        .add_enabled(valid && !app.hanmatek_current_input.is_empty(), egui::Button::new(RichText::new("Apply").color(theme::ACCENT).strong())
+                            .stroke(egui::Stroke::new(1.0, theme::ACCENT_DIM)))
+                        .clicked()
+                    {
                         app.apply_hanmatek_current();
                     }
                     ui.add_space(8.0);
-                    theme::muted(ui, &format!("Current: {:.3} A", snapshot.current_setpoint));
+                    theme::muted(ui, &format!("Set: {:.3} A", snapshot.current_setpoint));
                 });
             });
 
@@ -208,33 +231,88 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
 
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("OVP").size(12.0).color(theme::MUTED));
-                    ui.add(TextEdit::singleline(&mut app.hanmatek_ovp_input).desired_width(80.0));
+                    let valid = app.hanmatek_ovp_input.is_empty()
+                        || app.hanmatek_ovp_input.trim().parse::<f32>().is_ok();
+                    let text_color = if valid { theme::TEXT } else { theme::ERROR };
+                    ui.add(
+                        TextEdit::singleline(&mut app.hanmatek_ovp_input)
+                            .desired_width(80.0)
+                            .text_color(text_color),
+                    );
                     ui.label(RichText::new("V").size(12.0).color(theme::MUTED));
-                    if theme::accent_button(ui, "Apply").clicked() {
+                    if ui
+                        .add_enabled(
+                            valid && !app.hanmatek_ovp_input.is_empty(),
+                            egui::Button::new(RichText::new("Apply").color(theme::ACCENT).strong())
+                                .stroke(egui::Stroke::new(1.0, theme::ACCENT_DIM)),
+                        )
+                        .clicked()
+                    {
                         app.apply_hanmatek_ovp();
                     }
                     ui.add_space(8.0);
-                    theme::muted(ui, &format!("Current: {:.2} V", snapshot.ovp));
+                    theme::muted(ui, &format!("Set: {:.2} V", snapshot.ovp));
                 });
 
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("OCP").size(12.0).color(theme::MUTED));
-                    ui.add(TextEdit::singleline(&mut app.hanmatek_ocp_input).desired_width(80.0));
+                    let valid = app.hanmatek_ocp_input.is_empty()
+                        || app.hanmatek_ocp_input.trim().parse::<f32>().is_ok();
+                    let text_color = if valid { theme::TEXT } else { theme::ERROR };
+                    ui.add(
+                        TextEdit::singleline(&mut app.hanmatek_ocp_input)
+                            .desired_width(80.0)
+                            .text_color(text_color),
+                    );
                     ui.label(RichText::new("A").size(12.0).color(theme::MUTED));
-                    if theme::accent_button(ui, "Apply").clicked() {
+                    if ui
+                        .add_enabled(
+                            valid && !app.hanmatek_ocp_input.is_empty(),
+                            egui::Button::new(RichText::new("Apply").color(theme::ACCENT).strong())
+                                .stroke(egui::Stroke::new(1.0, theme::ACCENT_DIM)),
+                        )
+                        .clicked()
+                    {
                         app.apply_hanmatek_ocp();
                     }
                     ui.add_space(8.0);
-                    theme::muted(ui, &format!("Current: {:.2} A", snapshot.ocp));
+                    theme::muted(ui, &format!("Set: {:.2} A", snapshot.ocp));
                 });
 
                 ui.add_space(4.0);
                 theme::kv_row(ui, "OPP", format!("{:.2} W (read-only)", snapshot.opp));
-                theme::kv_row(
-                    ui,
-                    "Protection Status",
-                    snapshot.protection_status.to_string(),
-                );
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        [140.0, 18.0],
+                        egui::Label::new(
+                            RichText::new("Protection Status").size(12.0).color(theme::MUTED),
+                        ),
+                    );
+                    if snapshot.protection_status.is_ok() {
+                        ui.label(
+                            RichText::new("OK").size(12.0).strong().color(theme::OK),
+                        );
+                    } else {
+                        for label in snapshot.protection_status.active_labels() {
+                            let color = match label {
+                                "OVP" | "OCP" | "OPP" => theme::ERROR,
+                                _ => theme::WARN,
+                            };
+                            egui::Frame::NONE
+                                .fill(theme::ERROR_DIM)
+                                .corner_radius(egui::CornerRadius::same(3))
+                                .inner_margin(egui::Margin::symmetric(6, 2))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new(label)
+                                            .size(11.0)
+                                            .strong()
+                                            .color(color),
+                                    );
+                                });
+                        }
+                    }
+                });
             });
 
             // ── Device info ──

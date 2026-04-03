@@ -9,6 +9,7 @@
 
 use std::time::Duration;
 
+use tracing::warn;
 use thiserror::Error;
 
 use crate::devices::rigol::model::{
@@ -27,6 +28,8 @@ pub enum RigolError {
     Scpi(#[from] ScpiError),
     #[error("malformed response: {0}")]
     MalformedResponse(String),
+    #[error("file I/O error: {0}")]
+    FileIo(String),
 }
 
 pub type Result<T> = std::result::Result<T, RigolError>;
@@ -36,6 +39,15 @@ pub const MAX_PLOT_POINTS: usize = 1800;
 /// Thin typed wrapper around a SCPI client for the supported Rigol feature set.
 pub struct Dho900 {
     client: ScpiClient,
+}
+
+fn validate_channel(channel: u8) -> Result<()> {
+    if !(1..=4).contains(&channel) {
+        return Err(RigolError::MalformedResponse(format!(
+            "channel must be 1..=4, got {channel}"
+        )));
+    }
+    Ok(())
 }
 
 impl Dho900 {
@@ -60,7 +72,7 @@ impl Dho900 {
     pub fn set_timebase_scale(&mut self, value: f64) -> Result<()> {
         self.client.command(&format!(
             ":TIMebase:MAIN:SCALe {}",
-            format_scpi_float(value)
+            format_scpi_float(value)?
         ))?;
         Ok(())
     }
@@ -72,12 +84,13 @@ impl Dho900 {
     pub fn set_timebase_offset(&mut self, value: f64) -> Result<()> {
         self.client.command(&format!(
             ":TIMebase:MAIN:OFFSet {}",
-            format_scpi_float(value)
+            format_scpi_float(value)?
         ))?;
         Ok(())
     }
 
     pub fn query_channel_enabled(&mut self, channel: u8) -> Result<bool> {
+        validate_channel(channel)?;
         parse_bool(
             &self
                 .client
@@ -86,6 +99,7 @@ impl Dho900 {
     }
 
     pub fn set_channel_enabled(&mut self, channel: u8, enabled: bool) -> Result<()> {
+        validate_channel(channel)?;
         self.client.command(&format!(
             ":CHANnel{channel}:DISPlay {}",
             if enabled { "ON" } else { "OFF" }
@@ -94,6 +108,7 @@ impl Dho900 {
     }
 
     pub fn query_channel_scale(&mut self, channel: u8) -> Result<f64> {
+        validate_channel(channel)?;
         parse_f64(
             &self
                 .client
@@ -102,14 +117,16 @@ impl Dho900 {
     }
 
     pub fn set_channel_scale(&mut self, channel: u8, value: f64) -> Result<()> {
+        validate_channel(channel)?;
         self.client.command(&format!(
             ":CHANnel{channel}:SCALe {}",
-            format_scpi_float(value)
+            format_scpi_float(value)?
         ))?;
         Ok(())
     }
 
     pub fn query_channel_offset(&mut self, channel: u8) -> Result<f64> {
+        validate_channel(channel)?;
         parse_f64(
             &self
                 .client
@@ -118,14 +135,16 @@ impl Dho900 {
     }
 
     pub fn set_channel_offset(&mut self, channel: u8, value: f64) -> Result<()> {
+        validate_channel(channel)?;
         self.client.command(&format!(
             ":CHANnel{channel}:OFFSet {}",
-            format_scpi_float(value)
+            format_scpi_float(value)?
         ))?;
         Ok(())
     }
 
     pub fn query_channel_coupling(&mut self, channel: u8) -> Result<ChannelCoupling> {
+        validate_channel(channel)?;
         Ok(parse_channel_coupling_response(
             &self
                 .client
@@ -134,6 +153,7 @@ impl Dho900 {
     }
 
     pub fn set_channel_coupling(&mut self, channel: u8, coupling: ChannelCoupling) -> Result<()> {
+        validate_channel(channel)?;
         self.client.command(&format!(
             ":CHANnel{channel}:COUPling {}",
             channel_coupling_to_scpi(coupling)?
@@ -142,6 +162,7 @@ impl Dho900 {
     }
 
     pub fn query_channel_probe(&mut self, channel: u8) -> Result<f64> {
+        validate_channel(channel)?;
         parse_f64(
             &self
                 .client
@@ -183,7 +204,7 @@ impl Dho900 {
 
     pub fn set_trigger_level(&mut self, value: f64) -> Result<()> {
         self.client
-            .command(&format!(":TRIGger:EDGe:LEVel {}", format_scpi_float(value)))?;
+            .command(&format!(":TRIGger:EDGe:LEVel {}", format_scpi_float(value)?))?;
         Ok(())
     }
 
@@ -214,6 +235,7 @@ impl Dho900 {
     }
 
     pub fn query_channel_bandwidth_limit(&mut self, channel: u8) -> Result<BandwidthLimit> {
+        validate_channel(channel)?;
         Ok(parse_bandwidth_limit_response(
             &self
                 .client
@@ -226,6 +248,7 @@ impl Dho900 {
         channel: u8,
         limit: BandwidthLimit,
     ) -> Result<()> {
+        validate_channel(channel)?;
         self.client.command(&format!(
             ":CHANnel{channel}:BWLimit {}",
             bandwidth_limit_to_scpi(limit)?
@@ -234,6 +257,7 @@ impl Dho900 {
     }
 
     pub fn query_channel_inverted(&mut self, channel: u8) -> Result<bool> {
+        validate_channel(channel)?;
         parse_bool(
             &self
                 .client
@@ -242,6 +266,7 @@ impl Dho900 {
     }
 
     pub fn set_channel_inverted(&mut self, channel: u8, inverted: bool) -> Result<()> {
+        validate_channel(channel)?;
         self.client.command(&format!(
             ":CHANnel{channel}:INVert {}",
             if inverted { "ON" } else { "OFF" }
@@ -272,6 +297,11 @@ impl Dho900 {
     }
 
     pub fn set_averages(&mut self, count: u32) -> Result<()> {
+        if !(2..=65536).contains(&count) || !count.is_power_of_two() {
+            return Err(RigolError::MalformedResponse(format!(
+                "averages must be a power of 2 in 2..=65536, got {count}"
+            )));
+        }
         self.client
             .command(&format!(":ACQuire:AVERages {count}"))?;
         Ok(())
@@ -282,6 +312,7 @@ impl Dho900 {
         kind: MeasurementKind,
         channel: u8,
     ) -> Result<MeasurementResult> {
+        validate_channel(channel)?;
         let cmd = format!(":MEASure:ITEM? {},CHANnel{channel}", kind.scpi_name());
         Ok(MeasurementResult {
             kind,
@@ -324,6 +355,7 @@ impl Dho900 {
     }
 
     pub fn capture_waveform_raw(&mut self, channel: u8) -> Result<Vec<u8>> {
+        validate_channel(channel)?;
         self.client
             .command(&format!(":WAVeform:SOURce CHANnel{channel}"))?;
         self.client.command(":WAVeform:MODE NORMal")?;
@@ -333,7 +365,13 @@ impl Dho900 {
         // Ask the instrument how many points are currently available so the
         // follow-up binary transfer uses the active acquisition depth.
         let points_str = self.client.query_text(":WAVeform:POINts?")?;
-        let points: u32 = points_str.trim().parse().unwrap_or(1000);
+        let points: u32 = match points_str.trim().parse() {
+            Ok(n) => n,
+            Err(e) => {
+                warn!("failed to parse waveform point count '{}': {e}, defaulting to 1000", points_str.trim());
+                1000
+            }
+        };
         self.client.command(&format!(":WAVeform:STOP {points}"))?;
 
         self.client
@@ -344,6 +382,7 @@ impl Dho900 {
     }
 
     pub fn query_waveform_preamble(&mut self, channel: u8) -> Result<WaveformPreamble> {
+        validate_channel(channel)?;
         self.client
             .command(&format!(":WAVeform:SOURce CHANnel{channel}"))?;
         let resp = self.client.query_text(":WAVeform:PREamble?")?;
@@ -383,8 +422,13 @@ fn parse_u32(raw: &str) -> Result<u32> {
         .map_err(|error| RigolError::MalformedResponse(format!("expected integer: {error}")))
 }
 
-fn format_scpi_float(value: f64) -> String {
-    format!("{value:.12e}")
+fn format_scpi_float(value: f64) -> Result<String> {
+    if !value.is_finite() {
+        return Err(RigolError::MalformedResponse(format!(
+            "cannot send non-finite value {value} to instrument"
+        )));
+    }
+    Ok(format!("{value:.12e}"))
 }
 
 pub fn acquire_type_to_scpi(acquire_type: &AcquireType) -> Result<&'static str> {
@@ -468,7 +512,10 @@ pub fn parse_channel_coupling_response(resp: &str) -> ChannelCoupling {
         "DC" => ChannelCoupling::Dc,
         "AC" => ChannelCoupling::Ac,
         "GND" => ChannelCoupling::Gnd,
-        _ => ChannelCoupling::Unknown,
+        other => {
+            warn!("unknown channel coupling response: '{other}'");
+            ChannelCoupling::Unknown
+        }
     }
 }
 
@@ -477,7 +524,7 @@ pub fn parse_acquire_type_response(resp: &str) -> AcquireType {
         "NORM" | "NORMAL" => AcquireType::Normal,
         "AVER" | "AVERAGE" | "AVERAGES" => AcquireType::Average,
         "PEAK" => AcquireType::Peak,
-        "ULTRA" => AcquireType::Ultra,
+        "ULTR" | "ULTRA" => AcquireType::Ultra,
         "HRES" | "HIGHRESOLUTION" => AcquireType::HighResolution,
         other => AcquireType::Unknown(other.to_string()),
     }
@@ -499,7 +546,10 @@ pub fn parse_trigger_sweep_response(resp: &str) -> TriggerSweep {
         "AUTO" => TriggerSweep::Auto,
         "NORM" | "NORMAL" => TriggerSweep::Normal,
         "SING" | "SINGLE" => TriggerSweep::Single,
-        _ => TriggerSweep::Unknown,
+        other => {
+            warn!("unknown trigger sweep response: '{other}'");
+            TriggerSweep::Unknown
+        }
     }
 }
 
@@ -508,7 +558,10 @@ pub fn parse_trigger_slope_response(resp: &str) -> TriggerSlope {
         "POS" | "POSITIVE" => TriggerSlope::Rising,
         "NEG" | "NEGATIVE" => TriggerSlope::Falling,
         "RFAL" | "RFALL" => TriggerSlope::Either,
-        _ => TriggerSlope::Unknown,
+        other => {
+            warn!("unknown trigger slope response: '{other}'");
+            TriggerSlope::Unknown
+        }
     }
 }
 
@@ -527,7 +580,10 @@ pub fn parse_bandwidth_limit_response(resp: &str) -> BandwidthLimit {
     match resp.trim().to_uppercase().as_str() {
         "OFF" | "0" => BandwidthLimit::Off,
         "20M" => BandwidthLimit::Mhz20,
-        _ => BandwidthLimit::Unknown,
+        other => {
+            warn!("unknown bandwidth limit response: '{other}'");
+            BandwidthLimit::Unknown
+        }
     }
 }
 
@@ -609,11 +665,13 @@ pub fn parse_waveform_preamble(resp: &str) -> Result<WaveformPreamble> {
 mod tests {
     use super::{
         MAX_PLOT_POINTS, acquire_type_to_scpi, channel_coupling_to_scpi,
-        parse_acquire_type_response, parse_identity_response, parse_trigger_source_response,
-        parse_trigger_sweep_response, parse_waveform_preamble, trigger_source_to_scpi,
-        trigger_sweep_to_scpi,
+        parse_acquire_type_response, parse_identity_response, parse_memory_depth_response,
+        parse_run_state_response, parse_trigger_source_response, parse_trigger_sweep_response,
+        parse_waveform_preamble, trigger_source_to_scpi, trigger_sweep_to_scpi,
     };
-    use crate::devices::rigol::model::{AcquireType, ChannelCoupling, TriggerSource, TriggerSweep};
+    use crate::devices::rigol::model::{
+        AcquireType, ChannelCoupling, MemoryDepth, RunState, TriggerSource, TriggerSweep,
+    };
 
     #[test]
     fn parses_identity_response() {
@@ -666,5 +724,39 @@ mod tests {
     fn plot_point_cap_is_reasonable() {
         assert!(MAX_PLOT_POINTS >= 1500);
         assert!(MAX_PLOT_POINTS <= 2000);
+    }
+
+    #[test]
+    fn parses_acquire_type_ultr() {
+        assert_eq!(parse_acquire_type_response("ULTR"), AcquireType::Ultra);
+        assert_eq!(parse_acquire_type_response("ULTRa"), AcquireType::Ultra);
+        assert_eq!(parse_acquire_type_response("NORM"), AcquireType::Normal);
+        assert_eq!(parse_acquire_type_response("AVER"), AcquireType::Average);
+        assert_eq!(parse_acquire_type_response("PEAK"), AcquireType::Peak);
+        assert_eq!(parse_acquire_type_response("HRES"), AcquireType::HighResolution);
+    }
+
+    #[test]
+    fn parses_run_state_all_variants() {
+        assert_eq!(parse_run_state_response("RUN"), RunState::Run);
+        assert_eq!(parse_run_state_response("TD"), RunState::Run);
+        assert_eq!(parse_run_state_response("WAIT"), RunState::Run);
+        assert_eq!(parse_run_state_response("AUTO"), RunState::Auto);
+        assert_eq!(parse_run_state_response("STOP"), RunState::Stop);
+        assert_eq!(parse_run_state_response("SING"), RunState::Single);
+        assert_eq!(parse_run_state_response("SINGLE"), RunState::Single);
+    }
+
+    #[test]
+    fn parses_memory_depth_scientific_notation() {
+        assert_eq!(parse_memory_depth_response("AUTO"), MemoryDepth::Auto);
+        assert_eq!(parse_memory_depth_response("1.000E+3"), MemoryDepth::K1);
+        assert_eq!(parse_memory_depth_response("1.000E+4"), MemoryDepth::K10);
+        assert_eq!(parse_memory_depth_response("1.000E+5"), MemoryDepth::K100);
+        assert_eq!(parse_memory_depth_response("1.000E+6"), MemoryDepth::M1);
+        assert_eq!(parse_memory_depth_response("1.000E+7"), MemoryDepth::M10);
+        assert_eq!(parse_memory_depth_response("2.500E+7"), MemoryDepth::M25);
+        assert_eq!(parse_memory_depth_response("5.000E+7"), MemoryDepth::M50);
+        assert_eq!(parse_memory_depth_response("9.999E+9"), MemoryDepth::Unknown);
     }
 }
