@@ -1,6 +1,35 @@
 # Changelog
 ## 2026-04-03
 
+### Hanmatek OPP, memory presets, and buzzer control
+
+- Added OPP (over-power protection) settings to the Hanmatek driver, runtime, and UI.
+- Added support for memory presets M1–M6: save and recall device state from the UI.
+- Added buzzer control with optional buzzer handling in the driver.
+- Enhanced device detail interactions and expanded the Hanmatek model with new fields.
+
+### Hanmatek driver and runtime refactor
+
+- Refactored Hanmatek runtime to cache device extras, reducing redundant queries.
+- Made buzzer read/write optional to handle devices that don't support it gracefully.
+- Improved refresh logic for better performance and UI accuracy.
+
+### Rigol pop-out control windows and waveform interaction
+
+- Added pop-out windows for Channels, Timebase, Trigger, and Measurements controls.
+- Added auto-fit functionality to the waveform view.
+- Added user panning state tracking and middle-click to reset auto-fit.
+
+### Rigol snapshot performance
+
+- Skip disabled channel queries during snapshots to reduce unnecessary SCPI traffic.
+- Reduced inter-query delay for faster snapshot reads.
+- Clarified SCPI connection model handling in the driver.
+
+### UI icon updates
+
+- Refined Rigol and Overview page icons for better visual clarity.
+
 ### Advanced Rigol acquisition controls
 
 - Added controls for trigger slope, bandwidth limit, memory depth, acquisition
