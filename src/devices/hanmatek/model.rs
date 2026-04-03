@@ -100,6 +100,7 @@ pub struct HanmatekSnapshot {
     pub ocp: f32,
     pub opp: f32,
     pub model_id: u16,
-    pub buzzer_enabled: bool,
+    /// `None` when the device doesn't expose the buzzer register.
+    pub buzzer_enabled: Option<bool>,
     pub presets: [MemoryPreset; PRESET_COUNT],
 }

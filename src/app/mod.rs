@@ -1164,11 +1164,9 @@ impl eframe::App for HomeControlApp {
                 ui.add_space(4.0);
                 theme::connection_indicator(ui, "Hanmatek", &self.hanmatek_connection);
 
-                // Push to bottom
+                // Bottom spacer
                 ui.with_layout(Layout::bottom_up(egui::Align::Center), |ui| {
                     ui.add_space(8.0);
-                    theme::muted(ui, "Rust / egui");
-                    ui.add_space(2.0);
                 });
             });
 

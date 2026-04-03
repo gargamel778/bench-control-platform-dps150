@@ -11,15 +11,17 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
         if let Some(snapshot) = &app.hanmatek_snapshot {
             let snapshot = snapshot.clone();
 
+            measurements_section(&snapshot, ui);
+
             if ui.available_width() >= 800.0 {
                 ui.columns(2, |cols| {
                     connection_section(app, &mut cols[0]);
                     output_state_section(app, &snapshot, &mut cols[0]);
                     presets_section(app, &snapshot, &mut cols[0]);
-                    device_details_section(app, &snapshot, &mut cols[0]);
 
                     setpoints_section(app, &snapshot, &mut cols[1]);
                     protection_section(app, &snapshot, &mut cols[1]);
+                    device_details_section(app, &snapshot, &mut cols[1]);
                 });
             } else {
                 connection_section(app, ui);
@@ -29,8 +31,6 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
                 presets_section(app, &snapshot, ui);
                 device_details_section(app, &snapshot, ui);
             }
-
-            measurements_section(&snapshot, ui);
         } else {
             connection_section(app, ui);
 
@@ -381,24 +381,27 @@ fn device_details_section(
                 [140.0, 18.0],
                 egui::Label::new(RichText::new("Buzzer").size(12.0).color(theme::MUTED)),
             );
-            let buzzer_label = if snapshot.buzzer_enabled {
-                "ON"
-            } else {
-                "OFF"
-            };
-            if ui
-                .button(
-                    RichText::new(buzzer_label)
-                        .size(12.0)
-                        .color(if snapshot.buzzer_enabled {
-                            theme::OK
-                        } else {
-                            theme::MUTED
-                        }),
-                )
-                .clicked()
-            {
-                app.set_hanmatek_buzzer(!snapshot.buzzer_enabled);
+            match snapshot.buzzer_enabled {
+                Some(enabled) => {
+                    let (label, color) = if enabled {
+                        ("ON", theme::OK)
+                    } else {
+                        ("OFF", theme::MUTED)
+                    };
+                    if ui
+                        .button(RichText::new(label).size(12.0).color(color))
+                        .clicked()
+                    {
+                        app.set_hanmatek_buzzer(!enabled);
+                    }
+                }
+                None => {
+                    ui.label(
+                        RichText::new("not available")
+                            .size(11.0)
+                            .color(theme::MUTED),
+                    );
+                }
             }
         });
     });

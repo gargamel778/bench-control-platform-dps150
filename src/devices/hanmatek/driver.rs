@@ -162,8 +162,13 @@ impl<T: Transport> HanmatekHm310t<T> {
         Ok(self.client.read_holding_register(REG_MODEL)?)
     }
 
-    pub fn get_buzzer(&mut self) -> Result<bool, DeviceError> {
-        Ok(self.client.read_holding_register(REG_BUZZER)? != 0)
+    /// Returns `None` when the device doesn't expose the buzzer register
+    /// (e.g. some models only allow access via the hidden config menu).
+    pub fn try_get_buzzer(&mut self) -> Option<bool> {
+        self.client
+            .read_holding_register(REG_BUZZER)
+            .ok()
+            .map(|v| v != 0)
     }
 
     pub fn set_buzzer(&mut self, enabled: bool) -> Result<(), DeviceError> {
