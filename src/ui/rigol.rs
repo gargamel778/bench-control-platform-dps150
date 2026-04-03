@@ -10,220 +10,154 @@ use crate::devices::rigol::model::{
     MeasurementSlotConfig, MemoryDepth, RigolWaveform, RunState, TriggerSlope, TriggerSource,
     TriggerSweep, format_measurement_value, format_sample_rate, format_time,
 };
+use crate::ui::card_layout::{CardState, snapping_card};
 use crate::ui::theme;
 
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::page_header(ui, "Oscilloscope", "Rigol DHO924S");
+pub fn show(app: &mut HomeControlApp, ctx: &Context) {
+    let mut layout = app.settings.card_layouts.tab_mut("rigol").clone();
+    let force = app.card_layout_force_reposition;
 
-    let disable_outer_scroll = app.rigol_waveform_plot_hovered;
-    ScrollArea::vertical()
-        .enable_scrolling(!disable_outer_scroll)
-        .show(ui, |ui| {
-            if ui.available_width() >= 1000.0 {
-                ui.columns(2, |cols| {
-                    connection_section(app, &mut cols[0]);
-                    acquisition_section(app, &mut cols[0]);
-                    instrument_section(app, &mut cols[1]);
-                });
-            } else {
-                connection_section(app, ui);
-                acquisition_section(app, ui);
-                instrument_section(app, ui);
-            }
+    // Row 1 — open: connection + identity side by side
+    snapping_card(ctx, &mut layout, "rigol_connection", "Connection", ICON_CABLE,
+        CardState::new(200.0, 20.0, 500.0, 180.0), true, force, |ui| {
+        connection_content(app, ui);
+    });
 
-            waveform_section(app, ui);
-            measurements_section(app, ui);
+    snapping_card(ctx, &mut layout, "rigol_instrument", "Identity and Status", ICON_INFO,
+        CardState::new(720.0, 20.0, 520.0, 300.0), true, force, |ui| {
+        instrument_content(app, ui);
+    });
 
-            if ui.available_width() >= 1100.0 {
-                ui.columns(2, |cols| {
-                    timebase_section(app, &mut cols[0]);
-                    trigger_section(app, &mut cols[0]);
-                    channel_controls_section(app, &mut cols[0]);
-                    screenshot_section(app, &mut cols[1]);
-                    export_section(app, &mut cols[1]);
-                    console_section(app, &mut cols[1]);
-                });
-            } else {
-                timebase_section(app, ui);
-                trigger_section(app, ui);
-                channel_controls_section(app, ui);
-                screenshot_section(app, ui);
-                export_section(app, ui);
-                console_section(app, ui);
-            }
-        });
-}
+    // Row 2 — open: waveform plot (main working area)
+    snapping_card(ctx, &mut layout, "rigol_waveform", "Waveform Plot", ICON_SHOW_CHART,
+        CardState::new(200.0, 220.0, 1040.0, 560.0), true, force, |ui| {
+        render_waveform_toolbar(app, ui);
+        ui.add_space(8.0);
+        render_waveform_plot(app, ui, "rigol_waveform_plot", 420.0);
+    });
 
-pub fn show_waveform_window(app: &mut HomeControlApp, ctx: &Context) {
-    if !app.rigol_waveform_popout_open {
-        return;
+    // Right of waveform — collapsed cards stacked vertically with 40px spacing.
+    // x=1260 sits just right of the waveform plot (200 + 1040 + 20 margin).
+    let col_x = 1260.0;
+    let mut row_y = 220.0;
+    let row_step = 40.0;
+
+    snapping_card(ctx, &mut layout, "rigol_acquisition", "Acquisition", ICON_TUNE,
+        CardState::new(col_x, row_y, 400.0, 220.0), false, force, |ui| {
+        acquisition_content(app, ui);
+    });
+    row_y += row_step;
+
+    snapping_card(ctx, &mut layout, "rigol_measurements", "Live Measurements", ICON_SPEED,
+        CardState::new(col_x, row_y, 400.0, 300.0), false, force, |ui| {
+        render_measurements_content(app, ui);
+    });
+    row_y += row_step;
+
+    snapping_card(ctx, &mut layout, "rigol_timebase", "Timebase", ICON_ACCESS_TIME,
+        CardState::new(col_x, row_y, 400.0, 160.0), false, force, |ui| {
+        render_timebase_content(app, ui);
+    });
+    row_y += row_step;
+
+    snapping_card(ctx, &mut layout, "rigol_trigger", "Trigger", ICON_BOLT,
+        CardState::new(col_x, row_y, 400.0, 160.0), false, force, |ui| {
+        render_trigger_content(app, ui);
+    });
+    row_y += row_step;
+
+    snapping_card(ctx, &mut layout, "rigol_channels", "Channels", ICON_GRAPHIC_EQ,
+        CardState::new(col_x, row_y, 400.0, 400.0), false, force, |ui| {
+        render_channels_content(app, ui);
+    });
+    row_y += row_step;
+
+    snapping_card(ctx, &mut layout, "rigol_screenshot", "Screen Preview", ICON_MONITOR,
+        CardState::new(col_x, row_y, 400.0, 340.0), false, force, |ui| {
+        render_screenshot_toolbar(app, ui);
+        ui.add_space(6.0);
+        render_screenshot_image(app, ui, 360.0, 240.0);
+    });
+    row_y += row_step;
+
+    snapping_card(ctx, &mut layout, "rigol_export", "Data Export", ICON_DOWNLOAD,
+        CardState::new(col_x, row_y, 400.0, 140.0), false, force, |ui| {
+        export_content(app, ui);
+    });
+    row_y += row_step;
+
+    snapping_card(ctx, &mut layout, "rigol_console", "SCPI Console", ICON_TERMINAL,
+        CardState::new(col_x, row_y, 400.0, 340.0), false, force, |ui| {
+        console_content(app, ui);
+    });
+
+    let current = app.settings.card_layouts.tab_mut("rigol");
+    if *current != layout {
+        *current = layout;
+        app.mark_settings_dirty();
     }
-
-    let mut open = app.rigol_waveform_popout_open;
-    egui::Window::new("Rigol Waveform")
-        .open(&mut open)
-        .default_size(egui::vec2(980.0, 720.0))
-        .vscroll(false)
-        .show(ctx, |ui| {
-            render_waveform_toolbar(app, ui);
-            ui.add_space(8.0);
-            render_waveform_plot(app, ui, "rigol_waveform_plot_popout", 700.0);
-        });
-    app.rigol_waveform_popout_open = open;
 }
 
-pub fn show_screenshot_window(app: &mut HomeControlApp, ctx: &Context) {
-    if !app.screenshot_popout_open {
-        return;
-    }
+fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Host").size(12.0).color(theme::MUTED));
+        if ui
+            .add(TextEdit::singleline(&mut app.settings.rigol_host).desired_width(180.0))
+            .changed()
+        {
+            app.mark_settings_dirty();
+        }
+        ui.label(RichText::new("Port").size(12.0).color(theme::MUTED));
+        if ui
+            .add(egui::DragValue::new(&mut app.settings.rigol_port).range(1..=65535))
+            .changed()
+        {
+            app.mark_settings_dirty();
+        }
+        ui.label(RichText::new("Timeout").size(12.0).color(theme::MUTED));
+        if ui
+            .add(
+                egui::DragValue::new(&mut app.settings.rigol_timeout_ms)
+                    .speed(10)
+                    .range(100..=20_000)
+                    .suffix(" ms"),
+            )
+            .changed()
+        {
+            app.mark_settings_dirty();
+        }
+    });
 
-    let mut open = app.screenshot_popout_open;
-    egui::Window::new("Rigol Screen Preview")
-        .open(&mut open)
-        .default_size(egui::vec2(960.0, 700.0))
-        .vscroll(false)
-        .show(ctx, |ui| {
-            render_screenshot_toolbar(app, ui);
-            ui.add_space(8.0);
-            render_screenshot_image(app, ui, 860.0, 620.0);
-        });
-    app.screenshot_popout_open = open;
-}
-
-pub fn show_channels_window(app: &mut HomeControlApp, ctx: &Context) {
-    if !app.rigol_channels_popout_open {
-        return;
-    }
-    let mut open = app.rigol_channels_popout_open;
-    egui::Window::new("Rigol Channels")
-        .open(&mut open)
-        .default_size(egui::vec2(700.0, 500.0))
-        .vscroll(true)
-        .show(ctx, |ui| {
-            render_channels_content(app, ui);
-        });
-    app.rigol_channels_popout_open = open;
-}
-
-pub fn show_timebase_window(app: &mut HomeControlApp, ctx: &Context) {
-    if !app.rigol_timebase_popout_open {
-        return;
-    }
-    let mut open = app.rigol_timebase_popout_open;
-    egui::Window::new("Rigol Timebase")
-        .open(&mut open)
-        .default_size(egui::vec2(500.0, 200.0))
-        .vscroll(false)
-        .show(ctx, |ui| {
-            render_timebase_content(app, ui);
-        });
-    app.rigol_timebase_popout_open = open;
-}
-
-pub fn show_trigger_window(app: &mut HomeControlApp, ctx: &Context) {
-    if !app.rigol_trigger_popout_open {
-        return;
-    }
-    let mut open = app.rigol_trigger_popout_open;
-    egui::Window::new("Rigol Trigger")
-        .open(&mut open)
-        .default_size(egui::vec2(600.0, 250.0))
-        .vscroll(false)
-        .show(ctx, |ui| {
-            render_trigger_content(app, ui);
-        });
-    app.rigol_trigger_popout_open = open;
-}
-
-pub fn show_measurements_window(app: &mut HomeControlApp, ctx: &Context) {
-    if !app.rigol_measurements_popout_open {
-        return;
-    }
-    let mut open = app.rigol_measurements_popout_open;
-    egui::Window::new("Rigol Live Measurements")
-        .open(&mut open)
-        .default_size(egui::vec2(800.0, 500.0))
-        .vscroll(true)
-        .show(ctx, |ui| {
-            render_measurements_content(app, ui);
-        });
-    app.rigol_measurements_popout_open = open;
-}
-
-fn popout_placeholder(ui: &mut Ui, message: &str, popout_open: &mut bool) {
-    theme::card(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            theme::muted(ui, message);
-            if ui.button("Bring Back Inline").clicked() {
-                *popout_open = false;
-            }
-        });
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(
+                !app.rigol_connection.is_connected(),
+                egui::Button::new("Connect"),
+            )
+            .clicked()
+        {
+            app.connect_rigol();
+        }
+        if ui
+            .add_enabled(
+                app.rigol_connection.is_connected(),
+                egui::Button::new("Disconnect"),
+            )
+            .clicked()
+        {
+            app.disconnect_rigol();
+        }
+        if ui.button("Refresh Status").clicked() {
+            app.refresh_rigol();
+        }
+        ui.add_space(8.0);
+        theme::status_badge(ui, &app.rigol_connection);
     });
 }
 
-fn connection_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, ICON_CABLE, "Connection", |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Host").size(12.0).color(theme::MUTED));
-            if ui
-                .add(TextEdit::singleline(&mut app.settings.rigol_host).desired_width(180.0))
-                .changed()
-            {
-                app.mark_settings_dirty();
-            }
-            ui.label(RichText::new("Port").size(12.0).color(theme::MUTED));
-            if ui
-                .add(egui::DragValue::new(&mut app.settings.rigol_port).range(1..=65535))
-                .changed()
-            {
-                app.mark_settings_dirty();
-            }
-            ui.label(RichText::new("Timeout").size(12.0).color(theme::MUTED));
-            if ui
-                .add(
-                    egui::DragValue::new(&mut app.settings.rigol_timeout_ms)
-                        .speed(10)
-                        .range(100..=20_000)
-                        .suffix(" ms"),
-                )
-                .changed()
-            {
-                app.mark_settings_dirty();
-            }
-        });
-
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    !app.rigol_connection.is_connected(),
-                    egui::Button::new("Connect"),
-                )
-                .clicked()
-            {
-                app.connect_rigol();
-            }
-            if ui
-                .add_enabled(
-                    app.rigol_connection.is_connected(),
-                    egui::Button::new("Disconnect"),
-                )
-                .clicked()
-            {
-                app.disconnect_rigol();
-            }
-            if ui.button("Refresh Status").clicked() {
-                app.refresh_rigol();
-            }
-            ui.add_space(8.0);
-            theme::status_badge(ui, &app.rigol_connection);
-        });
-    });
-}
-
-fn acquisition_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, ICON_TUNE, "Acquisition", |ui| {
-        let connected = app.rigol_connection.is_connected();
+fn acquisition_content(app: &mut HomeControlApp, ui: &mut Ui) {
+    let connected = app.rigol_connection.is_connected();
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(connected, egui::Button::new("Run"))
@@ -366,12 +300,10 @@ fn acquisition_section(app: &mut HomeControlApp, ui: &mut Ui) {
                     });
             });
         }
-    });
 }
 
-fn instrument_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, ICON_INFO, "Identity and Status", |ui| {
-        if let Some(snapshot) = &app.rigol_snapshot {
+fn instrument_content(app: &mut HomeControlApp, ui: &mut Ui) {
+    if let Some(snapshot) = &app.rigol_snapshot {
             if let Some(identity) = &snapshot.identity {
                 theme::kv_row(ui, "Identity", identity.to_string());
             }
@@ -431,30 +363,9 @@ fn instrument_section(app: &mut HomeControlApp, ui: &mut Ui) {
                     field_text(&snapshot.averages),
                 );
             }
-        } else {
-            theme::muted(ui, "Connect to start live Rigol polling and controls.");
-        }
-    });
-}
-
-fn waveform_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, ICON_SHOW_CHART, "Waveform Plot", |ui| {
-        render_waveform_toolbar(app, ui);
-
-        if app.rigol_waveform_popout_open {
-            ui.add_space(8.0);
-            popout_placeholder(ui, "Waveform plot is open in a separate window.", &mut app.rigol_waveform_popout_open);
-            return;
-        }
-
-        ui.add_space(8.0);
-        let plot_height = if ui.available_width() >= 1100.0 {
-            520.0
-        } else {
-            430.0
-        };
-        render_waveform_plot(app, ui, "rigol_waveform_plot", plot_height);
-    });
+    } else {
+        theme::muted(ui, "Connect to start live Rigol polling and controls.");
+    }
 }
 
 fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
@@ -499,12 +410,6 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
             theme::muted(ui, &format!("({} Hz)", app.rigol_waveform_rate_hz()));
         }
         waveform_rate_selector(app, ui);
-        if !app.rigol_waveform_popout_open && ui.button("Pop Out").clicked() {
-            app.rigol_waveform_popout_open = true;
-        }
-        if app.rigol_waveform_popout_open && ui.button("Show Inline").clicked() {
-            app.rigol_waveform_popout_open = false;
-        }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             waveform_status_label(app, ui);
@@ -984,22 +889,6 @@ fn waveform_status_label(app: &HomeControlApp, ui: &mut Ui) {
     }
 }
 
-fn timebase_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section_collapsible(ui, ICON_ACCESS_TIME, "Timebase", true, |ui| {
-        if app.rigol_timebase_popout_open {
-            popout_placeholder(ui, "Timebase is open in a separate window.", &mut app.rigol_timebase_popout_open);
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            if ui.small_button("Pop Out").clicked() {
-                app.rigol_timebase_popout_open = true;
-            }
-        });
-        ui.add_space(4.0);
-        render_timebase_content(app, ui);
-    });
-}
-
 fn render_timebase_content(app: &mut HomeControlApp, ui: &mut Ui) {
     let current_scale = app
         .rigol_snapshot
@@ -1028,22 +917,6 @@ fn render_timebase_content(app: &mut HomeControlApp, ui: &mut Ui) {
             app.apply_rigol_timebase_offset();
         }
         theme::muted(ui, &format!("Current {current_offset}"));
-    });
-}
-
-fn trigger_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section_collapsible(ui, ICON_BOLT, "Trigger", true, |ui| {
-        if app.rigol_trigger_popout_open {
-            popout_placeholder(ui, "Trigger is open in a separate window.", &mut app.rigol_trigger_popout_open);
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            if ui.small_button("Pop Out").clicked() {
-                app.rigol_trigger_popout_open = true;
-            }
-        });
-        ui.add_space(4.0);
-        render_trigger_content(app, ui);
     });
 }
 
@@ -1162,22 +1035,6 @@ fn render_trigger_content(app: &mut HomeControlApp, ui: &mut Ui) {
         });
 }
 
-fn channel_controls_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section_collapsible(ui, ICON_GRAPHIC_EQ, "Channels", true, |ui| {
-        if app.rigol_channels_popout_open {
-            popout_placeholder(ui, "Channels is open in a separate window.", &mut app.rigol_channels_popout_open);
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            if ui.small_button("Pop Out").clicked() {
-                app.rigol_channels_popout_open = true;
-            }
-        });
-        ui.add_space(4.0);
-        render_channels_content(app, ui);
-    });
-}
-
 fn render_channels_content(app: &mut HomeControlApp, ui: &mut Ui) {
     let Some(snapshot) = app.rigol_snapshot.clone() else {
         theme::muted(ui, "Connect to configure channels.");
@@ -1197,22 +1054,6 @@ fn render_channels_content(app: &mut HomeControlApp, ui: &mut Ui) {
     }
 }
 
-fn measurements_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, ICON_SPEED, "Live Measurements", |ui| {
-        if app.rigol_measurements_popout_open {
-            popout_placeholder(ui, "Live Measurements is open in a separate window.", &mut app.rigol_measurements_popout_open);
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            if ui.small_button("Pop Out").clicked() {
-                app.rigol_measurements_popout_open = true;
-            }
-        });
-        ui.add_space(4.0);
-        render_measurements_content(app, ui);
-    });
-}
-
 fn render_measurements_content(app: &mut HomeControlApp, ui: &mut Ui) {
     let slots = app.settings.rigol_measurement_slots.clone();
     if ui.available_width() >= 900.0 {
@@ -1226,14 +1067,6 @@ fn render_measurements_content(app: &mut HomeControlApp, ui: &mut Ui) {
             render_measurement_card(app, ui, index, slot_config);
         }
     }
-}
-
-fn screenshot_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section(ui, ICON_MONITOR, "Screen Preview", |ui| {
-        render_screenshot_toolbar(app, ui);
-        ui.add_space(6.0);
-        render_screenshot_image(app, ui, 560.0, 240.0);
-    });
 }
 
 fn render_screenshot_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
@@ -1254,13 +1087,6 @@ fn render_screenshot_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
             .clicked()
         {
             app.save_screenshot_to_file();
-        }
-
-        if ui
-            .add_enabled(has_image, egui::Button::new("Pop Out"))
-            .clicked()
-        {
-            app.screenshot_popout_open = true;
         }
 
         ui.checkbox(&mut app.screenshot_auto_refresh, "Auto-refresh");
@@ -1328,117 +1154,113 @@ fn render_screenshot_image(app: &HomeControlApp, ui: &mut Ui, max_width: f32, em
     }
 }
 
-fn export_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section_collapsible(ui, ICON_DOWNLOAD, "Data Export", true, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Save Screenshot to File").clicked() {
-                app.save_rigol_screenshot();
-            }
-            ComboBox::from_label("Channel")
-                .selected_text(format!("CH{}", app.rigol_waveform_channel))
-                .show_ui(ui, |ui| {
-                    for ch in 1..=4 {
-                        if ui
-                            .selectable_label(app.rigol_waveform_channel == ch, format!("CH{ch}"))
-                            .clicked()
-                        {
-                            app.set_rigol_waveform_channel(ch);
-                            ui.close_menu();
-                        }
+fn export_content(app: &mut HomeControlApp, ui: &mut Ui) {
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Save Screenshot to File").clicked() {
+            app.save_rigol_screenshot();
+        }
+        ComboBox::from_label("Channel")
+            .selected_text(format!("CH{}", app.rigol_waveform_channel))
+            .show_ui(ui, |ui| {
+                for ch in 1..=4 {
+                    if ui
+                        .selectable_label(app.rigol_waveform_channel == ch, format!("CH{ch}"))
+                        .clicked()
+                    {
+                        app.set_rigol_waveform_channel(ch);
+                        ui.close_menu();
                     }
-                });
-            if ui.button("Export Waveform CSV").clicked() {
-                app.export_rigol_waveform();
-            }
-        });
-        theme::muted(
-            ui,
-            "Waveform export stops acquisition, reads memory, writes CSV, then resumes.",
-        );
-    });
-}
-
-fn console_section(app: &mut HomeControlApp, ui: &mut Ui) {
-    theme::section_collapsible(ui, ICON_TERMINAL, "SCPI Console", false, |ui| {
-        ui.horizontal(|ui| {
-            let response = ui.add(
-                TextEdit::singleline(&mut app.rigol_console_input)
-                    .desired_width(400.0)
-                    .hint_text("Enter SCPI command..."),
-            );
-            if response.has_focus() {
-                if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
-                    app.console_history_up();
-                }
-                if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
-                    app.console_history_down();
-                }
-            }
-            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                if app.rigol_console_input.trim().ends_with('?') {
-                    app.send_rigol_query();
-                } else {
-                    app.send_rigol_command();
-                }
-            }
-            if ui.button("Query").clicked() {
-                app.send_rigol_query();
-            }
-            if ui.button("Send").clicked() {
-                app.send_rigol_command();
-            }
-            if ui.button("Clear").clicked() {
-                app.rigol_console_history.clear();
-            }
-        });
-        theme::muted(
-            ui,
-            "Press Enter to auto-detect query vs command. Use Query for '?' commands, Send for writes.",
-        );
-
-        ui.add_space(4.0);
-        ScrollArea::vertical()
-            .max_height(240.0)
-            .id_salt("scpi_console")
-            .show(ui, |ui| {
-                if app.rigol_console_history.is_empty() {
-                    theme::muted(ui, "No console history yet.");
-                }
-                for entry in app.rigol_console_history.iter().rev() {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(&entry.timestamp)
-                                .size(11.0)
-                                .monospace()
-                                .color(theme::MUTED),
-                        );
-                        ui.label(
-                            RichText::new(&entry.command)
-                                .size(11.0)
-                                .monospace()
-                                .color(theme::ACCENT_WARM),
-                        );
-                    });
-                    if let Some(response) = &entry.response {
-                        ui.label(
-                            RichText::new(format!("  {response}"))
-                                .size(11.0)
-                                .monospace()
-                                .color(theme::TEXT_SECONDARY),
-                        );
-                    }
-                    if let Some(error) = &entry.error {
-                        ui.label(
-                            RichText::new(format!("  {error}"))
-                                .size(11.0)
-                                .monospace()
-                                .color(theme::ERROR),
-                        );
-                    }
-                    ui.add_space(2.0);
                 }
             });
+        if ui.button("Export Waveform CSV").clicked() {
+            app.export_rigol_waveform();
+        }
     });
+    theme::muted(
+        ui,
+        "Waveform export stops acquisition, reads memory, writes CSV, then resumes.",
+    );
+}
+
+fn console_content(app: &mut HomeControlApp, ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        let response = ui.add(
+            TextEdit::singleline(&mut app.rigol_console_input)
+                .desired_width(400.0)
+                .hint_text("Enter SCPI command..."),
+        );
+        if response.has_focus() {
+            if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+                app.console_history_up();
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                app.console_history_down();
+            }
+        }
+        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if app.rigol_console_input.trim().ends_with('?') {
+                app.send_rigol_query();
+            } else {
+                app.send_rigol_command();
+            }
+        }
+        if ui.button("Query").clicked() {
+            app.send_rigol_query();
+        }
+        if ui.button("Send").clicked() {
+            app.send_rigol_command();
+        }
+        if ui.button("Clear").clicked() {
+            app.rigol_console_history.clear();
+        }
+    });
+    theme::muted(
+        ui,
+        "Press Enter to auto-detect query vs command. Use Query for '?' commands, Send for writes.",
+    );
+
+    ui.add_space(4.0);
+    ScrollArea::vertical()
+        .max_height(240.0)
+        .id_salt("scpi_console")
+        .show(ui, |ui| {
+            if app.rigol_console_history.is_empty() {
+                theme::muted(ui, "No console history yet.");
+            }
+            for entry in app.rigol_console_history.iter().rev() {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&entry.timestamp)
+                            .size(11.0)
+                            .monospace()
+                            .color(theme::MUTED),
+                    );
+                    ui.label(
+                        RichText::new(&entry.command)
+                            .size(11.0)
+                            .monospace()
+                            .color(theme::ACCENT_WARM),
+                    );
+                });
+                if let Some(response) = &entry.response {
+                    ui.label(
+                        RichText::new(format!("  {response}"))
+                            .size(11.0)
+                            .monospace()
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                }
+                if let Some(error) = &entry.error {
+                    ui.label(
+                        RichText::new(format!("  {error}"))
+                            .size(11.0)
+                            .monospace()
+                            .color(theme::ERROR),
+                    );
+                }
+                ui.add_space(2.0);
+            }
+        });
 }
 
 fn render_channel_card(

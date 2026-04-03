@@ -11,6 +11,7 @@ use crate::core::types::AppTab;
 use crate::devices::rigol::model::{
     MeasurementSlotConfig, default_measurement_slots, normalize_measurement_slots,
 };
+use crate::ui::card_layout::{CardLayouts, LayoutProfiles};
 
 const SETTINGS_FILE_NAME: &str = "settings.toml";
 
@@ -33,6 +34,10 @@ pub struct AppSettings {
     pub hanmatek_timeout_ms: u64,
     pub selected_tab: AppTab,
     pub export_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub card_layouts: CardLayouts,
+    #[serde(default)]
+    pub layout_profiles: LayoutProfiles,
 }
 
 impl Default for AppSettings {
@@ -49,6 +54,8 @@ impl Default for AppSettings {
             hanmatek_timeout_ms: 400,
             selected_tab: AppTab::Overview,
             export_dir: None,
+            card_layouts: CardLayouts::default(),
+            layout_profiles: LayoutProfiles::default(),
         }
     }
 }
@@ -136,6 +143,7 @@ mod tests {
     use super::{AppSettings, deserialize_settings, serialize_settings};
     use crate::core::types::AppTab;
     use crate::devices::rigol::model::{MeasurementKind, MeasurementSlotConfig};
+    use crate::ui::card_layout::{CardLayouts, LayoutProfiles};
 
     #[test]
     fn settings_round_trip() {
@@ -168,6 +176,8 @@ mod tests {
             hanmatek_timeout_ms: 450,
             selected_tab: AppTab::Hanmatek,
             export_dir: Some("/tmp".into()),
+            card_layouts: CardLayouts::default(),
+            layout_profiles: LayoutProfiles::default(),
         };
 
         let encoded = serialize_settings(&settings).unwrap();

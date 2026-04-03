@@ -80,6 +80,7 @@ impl WaveformCursorTarget {
 pub struct HomeControlApp {
     pub(crate) settings: AppSettings,
     pub(crate) settings_dirty: bool,
+    pub(crate) card_layout_force_reposition: bool,
     pub(crate) status: String,
     pub(crate) logs: LogStore,
     // Rigol
@@ -98,7 +99,6 @@ pub struct HomeControlApp {
     pub(crate) rigol_waveform_status: WaveformStatus,
     pub(crate) rigol_waveform_error: Option<String>,
     pub(crate) rigol_waveform_last_fetch: Option<Instant>,
-    pub(crate) rigol_waveform_popout_open: bool,
     pub(crate) rigol_waveform_plot_hovered: bool,
     pub(crate) rigol_waveform_time_cursors: [Option<f64>; 2],
     pub(crate) rigol_waveform_voltage_cursors: [Option<f64>; 2],
@@ -111,17 +111,12 @@ pub struct HomeControlApp {
     pub(crate) rigol_timebase_offset_input: String,
     pub(crate) rigol_trigger_source_channel: u8,
     pub(crate) rigol_trigger_level_input: String,
-    pub(crate) rigol_channels_popout_open: bool,
-    pub(crate) rigol_timebase_popout_open: bool,
-    pub(crate) rigol_trigger_popout_open: bool,
-    pub(crate) rigol_measurements_popout_open: bool,
     // Screenshot preview
     pub(crate) screenshot_texture: Option<egui::TextureHandle>,
     pub(crate) screenshot_status: ScreenshotStatus,
     pub(crate) screenshot_error: Option<String>,
     pub(crate) screenshot_last_fetch: Option<Instant>,
     pub(crate) screenshot_auto_refresh: bool,
-    pub(crate) screenshot_popout_open: bool,
     pub(crate) screenshot_png_cache: Option<Vec<u8>>,
     // Hanmatek
     pub(crate) hanmatek_runtime: HanmatekRuntimeHandle,
@@ -147,6 +142,7 @@ impl HomeControlApp {
         let mut app = Self {
             settings,
             settings_dirty: false,
+            card_layout_force_reposition: false,
             status: "Ready".to_string(),
             logs: LogStore::default(),
             rigol_runtime: RigolRuntimeHandle::spawn(cc.egui_ctx.clone()),
@@ -164,7 +160,6 @@ impl HomeControlApp {
             rigol_waveform_status: WaveformStatus::Idle,
             rigol_waveform_error: None,
             rigol_waveform_last_fetch: None,
-            rigol_waveform_popout_open: false,
             rigol_waveform_plot_hovered: false,
             rigol_waveform_time_cursors: [None, None],
             rigol_waveform_voltage_cursors: [None, None],
@@ -177,16 +172,11 @@ impl HomeControlApp {
             rigol_timebase_offset_input: String::new(),
             rigol_trigger_source_channel: 1,
             rigol_trigger_level_input: String::new(),
-            rigol_channels_popout_open: false,
-            rigol_timebase_popout_open: false,
-            rigol_trigger_popout_open: false,
-            rigol_measurements_popout_open: false,
             screenshot_texture: None,
             screenshot_status: ScreenshotStatus::Idle,
             screenshot_error: None,
             screenshot_last_fetch: None,
             screenshot_auto_refresh: false,
-            screenshot_popout_open: false,
             screenshot_png_cache: None,
             hanmatek_runtime: HanmatekRuntimeHandle::spawn(cc.egui_ctx.clone()),
             hanmatek_connection: ConnectionState::Disconnected,
@@ -198,6 +188,12 @@ impl HomeControlApp {
             hanmatek_ocp_input: String::new(),
             hanmatek_opp_input: String::new(),
         };
+
+        // Apply startup profile if one is configured.
+        if let Some(layouts) = app.settings.layout_profiles.startup_layouts() {
+            app.settings.card_layouts = layouts;
+            app.card_layout_force_reposition = true;
+        }
 
         if let Some(message) = startup_log {
             app.record(
@@ -1213,6 +1209,129 @@ impl eframe::App for HomeControlApp {
                 ui.add_space(4.0);
                 theme::connection_indicator(ui, "Hanmatek", &self.hanmatek_connection);
 
+                // ── Layout profiles ──
+                ui.add_space(16.0);
+                ui.separator();
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new("Layout Profiles")
+                        .size(11.0)
+                        .color(theme::MUTED),
+                );
+                ui.add_space(4.0);
+
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Reset Layout").size(10.0).color(theme::WARN),
+                        )
+                        .stroke(egui::Stroke::new(1.0, theme::WARN.gamma_multiply(0.3))),
+                    )
+                    .on_hover_text("Clear all card positions and reset to defaults")
+                    .clicked()
+                {
+                    self.settings.card_layouts = ui::card_layout::CardLayouts::default();
+                    self.card_layout_force_reposition = true;
+                    self.mark_settings_dirty();
+                }
+
+                ui.add_space(6.0);
+
+                let profile_count = self.settings.layout_profiles.slots.len();
+                for slot in 0..profile_count {
+                    let has_data = self.settings.layout_profiles.slots[slot].layouts.is_some();
+                    let is_startup = self.settings.layout_profiles.startup_profile == Some(slot);
+                    let name = self.settings.layout_profiles.slots[slot].name.clone();
+                    ui.horizontal(|ui| {
+                        ui.set_min_width(150.0);
+
+                        // Star icon: toggle startup default
+                        let star_color = if is_startup { theme::ACCENT } else { theme::MUTED };
+                        let star_text = if is_startup { "\u{2605}" } else { "\u{2606}" };
+                        let star_tip = if is_startup {
+                            "This profile loads on startup. Click to unset."
+                        } else if has_data {
+                            "Set as startup default"
+                        } else {
+                            "Save a layout first to set as default"
+                        };
+                        if ui
+                            .add_enabled(
+                                has_data || is_startup,
+                                egui::Button::new(
+                                    RichText::new(star_text).size(12.0).color(star_color),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text(star_tip)
+                            .clicked()
+                        {
+                            self.settings.layout_profiles.toggle_startup(slot);
+                            self.mark_settings_dirty();
+                        }
+
+                        ui.label(
+                            RichText::new(&name)
+                                .size(11.0)
+                                .color(if has_data { theme::TEXT_SECONDARY } else { theme::MUTED }),
+                        );
+
+                        ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                            // Delete
+                            if ui
+                                .add_enabled(
+                                    has_data,
+                                    egui::Button::new(
+                                        RichText::new("\u{00D7}").size(12.0).color(theme::ERROR),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_text("Delete this profile")
+                                .clicked()
+                            {
+                                self.settings.layout_profiles.delete_slot(slot);
+                                self.mark_settings_dirty();
+                            }
+                            // Save
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Save").size(10.0).color(theme::ACCENT),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_text("Save current layout to this slot")
+                                .clicked()
+                            {
+                                self.settings
+                                    .layout_profiles
+                                    .save_to_slot(slot, &self.settings.card_layouts);
+                                self.mark_settings_dirty();
+                            }
+                            // Load
+                            if ui
+                                .add_enabled(
+                                    has_data,
+                                    egui::Button::new(
+                                        RichText::new("Load").size(10.0).color(theme::OK),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_text("Restore layout from this profile")
+                                .clicked()
+                            {
+                                if let Some(layouts) =
+                                    self.settings.layout_profiles.load_from_slot(slot).cloned()
+                                {
+                                    self.settings.card_layouts = layouts;
+                                    self.card_layout_force_reposition = true;
+                                    self.mark_settings_dirty();
+                                }
+                            }
+                        });
+                    });
+                }
+
                 // Bottom spacer
                 ui.with_layout(Layout::bottom_up(egui::Align::Center), |ui| {
                     ui.add_space(8.0);
@@ -1220,19 +1339,19 @@ impl eframe::App for HomeControlApp {
             });
 
         // ── Central content ──
-        CentralPanel::default().show(ctx, |ui| match self.settings.selected_tab {
-            AppTab::Overview => ui::overview::show(self, ui),
-            AppTab::Rigol => ui::rigol::show(self, ui),
-            AppTab::Hanmatek => ui::hanmatek::show(self, ui),
-            AppTab::Logs => ui::logs::show(self, ui),
+        CentralPanel::default().show(ctx, |ui| {
+            // Logs is the only tab that renders inline; others use floating card windows.
+            if self.settings.selected_tab == AppTab::Logs {
+                ui::logs::show(self, ui);
+            }
         });
 
-        ui::rigol::show_waveform_window(self, ctx);
-        ui::rigol::show_screenshot_window(self, ctx);
-        ui::rigol::show_channels_window(self, ctx);
-        ui::rigol::show_timebase_window(self, ctx);
-        ui::rigol::show_trigger_window(self, ctx);
-        ui::rigol::show_measurements_window(self, ctx);
+        match self.settings.selected_tab {
+            AppTab::Overview => ui::overview::show(self, ctx),
+            AppTab::Rigol => ui::rigol::show(self, ctx),
+            AppTab::Hanmatek => ui::hanmatek::show(self, ctx),
+            AppTab::Logs => {} // rendered inline above
+        };
 
         // ── Bottom status bar ──
         TopBottomPanel::bottom("status_bar")
@@ -1243,6 +1362,9 @@ impl eframe::App for HomeControlApp {
                     ui.label(RichText::new(&self.status).small().color(theme::MUTED));
                 });
             });
+
+        // Clear the force-reposition flag so it only applies for one frame.
+        self.card_layout_force_reposition = false;
 
         self.persist_settings_if_needed();
     }
