@@ -7,12 +7,13 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-use crate::devices::hanmatek::model::ProtectionStatus;
+use crate::devices::hanmatek::model::{MemoryPreset, PRESET_COUNT, ProtectionStatus};
 use crate::protocol::modbus::{ModbusClient, ModbusError};
 use crate::transport::serial::{SerialConfig, SerialError, SerialTransport, Transport};
 
 const REG_OUTPUT: u16 = 0x0001;
 const REG_PROTECTION_STATUS: u16 = 0x0002;
+const REG_MODEL: u16 = 0x0003;
 const REG_VOLTAGE_DISPLAY: u16 = 0x0010;
 const REG_CURRENT_DISPLAY: u16 = 0x0011;
 const REG_POWER_DISPLAY_HIGH: u16 = 0x0012;
@@ -21,6 +22,9 @@ const REG_OCP: u16 = 0x0021;
 const REG_OPP_HIGH: u16 = 0x0022;
 const REG_VOLTAGE_SETPOINT: u16 = 0x0030;
 const REG_CURRENT_SETPOINT: u16 = 0x0031;
+const REG_PRESET_BASE: u16 = 0x1000;
+const REG_PRESET_STRIDE: u16 = 0x0010;
+const REG_BUZZER: u16 = 0x8804;
 const REG_COMM_ADDRESS: u16 = 0x9999;
 
 const VOLTAGE_LIMIT: f32 = 30.0;
@@ -140,6 +144,65 @@ impl<T: Transport> HanmatekHm310t<T> {
 
     pub fn get_opp(&mut self) -> Result<f32, DeviceError> {
         Ok(self.read_u32(REG_OPP_HIGH)? as f32 / 100.0)
+    }
+
+    pub fn set_opp(&mut self, value: f32) -> Result<(), DeviceError> {
+        let max = VOLTAGE_LIMIT * CURRENT_LIMIT; // 300 W
+        let clamped = validate_and_clamp(value, max, "opp")?;
+        let encoded = (clamped * 100.0).round() as u32;
+        let high = ((encoded >> 16) & 0xFFFF) as u16;
+        let low = (encoded & 0xFFFF) as u16;
+        self.client.write_single_register(REG_OPP_HIGH, high)?;
+        self.client
+            .write_single_register(REG_OPP_HIGH + 1, low)?;
+        Ok(())
+    }
+
+    pub fn get_model(&mut self) -> Result<u16, DeviceError> {
+        Ok(self.client.read_holding_register(REG_MODEL)?)
+    }
+
+    /// Returns `None` when the device doesn't expose the buzzer register
+    /// (e.g. some models only allow access via the hidden config menu).
+    pub fn try_get_buzzer(&mut self) -> Option<bool> {
+        self.client
+            .read_holding_register(REG_BUZZER)
+            .ok()
+            .map(|v| v != 0)
+    }
+
+    pub fn set_buzzer(&mut self, enabled: bool) -> Result<(), DeviceError> {
+        self.client
+            .write_single_register(REG_BUZZER, if enabled { 1 } else { 0 })?;
+        Ok(())
+    }
+
+    pub fn get_preset(&mut self, slot: u8) -> Result<MemoryPreset, DeviceError> {
+        assert!((slot as usize) < PRESET_COUNT, "preset slot out of range");
+        let base = REG_PRESET_BASE + (slot as u16) * REG_PRESET_STRIDE;
+        let regs = self.client.read_holding_registers(base, 2)?;
+        Ok(MemoryPreset {
+            voltage: regs[0] as f32 / 100.0,
+            current: regs[1] as f32 / 1000.0,
+        })
+    }
+
+    pub fn set_preset(&mut self, slot: u8, preset: &MemoryPreset) -> Result<(), DeviceError> {
+        assert!((slot as usize) < PRESET_COUNT, "preset slot out of range");
+        let base = REG_PRESET_BASE + (slot as u16) * REG_PRESET_STRIDE;
+        let v = clamp_and_encode(preset.voltage, VOLTAGE_LIMIT, 100.0, "preset_voltage")?;
+        let i = clamp_and_encode(preset.current, CURRENT_LIMIT, 1000.0, "preset_current")?;
+        self.client.write_single_register(base, v)?;
+        self.client.write_single_register(base + 1, i)?;
+        Ok(())
+    }
+
+    pub fn get_all_presets(&mut self) -> Result<[MemoryPreset; PRESET_COUNT], DeviceError> {
+        let mut presets = [MemoryPreset::default(); PRESET_COUNT];
+        for i in 0..PRESET_COUNT {
+            presets[i] = self.get_preset(i as u8)?;
+        }
+        Ok(presets)
     }
 
     fn read_u32(&mut self, high_register: u16) -> Result<u32, DeviceError> {

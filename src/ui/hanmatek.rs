@@ -1,6 +1,7 @@
 use eframe::egui::{self, ComboBox, RichText, ScrollArea, TextEdit, Ui};
 
 use crate::app::HomeControlApp;
+use crate::devices::hanmatek::model::PRESET_COUNT;
 use crate::ui::theme;
 
 pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
@@ -10,24 +11,26 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
         if let Some(snapshot) = &app.hanmatek_snapshot {
             let snapshot = snapshot.clone();
 
+            measurements_section(&snapshot, ui);
+
             if ui.available_width() >= 800.0 {
                 ui.columns(2, |cols| {
                     connection_section(app, &mut cols[0]);
                     output_state_section(app, &snapshot, &mut cols[0]);
-                    device_details_section(app, &snapshot, &mut cols[0]);
+                    presets_section(app, &snapshot, &mut cols[0]);
 
                     setpoints_section(app, &snapshot, &mut cols[1]);
                     protection_section(app, &snapshot, &mut cols[1]);
+                    device_details_section(app, &snapshot, &mut cols[1]);
                 });
             } else {
                 connection_section(app, ui);
                 output_state_section(app, &snapshot, ui);
                 setpoints_section(app, &snapshot, ui);
                 protection_section(app, &snapshot, ui);
+                presets_section(app, &snapshot, ui);
                 device_details_section(app, &snapshot, ui);
             }
-
-            measurements_section(&snapshot, ui);
         } else {
             connection_section(app, ui);
 
@@ -273,9 +276,17 @@ fn protection_section(
             app.apply_hanmatek_ocp();
         }
 
-        ui.add_space(4.0);
-        theme::kv_row(ui, "OPP", format!("{:.2} W (read-only)", snapshot.opp));
+        if setpoint_row(
+            ui,
+            "OPP",
+            "W",
+            &mut app.hanmatek_opp_input,
+            format!("Set: {:.2} W", snapshot.opp),
+        ) {
+            app.apply_hanmatek_opp();
+        }
 
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.add_sized(
                 [140.0, 18.0],
@@ -290,7 +301,7 @@ fn protection_section(
             } else {
                 for label in snapshot.protection_status.active_labels() {
                     let color = match label {
-                        "OVP" | "OCP" | "OPP" => theme::ERROR,
+                        "OVP" | "OCP" | "OPP" | "OTP" | "SCP" => theme::ERROR,
                         _ => theme::WARN,
                     };
                     egui::Frame::NONE
@@ -308,12 +319,54 @@ fn protection_section(
     });
 }
 
+fn presets_section(
+    app: &mut HomeControlApp,
+    snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
+    ui: &mut Ui,
+) {
+    theme::section(ui, "Memory Presets", |ui| {
+        theme::muted(
+            ui,
+            "Save current setpoints or recall stored presets (M1–M6).",
+        );
+        ui.add_space(4.0);
+
+        for i in 0..PRESET_COUNT {
+            let preset = &snapshot.presets[i];
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [32.0, 18.0],
+                    egui::Label::new(
+                        RichText::new(format!("M{}", i + 1))
+                            .size(12.0)
+                            .strong()
+                            .color(theme::ACCENT),
+                    ),
+                );
+                ui.label(
+                    RichText::new(format!("{:.2} V / {:.3} A", preset.voltage, preset.current))
+                        .size(12.0)
+                        .color(theme::TEXT),
+                );
+                ui.add_space(8.0);
+                if ui.button("Recall").clicked() {
+                    app.recall_hanmatek_preset(i as u8);
+                }
+                if ui.button("Save").clicked() {
+                    app.save_hanmatek_preset(i as u8);
+                }
+            });
+        }
+    });
+}
+
 fn device_details_section(
     app: &mut HomeControlApp,
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
 ) {
     theme::section_collapsible(ui, "Device Details", false, |ui| {
+        theme::kv_row(ui, "Model", format!("{}", snapshot.model_id));
         theme::kv_row(
             ui,
             "Comm Address",
@@ -321,6 +374,36 @@ fn device_details_section(
         );
         theme::kv_row(ui, "Serial Port", app.settings.hanmatek_port.clone());
         theme::kv_row(ui, "Baud Rate", app.settings.hanmatek_baud.to_string());
+
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [140.0, 18.0],
+                egui::Label::new(RichText::new("Buzzer").size(12.0).color(theme::MUTED)),
+            );
+            match snapshot.buzzer_enabled {
+                Some(enabled) => {
+                    let (label, color) = if enabled {
+                        ("ON", theme::OK)
+                    } else {
+                        ("OFF", theme::MUTED)
+                    };
+                    if ui
+                        .button(RichText::new(label).size(12.0).color(color))
+                        .clicked()
+                    {
+                        app.set_hanmatek_buzzer(!enabled);
+                    }
+                }
+                None => {
+                    ui.label(
+                        RichText::new("not available")
+                            .size(11.0)
+                            .color(theme::MUTED),
+                    );
+                }
+            }
+        });
     });
 }
 

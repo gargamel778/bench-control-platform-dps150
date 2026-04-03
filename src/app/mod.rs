@@ -129,6 +129,7 @@ pub struct HomeControlApp {
     pub(crate) hanmatek_current_input: String,
     pub(crate) hanmatek_ovp_input: String,
     pub(crate) hanmatek_ocp_input: String,
+    pub(crate) hanmatek_opp_input: String,
 }
 
 impl HomeControlApp {
@@ -189,6 +190,7 @@ impl HomeControlApp {
             hanmatek_current_input: String::new(),
             hanmatek_ovp_input: String::new(),
             hanmatek_ocp_input: String::new(),
+            hanmatek_opp_input: String::new(),
         };
 
         if let Some(message) = startup_log {
@@ -788,9 +790,37 @@ impl HomeControlApp {
         }
     }
 
+    pub(crate) fn apply_hanmatek_opp(&mut self) {
+        match self.hanmatek_opp_input.trim().parse::<f32>() {
+            Ok(value) => self.hanmatek_runtime.send(HanmatekCommand::SetOpp(value)),
+            Err(error) => self.report_parse_error("OPP", error),
+        }
+    }
+
     pub(crate) fn set_hanmatek_output(&mut self, enabled: bool) {
         self.hanmatek_runtime
             .send(HanmatekCommand::SetOutput(enabled));
+    }
+
+    pub(crate) fn set_hanmatek_buzzer(&mut self, enabled: bool) {
+        self.hanmatek_runtime
+            .send(HanmatekCommand::SetBuzzer(enabled));
+    }
+
+    pub(crate) fn save_hanmatek_preset(&mut self, slot: u8) {
+        if let Some(snapshot) = &self.hanmatek_snapshot {
+            let preset = crate::devices::hanmatek::model::MemoryPreset {
+                voltage: snapshot.voltage_setpoint,
+                current: snapshot.current_setpoint,
+            };
+            self.hanmatek_runtime
+                .send(HanmatekCommand::SavePreset(slot, preset));
+        }
+    }
+
+    pub(crate) fn recall_hanmatek_preset(&mut self, slot: u8) {
+        self.hanmatek_runtime
+            .send(HanmatekCommand::RecallPreset(slot));
     }
 
     fn report_parse_error(&mut self, label: &str, error: impl std::fmt::Display) {
@@ -811,6 +841,9 @@ impl HomeControlApp {
         }
         if self.hanmatek_ocp_input.is_empty() {
             self.hanmatek_ocp_input = format!("{:.2}", snapshot.ocp);
+        }
+        if self.hanmatek_opp_input.is_empty() {
+            self.hanmatek_opp_input = format!("{:.2}", snapshot.opp);
         }
     }
 
@@ -1131,11 +1164,9 @@ impl eframe::App for HomeControlApp {
                 ui.add_space(4.0);
                 theme::connection_indicator(ui, "Hanmatek", &self.hanmatek_connection);
 
-                // Push to bottom
+                // Bottom spacer
                 ui.with_layout(Layout::bottom_up(egui::Align::Center), |ui| {
                     ui.add_space(8.0);
-                    theme::muted(ui, "Rust / egui");
-                    ui.add_space(2.0);
                 });
             });
 
