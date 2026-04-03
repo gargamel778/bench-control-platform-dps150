@@ -98,7 +98,6 @@ pub struct HomeControlApp {
     pub(crate) rigol_waveform_status: WaveformStatus,
     pub(crate) rigol_waveform_error: Option<String>,
     pub(crate) rigol_waveform_last_fetch: Option<Instant>,
-    pub(crate) rigol_waveform_popout_open: bool,
     pub(crate) rigol_waveform_plot_hovered: bool,
     pub(crate) rigol_waveform_time_cursors: [Option<f64>; 2],
     pub(crate) rigol_waveform_voltage_cursors: [Option<f64>; 2],
@@ -111,17 +110,12 @@ pub struct HomeControlApp {
     pub(crate) rigol_timebase_offset_input: String,
     pub(crate) rigol_trigger_source_channel: u8,
     pub(crate) rigol_trigger_level_input: String,
-    pub(crate) rigol_channels_popout_open: bool,
-    pub(crate) rigol_timebase_popout_open: bool,
-    pub(crate) rigol_trigger_popout_open: bool,
-    pub(crate) rigol_measurements_popout_open: bool,
     // Screenshot preview
     pub(crate) screenshot_texture: Option<egui::TextureHandle>,
     pub(crate) screenshot_status: ScreenshotStatus,
     pub(crate) screenshot_error: Option<String>,
     pub(crate) screenshot_last_fetch: Option<Instant>,
     pub(crate) screenshot_auto_refresh: bool,
-    pub(crate) screenshot_popout_open: bool,
     pub(crate) screenshot_png_cache: Option<Vec<u8>>,
     // Hanmatek
     pub(crate) hanmatek_runtime: HanmatekRuntimeHandle,
@@ -164,7 +158,6 @@ impl HomeControlApp {
             rigol_waveform_status: WaveformStatus::Idle,
             rigol_waveform_error: None,
             rigol_waveform_last_fetch: None,
-            rigol_waveform_popout_open: false,
             rigol_waveform_plot_hovered: false,
             rigol_waveform_time_cursors: [None, None],
             rigol_waveform_voltage_cursors: [None, None],
@@ -177,16 +170,11 @@ impl HomeControlApp {
             rigol_timebase_offset_input: String::new(),
             rigol_trigger_source_channel: 1,
             rigol_trigger_level_input: String::new(),
-            rigol_channels_popout_open: false,
-            rigol_timebase_popout_open: false,
-            rigol_trigger_popout_open: false,
-            rigol_measurements_popout_open: false,
             screenshot_texture: None,
             screenshot_status: ScreenshotStatus::Idle,
             screenshot_error: None,
             screenshot_last_fetch: None,
             screenshot_auto_refresh: false,
-            screenshot_popout_open: false,
             screenshot_png_cache: None,
             hanmatek_runtime: HanmatekRuntimeHandle::spawn(cc.egui_ctx.clone()),
             hanmatek_connection: ConnectionState::Disconnected,
@@ -1220,19 +1208,19 @@ impl eframe::App for HomeControlApp {
             });
 
         // ── Central content ──
-        CentralPanel::default().show(ctx, |ui| match self.settings.selected_tab {
-            AppTab::Overview => ui::overview::show(self, ui),
-            AppTab::Rigol => ui::rigol::show(self, ui),
-            AppTab::Hanmatek => ui::hanmatek::show(self, ui),
-            AppTab::Logs => ui::logs::show(self, ui),
+        CentralPanel::default().show(ctx, |ui| {
+            // Logs is the only tab that renders inline; others use floating card windows.
+            if self.settings.selected_tab == AppTab::Logs {
+                ui::logs::show(self, ui);
+            }
         });
 
-        ui::rigol::show_waveform_window(self, ctx);
-        ui::rigol::show_screenshot_window(self, ctx);
-        ui::rigol::show_channels_window(self, ctx);
-        ui::rigol::show_timebase_window(self, ctx);
-        ui::rigol::show_trigger_window(self, ctx);
-        ui::rigol::show_measurements_window(self, ctx);
+        match self.settings.selected_tab {
+            AppTab::Overview => ui::overview::show(self, ctx),
+            AppTab::Rigol => ui::rigol::show(self, ctx),
+            AppTab::Hanmatek => ui::hanmatek::show(self, ctx),
+            AppTab::Logs => {} // rendered inline above
+        };
 
         // ── Bottom status bar ──
         TopBottomPanel::bottom("status_bar")
