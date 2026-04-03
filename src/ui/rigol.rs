@@ -409,12 +409,6 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
             theme::muted(ui, &format!("({} Hz)", app.rigol_waveform_rate_hz()));
         }
         waveform_rate_selector(app, ui);
-        if ui
-            .add_enabled(has_cached_waveforms, egui::Button::new("Center"))
-            .clicked()
-        {
-            app.rigol_waveform_plot_reset = true;
-        }
         if !app.rigol_waveform_popout_open && ui.button("Pop Out").clicked() {
             app.rigol_waveform_popout_open = true;
         }
@@ -510,17 +504,13 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
             let voltage_cursors = app.rigol_waveform_voltage_cursors;
             let active_cursor = app.rigol_waveform_cursor_target;
 
-            let should_reset = std::mem::take(&mut app.rigol_waveform_plot_reset);
-
-            let mut plot = Plot::new(plot_id)
+            let plot = Plot::new(plot_id)
                 .height(plot_height)
                 .legend(Legend::default())
                 .allow_boxed_zoom(false)
                 .allow_drag(active_cursor.is_none())
-                .allow_scroll(true);
-            if should_reset {
-                plot = plot.reset();
-            }
+                .allow_scroll(false)
+                .auto_bounds(egui::Vec2b::new(true, true));
             let plot_response = plot.show(ui, |plot_ui| {
                 for trace in &visible_waveforms {
                     if trace.points.is_empty() {
@@ -1337,31 +1327,22 @@ fn render_channel_card(
                     }
                 });
 
-            ComboBox::from_id_salt(format!("rigol_bwlimit_{}", channel.channel))
-                .selected_text(format!(
-                    "BW: {}",
-                    field_text(&channel.bandwidth_limit)
-                ))
-                .show_ui(ui, |ui| {
-                    for limit in [
-                        BandwidthLimit::Off,
-                        BandwidthLimit::Mhz20,
-                        BandwidthLimit::Mhz100,
-                        BandwidthLimit::Mhz200,
-                    ] {
-                        if ui
-                            .add_enabled(
-                                app.rigol_connection.is_connected(),
-                                egui::Button::new(limit.to_string())
-                                    .selected(channel.bandwidth_limit.value == Some(limit)),
-                            )
-                            .clicked()
-                        {
-                            app.set_rigol_channel_bandwidth_limit(channel.channel, limit);
-                            ui.close_menu();
-                        }
-                    }
-                });
+            let bw_limited = channel.bandwidth_limit.value == Some(BandwidthLimit::Mhz20);
+            if ui
+                .add_enabled(
+                    app.rigol_connection.is_connected(),
+                    egui::Button::new(if bw_limited { "BW: 20M" } else { "BW: Full" })
+                        .selected(bw_limited),
+                )
+                .clicked()
+            {
+                let next = if bw_limited {
+                    BandwidthLimit::Off
+                } else {
+                    BandwidthLimit::Mhz20
+                };
+                app.set_rigol_channel_bandwidth_limit(channel.channel, next);
+            }
 
             let inverted_now = channel.inverted.value.unwrap_or(false);
             if ui

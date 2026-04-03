@@ -3,6 +3,27 @@
 //! The runtime isolates all blocking scope communication on a dedicated thread.
 //! The UI talks to it through `RigolCommand` and consumes `RigolEvent` updates
 //! during `HomeControlApp::update`.
+//!
+//! # DHO900 TCP/SCPI quirks
+//!
+//! The DHO900 firmware (tested on DHO924S, FW 00.01.02) has two constraints
+//! that shape the entire connection strategy:
+//!
+//! 1. **One query per connection.**  Sending a second SCPI query on the same TCP
+//!    connection reliably times out — the instrument stops responding after the
+//!    first reply.  Every field read must therefore open its own short-lived
+//!    connection.
+//!
+//! 2. **Connection pacing.**  Rapidly cycling many TCP connections (40+) in a
+//!    tight loop causes the firmware's output buffer to leak responses across
+//!    connections ("response scrambling" — e.g. reading the trigger level returns
+//!    the value of a channel scale query).  A small inter-query delay
+//!    ([`INTER_QUERY_DELAY`]) gives the instrument time to fully close one
+//!    connection before the next one opens, eliminating the leak.
+//!
+//! These two constraints together mean: **one fresh TCP connection per SCPI
+//! query, with a short sleep between queries.**  This is implemented by
+//! [`read_field`], which every snapshot read goes through.
 
 use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
@@ -210,8 +231,10 @@ fn handle_command(
                 RigolEvent::ConnectionStateChanged(ConnectionState::Connecting),
             );
 
+            tracing::info!("Connecting to {}:{}", config.host, config.port);
             match connect_scope(&config).and_then(|mut scope| scope.identify()) {
                 Ok(identity) => {
+                    tracing::info!(%identity, "Identified instrument");
                     state.config = Some(config);
                     state.identity = Some(identity.clone());
                     state.connected = true;
@@ -225,7 +248,9 @@ fn handle_command(
                         repaint_ctx,
                         RigolEvent::Notice(format!("Connected to {identity}")),
                     );
+                    tracing::info!("Starting initial snapshot read...");
                     if let Err(error) = emit_snapshot(state, sender, repaint_ctx) {
+                        tracing::warn!(%error, "Initial snapshot failed");
                         emit(
                             sender,
                             repaint_ctx,
@@ -591,6 +616,7 @@ fn connect_scope(config: &RigolConfig) -> Result<Dho900, RigolError> {
     Ok(Dho900::new(ScpiClient::new(conn)))
 }
 
+
 fn emit_snapshot(
     state: &WorkerState,
     sender: &Sender<RigolEvent>,
@@ -611,72 +637,56 @@ fn read_status_snapshot(
     identity: Option<InstrumentIdentity>,
     measurement_slots: &[MeasurementSlotConfig],
 ) -> Result<RigolSnapshot, RigolError> {
-    let run_state = read_field(config, "run-state", |scope| scope.query_run_state());
-    let acquire_type = read_field(config, "acquire-type", |scope| scope.query_acquire_type());
-    let memory_depth = read_field(config, "memory-depth", |scope| scope.query_memory_depth());
-    let sample_rate = read_field(config, "sample-rate", |scope| scope.query_sample_rate());
-    let averages = read_field(config, "averages", |scope| scope.query_averages());
+    // Each field is read on its own short-lived TCP connection — the DHO900
+    // firmware cannot handle multiple queries on a persistent connection.
+    // A small delay between reads prevents the firmware from leaking responses
+    // across rapidly-cycled connections ("response scrambling").
+    tracing::debug!("Starting status snapshot read");
+    let started = std::time::Instant::now();
+
+    let run_state = read_field(config, |scope| scope.query_run_state());
+    let acquire_type = read_field(config, |scope| scope.query_acquire_type());
+    let memory_depth = read_field(config, |scope| scope.query_memory_depth());
+    let sample_rate = read_field(config, |scope| scope.query_sample_rate());
+    let averages = read_field(config, |scope| scope.query_averages());
     let timebase = TimebaseSnapshot {
-        scale_seconds: read_field(config, "timebase-scale", |scope| {
-            scope.query_timebase_scale()
-        }),
-        offset_seconds: read_field(config, "timebase-offset", |scope| {
-            scope.query_timebase_offset()
-        }),
+        scale_seconds: read_field(config, |scope| scope.query_timebase_scale()),
+        offset_seconds: read_field(config, |scope| scope.query_timebase_offset()),
     };
 
     let channels = (1..=4)
         .map(|channel| ChannelSnapshot {
             channel,
-            enabled: read_field(config, &format!("ch{channel}-enabled"), |scope| {
-                scope.query_channel_enabled(channel)
-            }),
-            scale_volts: read_field(config, &format!("ch{channel}-scale"), |scope| {
-                scope.query_channel_scale(channel)
-            }),
-            offset_volts: read_field(config, &format!("ch{channel}-offset"), |scope| {
-                scope.query_channel_offset(channel)
-            }),
-            coupling: read_field(config, &format!("ch{channel}-coupling"), |scope| {
-                scope.query_channel_coupling(channel)
-            }),
-            probe_ratio: read_field(config, &format!("ch{channel}-probe"), |scope| {
-                scope.query_channel_probe(channel)
-            }),
-            bandwidth_limit: read_field(config, &format!("ch{channel}-bwlimit"), |scope| {
+            enabled: read_field(config, |scope| scope.query_channel_enabled(channel)),
+            scale_volts: read_field(config, |scope| scope.query_channel_scale(channel)),
+            offset_volts: read_field(config, |scope| scope.query_channel_offset(channel)),
+            coupling: read_field(config, |scope| scope.query_channel_coupling(channel)),
+            probe_ratio: read_field(config, |scope| scope.query_channel_probe(channel)),
+            bandwidth_limit: read_field(config, |scope| {
                 scope.query_channel_bandwidth_limit(channel)
             }),
-            inverted: read_field(config, &format!("ch{channel}-invert"), |scope| {
-                scope.query_channel_inverted(channel)
-            }),
+            inverted: read_field(config, |scope| scope.query_channel_inverted(channel)),
         })
         .collect();
 
     let trigger = TriggerSnapshot {
-        source: read_field(config, "trigger-source", |scope| {
-            scope.query_trigger_source()
-        }),
-        level_volts: read_field(config, "trigger-level", |scope| scope.query_trigger_level()),
-        sweep_mode: read_field(config, "trigger-sweep", |scope| scope.query_trigger_sweep()),
-        slope: read_field(config, "trigger-slope", |scope| scope.query_trigger_slope()),
+        source: read_field(config, |scope| scope.query_trigger_source()),
+        level_volts: read_field(config, |scope| scope.query_trigger_level()),
+        sweep_mode: read_field(config, |scope| scope.query_trigger_sweep()),
+        slope: read_field(config, |scope| scope.query_trigger_slope()),
     };
 
     let measurements = measurement_slots
         .iter()
-        .cloned()
         .map(|config_slot| MeasurementSlotResult {
             config: config_slot.clone(),
-            result: read_field(
-                config,
-                &format!(
-                    "measurement-{}-ch{}",
-                    config_slot.kind.scpi_name(),
-                    config_slot.channel
-                ),
-                |scope| scope.query_measurement(config_slot.kind, config_slot.channel),
-            ),
+            result: read_field(config, |scope| {
+                scope.query_measurement(config_slot.kind, config_slot.channel)
+            }),
         })
         .collect();
+
+    tracing::info!(elapsed_ms = started.elapsed().as_millis() as u64, "Snapshot read complete");
 
     Ok(RigolSnapshot {
         identity,
@@ -692,17 +702,18 @@ fn read_status_snapshot(
     })
 }
 
-fn read_field<T, F>(config: &RigolConfig, operation: &str, f: F) -> Field<T>
+/// Delay between per-field TCP connections.  The DHO900 firmware needs time to
+/// fully close one connection before the next one opens, otherwise responses can
+/// bleed across connections.
+const INTER_QUERY_DELAY: Duration = Duration::from_millis(30);
+
+fn read_field<T, F>(config: &RigolConfig, f: F) -> Field<T>
 where
     F: FnOnce(&mut Dho900) -> Result<T, RigolError>,
 {
-    // Reads are performed independently so a single bad SCPI response appears as
-    // a per-field error in the UI instead of blanking the entire snapshot.
+    std::thread::sleep(INTER_QUERY_DELAY);
     match connect_scope(config).and_then(|mut scope| f(&mut scope)) {
-        Ok(value) => {
-            tracing::debug!(operation, "Rigol fresh read complete");
-            Field::ok(value)
-        }
+        Ok(value) => Field::ok(value),
         Err(error) => Field::err(error.to_string()),
     }
 }

@@ -2,6 +2,10 @@
 //!
 //! This layer converts typed operations into SCPI commands and parses the
 //! returned strings or binary blocks into Rust types used by the runtime and UI.
+//!
+//! **Important:** The DHO900 firmware only supports one SCPI query per TCP
+//! connection.  Callers must not reuse a [`Dho900`] instance for more than one
+//! query/command exchange.  See the runtime module docs for full details.
 
 use std::time::Duration;
 
@@ -523,8 +527,6 @@ pub fn parse_bandwidth_limit_response(resp: &str) -> BandwidthLimit {
     match resp.trim().to_uppercase().as_str() {
         "OFF" | "0" => BandwidthLimit::Off,
         "20M" => BandwidthLimit::Mhz20,
-        "100M" => BandwidthLimit::Mhz100,
-        "200M" => BandwidthLimit::Mhz200,
         _ => BandwidthLimit::Unknown,
     }
 }
@@ -533,8 +535,6 @@ pub fn bandwidth_limit_to_scpi(limit: BandwidthLimit) -> Result<&'static str> {
     match limit {
         BandwidthLimit::Off => Ok("OFF"),
         BandwidthLimit::Mhz20 => Ok("20M"),
-        BandwidthLimit::Mhz100 => Ok("100M"),
-        BandwidthLimit::Mhz200 => Ok("200M"),
         BandwidthLimit::Unknown => Err(RigolError::MalformedResponse(
             "unsupported bandwidth limit for set command".to_string(),
         )),
@@ -542,16 +542,25 @@ pub fn bandwidth_limit_to_scpi(limit: BandwidthLimit) -> Result<&'static str> {
 }
 
 pub fn parse_memory_depth_response(resp: &str) -> MemoryDepth {
-    match resp.trim().to_uppercase().as_str() {
-        "AUTO" => MemoryDepth::Auto,
-        "1000" => MemoryDepth::K1,
-        "10000" => MemoryDepth::K10,
-        "100000" => MemoryDepth::K100,
-        "1000000" => MemoryDepth::M1,
-        "10000000" => MemoryDepth::M10,
-        "25000000" => MemoryDepth::M25,
-        "50000000" => MemoryDepth::M50,
-        _ => MemoryDepth::Unknown,
+    let trimmed = resp.trim().to_uppercase();
+    if trimmed == "AUTO" {
+        return MemoryDepth::Auto;
+    }
+    // The instrument returns memory depth in scientific notation (e.g. "1.000E+6").
+    if let Ok(value) = trimmed.parse::<f64>() {
+        let rounded = value.round() as u64;
+        match rounded {
+            1_000 => MemoryDepth::K1,
+            10_000 => MemoryDepth::K10,
+            100_000 => MemoryDepth::K100,
+            1_000_000 => MemoryDepth::M1,
+            10_000_000 => MemoryDepth::M10,
+            25_000_000 => MemoryDepth::M25,
+            50_000_000 => MemoryDepth::M50,
+            _ => MemoryDepth::Unknown,
+        }
+    } else {
+        MemoryDepth::Unknown
     }
 }
 

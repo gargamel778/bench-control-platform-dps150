@@ -162,18 +162,14 @@ impl fmt::Display for TriggerSlope {
 pub enum BandwidthLimit {
     Off,
     Mhz20,
-    Mhz100,
-    Mhz200,
     Unknown,
 }
 
 impl fmt::Display for BandwidthLimit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Off => write!(f, "Off"),
+            Self::Off => write!(f, "Full"),
             Self::Mhz20 => write!(f, "20 MHz"),
-            Self::Mhz100 => write!(f, "100 MHz"),
-            Self::Mhz200 => write!(f, "200 MHz"),
             Self::Unknown => write!(f, "Unknown"),
         }
     }
