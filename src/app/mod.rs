@@ -100,12 +100,17 @@ pub struct HomeControlApp {
     pub(crate) rigol_waveform_time_cursors: [Option<f64>; 2],
     pub(crate) rigol_waveform_voltage_cursors: [Option<f64>; 2],
     pub(crate) rigol_waveform_cursor_target: Option<WaveformCursorTarget>,
+    pub(crate) rigol_waveform_auto_fit: bool,
     pub(crate) rigol_channel_scale_inputs: [String; 4],
     pub(crate) rigol_channel_offset_inputs: [String; 4],
     pub(crate) rigol_timebase_scale_input: String,
     pub(crate) rigol_timebase_offset_input: String,
     pub(crate) rigol_trigger_source_channel: u8,
     pub(crate) rigol_trigger_level_input: String,
+    pub(crate) rigol_channels_popout_open: bool,
+    pub(crate) rigol_timebase_popout_open: bool,
+    pub(crate) rigol_trigger_popout_open: bool,
+    pub(crate) rigol_measurements_popout_open: bool,
     // Screenshot preview
     pub(crate) screenshot_texture: Option<egui::TextureHandle>,
     pub(crate) screenshot_status: ScreenshotStatus,
@@ -156,12 +161,17 @@ impl HomeControlApp {
             rigol_waveform_time_cursors: [None, None],
             rigol_waveform_voltage_cursors: [None, None],
             rigol_waveform_cursor_target: None,
+            rigol_waveform_auto_fit: true,
             rigol_channel_scale_inputs: std::array::from_fn(|_| String::new()),
             rigol_channel_offset_inputs: std::array::from_fn(|_| String::new()),
             rigol_timebase_scale_input: String::new(),
             rigol_timebase_offset_input: String::new(),
             rigol_trigger_source_channel: 1,
             rigol_trigger_level_input: String::new(),
+            rigol_channels_popout_open: false,
+            rigol_timebase_popout_open: false,
+            rigol_trigger_popout_open: false,
+            rigol_measurements_popout_open: false,
             screenshot_texture: None,
             screenshot_status: ScreenshotStatus::Idle,
             screenshot_error: None,
@@ -873,6 +883,7 @@ impl HomeControlApp {
                         }
                     }
                     self.sync_rigol_waveform_cursors();
+                    self.rigol_waveform_auto_fit = true;
                     self.rigol_waveform_status = WaveformStatus::Ready;
                     self.rigol_waveform_error = None;
                     self.rigol_waveform_last_fetch = Some(Instant::now());
@@ -1134,6 +1145,10 @@ impl eframe::App for HomeControlApp {
 
         ui::rigol::show_waveform_window(self, ctx);
         ui::rigol::show_screenshot_window(self, ctx);
+        ui::rigol::show_channels_window(self, ctx);
+        ui::rigol::show_timebase_window(self, ctx);
+        ui::rigol::show_trigger_window(self, ctx);
+        ui::rigol::show_measurements_window(self, ctx);
 
         // ── Bottom status bar ──
         TopBottomPanel::bottom("status_bar")
