@@ -7,11 +7,22 @@
   type, and averaging.
 - Improved measurement formatting for more readable numeric displays.
 
+### Rigol measurement and waveform improvements
+
+- Added Variance as a measurement statistic.
+- Improved waveform decoding to handle voltage offset correctly.
+- Refined SCPI command validation and error reporting.
+
 ### Rigol snapshot and UI refinements
 
 - Simplified bandwidth limit options to a practical subset.
 - Added inter-query delay to prevent response scrambling during snapshot reads.
 - Refined UI interactions across configuration sections.
+
+### Hanmatek UI refactor
+
+- Modularized Hanmatek UI into discrete sections for cleaner rendering.
+- Optimized layout and improved control interactions.
 
 ## 2026-04-02
 
