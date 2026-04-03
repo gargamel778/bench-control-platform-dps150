@@ -80,6 +80,7 @@ impl WaveformCursorTarget {
 pub struct HomeControlApp {
     pub(crate) settings: AppSettings,
     pub(crate) settings_dirty: bool,
+    pub(crate) card_layout_force_reposition: bool,
     pub(crate) status: String,
     pub(crate) logs: LogStore,
     // Rigol
@@ -141,6 +142,7 @@ impl HomeControlApp {
         let mut app = Self {
             settings,
             settings_dirty: false,
+            card_layout_force_reposition: false,
             status: "Ready".to_string(),
             logs: LogStore::default(),
             rigol_runtime: RigolRuntimeHandle::spawn(cc.egui_ctx.clone()),
@@ -186,6 +188,12 @@ impl HomeControlApp {
             hanmatek_ocp_input: String::new(),
             hanmatek_opp_input: String::new(),
         };
+
+        // Apply startup profile if one is configured.
+        if let Some(layouts) = app.settings.layout_profiles.startup_layouts() {
+            app.settings.card_layouts = layouts;
+            app.card_layout_force_reposition = true;
+        }
 
         if let Some(message) = startup_log {
             app.record(
@@ -1212,18 +1220,79 @@ impl eframe::App for HomeControlApp {
                 );
                 ui.add_space(4.0);
 
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Reset Layout").size(10.0).color(theme::WARN),
+                        )
+                        .stroke(egui::Stroke::new(1.0, theme::WARN.gamma_multiply(0.3))),
+                    )
+                    .on_hover_text("Clear all card positions and reset to defaults")
+                    .clicked()
+                {
+                    self.settings.card_layouts = ui::card_layout::CardLayouts::default();
+                    self.card_layout_force_reposition = true;
+                    self.mark_settings_dirty();
+                }
+
+                ui.add_space(6.0);
+
                 let profile_count = self.settings.layout_profiles.slots.len();
                 for slot in 0..profile_count {
                     let has_data = self.settings.layout_profiles.slots[slot].layouts.is_some();
+                    let is_startup = self.settings.layout_profiles.startup_profile == Some(slot);
                     let name = self.settings.layout_profiles.slots[slot].name.clone();
                     ui.horizontal(|ui| {
                         ui.set_min_width(150.0);
+
+                        // Star icon: toggle startup default
+                        let star_color = if is_startup { theme::ACCENT } else { theme::MUTED };
+                        let star_text = if is_startup { "\u{2605}" } else { "\u{2606}" };
+                        let star_tip = if is_startup {
+                            "This profile loads on startup. Click to unset."
+                        } else if has_data {
+                            "Set as startup default"
+                        } else {
+                            "Save a layout first to set as default"
+                        };
+                        if ui
+                            .add_enabled(
+                                has_data || is_startup,
+                                egui::Button::new(
+                                    RichText::new(star_text).size(12.0).color(star_color),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text(star_tip)
+                            .clicked()
+                        {
+                            self.settings.layout_profiles.toggle_startup(slot);
+                            self.mark_settings_dirty();
+                        }
+
                         ui.label(
                             RichText::new(&name)
                                 .size(11.0)
                                 .color(if has_data { theme::TEXT_SECONDARY } else { theme::MUTED }),
                         );
+
                         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                            // Delete
+                            if ui
+                                .add_enabled(
+                                    has_data,
+                                    egui::Button::new(
+                                        RichText::new("\u{00D7}").size(12.0).color(theme::ERROR),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_text("Delete this profile")
+                                .clicked()
+                            {
+                                self.settings.layout_profiles.delete_slot(slot);
+                                self.mark_settings_dirty();
+                            }
+                            // Save
                             if ui
                                 .add(
                                     egui::Button::new(
@@ -1231,6 +1300,7 @@ impl eframe::App for HomeControlApp {
                                     )
                                     .frame(false),
                                 )
+                                .on_hover_text("Save current layout to this slot")
                                 .clicked()
                             {
                                 self.settings
@@ -1238,6 +1308,7 @@ impl eframe::App for HomeControlApp {
                                     .save_to_slot(slot, &self.settings.card_layouts);
                                 self.mark_settings_dirty();
                             }
+                            // Load
                             if ui
                                 .add_enabled(
                                     has_data,
@@ -1246,12 +1317,14 @@ impl eframe::App for HomeControlApp {
                                     )
                                     .frame(false),
                                 )
+                                .on_hover_text("Restore layout from this profile")
                                 .clicked()
                             {
                                 if let Some(layouts) =
                                     self.settings.layout_profiles.load_from_slot(slot).cloned()
                                 {
                                     self.settings.card_layouts = layouts;
+                                    self.card_layout_force_reposition = true;
                                     self.mark_settings_dirty();
                                 }
                             }
@@ -1289,6 +1362,9 @@ impl eframe::App for HomeControlApp {
                     ui.label(RichText::new(&self.status).small().color(theme::MUTED));
                 });
             });
+
+        // Clear the force-reposition flag so it only applies for one frame.
+        self.card_layout_force_reposition = false;
 
         self.persist_settings_if_needed();
     }

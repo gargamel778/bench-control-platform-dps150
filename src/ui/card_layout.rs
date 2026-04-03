@@ -101,6 +101,10 @@ pub struct LayoutProfile {
 pub struct LayoutProfiles {
     pub active: usize,
     pub slots: Vec<LayoutProfile>,
+    /// Index of the profile to auto-load on startup, or `None` to use
+    /// whatever layout was active when the app last closed.
+    #[serde(default)]
+    pub startup_profile: Option<usize>,
 }
 
 impl Default for LayoutProfiles {
@@ -113,6 +117,7 @@ impl Default for LayoutProfiles {
                     layouts: None,
                 })
                 .collect(),
+            startup_profile: None,
         }
     }
 }
@@ -131,6 +136,33 @@ impl LayoutProfiles {
             .get(slot)
             .and_then(|profile| profile.layouts.as_ref())
     }
+
+    /// Delete (clear) a profile slot, keeping the name but removing data.
+    /// If the deleted slot was the startup profile, clear that too.
+    pub fn delete_slot(&mut self, slot: usize) {
+        if let Some(profile) = self.slots.get_mut(slot) {
+            profile.layouts = None;
+        }
+        if self.startup_profile == Some(slot) {
+            self.startup_profile = None;
+        }
+    }
+
+    /// Set or unset a slot as the startup default.
+    pub fn toggle_startup(&mut self, slot: usize) {
+        if self.startup_profile == Some(slot) {
+            self.startup_profile = None;
+        } else {
+            self.startup_profile = Some(slot);
+        }
+    }
+
+    /// If a startup profile is configured and has data, return a clone of
+    /// its layouts for the app to apply during init.
+    pub fn startup_layouts(&self) -> Option<CardLayouts> {
+        self.startup_profile
+            .and_then(|slot| self.load_from_slot(slot).cloned())
+    }
 }
 
 /// Render a single snapping card window.
@@ -138,6 +170,8 @@ impl LayoutProfiles {
 /// - `default_open`: if `true` the card starts expanded; if `false` it starts
 ///   collapsed (title bar only). egui persists the collapsed state per window
 ///   ID, so this only applies on first appearance.
+/// - `force_reposition`: when `true`, overrides egui's remembered position
+///   with the stored/default position. Used after Reset Layout or Load Profile.
 /// - The sidebar safe zone (left 184 px) is enforced: card X is clamped.
 pub fn snapping_card<R>(
     ctx: &Context,
@@ -147,17 +181,25 @@ pub fn snapping_card<R>(
     icon: &str,
     default: CardState,
     default_open: bool,
+    force_reposition: bool,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
+    // When force-repositioning, drop the cached entry so defaults are re-used.
+    if force_reposition {
+        layout.cards.remove(id);
+    }
+
     let state = layout.get_or_insert(id, default).clone();
 
     let window_id = egui::Id::new(id);
     let title_text = format!("{icon}  {title}");
 
-    let response = egui::Window::new(title_text)
+    let pos = egui::pos2(state.x.max(MIN_X), state.y.max(0.0));
+    let size = egui::vec2(state.w, state.h);
+
+    let mut win = egui::Window::new(title_text)
         .id(window_id)
-        .default_pos(egui::pos2(state.x.max(MIN_X), state.y.max(0.0)))
-        .default_size(egui::vec2(state.w, state.h))
+        .default_size(size)
         .default_open(default_open)
         .resizable(true)
         .collapsible(true)
@@ -167,8 +209,16 @@ pub fn snapping_card<R>(
                 .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
                 .corner_radius(egui::CornerRadius::same(8))
                 .inner_margin(egui::Margin::same(14)),
-        )
-        .show(ctx, add_contents);
+        );
+
+    if force_reposition {
+        // current_pos overrides egui's remembered position.
+        win = win.current_pos(pos);
+    } else {
+        win = win.default_pos(pos);
+    }
+
+    let response = win.show(ctx, add_contents);
 
     // Read back actual rect and snap it into the layout for persistence.
     if let Some(resp) = &response {
