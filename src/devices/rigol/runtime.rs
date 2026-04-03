@@ -4,26 +4,24 @@
 //! The UI talks to it through `RigolCommand` and consumes `RigolEvent` updates
 //! during `HomeControlApp::update`.
 //!
-//! # DHO900 TCP/SCPI quirks
+//! # DHO900 TCP/SCPI connection model
 //!
-//! The DHO900 firmware (tested on DHO924S, FW 00.01.02) has two constraints
-//! that shape the entire connection strategy:
+//! The DHO900 firmware (tested on DHO924S, FW 00.01.02) has a key constraint:
+//! **back-to-back SCPI queries on a single TCP connection reliably time out.**
+//! The second `query_text` call on the same socket never receives a response.
 //!
-//! 1. **One query per connection.**  Sending a second SCPI query on the same TCP
-//!    connection reliably times out — the instrument stops responding after the
-//!    first reply.  Every field read must therefore open its own short-lived
-//!    connection.
+//! Write-only *commands* interleaved with queries *do* work — this is why
+//! waveform capture (`capture_waveform`) can run 6-10+ SCPI exchanges on one
+//! connection: it sends several `:WAVeform:` setup commands (no response)
+//! between each query.
 //!
-//! 2. **Connection pacing.**  Rapidly cycling many TCP connections (40+) in a
-//!    tight loop causes the firmware's output buffer to leak responses across
-//!    connections ("response scrambling" — e.g. reading the trigger level returns
-//!    the value of a channel scale query).  A small inter-query delay
-//!    ([`INTER_QUERY_DELAY`]) gives the instrument time to fully close one
-//!    connection before the next one opens, eliminating the leak.
+//! For the status snapshot — which is entirely queries — each field must open
+//! its own short-lived connection.  A small inter-query delay
+//! ([`INTER_QUERY_DELAY`]) prevents the firmware from leaking responses across
+//! rapidly-cycled sockets ("response scrambling").
 //!
-//! These two constraints together mean: **one fresh TCP connection per SCPI
-//! query, with a short sleep between queries.**  This is implemented by
-//! [`read_field`], which every snapshot read goes through.
+//! To keep snapshot time reasonable, disabled channels are detected early and
+//! their detail queries are skipped entirely.
 
 use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
@@ -637,10 +635,14 @@ fn read_status_snapshot(
     identity: Option<InstrumentIdentity>,
     measurement_slots: &[MeasurementSlotConfig],
 ) -> Result<RigolSnapshot, RigolError> {
-    // Each field is read on its own short-lived TCP connection — the DHO900
-    // firmware cannot handle multiple queries on a persistent connection.
-    // A small delay between reads prevents the firmware from leaking responses
-    // across rapidly-cycled connections ("response scrambling").
+    // Each field is read on its own short-lived TCP connection.  The DHO900
+    // firmware cannot handle back-to-back SCPI *queries* on a persistent
+    // connection — the second query reliably times out.  (Write-only commands
+    // interleaved with queries *do* work, which is why waveform capture can
+    // reuse a connection.)
+    //
+    // A small delay between connections prevents the firmware from leaking
+    // responses across rapidly-cycled sockets ("response scrambling").
     tracing::debug!("Starting status snapshot read");
     let started = std::time::Instant::now();
 
@@ -655,17 +657,39 @@ fn read_status_snapshot(
     };
 
     let channels = (1..=4)
-        .map(|channel| ChannelSnapshot {
-            channel,
-            enabled: read_field(config, |scope| scope.query_channel_enabled(channel)),
-            scale_volts: read_field(config, |scope| scope.query_channel_scale(channel)),
-            offset_volts: read_field(config, |scope| scope.query_channel_offset(channel)),
-            coupling: read_field(config, |scope| scope.query_channel_coupling(channel)),
-            probe_ratio: read_field(config, |scope| scope.query_channel_probe(channel)),
-            bandwidth_limit: read_field(config, |scope| {
-                scope.query_channel_bandwidth_limit(channel)
-            }),
-            inverted: read_field(config, |scope| scope.query_channel_inverted(channel)),
+        .map(|channel| {
+            let enabled = read_field(config, |scope| scope.query_channel_enabled(channel));
+            let is_enabled = enabled.value.unwrap_or(false);
+
+            // Skip the remaining per-channel queries when the channel is off.
+            // This saves ~6 connections (+ pacing delay each) per disabled
+            // channel, cutting snapshot time roughly in half for typical
+            // two-channel setups.
+            if is_enabled {
+                ChannelSnapshot {
+                    channel,
+                    enabled,
+                    scale_volts: read_field(config, |scope| scope.query_channel_scale(channel)),
+                    offset_volts: read_field(config, |scope| scope.query_channel_offset(channel)),
+                    coupling: read_field(config, |scope| scope.query_channel_coupling(channel)),
+                    probe_ratio: read_field(config, |scope| scope.query_channel_probe(channel)),
+                    bandwidth_limit: read_field(config, |scope| {
+                        scope.query_channel_bandwidth_limit(channel)
+                    }),
+                    inverted: read_field(config, |scope| scope.query_channel_inverted(channel)),
+                }
+            } else {
+                ChannelSnapshot {
+                    channel,
+                    enabled,
+                    scale_volts: Field::err("channel disabled"),
+                    offset_volts: Field::err("channel disabled"),
+                    coupling: Field::err("channel disabled"),
+                    probe_ratio: Field::err("channel disabled"),
+                    bandwidth_limit: Field::err("channel disabled"),
+                    inverted: Field::err("channel disabled"),
+                }
+            }
         })
         .collect();
 
@@ -702,10 +726,10 @@ fn read_status_snapshot(
     })
 }
 
-/// Delay between per-field TCP connections.  The DHO900 firmware needs time to
-/// fully close one connection before the next one opens, otherwise responses can
-/// bleed across connections.
-const INTER_QUERY_DELAY: Duration = Duration::from_millis(30);
+/// Delay between per-field TCP connections.  The DHO900 firmware needs a brief
+/// pause between rapidly-cycled connections to avoid leaking responses across
+/// sockets ("response scrambling").
+const INTER_QUERY_DELAY: Duration = Duration::from_millis(5);
 
 fn read_field<T, F>(config: &RigolConfig, f: F) -> Field<T>
 where

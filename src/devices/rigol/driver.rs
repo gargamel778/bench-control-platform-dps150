@@ -3,9 +3,11 @@
 //! This layer converts typed operations into SCPI commands and parses the
 //! returned strings or binary blocks into Rust types used by the runtime and UI.
 //!
-//! **Important:** The DHO900 firmware only supports one SCPI query per TCP
-//! connection.  Callers must not reuse a [`Dho900`] instance for more than one
-//! query/command exchange.  See the runtime module docs for full details.
+//! **Connection model:** The DHO900 firmware supports multiple SCPI exchanges on
+//! one connection only when write-only commands are interleaved between queries.
+//! Back-to-back queries (no intervening command) cause the second query to time
+//! out.  Waveform capture exploits the interleaved pattern; status snapshot reads
+//! use one fresh connection per query.  See the runtime module docs for details.
 
 use std::time::Duration;
 
