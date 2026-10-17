@@ -1,4 +1,20 @@
 # Changelog
+## 2026-10-17
+
+### FNIRSI IPS3608 power supply
+
+- Added an FNIRSI IPS3608 driver, runtime, and page over USB CDC, using
+  FNIRSI's DPS-150 binary protocol (session open/close, `0xFF` state dump,
+  float32 register writes).
+- Added live V/I/P, CV/CC mode, protection state, output toggle, V/I setpoints,
+  OVP/OCP/OPP, memory presets M1-M6, and device details (temperature, Ah/Wh,
+  OTP/LVP, limits).
+- Auto-detect the IPS3608 port by USB ID `2E3C:5740` when no port is set.
+- Added an IPS3608 overview card, quick actions, and sidebar status.
+- Renamed the Hanmatek tab to "HM310T PSU" to tell the two supplies apart.
+- Added an ignored hardware round-trip test (`FNIRSI_PORT=... cargo test
+  hardware_round_trip -- --ignored`).
+
 ## 2026-04-03
 
 ### Hanmatek OPP, memory presets, and buzzer control

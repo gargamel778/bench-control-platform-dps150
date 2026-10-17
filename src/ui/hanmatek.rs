@@ -248,7 +248,7 @@ fn setpoints_content(
     );
     ui.add_space(4.0);
 
-    if setpoint_row(
+    if theme::setpoint_row(
         ui,
         "Voltage",
         "V",
@@ -258,7 +258,7 @@ fn setpoints_content(
         app.apply_hanmatek_voltage();
     }
 
-    if setpoint_row(
+    if theme::setpoint_row(
         ui,
         "Current",
         "A",
@@ -274,7 +274,7 @@ fn protection_content(
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
 ) {
-    if setpoint_row(
+    if theme::setpoint_row(
         ui,
         "OVP",
         "V",
@@ -284,7 +284,7 @@ fn protection_content(
         app.apply_hanmatek_ovp();
     }
 
-    if setpoint_row(
+    if theme::setpoint_row(
         ui,
         "OCP",
         "A",
@@ -294,7 +294,7 @@ fn protection_content(
         app.apply_hanmatek_ocp();
     }
 
-    if setpoint_row(
+    if theme::setpoint_row(
         ui,
         "OPP",
         "W",
@@ -418,43 +418,4 @@ fn device_details_content(
             }
         }
     });
-}
-
-/// Reusable row for a validated numeric input with Apply button.
-/// Returns `true` when the Apply button is clicked with valid input.
-fn setpoint_row(
-    ui: &mut Ui,
-    label: &str,
-    unit: &str,
-    input: &mut String,
-    current_text: String,
-) -> bool {
-    let mut applied = false;
-    ui.horizontal(|ui| {
-        ui.add_sized(
-            [56.0, 18.0],
-            egui::Label::new(RichText::new(label).size(12.0).color(theme::MUTED)),
-        );
-        let valid = input.is_empty() || input.trim().parse::<f32>().is_ok();
-        let text_color = if valid { theme::TEXT } else { theme::ERROR };
-        ui.add(
-            TextEdit::singleline(input)
-                .desired_width(80.0)
-                .text_color(text_color),
-        );
-        ui.label(RichText::new(unit).size(12.0).color(theme::MUTED));
-        if ui
-            .add_enabled(
-                valid && !input.is_empty(),
-                egui::Button::new(RichText::new("Apply").color(theme::ACCENT).strong())
-                    .stroke(egui::Stroke::new(1.0, theme::ACCENT_DIM)),
-            )
-            .clicked()
-        {
-            applied = true;
-        }
-        ui.add_space(4.0);
-        theme::muted(ui, &current_text);
-    });
-    applied
 }

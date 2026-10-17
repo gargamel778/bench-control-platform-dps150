@@ -171,3 +171,42 @@ pub fn accent_button(ui: &mut Ui, text: &str) -> egui::Response {
             .stroke(Stroke::new(1.0, ACCENT_DIM)),
     )
 }
+
+/// Reusable row for a validated numeric input with Apply button.
+/// Returns `true` when the Apply button is clicked with valid input.
+pub fn setpoint_row(
+    ui: &mut Ui,
+    label: &str,
+    unit: &str,
+    input: &mut String,
+    current_text: String,
+) -> bool {
+    let mut applied = false;
+    ui.horizontal(|ui| {
+        ui.add_sized(
+            [56.0, 18.0],
+            egui::Label::new(RichText::new(label).size(12.0).color(MUTED)),
+        );
+        let valid = input.is_empty() || input.trim().parse::<f32>().is_ok();
+        let text_color = if valid { TEXT } else { ERROR };
+        ui.add(
+            egui::TextEdit::singleline(input)
+                .desired_width(80.0)
+                .text_color(text_color),
+        );
+        ui.label(RichText::new(unit).size(12.0).color(MUTED));
+        if ui
+            .add_enabled(
+                valid && !input.is_empty(),
+                egui::Button::new(RichText::new("Apply").color(ACCENT).strong())
+                    .stroke(egui::Stroke::new(1.0, ACCENT_DIM)),
+            )
+            .clicked()
+        {
+            applied = true;
+        }
+        ui.add_space(4.0);
+        muted(ui, &current_text);
+    });
+    applied
+}

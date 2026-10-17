@@ -3,6 +3,7 @@
 //! This module is the lightest-weight place to register new supported device
 //! families before wiring their full runtime and UI integration.
 
+pub mod fnirsi;
 pub mod hanmatek;
 pub mod rigol;
 
@@ -11,6 +12,7 @@ pub mod rigol;
 pub enum TransportKind {
     LanScpi,
     SerialModbus,
+    SerialFnirsi,
 }
 
 #[allow(dead_code)]
@@ -55,6 +57,16 @@ const HANMATEK_CAPABILITIES: &[CapabilityTag] = &[
     CapabilityTag::ProtectionControl,
 ];
 
+const FNIRSI_CAPABILITIES: &[CapabilityTag] = &[
+    CapabilityTag::Connect,
+    CapabilityTag::Identity,
+    CapabilityTag::Status,
+    CapabilityTag::LiveTelemetry,
+    CapabilityTag::OutputControl,
+    CapabilityTag::SetpointControl,
+    CapabilityTag::ProtectionControl,
+];
+
 #[allow(dead_code)]
 pub fn supported_devices() -> Vec<DeviceDescriptor> {
     vec![
@@ -69,6 +81,12 @@ pub fn supported_devices() -> Vec<DeviceDescriptor> {
             display_name: "Hanmatek HM310T Power Supply",
             transport_kind: TransportKind::SerialModbus,
             capabilities: HANMATEK_CAPABILITIES,
+        },
+        DeviceDescriptor {
+            id: "fnirsi-ips3608",
+            display_name: "FNIRSI IPS3608 Power Supply",
+            transport_kind: TransportKind::SerialFnirsi,
+            capabilities: FNIRSI_CAPABILITIES,
         },
     ]
 }

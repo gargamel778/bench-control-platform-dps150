@@ -9,6 +9,7 @@ Today the project supports:
 
 - Rigol DHO924S oscilloscope over TCP/SCPI
 - Hanmatek HM310T power supply over USB serial/Modbus RTU
+- FNIRSI IPS3608 power supply over USB CDC (FNIRSI binary protocol)
 
 The repository is also structured as a foundation for adding more instruments
 and expanding beyond the currently tested macOS setup.
@@ -37,6 +38,20 @@ and expanding beyond the currently tested macOS setup.
 - Apply voltage, current, OVP, and OCP setpoints
 - Inspect basic protection and communication state
 
+### FNIRSI IPS3608
+
+- Auto-detect the port by USB ID (`2E3C:5740`) or pick it manually
+- Poll output voltage, current, power, CV/CC mode, and protection state
+- Toggle the output state intentionally from the UI
+- Apply voltage, current, OVP, OCP, and OPP setpoints
+- Save and recall memory presets M1-M6
+- Inspect temperature, Ah/Wh metering, OTP/LVP, and device limits
+
+The IPS3608 shares FNIRSI's DPS-150 frame format (`F1`/`F0` header, float32
+little-endian values, 8-bit additive checksum). The app polls the `0xFF`
+full-state dump every 500 ms and closes the PC session on disconnect so the
+front panel is released.
+
 ## Build and Run
 
 Stable Rust is enough for local development.
@@ -53,6 +68,13 @@ cargo check
 cargo test
 ```
 
+Hardware check against a connected IPS3608 (output must be off; it nudges the
+voltage setpoint and restores it):
+
+```bash
+FNIRSI_PORT=/dev/cu.usbmodemXXXX cargo test hardware_round_trip -- --ignored
+```
+
 ## Settings and Local State
 
 The app stores persistent settings in `settings.toml` under the OS config
@@ -62,7 +84,7 @@ directory.
 - Linux: typically `~/.config/homeControlPlatform/settings.toml`
 
 Persisted values include the selected tab, Rigol connection defaults, Hanmatek
-serial defaults, measurement slot configuration, waveform polling rate, and the
+and IPS3608 serial defaults, measurement slot configuration, waveform polling rate, and the
 last export directory.
 
 ## Architecture Summary
@@ -70,7 +92,7 @@ last export directory.
 - `src/app/`: central app state, event draining, screenshot decode, and refresh logic
 - `src/ui/`: egui rendering for overview, device pages, logs, and theme helpers
 - `src/devices/`: device-specific models, drivers, and runtimes
-- `src/protocol/`: reusable SCPI and Modbus framing/parsing helpers
+- `src/protocol/`: reusable SCPI, Modbus, and FNIRSI framing/parsing helpers
 - `src/transport/`: TCP and serial transport implementations
 - `src/core/`: settings, logging, and shared UI/application types
 
@@ -83,5 +105,7 @@ the worker performs blocking I/O, and the UI consumes events on the next frame.
 - Rigol discovery is manual host/IP entry only
 - Hanmatek support assumes the current HM310T register map
 - OPP and protection bit decoding are still provisional
+- IPS3608 CC/CV and protection codes follow the DPS-150 mapping; only the
+  idle (CV, no trip) values have been observed on hardware
 - Rigol status refresh is read-heavy and reconnects per operation by design
 - Packaging and installers are not implemented yet

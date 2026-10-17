@@ -19,6 +19,10 @@ fn default_rigol_waveform_rate_hz() -> u8 {
     4
 }
 
+fn default_fnirsi_timeout_ms() -> u64 {
+    1000
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppSettings {
     pub rigol_host: String,
@@ -32,6 +36,10 @@ pub struct AppSettings {
     pub hanmatek_baud: u32,
     pub hanmatek_slave: u8,
     pub hanmatek_timeout_ms: u64,
+    #[serde(default)]
+    pub fnirsi_port: String,
+    #[serde(default = "default_fnirsi_timeout_ms")]
+    pub fnirsi_timeout_ms: u64,
     pub selected_tab: AppTab,
     pub export_dir: Option<PathBuf>,
     #[serde(default = "CardLayouts::factory_default")]
@@ -52,6 +60,8 @@ impl Default for AppSettings {
             hanmatek_baud: 9_600,
             hanmatek_slave: 1,
             hanmatek_timeout_ms: 400,
+            fnirsi_port: String::new(),
+            fnirsi_timeout_ms: default_fnirsi_timeout_ms(),
             selected_tab: AppTab::Overview,
             export_dir: None,
             card_layouts: CardLayouts::factory_default(),
@@ -174,7 +184,9 @@ mod tests {
             hanmatek_baud: 9_600,
             hanmatek_slave: 1,
             hanmatek_timeout_ms: 450,
-            selected_tab: AppTab::Hanmatek,
+            fnirsi_port: "/dev/cu.usbmodemXXXX".to_string(),
+            fnirsi_timeout_ms: 800,
+            selected_tab: AppTab::Fnirsi,
             export_dir: Some("/tmp".into()),
             card_layouts: CardLayouts::factory_default(),
             layout_profiles: LayoutProfiles::default(),
@@ -259,5 +271,7 @@ selected_tab = "Rigol"
         .unwrap();
 
         assert_eq!(decoded.rigol_waveform_rate_hz, 4);
+        assert_eq!(decoded.fnirsi_port, "");
+        assert_eq!(decoded.fnirsi_timeout_ms, 1000);
     }
 }

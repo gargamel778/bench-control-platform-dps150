@@ -5,14 +5,16 @@ pub enum AppTab {
     Overview,
     Rigol,
     Hanmatek,
+    Fnirsi,
     Logs,
 }
 
 impl AppTab {
-    pub const ALL: [AppTab; 4] = [
+    pub const ALL: [AppTab; 5] = [
         AppTab::Overview,
         AppTab::Rigol,
         AppTab::Hanmatek,
+        AppTab::Fnirsi,
         AppTab::Logs,
     ];
 
@@ -20,7 +22,8 @@ impl AppTab {
         match self {
             Self::Overview => "Overview",
             Self::Rigol => "Oscilloscope",
-            Self::Hanmatek => "Power Supply",
+            Self::Hanmatek => "HM310T PSU",
+            Self::Fnirsi => "IPS3608 PSU",
             Self::Logs => "Logs",
         }
     }
@@ -31,6 +34,7 @@ impl AppTab {
             Self::Overview => ICON_DASHBOARD,
             Self::Rigol => ICON_SHOW_CHART,
             Self::Hanmatek => ICON_ELECTRIC_BOLT,
+            Self::Fnirsi => ICON_POWER,
             Self::Logs => ICON_RECEIPT_LONG,
         }
     }

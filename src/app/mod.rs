@@ -16,6 +16,8 @@ use time::{OffsetDateTime, macros::format_description};
 use crate::core::logging::{LogEntry, LogLevel, LogStore};
 use crate::core::settings::{AppSettings, load_settings, save_settings};
 use crate::core::types::{AppTab, ConnectionState};
+use crate::devices::fnirsi::model::{FnirsiConfig, FnirsiSnapshot};
+use crate::devices::fnirsi::runtime::{FnirsiCommand, FnirsiEvent, FnirsiRuntimeHandle};
 use crate::devices::hanmatek::model::{HanmatekConfig, HanmatekSnapshot};
 use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
 use crate::devices::rigol::model::{
@@ -131,6 +133,16 @@ pub struct HomeControlApp {
     pub(crate) hanmatek_ovp_input: String,
     pub(crate) hanmatek_ocp_input: String,
     pub(crate) hanmatek_opp_input: String,
+    // FNIRSI IPS3608
+    pub(crate) fnirsi_runtime: FnirsiRuntimeHandle,
+    pub(crate) fnirsi_connection: ConnectionState,
+    pub(crate) fnirsi_ports: Vec<String>,
+    pub(crate) fnirsi_snapshot: Option<FnirsiSnapshot>,
+    pub(crate) fnirsi_voltage_input: String,
+    pub(crate) fnirsi_current_input: String,
+    pub(crate) fnirsi_ovp_input: String,
+    pub(crate) fnirsi_ocp_input: String,
+    pub(crate) fnirsi_opp_input: String,
 }
 
 impl HomeControlApp {
@@ -190,6 +202,15 @@ impl HomeControlApp {
             hanmatek_ovp_input: String::new(),
             hanmatek_ocp_input: String::new(),
             hanmatek_opp_input: String::new(),
+            fnirsi_runtime: FnirsiRuntimeHandle::spawn(cc.egui_ctx.clone()),
+            fnirsi_connection: ConnectionState::Disconnected,
+            fnirsi_ports: Vec::new(),
+            fnirsi_snapshot: None,
+            fnirsi_voltage_input: String::new(),
+            fnirsi_current_input: String::new(),
+            fnirsi_ovp_input: String::new(),
+            fnirsi_ocp_input: String::new(),
+            fnirsi_opp_input: String::new(),
         };
 
         // Always start with factory-default card positions so the first
@@ -217,6 +238,7 @@ impl HomeControlApp {
             app.settings.rigol_measurement_slots.clone(),
         ));
         app.hanmatek_runtime.send(HanmatekCommand::RefreshPorts);
+        app.fnirsi_runtime.send(FnirsiCommand::RefreshPorts);
         app
     }
 
@@ -878,6 +900,106 @@ impl HomeControlApp {
             .send(HanmatekCommand::RecallPreset(slot));
     }
 
+    // --- FNIRSI IPS3608 ---
+
+    pub(crate) fn refresh_fnirsi_ports(&mut self) {
+        self.fnirsi_runtime.send(FnirsiCommand::RefreshPorts);
+    }
+
+    pub(crate) fn connect_fnirsi(&mut self) {
+        let config = FnirsiConfig {
+            port: self.settings.fnirsi_port.trim().to_string(),
+            timeout_ms: self.settings.fnirsi_timeout_ms,
+        };
+        if config.port.is_empty() {
+            self.status = "Choose an IPS3608 serial port first.".to_string();
+            let message = self.status.clone();
+            self.record("fnirsi", LogLevel::Warn, message);
+            return;
+        }
+        self.fnirsi_runtime.send(FnirsiCommand::Connect(config));
+    }
+
+    pub(crate) fn disconnect_fnirsi(&mut self) {
+        self.fnirsi_runtime.send(FnirsiCommand::Disconnect);
+    }
+
+    pub(crate) fn refresh_fnirsi(&mut self) {
+        self.fnirsi_runtime.send(FnirsiCommand::RefreshNow);
+    }
+
+    pub(crate) fn apply_fnirsi_voltage(&mut self) {
+        match self.fnirsi_voltage_input.trim().parse::<f32>() {
+            Ok(value) => self.fnirsi_runtime.send(FnirsiCommand::SetVoltage(value)),
+            Err(error) => self.report_parse_error("voltage setpoint", error),
+        }
+    }
+
+    pub(crate) fn apply_fnirsi_current(&mut self) {
+        match self.fnirsi_current_input.trim().parse::<f32>() {
+            Ok(value) => self.fnirsi_runtime.send(FnirsiCommand::SetCurrent(value)),
+            Err(error) => self.report_parse_error("current setpoint", error),
+        }
+    }
+
+    pub(crate) fn apply_fnirsi_ovp(&mut self) {
+        match self.fnirsi_ovp_input.trim().parse::<f32>() {
+            Ok(value) => self.fnirsi_runtime.send(FnirsiCommand::SetOvp(value)),
+            Err(error) => self.report_parse_error("OVP", error),
+        }
+    }
+
+    pub(crate) fn apply_fnirsi_ocp(&mut self) {
+        match self.fnirsi_ocp_input.trim().parse::<f32>() {
+            Ok(value) => self.fnirsi_runtime.send(FnirsiCommand::SetOcp(value)),
+            Err(error) => self.report_parse_error("OCP", error),
+        }
+    }
+
+    pub(crate) fn apply_fnirsi_opp(&mut self) {
+        match self.fnirsi_opp_input.trim().parse::<f32>() {
+            Ok(value) => self.fnirsi_runtime.send(FnirsiCommand::SetOpp(value)),
+            Err(error) => self.report_parse_error("OPP", error),
+        }
+    }
+
+    pub(crate) fn set_fnirsi_output(&mut self, enabled: bool) {
+        self.fnirsi_runtime.send(FnirsiCommand::SetOutput(enabled));
+    }
+
+    pub(crate) fn save_fnirsi_preset(&mut self, slot: u8) {
+        if let Some(snapshot) = &self.fnirsi_snapshot {
+            let preset = crate::devices::fnirsi::model::MemoryPreset {
+                voltage: snapshot.voltage_setpoint,
+                current: snapshot.current_setpoint,
+            };
+            self.fnirsi_runtime
+                .send(FnirsiCommand::SavePreset(slot, preset));
+        }
+    }
+
+    pub(crate) fn recall_fnirsi_preset(&mut self, slot: u8) {
+        self.fnirsi_runtime.send(FnirsiCommand::RecallPreset(slot));
+    }
+
+    fn seed_fnirsi_inputs(&mut self, snapshot: &FnirsiSnapshot) {
+        if self.fnirsi_voltage_input.is_empty() {
+            self.fnirsi_voltage_input = format!("{:.2}", snapshot.voltage_setpoint);
+        }
+        if self.fnirsi_current_input.is_empty() {
+            self.fnirsi_current_input = format!("{:.3}", snapshot.current_setpoint);
+        }
+        if self.fnirsi_ovp_input.is_empty() {
+            self.fnirsi_ovp_input = format!("{:.2}", snapshot.ovp);
+        }
+        if self.fnirsi_ocp_input.is_empty() {
+            self.fnirsi_ocp_input = format!("{:.3}", snapshot.ocp);
+        }
+        if self.fnirsi_opp_input.is_empty() {
+            self.fnirsi_opp_input = format!("{:.1}", snapshot.opp);
+        }
+    }
+
     fn report_parse_error(&mut self, label: &str, error: impl std::fmt::Display) {
         self.status = format!("Invalid {label}: {error}");
         let message = self.status.clone();
@@ -1067,6 +1189,55 @@ impl HomeControlApp {
                 }
             }
         }
+
+        while let Ok(event) = self.fnirsi_runtime.receiver().try_recv() {
+            match event {
+                FnirsiEvent::ConnectionStateChanged(state) => {
+                    self.status = format!("IPS3608 {}", state.label().to_lowercase());
+                    match &state {
+                        ConnectionState::Error(message) => {
+                            self.record("fnirsi", LogLevel::Error, message);
+                        }
+                        ConnectionState::Connected => {
+                            self.record("fnirsi", LogLevel::Info, "Connected");
+                        }
+                        ConnectionState::Disconnected => {
+                            self.record("fnirsi", LogLevel::Info, "Disconnected");
+                        }
+                        ConnectionState::Connecting => {
+                            self.record("fnirsi", LogLevel::Info, "Connecting");
+                        }
+                    }
+                    self.fnirsi_connection = state;
+                }
+                FnirsiEvent::PortsUpdated { ports, detected } => {
+                    self.fnirsi_ports = ports;
+                    self.status = "Serial port list refreshed.".to_string();
+                    if let Some(port) = detected
+                        && self.settings.fnirsi_port.trim().is_empty()
+                    {
+                        self.record(
+                            "fnirsi",
+                            LogLevel::Info,
+                            format!("Detected IPS3608 on {port}"),
+                        );
+                        self.settings.fnirsi_port = port;
+                        self.mark_settings_dirty();
+                    }
+                }
+                FnirsiEvent::SnapshotUpdated(snapshot) => {
+                    if self.fnirsi_snapshot.is_none() {
+                        self.seed_fnirsi_inputs(&snapshot);
+                    }
+                    self.fnirsi_snapshot = Some(snapshot);
+                    self.status = "IPS3608 status updated.".to_string();
+                }
+                FnirsiEvent::Notice(message) => {
+                    self.status = message.clone();
+                    self.record("fnirsi", LogLevel::Info, message);
+                }
+            }
+        }
     }
 
     fn push_console_entry(
@@ -1218,6 +1389,8 @@ impl eframe::App for HomeControlApp {
                 theme::connection_indicator(ui, "Rigol", &self.rigol_connection);
                 ui.add_space(4.0);
                 theme::connection_indicator(ui, "Hanmatek", &self.hanmatek_connection);
+                ui.add_space(4.0);
+                theme::connection_indicator(ui, "IPS3608", &self.fnirsi_connection);
 
                 // ── Layout profiles ──
                 ui.add_space(16.0);
@@ -1360,6 +1533,7 @@ impl eframe::App for HomeControlApp {
             AppTab::Overview => ui::overview::show(self, ctx),
             AppTab::Rigol => ui::rigol::show(self, ctx),
             AppTab::Hanmatek => ui::hanmatek::show(self, ctx),
+            AppTab::Fnirsi => ui::fnirsi::show(self, ctx),
             AppTab::Logs => {} // rendered inline above
         };
 

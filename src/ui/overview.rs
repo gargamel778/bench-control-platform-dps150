@@ -19,6 +19,11 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
         hanmatek_content(app, ui);
     });
 
+    snapping_card(ctx, &mut layout, "overview_fnirsi", "FNIRSI IPS3608", ICON_POWER,
+        CardState::new(1020.0, 20.0, 460.0, 340.0), true, force, |ui| {
+        fnirsi_content(app, ui);
+    });
+
     snapping_card(ctx, &mut layout, "overview_actions", "Quick Actions", ICON_PLAY_ARROW,
         CardState::new(200.0, 380.0, 460.0, 100.0), true, force, |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -28,12 +33,17 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
             if ui.button("Connect Hanmatek").clicked() {
                 app.connect_hanmatek();
             }
+            if ui.button("Connect IPS3608").clicked() {
+                app.connect_fnirsi();
+            }
             if ui.button("Refresh All").clicked() {
                 app.refresh_rigol();
                 app.refresh_hanmatek();
+                app.refresh_fnirsi();
             }
             if ui.button("Refresh Ports").clicked() {
                 app.refresh_hanmatek_ports();
+                app.refresh_fnirsi_ports();
             }
         });
     });
@@ -171,6 +181,59 @@ fn hanmatek_content(app: &mut HomeControlApp, ui: &mut Ui) {
             }
             if ui.button("Disconnect").clicked() {
                 app.disconnect_hanmatek();
+            }
+        }
+    });
+}
+
+fn fnirsi_content(app: &mut HomeControlApp, ui: &mut Ui) {
+    theme::status_badge(ui, &app.fnirsi_connection);
+    ui.add_space(4.0);
+
+    theme::kv_row(ui, "Port", &app.settings.fnirsi_port);
+
+    if let Some(snapshot) = &app.fnirsi_snapshot {
+        let output_color = if snapshot.output_enabled {
+            theme::OK
+        } else {
+            theme::ERROR
+        };
+        let output_text = if snapshot.output_enabled { "ON" } else { "OFF" };
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [140.0, 18.0],
+                egui::Label::new(RichText::new("Output").size(12.0).color(theme::MUTED)),
+            );
+            ui.label(
+                RichText::new(output_text)
+                    .size(12.0)
+                    .strong()
+                    .color(output_color),
+            );
+        });
+
+        theme::kv_row(ui, "Voltage", format!("{:.3} V", snapshot.voltage_output));
+        theme::kv_row(ui, "Current", format!("{:.3} A", snapshot.current_output));
+        theme::kv_row(ui, "Power", format!("{:.3} W", snapshot.power_output));
+        theme::kv_row(ui, "Mode", snapshot.regulation_mode.to_string());
+        theme::kv_row(ui, "Protection", snapshot.protection.to_string());
+    } else {
+        ui.add_space(4.0);
+        theme::muted(ui, "Not connected or no data.");
+    }
+
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        if !app.fnirsi_connection.is_connected() {
+            if ui.button("Connect").clicked() {
+                app.connect_fnirsi();
+            }
+        } else {
+            if ui.button("Refresh").clicked() {
+                app.refresh_fnirsi();
+            }
+            if ui.button("Disconnect").clicked() {
+                app.disconnect_fnirsi();
             }
         }
     });

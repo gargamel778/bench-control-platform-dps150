@@ -115,6 +115,7 @@ impl CardLayouts {
         let ov = layouts.tab_mut("overview");
         ov.cards.insert("overview_rigol".into(),      CardState::new(200.0, 20.0, 280.0, 280.0));
         ov.cards.insert("overview_hanmatek".into(),    CardState::new(680.0, 20.0, 320.0, 260.0));
+        ov.cards.insert("overview_fnirsi".into(),      CardState::new(1020.0, 20.0, 320.0, 300.0));
         ov.cards.insert("overview_actions".into(),     CardState::new(200.0, 380.0, 480.0, 100.0));
         ov.cards.insert("overview_activity".into(),    CardState::new(680.0, 380.0, 540.0, 200.0));
 
@@ -141,6 +142,16 @@ impl CardLayouts {
         hm.cards.insert("hanmatek_protection".into(),  CardState::new(200.0, 420.0, 340.0, 200.0));
         hm.cards.insert("hanmatek_presets".into(),     CardState::new(760.0, 400.0, 300.0, 280.0));
         hm.cards.insert("hanmatek_details".into(),     CardState::new_collapsed(200.0, 700.0, 220.0, 240.0));
+
+        // ── FNIRSI IPS3608 / Power Supply ────────────────────────
+        let fn_ = layouts.tab_mut("fnirsi");
+        fn_.cards.insert("fnirsi_connection".into(),   CardState::new(200.0, 20.0, 380.0, 200.0));
+        fn_.cards.insert("fnirsi_measurements".into(), CardState::new(760.0, 20.0, 500.0, 140.0));
+        fn_.cards.insert("fnirsi_output".into(),       CardState::new(200.0, 260.0, 340.0, 160.0));
+        fn_.cards.insert("fnirsi_setpoints".into(),    CardState::new(760.0, 200.0, 320.0, 160.0));
+        fn_.cards.insert("fnirsi_protection".into(),   CardState::new(200.0, 460.0, 340.0, 240.0));
+        fn_.cards.insert("fnirsi_presets".into(),      CardState::new(760.0, 400.0, 300.0, 280.0));
+        fn_.cards.insert("fnirsi_details".into(),      CardState::new_collapsed(200.0, 740.0, 300.0, 320.0));
 
         layouts
     }
