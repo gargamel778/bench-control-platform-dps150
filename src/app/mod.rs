@@ -23,9 +23,9 @@ use crate::devices::fnirsi::runtime::{FnirsiCommand, FnirsiEvent, FnirsiRuntimeH
 use crate::devices::hanmatek::model::{HanmatekConfig, HanmatekSnapshot};
 use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
 use crate::devices::rigol::model::{
-    AcquireType, BandwidthLimit, ChannelCoupling, MeasurementSlotConfig, MemoryDepth, RigolConfig,
-    RigolSnapshot, RigolWaveform, TriggerSlope, TriggerSource, TriggerSweep,
-    format_compact_number,
+    AcquireType, BandwidthLimit, ChannelCoupling, MAX_VOLTS_PER_DIV, MIN_VOLTS_PER_DIV,
+    MeasurementSlotConfig, MemoryDepth, RigolConfig, RigolSnapshot, RigolWaveform, TriggerSlope,
+    TriggerSource, TriggerSweep, format_compact_number, step_scale_125,
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
 use crate::ui;
@@ -37,6 +37,23 @@ const MAX_CONSOLE_HISTORY: usize = 80;
 /// How long the startup preset keeps following window size changes (the OS
 /// may shrink the initial viewport to fit the display after the first frame).
 const STARTUP_LAYOUT_SETTLE_SECS: f64 = 1.0;
+
+/// A V/div step is sent once stepping pauses this long. Every scope write
+/// reconnects and reads the whole state back, so each wheel notch can't be
+/// its own command.
+const SCALE_SEND_DELAY: Duration = Duration::from_millis(250);
+
+/// How long a sent V/div is shown before the readback must have replaced it.
+const SCALE_READBACK_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// V/div picked in the waveform card that the snapshot does not show yet.
+#[derive(Debug, Clone, Copy)]
+struct PendingScale {
+    channel: u8,
+    value: f64,
+    changed_at: Instant,
+    sent: bool,
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct ConsoleEntry {
@@ -127,6 +144,12 @@ pub struct HomeControlApp {
     pub(crate) rigol_timebase_offset_input: String,
     pub(crate) rigol_trigger_source_channel: u8,
     pub(crate) rigol_trigger_level_input: String,
+    rigol_pending_scale: Option<PendingScale>,
+    /// Scroll over the plot not yet turned into V/div steps.
+    pub(crate) rigol_scale_scroll: f32,
+    /// Plot shows the scope screen (divisions of the focused channel and the
+    /// timebase) instead of fitting the data.
+    pub(crate) rigol_waveform_screen_view: bool,
     // Screenshot preview
     pub(crate) screenshot_texture: Option<egui::TextureHandle>,
     pub(crate) screenshot_status: ScreenshotStatus,
@@ -200,6 +223,9 @@ impl HomeControlApp {
             rigol_timebase_offset_input: String::new(),
             rigol_trigger_source_channel: 1,
             rigol_trigger_level_input: String::new(),
+            rigol_pending_scale: None,
+            rigol_scale_scroll: 0.0,
+            rigol_waveform_screen_view: true,
             screenshot_texture: None,
             screenshot_status: ScreenshotStatus::Idle,
             screenshot_error: None,
@@ -1086,6 +1112,10 @@ impl HomeControlApp {
                     self.rigol_connection = state;
                 }
                 RigolEvent::SnapshotUpdated(snapshot) => {
+                    // The readback after a sent V/div step replaces it.
+                    if self.rigol_pending_scale.is_some_and(|pending| pending.sent) {
+                        self.rigol_pending_scale = None;
+                    }
                     self.seed_rigol_inputs(&snapshot);
                     self.status = "Rigol status refreshed.".to_string();
                     for channel in 1..=4 {
@@ -1332,6 +1362,96 @@ impl HomeControlApp {
         ui::card_layout::reset_card_windows(ctx);
     }
 
+    /// V/div of `channel`, including a step that the scope does not report yet.
+    pub(crate) fn rigol_channel_scale(&self, channel: u8) -> Option<f64> {
+        if let Some(pending) = self.rigol_pending_scale
+            && pending.channel == channel
+        {
+            return Some(pending.value);
+        }
+        self.rigol_snapshot
+            .as_ref()?
+            .channels
+            .iter()
+            .find(|snapshot| snapshot.channel == channel)?
+            .scale_volts
+            .value
+    }
+
+    /// Step the V/div of `channel` through the 1-2-5 sequence. The command is
+    /// sent once stepping pauses (see `SCALE_SEND_DELAY`).
+    pub(crate) fn step_rigol_channel_scale(&mut self, channel: u8, steps: i32) {
+        if !self.rigol_connection.is_connected() {
+            return;
+        }
+        let Some(current) = self.rigol_channel_scale(channel) else {
+            return;
+        };
+        let probe = self
+            .rigol_snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.channels.iter().find(|c| c.channel == channel))
+            .and_then(|snapshot| snapshot.probe_ratio.value)
+            .filter(|ratio| *ratio > 0.0)
+            .unwrap_or(1.0);
+        let next = step_scale_125(
+            current,
+            steps,
+            MIN_VOLTS_PER_DIV * probe,
+            MAX_VOLTS_PER_DIV * probe,
+        );
+        if (next - current).abs() <= current * 1e-9 {
+            return;
+        }
+        // Stepping another channel first sends what is pending for this one.
+        if let Some(pending) = self.rigol_pending_scale
+            && pending.channel != channel
+            && !pending.sent
+        {
+            self.send_rigol_scale(pending.channel, pending.value);
+        }
+        self.rigol_pending_scale = Some(PendingScale {
+            channel,
+            value: next,
+            changed_at: Instant::now(),
+            sent: false,
+        });
+        if let Some(index) = rigol_channel_index(channel) {
+            self.rigol_channel_scale_inputs[index] = format_compact_number(next);
+        }
+    }
+
+    fn send_rigol_scale(&mut self, channel: u8, value: f64) {
+        self.rigol_runtime
+            .send(RigolCommand::SetChannelScale { channel, value });
+    }
+
+    /// Send a stepped V/div once stepping has paused; forget a sent one if
+    /// no readback replaced it in time.
+    fn handle_pending_rigol_scale(&mut self, ctx: &Context) {
+        let Some(pending) = self.rigol_pending_scale else {
+            return;
+        };
+        let elapsed = pending.changed_at.elapsed();
+        if pending.sent {
+            if elapsed >= SCALE_READBACK_TIMEOUT {
+                self.rigol_pending_scale = None;
+            } else {
+                ctx.request_repaint_after(SCALE_READBACK_TIMEOUT - elapsed);
+            }
+        } else if elapsed >= SCALE_SEND_DELAY {
+            self.send_rigol_scale(pending.channel, pending.value);
+            self.rigol_pending_scale = Some(PendingScale {
+                sent: true,
+                changed_at: Instant::now(),
+                ..pending
+            });
+            ctx.request_repaint_after(SCALE_READBACK_TIMEOUT);
+        } else {
+            ctx.request_repaint_after(SCALE_SEND_DELAY - elapsed);
+        }
+    }
+
     fn handle_waveform_auto_refresh(&mut self, ctx: &Context) {
         let interval = rigol_waveform_poll_interval(self.rigol_waveform_rate_hz());
 
@@ -1370,6 +1490,7 @@ impl eframe::App for HomeControlApp {
         self.drain_runtime_events(ctx);
         self.handle_auto_refresh(ctx);
         self.handle_waveform_auto_refresh(ctx);
+        self.handle_pending_rigol_scale(ctx);
         self.rigol_waveform_plot_hovered = false;
 
         // ── Sidebar navigation ──

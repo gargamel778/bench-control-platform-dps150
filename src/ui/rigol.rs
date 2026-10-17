@@ -3,7 +3,9 @@ use std::ops::RangeInclusive;
 
 use eframe::egui::{self, ComboBox, Context, RichText, ScrollArea, TextEdit, Ui};
 use egui_material_icons::icons::*;
-use egui_plot::{HLine, Legend, Line, LineStyle, Plot, PlotPoints, VLine};
+use egui_plot::{
+    HLine, Legend, Line, LineStyle, Plot, PlotBounds, PlotPoints, VLine, uniform_grid_spacer,
+};
 
 use crate::app::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
 use crate::core::types::ConnectionState;
@@ -23,6 +25,17 @@ const CURSOR_BUTTON_WIDTH: f32 = 112.0;
 
 /// Fixed width so the Run/Stop toggle doesn't jump when the run state changes.
 const RUN_TOGGLE_WIDTH: f32 = 64.0;
+
+/// Fixed width so the V/div stepper doesn't jump as the value changes.
+const SCALE_LABEL_WIDTH: f32 = 84.0;
+
+/// Scroll distance over the plot for one V/div step (a mouse wheel notch
+/// is several times this on macOS; trackpads deliver many small deltas).
+const SCROLL_PER_SCALE_STEP: f32 = 40.0;
+
+/// The scope screen is 10 divisions wide and 8 divisions high.
+const SCREEN_DIVISIONS_X: f64 = 10.0;
+const SCREEN_DIVISIONS_Y: f64 = 8.0;
 
 /// Keyboard shortcuts of the oscilloscope page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -678,7 +691,21 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
                     }
                 }
             });
+        vertical_scale_stepper(app, ui);
+        if ui
+            .add(egui::Button::new("Screen").selected(app.rigol_waveform_screen_view))
+            .on_hover_text(
+                "On: show the scope screen, 8 divisions of the focused channel's V/div \
+                 around its offset. Off: fit the data. Middle-click resets the view.",
+            )
+            .clicked()
+        {
+            app.rigol_waveform_screen_view = !app.rigol_waveform_screen_view;
+            app.rigol_waveform_user_panned = false;
+            app.rigol_waveform_auto_fit = true;
+        }
 
+        ui.separator();
         if ui
             .add_enabled(
                 connected
@@ -839,6 +866,95 @@ fn axis_tick(value: f64, range: &RangeInclusive<f64>, unit: &str) -> String {
     format!("{text} {prefix}{unit}")
 }
 
+/// `- 50 mV/div +` for the focused channel. Steps go through 1-2-5 and are
+/// sent to the scope shortly after the last one.
+fn vertical_scale_stepper(app: &mut HomeControlApp, ui: &mut Ui) {
+    let channel = app.rigol_waveform_channel;
+    let scale = app.rigol_channel_scale(channel);
+    let enabled = app.rigol_connection.is_connected() && scale.is_some();
+    let hover = format!(
+        "V/div of CH{channel} (Focus), 1-2-5 steps. Scrolling over the plot steps it too."
+    );
+
+    if ui
+        .add_enabled(enabled, egui::Button::new("-"))
+        .on_hover_text(&hover)
+        .clicked()
+    {
+        app.step_rigol_channel_scale(channel, -1);
+    }
+    let text = scale
+        .map(|volts| format!("{}/div", format_volts(volts)))
+        .unwrap_or_else(|| "-- /div".to_string());
+    let color = if enabled {
+        theme::channel_color(channel)
+    } else {
+        theme::MUTED
+    };
+    ui.add_sized(
+        [SCALE_LABEL_WIDTH, ui.spacing().interact_size.y],
+        egui::Label::new(RichText::new(text).size(13.0).strong().color(color)),
+    )
+    .on_hover_text(&hover);
+    if ui
+        .add_enabled(enabled, egui::Button::new("+"))
+        .on_hover_text(&hover)
+        .clicked()
+    {
+        app.step_rigol_channel_scale(channel, 1);
+    }
+}
+
+/// The scope screen for the plot: the waveform's time range with timebase
+/// divisions, and 8 divisions of the focused channel's V/div around its
+/// offset. Returns the bounds and the (time, volts) per division.
+fn scope_screen(app: &HomeControlApp, waveform: &RigolWaveform) -> Option<(PlotBounds, f64, f64)> {
+    let snapshot = app.rigol_snapshot.as_ref()?;
+    let channel = app.rigol_waveform_channel;
+    let volts_per_div = app.rigol_channel_scale(channel)?;
+    let offset = snapshot
+        .channels
+        .iter()
+        .find(|snapshot| snapshot.channel == channel)?
+        .offset_volts
+        .value
+        .unwrap_or(0.0);
+    // NORMal waveform reads cover exactly the screen width.
+    let (start, end) = waveform.time_range()?;
+    let seconds_per_div = snapshot
+        .timebase
+        .scale_seconds
+        .value
+        .unwrap_or((end - start) / SCREEN_DIVISIONS_X);
+    // A positive offset moves the trace up, so the screen centre shows -offset.
+    let center = -offset;
+    let half_height = volts_per_div * SCREEN_DIVISIONS_Y / 2.0;
+    let bounds = PlotBounds::from_min_max(
+        [start, center - half_height],
+        [end, center + half_height],
+    );
+    Some((bounds, seconds_per_div, volts_per_div))
+}
+
+/// Turn scroll over the plot into V/div steps of the focused channel.
+/// Scrolling up zooms in (smaller V/div), like the plot zoom elsewhere.
+fn scroll_vertical_scale(app: &mut HomeControlApp, ui: &Ui, hovered: bool) {
+    if !hovered {
+        app.rigol_scale_scroll = 0.0;
+        return;
+    }
+    let scroll = ui.input(|input| input.raw_scroll_delta.y);
+    if scroll == 0.0 {
+        return;
+    }
+    app.rigol_scale_scroll += scroll;
+    let steps = (app.rigol_scale_scroll / SCROLL_PER_SCALE_STEP).trunc();
+    if steps != 0.0 {
+        app.rigol_scale_scroll -= steps * SCROLL_PER_SCALE_STEP;
+        app.step_rigol_channel_scale(app.rigol_waveform_channel, -(steps as i32));
+    }
+}
+
 fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, plot_height: f32) {
     let visible_waveforms: Vec<RigolWaveform> =
         app.visible_rigol_waveforms().into_iter().cloned().collect();
@@ -846,15 +962,22 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
     let visible_enabled_channels = app.visible_enabled_rigol_waveform_channels();
 
     match primary_waveform {
-        Some(_) if !visible_waveforms.is_empty() => {
+        Some(waveform) if !visible_waveforms.is_empty() => {
             let time_cursors = app.rigol_waveform_time_cursors;
             let voltage_cursors = app.rigol_waveform_voltage_cursors;
             let active_cursor = app.rigol_waveform_cursor_target;
+            let screen = app
+                .rigol_waveform_screen_view
+                .then(|| scope_screen(app, &waveform))
+                .flatten();
+            // Until the user pans, the screen view pins the plot to the scope
+            // screen instead of fitting the data.
+            let pinned_screen = screen
+                .map(|(bounds, _, _)| bounds)
+                .filter(|_| !app.rigol_waveform_user_panned);
 
-            let auto_fit = app.rigol_waveform_auto_fit;
-            if auto_fit {
-                app.rigol_waveform_auto_fit = false;
-            }
+            let auto_fit = app.rigol_waveform_auto_fit && pinned_screen.is_none();
+            app.rigol_waveform_auto_fit = false;
 
             let mut plot = Plot::new(plot_id)
                 .height(plot_height)
@@ -877,7 +1000,20 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
             if auto_fit {
                 plot = plot.reset();
             }
+            if let Some((_, seconds_per_div, volts_per_div)) = screen {
+                // Grid lines on the scope divisions; thicker at the centre lines.
+                plot = plot
+                    .x_grid_spacer(uniform_grid_spacer(move |_| {
+                        [seconds_per_div / 5.0, seconds_per_div, seconds_per_div * 5.0]
+                    }))
+                    .y_grid_spacer(uniform_grid_spacer(move |_| {
+                        [volts_per_div / 5.0, volts_per_div, volts_per_div * 4.0]
+                    }));
+            }
             let plot_response = plot.show(ui, |plot_ui| {
+                if let Some(bounds) = pinned_screen {
+                    plot_ui.set_plot_bounds(bounds);
+                }
                 for trace in &visible_waveforms {
                     if trace.points.is_empty() {
                         continue;
@@ -914,7 +1050,10 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
                 app.place_rigol_waveform_cursor(target, x, y);
             }
 
-            if plot_response.response.dragged_by(egui::PointerButton::Primary) {
+            // Dragging with an armed cursor places the cursor, not a pan.
+            if active_cursor.is_none()
+                && plot_response.response.dragged_by(egui::PointerButton::Primary)
+            {
                 app.rigol_waveform_user_panned = true;
             }
 
@@ -925,6 +1064,7 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
 
             app.rigol_waveform_plot_hovered =
                 plot_response.response.contains_pointer();
+            scroll_vertical_scale(app, ui, app.rigol_waveform_plot_hovered);
         }
         _ => {
             let (rect, response) = ui.allocate_exact_size(

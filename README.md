@@ -26,6 +26,9 @@ and expanding beyond the currently tested macOS setup.
 - Export screenshots and waveform CSV files
 - Fetch and render live waveforms with multi-channel visibility
 - Use interactive time and voltage cursors for waveform inspection
+- Step the Focus channel's V/div from the plot toolbar or with the scroll
+  wheel over the plot; the "Screen" view shows the plot like the scope
+  screen (8 vertical divisions)
 - Send raw SCPI commands through the debug console
 - Run, stop, single, autoset, and trigger acquisition commands from an
   always-visible control bar that also shows connection, run state, sample

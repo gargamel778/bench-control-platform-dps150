@@ -1,6 +1,19 @@
 # Changelog
 ## 2026-10-17
 
+### V/div from the waveform plot
+
+- The waveform toolbar has a `- 50 mV/div +` stepper for the Focus channel.
+  Scrolling over the plot steps it too (scroll up for a smaller V/div).
+  Steps follow the 1-2-5 sequence within 500 uV/div to 10 V/div times the
+  probe ratio, and are sent to the scope 250 ms after the last step, since
+  every scope write reconnects and reads the whole state back.
+- New "Screen" view (on by default): the plot shows the scope screen,
+  8 divisions of the Focus channel's V/div around its offset and the
+  timebase divisions across, with grid lines on the divisions. Turn it off
+  to fit the data as before; panning or middle-click work as before.
+- Dragging to place an armed cursor no longer counts as panning the plot.
+
 ### Scope control bar and keyboard shortcuts
 
 - The oscilloscope page has a slim control bar above the cards: connection
