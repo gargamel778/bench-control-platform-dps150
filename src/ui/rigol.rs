@@ -4,10 +4,13 @@ use std::ops::RangeInclusive;
 use eframe::egui::{self, ComboBox, Context, RichText, ScrollArea, TextEdit, Ui};
 use egui_material_icons::icons::*;
 use egui_plot::{
-    HLine, Legend, Line, LineStyle, Plot, PlotBounds, PlotPoints, VLine, uniform_grid_spacer,
+    HLine, Legend, Line, LineStyle, Plot, PlotBounds, PlotPoint, PlotPoints, Text, VLine,
+    uniform_grid_spacer,
 };
 
-use crate::app::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
+use crate::app::{
+    HomeControlApp, ScreenshotStatus, SteppedSetting, WaveformCursorTarget, WaveformStatus,
+};
 use crate::core::types::ConnectionState;
 use crate::devices::rigol::model::{
     AcquireType, BandwidthLimit, ChannelCoupling, Field, MeasurementKind,
@@ -29,8 +32,13 @@ const RUN_TOGGLE_WIDTH: f32 = 64.0;
 /// Fixed width so the V/div stepper doesn't jump as the value changes.
 const SCALE_LABEL_WIDTH: f32 = 84.0;
 
-/// Scroll distance over the plot for one V/div step (a mouse wheel notch
-/// is several times this on macOS; trackpads deliver many small deltas).
+/// Fixed widths so the control bar steppers don't jump as values change.
+const TIMEBASE_LABEL_WIDTH: f32 = 72.0;
+const TRIGGER_LABEL_WIDTH: f32 = 84.0;
+
+/// Scroll distance over the plot for one V/div or timebase step (a mouse
+/// wheel notch is several times this on macOS; trackpads deliver many small
+/// deltas).
 const SCROLL_PER_SCALE_STEP: f32 = 40.0;
 
 /// The scope screen is 10 divisions wide and 8 divisions high.
@@ -259,39 +267,94 @@ fn control_bar_run_controls(app: &mut HomeControlApp, ui: &mut Ui) {
     }
 }
 
-fn control_bar_summary(app: &HomeControlApp, ui: &mut Ui) {
-    let Some(snapshot) = &app.rigol_snapshot else {
+fn control_bar_summary(app: &mut HomeControlApp, ui: &mut Ui) {
+    let Some(snapshot) = app.rigol_snapshot.clone() else {
         toolbar_note(ui, "No scope data", theme::MUTED);
         return;
     };
+    let connected = app.rigol_connection.is_connected();
     readout(
         ui,
         "Rate",
         Some(field_text_with(&snapshot.sample_rate, |v| format_sample_rate(*v))),
     );
-    readout(
+
+    let timebase = app.rigol_stepped_value(SteppedSetting::TimebaseScale);
+    let steps = stepper(
         ui,
         "Time",
-        Some(field_text_with(&snapshot.timebase.scale_seconds, |v| {
-            format!("{}/div", compact_time(*v))
-        })),
+        timebase.map(|seconds| format!("{}/div", compact_time(seconds))),
+        TIMEBASE_LABEL_WIDTH,
+        theme::TEXT,
+        connected && timebase.is_some(),
+        "Timebase, 1-2-5 steps. Shift+scroll over the plot steps it too.",
     );
-    let trigger = &snapshot.trigger;
-    let slope = match trigger.slope.value {
+    if steps != 0 {
+        app.step_rigol_timebase_scale(steps);
+    }
+
+    let trigger_channel = app.rigol_trigger_channel();
+    let level = app.rigol_stepped_value(SteppedSetting::TriggerLevel);
+    let slope = match snapshot.trigger.slope.value {
         Some(TriggerSlope::Rising) => ICON_ARROW_UPWARD,
         Some(TriggerSlope::Falling) => ICON_ARROW_DOWNWARD,
         Some(TriggerSlope::Either) => ICON_SWAP_VERT,
         Some(TriggerSlope::Unknown) | None => "",
     };
-    readout(
+    let source_color = trigger_channel.map_or(theme::TEXT, theme::channel_color);
+    let steps = stepper(
         ui,
-        "Trig",
-        Some(format!(
-            "{} {} {slope}",
-            field_text(&trigger.source),
-            field_text_with(&trigger.level_volts, |v| format_volts(*v)),
-        )),
+        &format!("Trig {}", field_text(&snapshot.trigger.source)),
+        level.map(format_volts),
+        TRIGGER_LABEL_WIDTH,
+        source_color,
+        connected && trigger_channel.is_some() && level.is_some(),
+        "Trigger level in 1/10 division steps of the trigger channel.",
     );
+    if steps != 0 {
+        app.step_rigol_trigger_level(steps);
+    }
+    ui.label(RichText::new(slope).size(13.0).color(theme::TEXT));
+}
+
+/// `label - value +`; returns -1, 0 or +1 for the button clicked this frame.
+fn stepper(
+    ui: &mut Ui,
+    label: &str,
+    value: Option<String>,
+    value_width: f32,
+    value_color: egui::Color32,
+    enabled: bool,
+    hover: &str,
+) -> i32 {
+    let mut steps = 0;
+    ui.label(RichText::new(label).size(12.0).color(theme::MUTED));
+    if ui
+        .add_enabled(enabled, egui::Button::new("-"))
+        .on_hover_text(hover)
+        .clicked()
+    {
+        steps = -1;
+    }
+    let color = if enabled { value_color } else { theme::MUTED };
+    ui.add_sized(
+        [value_width, ui.spacing().interact_size.y],
+        egui::Label::new(
+            RichText::new(value.unwrap_or_else(|| "--".to_string()))
+                .size(13.0)
+                .strong()
+                .color(color),
+        ),
+    )
+    .on_hover_text(hover);
+    if ui
+        .add_enabled(enabled, egui::Button::new("+"))
+        .on_hover_text(hover)
+        .clicked()
+    {
+        steps = 1;
+    }
+    steps
 }
 
 /// `format_time` without trailing zeros: "500.000 us" becomes "500 us".
@@ -680,7 +743,11 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
             app.connect_rigol();
         }
 
-        ComboBox::from_label("Focus")
+        // Label and combo are separate widgets: `from_label` groups them,
+        // and a group cannot wrap, so it would widen the card.
+        ui.label(RichText::new("Focus").size(12.0).color(theme::MUTED));
+        ComboBox::from_id_salt("rigol_waveform_focus")
+            .width(64.0)
             .selected_text(format!("CH{}", app.rigol_waveform_channel))
             .show_ui(ui, |ui| {
                 for ch in 1..=4 {
@@ -871,37 +938,19 @@ fn axis_tick(value: f64, range: &RangeInclusive<f64>, unit: &str) -> String {
 fn vertical_scale_stepper(app: &mut HomeControlApp, ui: &mut Ui) {
     let channel = app.rigol_waveform_channel;
     let scale = app.rigol_channel_scale(channel);
-    let enabled = app.rigol_connection.is_connected() && scale.is_some();
-    let hover = format!(
-        "V/div of CH{channel} (Focus), 1-2-5 steps. Scrolling over the plot steps it too."
+    let steps = stepper(
+        ui,
+        "",
+        scale.map(|volts| format!("{}/div", format_volts(volts))),
+        SCALE_LABEL_WIDTH,
+        theme::channel_color(channel),
+        app.rigol_connection.is_connected() && scale.is_some(),
+        &format!(
+            "V/div of CH{channel} (Focus), 1-2-5 steps. Scrolling over the plot steps it too."
+        ),
     );
-
-    if ui
-        .add_enabled(enabled, egui::Button::new("-"))
-        .on_hover_text(&hover)
-        .clicked()
-    {
-        app.step_rigol_channel_scale(channel, -1);
-    }
-    let text = scale
-        .map(|volts| format!("{}/div", format_volts(volts)))
-        .unwrap_or_else(|| "-- /div".to_string());
-    let color = if enabled {
-        theme::channel_color(channel)
-    } else {
-        theme::MUTED
-    };
-    ui.add_sized(
-        [SCALE_LABEL_WIDTH, ui.spacing().interact_size.y],
-        egui::Label::new(RichText::new(text).size(13.0).strong().color(color)),
-    )
-    .on_hover_text(&hover);
-    if ui
-        .add_enabled(enabled, egui::Button::new("+"))
-        .on_hover_text(&hover)
-        .clicked()
-    {
-        app.step_rigol_channel_scale(channel, 1);
+    if steps != 0 {
+        app.step_rigol_channel_scale(channel, steps);
     }
 }
 
@@ -936,22 +985,27 @@ fn scope_screen(app: &HomeControlApp, waveform: &RigolWaveform) -> Option<(PlotB
     Some((bounds, seconds_per_div, volts_per_div))
 }
 
-/// Turn scroll over the plot into V/div steps of the focused channel.
-/// Scrolling up zooms in (smaller V/div), like the plot zoom elsewhere.
-fn scroll_vertical_scale(app: &mut HomeControlApp, ui: &Ui, hovered: bool) {
+/// Turn scroll over the plot into steps: vertical scroll steps the focused
+/// channel's V/div, horizontal scroll (or Shift+wheel) the timebase.
+/// Scrolling up or left zooms in (smaller V/div or s/div).
+fn scroll_plot_scales(app: &mut HomeControlApp, ui: &Ui, hovered: bool) {
     if !hovered {
-        app.rigol_scale_scroll = 0.0;
+        app.rigol_plot_scroll = egui::Vec2::ZERO;
         return;
     }
-    let scroll = ui.input(|input| input.raw_scroll_delta.y);
-    if scroll == 0.0 {
+    let scroll = ui.input(|input| input.raw_scroll_delta);
+    if scroll == egui::Vec2::ZERO {
         return;
     }
-    app.rigol_scale_scroll += scroll;
-    let steps = (app.rigol_scale_scroll / SCROLL_PER_SCALE_STEP).trunc();
-    if steps != 0.0 {
-        app.rigol_scale_scroll -= steps * SCROLL_PER_SCALE_STEP;
-        app.step_rigol_channel_scale(app.rigol_waveform_channel, -(steps as i32));
+    app.rigol_plot_scroll += scroll;
+    let steps = app.rigol_plot_scroll / SCROLL_PER_SCALE_STEP;
+    let steps = egui::vec2(steps.x.trunc(), steps.y.trunc());
+    app.rigol_plot_scroll -= steps * SCROLL_PER_SCALE_STEP;
+    if steps.y != 0.0 {
+        app.step_rigol_channel_scale(app.rigol_waveform_channel, -(steps.y as i32));
+    }
+    if steps.x != 0.0 {
+        app.step_rigol_timebase_scale(-(steps.x as i32));
     }
 }
 
@@ -1010,9 +1064,34 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
                         [volts_per_div / 5.0, volts_per_div, volts_per_div * 4.0]
                     }));
             }
+            // Marker for the trigger level when its channel is in the plot.
+            let trigger_marker = app
+                .rigol_trigger_channel()
+                .filter(|channel| visible_waveforms.iter().any(|w| w.channel == *channel))
+                .zip(app.rigol_stepped_value(SteppedSetting::TriggerLevel));
             let plot_response = plot.show(ui, |plot_ui| {
                 if let Some(bounds) = pinned_screen {
                     plot_ui.set_plot_bounds(bounds);
+                }
+                if let Some((channel, level)) = trigger_marker {
+                    let color = theme::channel_color(channel);
+                    plot_ui.hline(
+                        HLine::new(level)
+                            .allow_hover(false)
+                            .width(1.0)
+                            .color(color.gamma_multiply(0.7))
+                            .style(LineStyle::dotted_loose()),
+                    );
+                    let left = plot_ui.plot_bounds().min()[0];
+                    plot_ui.text(
+                        Text::new(
+                            PlotPoint::new(left, level),
+                            RichText::new("T").size(12.0).strong(),
+                        )
+                        .color(color)
+                        .anchor(egui::Align2::LEFT_BOTTOM)
+                        .allow_hover(false),
+                    );
                 }
                 for trace in &visible_waveforms {
                     if trace.points.is_empty() {
@@ -1064,7 +1143,7 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
 
             app.rigol_waveform_plot_hovered =
                 plot_response.response.contains_pointer();
-            scroll_vertical_scale(app, ui, app.rigol_waveform_plot_hovered);
+            scroll_plot_scales(app, ui, app.rigol_waveform_plot_hovered);
         }
         _ => {
             let (rect, response) = ui.allocate_exact_size(
@@ -1135,7 +1214,9 @@ fn render_plot_cursors(
 }
 
 fn waveform_rate_selector(app: &mut HomeControlApp, ui: &mut Ui) {
-    ComboBox::from_label("Rate")
+    ui.label(RichText::new("Rate").size(12.0).color(theme::MUTED));
+    ComboBox::from_id_salt("rigol_waveform_rate")
+        .width(64.0)
         .selected_text(format!("{} Hz", app.rigol_waveform_rate_hz()))
         .show_ui(ui, |ui| {
             for rate_hz in [2_u8, 4, 8, 12, 20] {

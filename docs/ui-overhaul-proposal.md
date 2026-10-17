@@ -47,8 +47,9 @@ Status: 2026-10-17. Part 1 is implemented in the working tree (see CHANGELOG,
    use and frees the right column.
 2. **Keyboard shortcuts.** (Done.) Space Run/Stop, S Single, F Force, R Refresh,
    1-4 toggle channel visibility, Esc disarm cursor.
-3. **Step controls instead of text + Apply.** (V/div done in the plot toolbar
-   and scroll wheel; timebase and trigger level still open.) Timebase, V/div and trigger
+3. **Step controls instead of text + Apply.** (Done: V/div in the plot
+   toolbar, timebase and trigger level in the control bar, scroll wheel for
+   V/div and timebase.) Timebase, V/div and trigger
    level as 1-2-5 steppers (buttons and scroll wheel on the value), apply
    immediately. Text entry stays for exact values.
 4. **Channels as compact rows.** One row per channel (color, on/off,

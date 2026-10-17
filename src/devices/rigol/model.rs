@@ -546,6 +546,25 @@ pub fn normalize_measurement_slots(slots: &[MeasurementSlotConfig]) -> Vec<Measu
 pub const MIN_VOLTS_PER_DIV: f64 = 500e-6;
 pub const MAX_VOLTS_PER_DIV: f64 = 10.0;
 
+/// Timebase range of the DHO900 series used for stepping: 1 ns/div to
+/// 1000 s/div. A step outside the scope's real range is rejected by the
+/// scope and the readback keeps the old value.
+pub const MIN_SECONDS_PER_DIV: f64 = 1e-9;
+pub const MAX_SECONDS_PER_DIV: f64 = 1000.0;
+
+/// Step an edge trigger level in tenths of a division of the trigger
+/// channel, snapped to that grid. The level stays on screen: within 5
+/// divisions of the screen centre, which shows `-offset`.
+pub fn step_trigger_level(current: f64, steps: i32, volts_per_div: f64, offset: f64) -> f64 {
+    if !current.is_finite() || !volts_per_div.is_finite() || volts_per_div <= 0.0 {
+        return current;
+    }
+    let step = volts_per_div / 10.0;
+    let next = ((current / step).round() + f64::from(steps)) * step;
+    let center = -offset;
+    next.clamp(center - 5.0 * volts_per_div, center + 5.0 * volts_per_div)
+}
+
 /// Step a scale through the 1-2-5 sequence (..., 10 mV, 20 mV, 50 mV,
 /// 100 mV, ...). Positive `steps` go coarser. A scale between two sequence
 /// values counts its neighbour in the step direction as the first step.
@@ -786,8 +805,24 @@ mod tests {
     use super::{
         MAX_VOLTS_PER_DIV, MIN_VOLTS_PER_DIV, MeasurementKind, WaveformPreamble, build_waveform,
         decode_waveform_points, downsample_waveform_points, format_compact_number,
-        format_measurement_value, step_scale_125,
+        format_measurement_value, step_scale_125, step_trigger_level,
     };
+
+    #[test]
+    fn trigger_level_steps_snap_to_tenth_division() {
+        // 200 mV/div: 20 mV steps.
+        assert_close(step_trigger_level(0.150293, 1, 0.2, 0.0), 0.18);
+        assert_close(step_trigger_level(0.150293, -1, 0.2, 0.0), 0.14);
+        assert_close(step_trigger_level(0.16, -3, 0.2, 0.0), 0.1);
+    }
+
+    #[test]
+    fn trigger_level_stays_on_screen() {
+        // 5 divisions of 200 mV around the centre; offset +0.5 V puts the
+        // centre at -0.5 V.
+        assert_close(step_trigger_level(0.98, 5, 0.2, 0.0), 1.0);
+        assert_close(step_trigger_level(-1.4, -5, 0.2, 0.5), -1.5);
+    }
 
     fn assert_close(actual: f64, expected: f64) {
         assert!(

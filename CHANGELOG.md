@@ -1,4 +1,22 @@
 # Changelog
+## 2026-10-18
+
+### Timebase and trigger level steppers
+
+- The control bar's Time and Trig readouts are now steppers:
+  `Time - 50 ms/div +` steps the timebase through 1-2-5 (1 ns/div to
+  1000 s/div), `Trig CH1 - 150 mV +` steps the trigger level in tenths of a
+  division of the trigger channel, snapped to that grid and kept within
+  5 divisions of the screen centre.
+- Horizontal scroll over the plot (or Shift+wheel) steps the timebase;
+  vertical scroll still steps V/div.
+- The plot shows the trigger level as a dotted line with a "T" marker in
+  the trigger channel's color while that channel is visible.
+- V/div, timebase and trigger level share one debounce: each is sent 250 ms
+  after its last step and shown until the readback replaces it.
+- The Focus and Rate combos in the waveform toolbar no longer widen the
+  card when the toolbar wraps.
+
 ## 2026-10-17
 
 ### V/div from the waveform plot
