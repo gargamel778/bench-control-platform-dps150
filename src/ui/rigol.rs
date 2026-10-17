@@ -6,12 +6,13 @@ use egui_material_icons::icons::*;
 use egui_plot::{HLine, Legend, Line, LineStyle, Plot, PlotPoints, VLine};
 
 use crate::app::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
+use crate::core::types::ConnectionState;
 use crate::devices::rigol::model::{
     AcquireType, BandwidthLimit, ChannelCoupling, Field, MeasurementKind,
     MeasurementSlotConfig, MemoryDepth, RigolWaveform, RunState, TriggerSlope, TriggerSource,
     TriggerSweep, format_measurement_value, format_sample_rate, format_time,
 };
-use crate::ui::card_layout::{CardState, snapping_card};
+use crate::ui::card_layout::{CardState, SCOPE_BAR_HEIGHT, snapping_card};
 use crate::ui::theme;
 
 /// The waveform plot stops shrinking with its card below this height.
@@ -19,6 +20,277 @@ const MIN_PLOT_HEIGHT: f32 = 240.0;
 
 /// Fixed width so cursor buttons don't jump around while their values change.
 const CURSOR_BUTTON_WIDTH: f32 = 112.0;
+
+/// Fixed width so the Run/Stop toggle doesn't jump when the run state changes.
+const RUN_TOGGLE_WIDTH: f32 = 64.0;
+
+/// Keyboard shortcuts of the oscilloscope page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shortcut {
+    RunStop,
+    Single,
+    ForceTrigger,
+    RefreshWaveform,
+    ToggleChannel(u8),
+    DisarmCursor,
+}
+
+const SHORTCUTS: [(egui::Key, Shortcut); 9] = [
+    (egui::Key::Space, Shortcut::RunStop),
+    (egui::Key::S, Shortcut::Single),
+    (egui::Key::F, Shortcut::ForceTrigger),
+    (egui::Key::R, Shortcut::RefreshWaveform),
+    (egui::Key::Num1, Shortcut::ToggleChannel(1)),
+    (egui::Key::Num2, Shortcut::ToggleChannel(2)),
+    (egui::Key::Num3, Shortcut::ToggleChannel(3)),
+    (egui::Key::Num4, Shortcut::ToggleChannel(4)),
+    (egui::Key::Escape, Shortcut::DisarmCursor),
+];
+
+/// Shortcuts pressed this frame. Nothing fires while a widget has keyboard
+/// focus: a focused text field takes the keys as text, and a button focused
+/// with Tab would also click on Space.
+fn pressed_shortcuts(ctx: &Context) -> Vec<Shortcut> {
+    if ctx.wants_keyboard_input() {
+        return Vec::new();
+    }
+    ctx.input(|input| {
+        input
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                // Repeats are ignored so holding Space doesn't toggle Run/Stop.
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } if modifiers.is_none() => SHORTCUTS
+                    .iter()
+                    .find(|(shortcut_key, _)| shortcut_key == key)
+                    .map(|(_, shortcut)| *shortcut),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// Run the scope page shortcuts. Scope commands only fire while connected,
+/// like their buttons.
+pub fn handle_shortcuts(app: &mut HomeControlApp, ctx: &Context) {
+    let connected = app.rigol_connection.is_connected();
+    for shortcut in pressed_shortcuts(ctx) {
+        match shortcut {
+            Shortcut::RunStop if connected => toggle_run_stop(app),
+            Shortcut::Single if connected => app.rigol_single(),
+            Shortcut::ForceTrigger if connected => app.rigol_force_trigger(),
+            Shortcut::RefreshWaveform if connected => app.refresh_rigol_waveform(),
+            Shortcut::ToggleChannel(channel) => {
+                let visible = app.is_rigol_waveform_channel_visible(channel);
+                app.set_rigol_waveform_channel_visible(channel, !visible);
+            }
+            Shortcut::DisarmCursor => app.set_rigol_waveform_cursor_target(None),
+            _ => {}
+        }
+    }
+}
+
+/// The Run/Stop toggle stops an acquiring scope and starts a stopped one.
+fn run_toggle_stops(state: Option<&RunState>) -> bool {
+    matches!(state, Some(RunState::Run | RunState::Auto | RunState::Single))
+}
+
+fn current_run_state(app: &HomeControlApp) -> Option<&RunState> {
+    app.rigol_snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.run_state.value.as_ref())
+}
+
+fn toggle_run_stop(app: &mut HomeControlApp) {
+    if run_toggle_stops(current_run_state(app)) {
+        app.rigol_stop();
+    } else {
+        app.rigol_run();
+    }
+}
+
+/// Slim bar above the oscilloscope cards: connection, run controls and a
+/// summary of the acquisition settings. Must be shown before the central
+/// panel; the presets reserve `SCOPE_BAR_HEIGHT` for it.
+pub fn show_control_bar(app: &mut HomeControlApp, ctx: &Context) {
+    egui::TopBottomPanel::top("rigol_control_bar")
+        .exact_height(SCOPE_BAR_HEIGHT)
+        .frame(
+            egui::Frame::new()
+                .fill(theme::SURFACE_RAISED)
+                .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
+                .inner_margin(egui::Margin::symmetric(12, 0)),
+        )
+        .show(ctx, |ui| {
+            ui.spacing_mut().button_padding = egui::vec2(10.0, 2.0);
+            ui.horizontal_centered(|ui| {
+                control_bar_connection(app, ui);
+                ui.separator();
+                control_bar_run_controls(app, ui);
+                ui.separator();
+                control_bar_summary(app, ui);
+            });
+        });
+}
+
+fn control_bar_connection(app: &mut HomeControlApp, ui: &mut Ui) {
+    let state = app.rigol_connection.clone();
+    let dot_color = match &state {
+        ConnectionState::Disconnected => theme::MUTED,
+        ConnectionState::Connecting => theme::WARN,
+        ConnectionState::Connected => theme::OK,
+        ConnectionState::Error(_) => theme::ERROR,
+    };
+    let mut hover = state.label().to_string();
+    if let Some(detail) = state.detail() {
+        hover = format!("{hover}: {detail}");
+    }
+    hover.push_str("\nHost, port and timeout are in the Connection card.");
+
+    let host = app.settings.rigol_host.trim();
+    let host_text = if host.is_empty() {
+        RichText::new("No host set").size(12.0).color(theme::MUTED)
+    } else {
+        RichText::new(host).size(12.0).color(theme::TEXT_SECONDARY)
+    };
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(8.0), egui::Sense::hover());
+        ui.painter().circle_filled(rect.center(), 4.0, dot_color);
+        ui.label(host_text);
+    })
+    .response
+    .on_hover_text(hover);
+
+    match state {
+        ConnectionState::Connected => {
+            if ui.button("Disconnect").clicked() {
+                app.disconnect_rigol();
+            }
+        }
+        ConnectionState::Connecting => {
+            ui.add_enabled(false, egui::Button::new("Connecting..."));
+        }
+        ConnectionState::Disconnected | ConnectionState::Error(_) => {
+            if theme::accent_button(ui, "Connect").clicked() {
+                app.connect_rigol();
+            }
+        }
+    }
+}
+
+fn control_bar_run_controls(app: &mut HomeControlApp, ui: &mut Ui) {
+    let connected = app.rigol_connection.is_connected();
+    let state = current_run_state(app).cloned();
+
+    // Label and color follow the scope's own run status display.
+    let (text, color, fill, hover) = match &state {
+        Some(RunState::Run) => ("RUN".to_string(), theme::OK, theme::OK_DIM, "Running"),
+        Some(RunState::Auto) => ("AUTO".to_string(), theme::OK, theme::OK_DIM, "Running"),
+        Some(RunState::Single) => (
+            "SINGLE".to_string(),
+            theme::WARN,
+            theme::ACCENT_DIM,
+            "Waiting for a single trigger",
+        ),
+        Some(RunState::Stop) => ("STOP".to_string(), theme::ERROR, theme::ERROR_DIM, "Stopped"),
+        Some(RunState::Unknown(raw)) => {
+            (raw.clone(), theme::MUTED, theme::SURFACE, "Run state unknown")
+        }
+        None => ("RUN/STOP".to_string(), theme::MUTED, theme::SURFACE, "Run state unknown"),
+    };
+    let action = if run_toggle_stops(state.as_ref()) {
+        "stop"
+    } else {
+        "run"
+    };
+    let hover = format!("{hover}. Click to {action} (Space)");
+    let toggle = egui::Button::new(RichText::new(text).strong().color(color))
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, color))
+        .min_size(egui::vec2(RUN_TOGGLE_WIDTH, 0.0));
+    if ui
+        .add_enabled(connected, toggle)
+        .on_hover_text(hover.as_str())
+        .on_disabled_hover_text("Run/Stop (Space)")
+        .clicked()
+    {
+        toggle_run_stop(app);
+    }
+
+    if ui
+        .add_enabled(connected, egui::Button::new("Single"))
+        .on_hover_text("Acquire one trigger, then stop (S)")
+        .clicked()
+    {
+        app.rigol_single();
+    }
+    if ui
+        .add_enabled(connected, egui::Button::new("Auto"))
+        .on_hover_text("Autoset: the scope picks timebase, V/div and trigger")
+        .clicked()
+    {
+        app.rigol_autoset();
+    }
+    if ui
+        .add_enabled(connected, egui::Button::new("Force"))
+        .on_hover_text("Force a trigger (F)")
+        .clicked()
+    {
+        app.rigol_force_trigger();
+    }
+}
+
+fn control_bar_summary(app: &HomeControlApp, ui: &mut Ui) {
+    let Some(snapshot) = &app.rigol_snapshot else {
+        toolbar_note(ui, "No scope data", theme::MUTED);
+        return;
+    };
+    readout(
+        ui,
+        "Rate",
+        Some(field_text_with(&snapshot.sample_rate, |v| format_sample_rate(*v))),
+    );
+    readout(
+        ui,
+        "Time",
+        Some(field_text_with(&snapshot.timebase.scale_seconds, |v| {
+            format!("{}/div", compact_time(*v))
+        })),
+    );
+    let trigger = &snapshot.trigger;
+    let slope = match trigger.slope.value {
+        Some(TriggerSlope::Rising) => ICON_ARROW_UPWARD,
+        Some(TriggerSlope::Falling) => ICON_ARROW_DOWNWARD,
+        Some(TriggerSlope::Either) => ICON_SWAP_VERT,
+        Some(TriggerSlope::Unknown) | None => "",
+    };
+    readout(
+        ui,
+        "Trig",
+        Some(format!(
+            "{} {} {slope}",
+            field_text(&trigger.source),
+            field_text_with(&trigger.level_volts, |v| format_volts(*v)),
+        )),
+    );
+}
+
+/// `format_time` without trailing zeros: "500.000 us" becomes "500 us".
+fn compact_time(seconds: f64) -> String {
+    let text = format_time(seconds);
+    match text.split_once(' ') {
+        Some((number, unit)) if number.contains('.') => {
+            format!("{} {unit}", number.trim_end_matches('0').trim_end_matches('.'))
+        }
+        _ => text,
+    }
+}
 
 pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     let mut layout = app.settings.card_layouts.tab_mut("rigol").clone();
@@ -171,24 +443,28 @@ fn acquisition_content(app: &mut HomeControlApp, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(connected, egui::Button::new("Run"))
+                .on_hover_text("Shortcut: Space toggles Run/Stop")
                 .clicked()
             {
                 app.rigol_run();
             }
             if ui
                 .add_enabled(connected, egui::Button::new("Stop"))
+                .on_hover_text("Shortcut: Space toggles Run/Stop")
                 .clicked()
             {
                 app.rigol_stop();
             }
             if ui
                 .add_enabled(connected, egui::Button::new("Single"))
+                .on_hover_text("Shortcut: S")
                 .clicked()
             {
                 app.rigol_single();
             }
             if ui
                 .add_enabled(connected, egui::Button::new("Force Trigger"))
+                .on_hover_text("Shortcut: F")
                 .clicked()
             {
                 app.rigol_force_trigger();
@@ -410,7 +686,7 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
                     && app.rigol_waveform_status != WaveformStatus::Fetching,
                 egui::Button::new("Refresh"),
             )
-            .on_hover_text("Fetch the visible channels once")
+            .on_hover_text("Fetch the visible channels once (R)")
             .clicked()
         {
             app.refresh_rigol_waveform();
@@ -442,7 +718,7 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
                         .selected(visible)
                         .stroke(egui::Stroke::new(1.0, color)),
                 )
-                .on_hover_text("Show or hide this channel in the plot")
+                .on_hover_text(format!("Show or hide this channel in the plot ({channel})"))
                 .clicked()
             {
                 app.set_rigol_waveform_channel_visible(channel, !visible);
@@ -483,7 +759,9 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
                         .selected(selected)
                         .min_size(egui::vec2(CURSOR_BUTTON_WIDTH, 0.0)),
                 )
-                .on_hover_text("Arm, then click or drag in the plot to place this cursor")
+                .on_hover_text(
+                    "Arm, then click or drag in the plot to place this cursor (Esc disarms)",
+                )
                 .clicked()
             {
                 app.set_rigol_waveform_cursor_target(Some(target));
@@ -499,19 +777,19 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
 
         let dt = t1.zip(t2).map(|(a, b)| (b - a).abs());
         let dv = v1.zip(v2).map(|(a, b)| (b - a).abs());
-        cursor_readout(ui, "dT", dt.map(format_time));
-        cursor_readout(
+        readout(ui, "dT", dt.map(format_time));
+        readout(
             ui,
             "1/dT",
             dt.filter(|value| *value > 0.0)
                 .map(|value| format_measurement_value(MeasurementKind::Frequency, 1.0 / value)),
         );
-        cursor_readout(ui, "dV", dv.map(format_volts));
+        readout(ui, "dV", dv.map(format_volts));
 
         if let Some(target) = app.rigol_waveform_cursor_target {
             toolbar_note(
                 ui,
-                &format!("{} armed: click or drag in the plot", target.short_label()),
+                &format!("{} armed: click or drag in the plot, Esc disarms", target.short_label()),
                 theme::MUTED,
             );
         }
@@ -520,7 +798,7 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
 
 /// One label so the wrapping toolbar moves it to the next row as a whole
 /// instead of letting it overflow (which would widen the card).
-fn cursor_readout(ui: &mut Ui, label: &str, value: Option<String>) {
+fn readout(ui: &mut Ui, label: &str, value: Option<String>) {
     let Some(value) = value else {
         return;
     };
@@ -1396,5 +1674,86 @@ fn field_text_with<T>(field: &Field<T>, formatter: impl FnOnce(&T) -> String) ->
         (Some(value), _) => formatter(value),
         (None, Some(error)) => format!("-- ({error})"),
         (None, None) => "--".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key_press(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    /// Shortcuts seen in the last of these frames of input events.
+    /// `with_text_field` shows a text field that holds keyboard focus.
+    fn shortcuts_for(frames: Vec<Vec<egui::Event>>, with_text_field: bool) -> Vec<Shortcut> {
+        let ctx = Context::default();
+        let mut text = String::new();
+        let mut frame = |events: Vec<egui::Event>| {
+            let mut found = Vec::new();
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                found = pressed_shortcuts(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if with_text_field {
+                        ui.add(TextEdit::singleline(&mut text)).request_focus();
+                    }
+                });
+            });
+            found
+        };
+        // Focus requested in the first frame applies from the next one.
+        let mut found = frame(Vec::new());
+        for events in frames {
+            found = frame(events);
+        }
+        found
+    }
+
+    #[test]
+    fn keys_map_to_shortcuts() {
+        let none = egui::Modifiers::NONE;
+        let events = SHORTCUTS.iter().map(|(key, _)| key_press(*key, none)).collect();
+        let expected: Vec<_> = SHORTCUTS.iter().map(|(_, shortcut)| *shortcut).collect();
+        assert_eq!(shortcuts_for(vec![events], false), expected);
+    }
+
+    #[test]
+    fn shortcuts_ignore_text_fields_modifiers_and_repeats() {
+        let none = egui::Modifiers::NONE;
+        let s = key_press(egui::Key::S, none);
+        assert!(shortcuts_for(vec![vec![s.clone()]], true).is_empty());
+        let command_s = key_press(egui::Key::S, egui::Modifiers::COMMAND);
+        assert!(shortcuts_for(vec![vec![command_s]], false).is_empty());
+        // A second press without release is a key repeat.
+        let space = key_press(egui::Key::Space, none);
+        assert!(shortcuts_for(vec![vec![space.clone()], vec![space]], false).is_empty());
+    }
+
+    #[test]
+    fn run_toggle_stops_only_an_acquiring_scope() {
+        assert!(run_toggle_stops(Some(&RunState::Run)));
+        assert!(run_toggle_stops(Some(&RunState::Auto)));
+        assert!(run_toggle_stops(Some(&RunState::Single)));
+        assert!(!run_toggle_stops(Some(&RunState::Stop)));
+        assert!(!run_toggle_stops(Some(&RunState::Unknown("X".to_string()))));
+        assert!(!run_toggle_stops(None));
+    }
+
+    #[test]
+    fn compact_time_drops_trailing_zeros() {
+        assert_eq!(compact_time(500e-6), "500 us");
+        assert_eq!(compact_time(1.25e-3), "1.25 ms");
+        assert_eq!(compact_time(2.0), "2 s");
     }
 }

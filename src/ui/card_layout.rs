@@ -31,6 +31,9 @@ const TILE_HEIGHT: f32 = 2.0 * GRID_SIZE;
 /// Distance kept between presets and the window edges.
 const EDGE_MARGIN: f32 = 8.0;
 
+/// Height of the control bar pinned above the cards on the oscilloscope page.
+pub const SCOPE_BAR_HEIGHT: f32 = 32.0;
+
 /// Window size the static factory default is computed for (matches the
 /// initial viewport in `main.rs`, minus the 28 px status bar).
 const REFERENCE_WIDTH: f32 = 1440.0;
@@ -118,12 +121,14 @@ impl TabLayout {
 }
 
 /// Built-in layout presets. They are computed for the current window size so
-/// they fit small and large screens alike.
+/// they fit small and large screens alike. On the oscilloscope page the
+/// control bar covers connection and run controls, so the Connection and
+/// Acquisition cards always start collapsed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutPreset {
     /// Waveform plot with all everyday scope controls open beside it.
     Standard,
-    /// Largest possible plot; only run controls and measurements stay open.
+    /// Largest possible plot; only measurements stay open.
     ScopeFocus,
     /// Plot plus SCPI console, screen preview and instrument details.
     ScopeTools,
@@ -142,10 +147,8 @@ impl LayoutPreset {
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::Standard => {
-                "Plot with acquisition, timebase, trigger and measurements open beside it"
-            }
-            Self::ScopeFocus => "Largest plot; only run controls and measurements stay open",
+            Self::Standard => "Plot with timebase, trigger and measurements open beside it",
+            Self::ScopeFocus => "Largest plot; only measurements stay open",
             Self::ScopeTools => "Plot with SCPI console, screen preview and instrument details",
         }
     }
@@ -284,7 +287,11 @@ fn rigol_preset(tab: &mut TabLayout, preset: LayoutPreset, a: Area) {
                 tab.put("rigol_channels", a.x0, y, left_w, channels_h);
             }
 
-            let mut drawer = vec![("rigol_connection", 180.0), ("rigol_instrument", 280.0)];
+            let mut drawer = vec![
+                ("rigol_acquisition", 180.0),
+                ("rigol_connection", 180.0),
+                ("rigol_instrument", 280.0),
+            ];
             if !channels_open {
                 drawer.push(("rigol_channels", channels_h));
             }
@@ -295,7 +302,6 @@ fn rigol_preset(tab: &mut TabLayout, preset: LayoutPreset, a: Area) {
             ]);
             Column::new(tab, right_x, a.y0, right_w).fill(
                 &[
-                    ("rigol_acquisition", 180.0, 0),
                     ("rigol_timebase", 120.0, 3),
                     ("rigol_trigger", 160.0, 2),
                     ("rigol_measurements", 200.0, 1),
@@ -310,8 +316,9 @@ fn rigol_preset(tab: &mut TabLayout, preset: LayoutPreset, a: Area) {
             tab.put("rigol_waveform", a.x0, a.y0, right_x - GRID_SIZE - a.x0, a.height());
 
             Column::new(tab, right_x, a.y0, right_w).fill(
-                &[("rigol_acquisition", 180.0, 0), ("rigol_measurements", 200.0, 1)],
+                &[("rigol_measurements", 200.0, 0)],
                 &[
+                    ("rigol_acquisition", 180.0),
                     ("rigol_connection", 180.0),
                     ("rigol_timebase", 120.0),
                     ("rigol_trigger", 160.0),
@@ -331,12 +338,9 @@ fn rigol_preset(tab: &mut TabLayout, preset: LayoutPreset, a: Area) {
             tab.put("rigol_console", a.x0, a.y0 + plot_h + GRID_SIZE, left_w, console_h);
 
             Column::new(tab, right_x, a.y0, right_w).fill(
+                &[("rigol_instrument", 280.0, 1), ("rigol_screenshot", 360.0, 0)],
                 &[
-                    ("rigol_connection", 180.0, 1),
-                    ("rigol_instrument", 280.0, 2),
-                    ("rigol_screenshot", 360.0, 0),
-                ],
-                &[
+                    ("rigol_connection", 180.0),
                     ("rigol_acquisition", 180.0),
                     ("rigol_timebase", 120.0),
                     ("rigol_trigger", 160.0),
@@ -415,7 +419,9 @@ impl CardLayouts {
         let a = Area::from_rect(area);
         let mut layouts = Self::default();
         overview_preset(layouts.tab_mut("overview"), a);
-        rigol_preset(layouts.tab_mut("rigol"), preset, a);
+        // The scope control bar sits above the oscilloscope cards.
+        let below_bar = area.with_min_y(area.min.y + SCOPE_BAR_HEIGHT);
+        rigol_preset(layouts.tab_mut("rigol"), preset, Area::from_rect(below_bar));
         psu_preset(layouts.tab_mut("hanmatek"), "hanmatek", a, 140.0);
         psu_preset(layouts.tab_mut("fnirsi"), "fnirsi", a, 180.0);
         layouts
@@ -527,7 +533,8 @@ pub fn reset_card_windows(ctx: &Context) {
 /// - `force_reposition`: when `true`, overrides egui's remembered position
 ///   and collapse state with the stored values. Used after applying a preset
 ///   or loading a profile.
-/// - The sidebar safe zone (left 184 px) is enforced: card X is clamped.
+/// - The sidebar safe zone (left 184 px) is enforced: card X is clamped, and
+///   card Y is clamped below top panels.
 pub fn snapping_card<R>(
     ctx: &Context,
     layout: &mut TabLayout,
@@ -560,7 +567,9 @@ pub fn snapping_card<R>(
     // pair (TILE_HEIGHT) tall.
     let title_text = egui::RichText::new(format!("{icon}  {title}")).size(14.0);
 
-    let pos = egui::pos2(state.x.max(MIN_X), state.y.max(0.0));
+    // Cards start below top panels such as the scope control bar; layouts
+    // saved before the bar existed would otherwise cover it.
+    let pos = egui::pos2(state.x.max(MIN_X), state.y.max(ctx.available_rect().min.y));
     // `CardState` holds the outer size the grid and presets work with; egui
     // wants the content size inside the frame and title bar.
     let chrome = ctx
@@ -689,10 +698,16 @@ mod tests {
                         .filter(|(id, _)| !id.ends_with("_placeholder"))
                         .map(|(id, card)| (id, shown_rect(card)))
                         .collect();
+                    // Oscilloscope cards start below the scope control bar.
+                    let top = if tab == "rigol" {
+                        area.min.y + SCOPE_BAR_HEIGHT
+                    } else {
+                        area.min.y
+                    };
                     for (id, rect) in &cards {
                         assert!(
                             rect.min.x >= MIN_X
-                                && rect.min.y >= area.min.y
+                                && rect.min.y >= top
                                 && rect.max.x <= area.max.x
                                 && rect.max.y <= area.max.y,
                             "{preset:?} {width}x{height} {tab}: {id} {rect:?} leaves {area:?}"
@@ -727,8 +742,21 @@ mod tests {
         for (width, height) in WINDOWS {
             let layouts = CardLayouts::preset(LayoutPreset::Standard, card_area(width, height));
             let rigol = &layouts.tabs["rigol"];
-            for id in ["rigol_waveform", "rigol_acquisition", "rigol_measurements"] {
+            for id in ["rigol_waveform", "rigol_measurements"] {
                 assert!(!rigol.cards[id].collapsed, "{width}x{height}: {id} collapsed");
+            }
+        }
+    }
+
+    #[test]
+    fn scope_bar_replaces_connection_and_acquisition_cards() {
+        for (width, height) in WINDOWS {
+            for preset in LayoutPreset::ALL {
+                let layouts = CardLayouts::preset(preset, card_area(width, height));
+                let rigol = &layouts.tabs["rigol"];
+                for id in ["rigol_connection", "rigol_acquisition"] {
+                    assert!(rigol.cards[id].collapsed, "{preset:?} {width}x{height}: {id} open");
+                }
             }
         }
     }

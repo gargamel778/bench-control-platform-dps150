@@ -1,6 +1,22 @@
 # Changelog
 ## 2026-10-17
 
+### Scope control bar and keyboard shortcuts
+
+- The oscilloscope page has a slim control bar above the cards: connection
+  dot, host and Connect/Disconnect; a Run/Stop toggle that shows the scope's
+  run state (green RUN/AUTO, orange SINGLE, red STOP); Single, Auto(set) and
+  Force; and sample rate, timebase per division and trigger source, level and
+  slope.
+- All presets now start Connection and Acquisition collapsed, since the bar
+  covers their everyday use, and place the oscilloscope cards below the bar.
+  Cards from older saved layouts are moved below the bar as well.
+- Keyboard shortcuts on the oscilloscope page: Space Run/Stop, S Single,
+  F Force trigger, R refresh waveform, 1-4 show or hide a channel, Esc
+  disarms the cursor. They are ignored while a text field (or any other
+  widget) has keyboard focus, with Cmd/Ctrl held, and on key repeat; scope
+  commands only fire while connected. Button tooltips name the shortcuts.
+
 ### Layout presets and oscilloscope page
 
 - Replaced "Reset Layout" with an "Apply preset" menu: Standard, Scope Focus,

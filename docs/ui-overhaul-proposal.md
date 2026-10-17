@@ -40,12 +40,12 @@ Status: 2026-10-17. Part 1 is implemented in the working tree (see CHANGELOG,
 
 ### P1: daily scope workflow
 
-1. **Scope control bar.** One slim always-visible bar on the scope page:
+1. **Scope control bar.** (Done, see CHANGELOG.) One slim always-visible bar on the scope page:
    connection dot + host, Run/Stop as one toggle colored like the scope
    (green/red), Single, Auto, Force, run state, sample rate, timebase and
    trigger summary. Replaces Connection, Identity and Acquisition for daily
    use and frees the right column.
-2. **Keyboard shortcuts.** Space Run/Stop, S Single, F Force, R Refresh,
+2. **Keyboard shortcuts.** (Done.) Space Run/Stop, S Single, F Force, R Refresh,
    1-4 toggle channel visibility, Esc disarm cursor.
 3. **Step controls instead of text + Apply.** Timebase, V/div and trigger
    level as 1-2-5 steppers (buttons and scroll wheel on the value), apply

@@ -27,7 +27,12 @@ and expanding beyond the currently tested macOS setup.
 - Fetch and render live waveforms with multi-channel visibility
 - Use interactive time and voltage cursors for waveform inspection
 - Send raw SCPI commands through the debug console
-- Run, stop, single, autoset, and trigger acquisition commands
+- Run, stop, single, autoset, and trigger acquisition commands from an
+  always-visible control bar that also shows connection, run state, sample
+  rate, timebase, and trigger
+- Keyboard shortcuts on the oscilloscope page (when no text field has focus):
+  Space Run/Stop, S Single, F Force trigger, R refresh waveform, 1-4 toggle
+  channel visibility, Esc disarm cursor
 
 ### Hanmatek HM310T
 
@@ -93,10 +98,13 @@ Every page is made of movable, resizable cards that snap to a 20 px grid.
 The sidebar's "Apply preset" menu rebuilds all pages for the current window
 size:
 
-- Standard: waveform plot on the left, acquisition, timebase, trigger, and
-  measurements open on the right, other cards collapsed below them
-- Scope Focus: largest plot; only run controls and measurements stay open
-- Scope + Tools: plot plus SCPI console, screen preview, and connection
+- Standard: waveform plot on the left, timebase, trigger, and measurements
+  open on the right, other cards collapsed below them
+- Scope Focus: largest plot; only measurements stay open
+- Scope + Tools: plot plus SCPI console, screen preview, and instrument details
+
+On the oscilloscope page the control bar above the cards covers connection
+and run controls, so every preset starts Connection and Acquisition collapsed.
 
 The app starts with Standard unless a layout profile is starred as the
 startup profile. Profiles store positions, sizes, and collapse state.

@@ -1579,6 +1579,13 @@ impl eframe::App for HomeControlApp {
 
         self.apply_layout_preset(ctx, ctx.available_rect());
 
+        // Added after the preset is built for the full card area; presets
+        // reserve the bar height on the oscilloscope page themselves.
+        if self.settings.selected_tab == AppTab::Rigol {
+            ui::rigol::handle_shortcuts(self, ctx);
+            ui::rigol::show_control_bar(self, ctx);
+        }
+
         // ── Central content ──
         CentralPanel::default().show(ctx, |ui| {
             // Logs is the only tab that renders inline; others use floating card windows.
