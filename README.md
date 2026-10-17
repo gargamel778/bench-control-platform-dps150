@@ -84,8 +84,22 @@ directory.
 - Linux: typically `~/.config/homeControlPlatform/settings.toml`
 
 Persisted values include the selected tab, Rigol connection defaults, Hanmatek
-and IPS3608 serial defaults, measurement slot configuration, waveform polling rate, and the
-last export directory.
+and IPS3608 serial defaults, measurement slot configuration, waveform polling rate, the
+last export directory, and the four layout profile slots.
+
+## Card Layouts
+
+Every page is made of movable, resizable cards that snap to a 20 px grid.
+The sidebar's "Apply preset" menu rebuilds all pages for the current window
+size:
+
+- Standard: waveform plot on the left, acquisition, timebase, trigger, and
+  measurements open on the right, other cards collapsed below them
+- Scope Focus: largest plot; only run controls and measurements stay open
+- Scope + Tools: plot plus SCPI console, screen preview, and connection
+
+The app starts with Standard unless a layout profile is starred as the
+startup profile. Profiles store positions, sizes, and collapse state.
 
 ## Architecture Summary
 

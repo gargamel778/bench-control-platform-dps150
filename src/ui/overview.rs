@@ -74,10 +74,15 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
                             .monospace()
                             .color(color),
                     );
-                    ui.label(
-                        RichText::new(&entry.message)
-                            .size(11.0)
-                            .color(theme::TEXT_SECONDARY),
+                    // Truncated (full text on hover) so long messages don't
+                    // widen the card over its neighbours.
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&entry.message)
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        )
+                        .truncate(),
                     );
                 });
             }

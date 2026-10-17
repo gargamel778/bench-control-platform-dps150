@@ -1,6 +1,31 @@
 # Changelog
 ## 2026-10-17
 
+### Layout presets and oscilloscope page
+
+- Replaced "Reset Layout" with an "Apply preset" menu: Standard, Scope Focus,
+  and Scope + Tools. Presets are built for the current window size; the
+  oscilloscope page differs per preset, the other pages share one arrangement.
+- New Standard default: waveform plot fills the left side, Acquisition,
+  Timebase, Trigger, and Measurements are open in a right column, rarely used
+  cards are stacked collapsed below. On short windows the least important
+  cards collapse first; on tall, wide windows Channels opens below the plot.
+- The startup layout follows the real window size (the OS can shrink the
+  initial 1440x1080 viewport after the first frame).
+- Cards now render at their stored size, so columns line up on the grid.
+  Applying a preset or loading a profile now also restores card sizes.
+- Smaller card title bars (collapsed cards are 40 px tall).
+- Waveform plot fills its card and resizes with it; cursor values sit in the
+  cursor buttons with dT, 1/dT, and dV next to them; waveform details moved to
+  the status tooltip. Axes show units (us, mV, ...).
+- Channel colors match the Rigol front panel everywhere (CH1 yellow, CH2 cyan,
+  CH3 magenta, CH4 blue).
+- Live Measurements is a compact table; the measured kind and channel, or the
+  error, show on hover.
+- Narrow-card fixes: Rigol identity split into Model/Serial/Firmware rows,
+  connection status no longer widens its card, SCPI input fills the row,
+  long Recent Activity lines are truncated.
+
 ### FNIRSI IPS3608 power supply
 
 - Added an FNIRSI IPS3608 driver, runtime, and page over USB CDC, using

@@ -25,9 +25,28 @@ const MIN_X: f32 = SIDEBAR_WIDTH + SAFE_MARGIN;
 /// Number of layout profile slots.
 pub const PROFILE_COUNT: usize = 4;
 
+/// Height of a collapsed card (title bar only) with the card frame below.
+const TILE_HEIGHT: f32 = 2.0 * GRID_SIZE;
+
+/// Distance kept between presets and the window edges.
+const EDGE_MARGIN: f32 = 8.0;
+
+/// Window size the static factory default is computed for (matches the
+/// initial viewport in `main.rs`, minus the 28 px status bar).
+const REFERENCE_WIDTH: f32 = 1440.0;
+const REFERENCE_HEIGHT: f32 = 1052.0;
+
 /// Snap a value to the nearest grid cell.
 fn snap(v: f32, grid: f32) -> f32 {
     (v / grid).round() * grid
+}
+
+fn snap_up(v: f32) -> f32 {
+    (v / GRID_SIZE).ceil() * GRID_SIZE
+}
+
+fn snap_down(v: f32) -> f32 {
+    (v / GRID_SIZE).floor() * GRID_SIZE
 }
 
 /// Position, size and collapse state for a single card.
@@ -92,6 +111,279 @@ impl TabLayout {
     pub fn set(&mut self, id: &str, state: CardState) {
         self.cards.insert(id.to_string(), state.snapped());
     }
+
+    fn put(&mut self, id: &str, x: f32, y: f32, w: f32, h: f32) {
+        self.cards.insert(id.to_string(), CardState::new(x, y, w, h));
+    }
+}
+
+/// Built-in layout presets. They are computed for the current window size so
+/// they fit small and large screens alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutPreset {
+    /// Waveform plot with all everyday scope controls open beside it.
+    Standard,
+    /// Largest possible plot; only run controls and measurements stay open.
+    ScopeFocus,
+    /// Plot plus SCPI console, screen preview and instrument details.
+    ScopeTools,
+}
+
+impl LayoutPreset {
+    pub const ALL: [LayoutPreset; 3] = [Self::Standard, Self::ScopeFocus, Self::ScopeTools];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::ScopeFocus => "Scope Focus",
+            Self::ScopeTools => "Scope + Tools",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Standard => {
+                "Plot with acquisition, timebase, trigger and measurements open beside it"
+            }
+            Self::ScopeFocus => "Largest plot; only run controls and measurements stay open",
+            Self::ScopeTools => "Plot with SCPI console, screen preview and instrument details",
+        }
+    }
+}
+
+/// Grid-aligned region that preset cards are placed in.
+#[derive(Debug, Clone, Copy)]
+struct Area {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+}
+
+impl Area {
+    /// Inset the free window area (right of the sidebar, above the status
+    /// bar) to whole grid cells.
+    fn from_rect(rect: egui::Rect) -> Self {
+        let x0 = snap_up(rect.min.x.max(MIN_X));
+        let y0 = snap_up(rect.min.y + EDGE_MARGIN);
+        // Very small windows still get a usable layout; cards then overflow.
+        let x1 = snap_down(rect.max.x - EDGE_MARGIN).max(x0 + 30.0 * GRID_SIZE);
+        let y1 = snap_down(rect.max.y - EDGE_MARGIN).max(y0 + 20.0 * GRID_SIZE);
+        Self { x0, y0, x1, y1 }
+    }
+
+    fn width(&self) -> f32 {
+        self.x1 - self.x0
+    }
+
+    fn height(&self) -> f32 {
+        self.y1 - self.y0
+    }
+}
+
+/// Stacks cards top to bottom in one column.
+struct Column<'a> {
+    tab: &'a mut TabLayout,
+    x: f32,
+    y: f32,
+    w: f32,
+}
+
+impl<'a> Column<'a> {
+    fn new(tab: &'a mut TabLayout, x: f32, y: f32, w: f32) -> Self {
+        Self { tab, x, y, w }
+    }
+
+    /// Lay out `open` cards (id, height, rank) top to bottom, followed by
+    /// the `collapsed` ones (id, height they open to). While that does not
+    /// fit above `bottom`, the open card with the highest rank is collapsed
+    /// as well, so short windows keep the most important cards open.
+    fn fill(mut self, open: &[(&str, f32, u8)], collapsed: &[(&str, f32)], bottom: f32) {
+        let mut open = open.to_vec();
+        let mut demoted = Vec::new();
+        let needed = |open: &[(&str, f32, u8)], tiles: usize| {
+            open.iter().map(|(_, h, _)| h + GRID_SIZE).sum::<f32>() + tiles as f32 * TILE_HEIGHT
+        };
+        while !open.is_empty() && self.y + needed(&open, demoted.len() + collapsed.len()) > bottom
+        {
+            let Some(index) = (0..open.len()).max_by_key(|&i| open[i].2) else {
+                break;
+            };
+            let (id, h, _) = open.remove(index);
+            demoted.push((id, h));
+        }
+
+        for (id, h, _) in &open {
+            self.tab.put(id, self.x, self.y, self.w, *h);
+            self.y += h + GRID_SIZE;
+        }
+
+        // Demoted cards were removed least important first.
+        demoted.reverse();
+        let tiles: Vec<(&str, f32)> = demoted.into_iter().chain(collapsed.iter().copied()).collect();
+        let n = tiles.len() as f32;
+        let loose = TILE_HEIGHT + GRID_SIZE;
+        let step = if self.y + loose * (n - 1.0) + TILE_HEIGHT <= bottom {
+            loose
+        } else {
+            TILE_HEIGHT
+        };
+        for (id, h) in tiles {
+            self.tab.cards.insert(
+                id.to_string(),
+                CardState::new_collapsed(self.x, self.y, self.w, h),
+            );
+            self.y += step;
+        }
+    }
+}
+
+fn overview_preset(tab: &mut TabLayout, a: Area) {
+    let three_columns = a.width() >= 3.0 * 340.0 + 2.0 * GRID_SIZE;
+    let columns = if three_columns { 3.0 } else { 2.0 };
+    let cw = snap_down((a.width() - (columns - 1.0) * GRID_SIZE) / columns);
+    let col_x = |i: f32| a.x0 + i * (cw + GRID_SIZE);
+    let device_h = 300.0;
+    let actions_h = 160.0;
+    let activity_h = 280.0;
+    let row2 = a.y0 + device_h + GRID_SIZE;
+
+    tab.put("overview_rigol", col_x(0.0), a.y0, cw, device_h);
+    tab.put("overview_hanmatek", col_x(1.0), a.y0, cw, device_h);
+    if three_columns {
+        tab.put("overview_fnirsi", col_x(2.0), a.y0, cw, device_h);
+        tab.put("overview_actions", col_x(0.0), row2, cw, actions_h);
+        tab.put("overview_activity", col_x(1.0), row2, 2.0 * cw + GRID_SIZE, activity_h);
+    } else {
+        tab.put("overview_fnirsi", col_x(0.0), row2, cw, device_h);
+        tab.put("overview_actions", col_x(1.0), row2, cw, actions_h);
+        let row3 = row2 + actions_h + GRID_SIZE;
+        tab.put("overview_activity", col_x(1.0), row3, cw, activity_h);
+    }
+}
+
+fn rigol_preset(tab: &mut TabLayout, preset: LayoutPreset, a: Area) {
+    let right_w = snap_down((a.width() * 0.3).clamp(360.0, 460.0));
+    let right_x = a.x1 - right_w;
+    let left_w = right_x - GRID_SIZE - a.x0;
+    // Four channel panels need ~940 px for two columns, otherwise they stack.
+    let channels_h = if left_w >= 940.0 { 400.0 } else { 660.0 };
+
+    match preset {
+        LayoutPreset::Standard => {
+            // Only open the channels below the plot if the plot stays large.
+            let channels_open = a.height() - channels_h - GRID_SIZE >= 640.0;
+            let plot_h = if channels_open {
+                a.height() - channels_h - GRID_SIZE
+            } else {
+                a.height()
+            };
+            tab.put("rigol_waveform", a.x0, a.y0, left_w, plot_h);
+            if channels_open {
+                let y = a.y0 + plot_h + GRID_SIZE;
+                tab.put("rigol_channels", a.x0, y, left_w, channels_h);
+            }
+
+            let mut drawer = vec![("rigol_connection", 180.0), ("rigol_instrument", 280.0)];
+            if !channels_open {
+                drawer.push(("rigol_channels", channels_h));
+            }
+            drawer.extend([
+                ("rigol_screenshot", 360.0),
+                ("rigol_export", 140.0),
+                ("rigol_console", 340.0),
+            ]);
+            Column::new(tab, right_x, a.y0, right_w).fill(
+                &[
+                    ("rigol_acquisition", 180.0, 0),
+                    ("rigol_timebase", 120.0, 3),
+                    ("rigol_trigger", 160.0, 2),
+                    ("rigol_measurements", 200.0, 1),
+                ],
+                &drawer,
+                a.y1,
+            );
+        }
+        LayoutPreset::ScopeFocus => {
+            let right_w = 360.0;
+            let right_x = a.x1 - right_w;
+            tab.put("rigol_waveform", a.x0, a.y0, right_x - GRID_SIZE - a.x0, a.height());
+
+            Column::new(tab, right_x, a.y0, right_w).fill(
+                &[("rigol_acquisition", 180.0, 0), ("rigol_measurements", 200.0, 1)],
+                &[
+                    ("rigol_connection", 180.0),
+                    ("rigol_timebase", 120.0),
+                    ("rigol_trigger", 160.0),
+                    ("rigol_channels", 660.0),
+                    ("rigol_instrument", 280.0),
+                    ("rigol_screenshot", 360.0),
+                    ("rigol_export", 140.0),
+                    ("rigol_console", 340.0),
+                ],
+                a.y1,
+            );
+        }
+        LayoutPreset::ScopeTools => {
+            let console_h = 340.0;
+            let plot_h = a.height() - console_h - GRID_SIZE;
+            tab.put("rigol_waveform", a.x0, a.y0, left_w, plot_h);
+            tab.put("rigol_console", a.x0, a.y0 + plot_h + GRID_SIZE, left_w, console_h);
+
+            Column::new(tab, right_x, a.y0, right_w).fill(
+                &[
+                    ("rigol_connection", 180.0, 1),
+                    ("rigol_instrument", 280.0, 2),
+                    ("rigol_screenshot", 360.0, 0),
+                ],
+                &[
+                    ("rigol_acquisition", 180.0),
+                    ("rigol_timebase", 120.0),
+                    ("rigol_trigger", 160.0),
+                    ("rigol_measurements", 200.0),
+                    ("rigol_channels", channels_h),
+                    ("rigol_export", 140.0),
+                ],
+                a.y1,
+            );
+        }
+    }
+}
+
+/// Both power supply pages share one arrangement: setup and safety on the
+/// left, live readings and setpoints on the right.
+fn psu_preset(tab: &mut TabLayout, prefix: &str, a: Area, output_h: f32) {
+    let cw = snap_down((a.width() - GRID_SIZE) / 2.0).clamp(380.0, 540.0);
+    let right_x = a.x0 + cw + GRID_SIZE;
+    let id = |card: &str| format!("{prefix}_{card}");
+    let connection_h = 200.0;
+
+    // Shown instead of the live cards while disconnected.
+    let placeholder_y = a.y0 + connection_h + GRID_SIZE;
+    tab.put(&id("placeholder"), a.x0, placeholder_y, cw, 100.0);
+
+    let (connection, output, protection) = (id("connection"), id("output"), id("protection"));
+    let details = id("details");
+    Column::new(tab, a.x0, a.y0, cw).fill(
+        &[
+            (&connection, connection_h, 0),
+            (&output, output_h, 1),
+            (&protection, 260.0, 2),
+        ],
+        &[(&details, 320.0)],
+        a.y1,
+    );
+
+    let (measurements, setpoints, presets) = (id("measurements"), id("setpoints"), id("presets"));
+    Column::new(tab, right_x, a.y0, cw).fill(
+        &[
+            (&measurements, 160.0, 0),
+            (&setpoints, 180.0, 1),
+            (&presets, 280.0, 2),
+        ],
+        &[],
+        a.y1,
+    );
 }
 
 /// All card layouts, keyed by tab name.
@@ -106,53 +398,26 @@ impl CardLayouts {
         self.tabs.entry(tab.to_string()).or_default()
     }
 
-    /// Factory-default card layout — the curated arrangement for a fresh install.
-    /// Used by `Default` and by "Reset Layout".
+    /// Factory-default card layout for the initial window size. Used as the
+    /// serde default; the running app applies `preset` with the real size.
     pub fn factory_default() -> Self {
+        let area = egui::Rect::from_min_max(
+            egui::pos2(SIDEBAR_WIDTH, 0.0),
+            egui::pos2(REFERENCE_WIDTH, REFERENCE_HEIGHT),
+        );
+        Self::preset(LayoutPreset::Standard, area)
+    }
+
+    /// Build a built-in preset for `area`, the window region left of the
+    /// sidebar and above the status bar. Presets differ only on the
+    /// oscilloscope page; the other pages always get the standard arrangement.
+    pub fn preset(preset: LayoutPreset, area: egui::Rect) -> Self {
+        let a = Area::from_rect(area);
         let mut layouts = Self::default();
-
-        // ── Overview ──────────────────────────────────────────────
-        let ov = layouts.tab_mut("overview");
-        ov.cards.insert("overview_rigol".into(),      CardState::new(200.0, 20.0, 280.0, 280.0));
-        ov.cards.insert("overview_hanmatek".into(),    CardState::new(680.0, 20.0, 320.0, 260.0));
-        ov.cards.insert("overview_fnirsi".into(),      CardState::new(1020.0, 20.0, 320.0, 300.0));
-        ov.cards.insert("overview_actions".into(),     CardState::new(200.0, 380.0, 480.0, 100.0));
-        ov.cards.insert("overview_activity".into(),    CardState::new(680.0, 380.0, 540.0, 200.0));
-
-        // ── Rigol / Oscilloscope ──────────────────────────────────
-        let ri = layouts.tab_mut("rigol");
-        ri.cards.insert("rigol_connection".into(),     CardState::new(200.0, 20.0, 480.0, 140.0));
-        ri.cards.insert("rigol_instrument".into(),     CardState::new_collapsed(700.0, 20.0, 560.0, 300.0));
-        ri.cards.insert("rigol_waveform".into(),       CardState::new(200.0, 220.0, 920.0, 620.0));
-        ri.cards.insert("rigol_acquisition".into(),    CardState::new_collapsed(980.0, 20.0, 220.0, 220.0));
-        ri.cards.insert("rigol_trigger".into(),        CardState::new_collapsed(1200.0, 20.0, 180.0, 160.0));
-        ri.cards.insert("rigol_timebase".into(),       CardState::new_collapsed(1200.0, 80.0, 200.0, 160.0));
-        ri.cards.insert("rigol_measurements".into(),   CardState::new_collapsed(1160.0, 220.0, 300.0, 300.0));
-        ri.cards.insert("rigol_screenshot".into(),     CardState::new_collapsed(420.0, 880.0, 260.0, 340.0));
-        ri.cards.insert("rigol_export".into(),         CardState::new_collapsed(200.0, 880.0, 340.0, 140.0));
-        ri.cards.insert("rigol_console".into(),        CardState::new_collapsed(680.0, 880.0, 620.0, 340.0));
-        ri.cards.insert("rigol_channels".into(),       CardState::new_collapsed(900.0, 880.0, 500.0, 400.0));
-
-        // ── Hanmatek / Power Supply ──────────────────────────────
-        let hm = layouts.tab_mut("hanmatek");
-        hm.cards.insert("hanmatek_connection".into(),  CardState::new(200.0, 20.0, 360.0, 200.0));
-        hm.cards.insert("hanmatek_measurements".into(),CardState::new(760.0, 20.0, 500.0, 140.0));
-        hm.cards.insert("hanmatek_output".into(),      CardState::new(200.0, 260.0, 260.0, 120.0));
-        hm.cards.insert("hanmatek_setpoints".into(),   CardState::new(760.0, 200.0, 320.0, 160.0));
-        hm.cards.insert("hanmatek_protection".into(),  CardState::new(200.0, 420.0, 340.0, 200.0));
-        hm.cards.insert("hanmatek_presets".into(),     CardState::new(760.0, 400.0, 300.0, 280.0));
-        hm.cards.insert("hanmatek_details".into(),     CardState::new_collapsed(200.0, 700.0, 220.0, 240.0));
-
-        // ── FNIRSI IPS3608 / Power Supply ────────────────────────
-        let fn_ = layouts.tab_mut("fnirsi");
-        fn_.cards.insert("fnirsi_connection".into(),   CardState::new(200.0, 20.0, 380.0, 200.0));
-        fn_.cards.insert("fnirsi_measurements".into(), CardState::new(760.0, 20.0, 500.0, 140.0));
-        fn_.cards.insert("fnirsi_output".into(),       CardState::new(200.0, 260.0, 340.0, 160.0));
-        fn_.cards.insert("fnirsi_setpoints".into(),    CardState::new(760.0, 200.0, 320.0, 160.0));
-        fn_.cards.insert("fnirsi_protection".into(),   CardState::new(200.0, 460.0, 340.0, 240.0));
-        fn_.cards.insert("fnirsi_presets".into(),      CardState::new(760.0, 400.0, 300.0, 280.0));
-        fn_.cards.insert("fnirsi_details".into(),      CardState::new_collapsed(200.0, 740.0, 300.0, 320.0));
-
+        overview_preset(layouts.tab_mut("overview"), a);
+        rigol_preset(layouts.tab_mut("rigol"), preset, a);
+        psu_preset(layouts.tab_mut("hanmatek"), "hanmatek", a, 140.0);
+        psu_preset(layouts.tab_mut("fnirsi"), "fnirsi", a, 180.0);
         layouts
     }
 }
@@ -235,13 +500,33 @@ impl LayoutProfiles {
     }
 }
 
+/// Memory key of the counter that is part of every card's window id.
+fn generation_id() -> egui::Id {
+    egui::Id::new("card_layout_generation")
+}
+
+/// Memory key of the last measured card chrome (see `snapping_card`).
+fn chrome_id() -> egui::Id {
+    egui::Id::new("card_chrome")
+}
+
+/// Card chrome before the first card was measured: frame margins and stroke
+/// around the content plus the title bar.
+const DEFAULT_CHROME: egui::Vec2 = egui::vec2(26.0, 61.0);
+
+/// Make egui forget the remembered size, position and collapse state of all
+/// cards, so a newly applied layout (preset or profile) also sets card sizes.
+pub fn reset_card_windows(ctx: &Context) {
+    ctx.data_mut(|d| *d.get_temp_mut_or_default::<u32>(generation_id()) += 1);
+}
+
 /// Render a single snapping card window.
 ///
 /// - `default_open`: if `true` the card starts expanded; if `false` it starts
 ///   collapsed (title bar only). Only used when the card has no saved state.
 /// - `force_reposition`: when `true`, overrides egui's remembered position
-///   and collapse state with the stored values. Used after Reset Layout or
-///   Load Profile.
+///   and collapse state with the stored values. Used after applying a preset
+///   or loading a profile.
 /// - The sidebar safe zone (left 184 px) is enforced: card X is clamped.
 pub fn snapping_card<R>(
     ctx: &Context,
@@ -267,11 +552,21 @@ pub fn snapping_card<R>(
         state
     };
 
-    let window_id = egui::Id::new(id);
-    let title_text = format!("{icon}  {title}");
+    let generation = ctx
+        .data(|d| d.get_temp::<u32>(generation_id()))
+        .unwrap_or_default();
+    let window_id = egui::Id::new(id).with(generation);
+    // Smaller than egui's 18 px heading so a collapsed card is one grid row
+    // pair (TILE_HEIGHT) tall.
+    let title_text = egui::RichText::new(format!("{icon}  {title}")).size(14.0);
 
     let pos = egui::pos2(state.x.max(MIN_X), state.y.max(0.0));
-    let size = egui::vec2(state.w, state.h);
+    // `CardState` holds the outer size the grid and presets work with; egui
+    // wants the content size inside the frame and title bar.
+    let chrome = ctx
+        .data(|d| d.get_temp::<egui::Vec2>(chrome_id()))
+        .unwrap_or(DEFAULT_CHROME);
+    let size = (egui::vec2(state.w, state.h) - chrome).max(egui::Vec2::splat(GRID_SIZE));
 
     // Force egui's internal state to match our saved state when
     // loading a profile / resetting, or when the card is brand new.
@@ -299,7 +594,7 @@ pub fn snapping_card<R>(
                 .fill(theme::CARD)
                 .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
                 .corner_radius(egui::CornerRadius::same(8))
-                .inner_margin(egui::Margin::same(14)),
+                .inner_margin(egui::Margin::symmetric(12, 10)),
         );
 
     if force_reposition {
@@ -309,12 +604,23 @@ pub fn snapping_card<R>(
         win = win.default_pos(pos);
     }
 
-    let response = win.show(ctx, add_contents);
+    let response = win.show(ctx, |ui| {
+        // egui shrinks a window to its content. Filling the available space
+        // keeps the card at its stored size and lets resizing work.
+        ui.set_min_size(ui.available_size());
+        let inner = add_contents(ui);
+        (inner, ui.min_rect().size())
+    });
 
     // Read back actual rect and collapse state for persistence.
     if let Some(resp) = &response {
         let rect = resp.response.rect;
         let is_collapsed = resp.inner.is_none();
+
+        if let Some((_, content_size)) = &resp.inner {
+            let chrome = rect.size() - *content_size;
+            ctx.data_mut(|d| d.insert_temp(chrome_id(), chrome));
+        }
 
         if is_collapsed {
             // Only update position; preserve saved w/h for when expanded again.
@@ -337,5 +643,93 @@ pub fn snapping_card<R>(
         }
     }
 
-    response.and_then(|r| r.inner)
+    response.and_then(|r| r.inner).map(|(inner, _)| inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Small laptop, the 1200 px wide side display, the default viewport,
+    /// full HD and 1440p.
+    const WINDOWS: [(f32, f32); 5] = [
+        (1280.0, 800.0),
+        (1200.0, 1084.0),
+        (1440.0, 1080.0),
+        (1920.0, 1080.0),
+        (2560.0, 1440.0),
+    ];
+
+    /// Card area of a window this size: right of the sidebar, above the
+    /// 28 px status bar.
+    fn card_area(width: f32, height: f32) -> egui::Rect {
+        egui::Rect::from_min_max(
+            egui::pos2(SIDEBAR_WIDTH, 0.0),
+            egui::pos2(width, height - 28.0),
+        )
+    }
+
+    /// Rect a card covers right after the preset is applied.
+    fn shown_rect(card: &CardState) -> egui::Rect {
+        let h = if card.collapsed { TILE_HEIGHT } else { card.h };
+        egui::Rect::from_min_size(egui::pos2(card.x, card.y), egui::vec2(card.w, h))
+    }
+
+    #[test]
+    fn presets_fit_the_window_without_overlaps() {
+        for (width, height) in WINDOWS {
+            let area = card_area(width, height);
+            for preset in LayoutPreset::ALL {
+                let layouts = CardLayouts::preset(preset, area);
+                for (tab, layout) in &layouts.tabs {
+                    // Placeholders only show instead of the live PSU cards.
+                    let cards: Vec<_> = layout
+                        .cards
+                        .iter()
+                        .filter(|(id, _)| !id.ends_with("_placeholder"))
+                        .map(|(id, card)| (id, shown_rect(card)))
+                        .collect();
+                    for (id, rect) in &cards {
+                        assert!(
+                            rect.min.x >= MIN_X
+                                && rect.min.y >= area.min.y
+                                && rect.max.x <= area.max.x
+                                && rect.max.y <= area.max.y,
+                            "{preset:?} {width}x{height} {tab}: {id} {rect:?} leaves {area:?}"
+                        );
+                    }
+                    for (i, (a_id, a)) in cards.iter().enumerate() {
+                        for (b_id, b) in &cards[i + 1..] {
+                            let overlap = a.intersect(*b);
+                            assert!(
+                                overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                                "{preset:?} {width}x{height} {tab}: {a_id} overlaps {b_id}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn presets_are_grid_aligned() {
+        let layouts = CardLayouts::preset(LayoutPreset::Standard, card_area(1440.0, 1080.0));
+        for layout in layouts.tabs.values() {
+            for (id, card) in &layout.cards {
+                assert_eq!(card, &card.snapped(), "{id} is off-grid");
+            }
+        }
+    }
+
+    #[test]
+    fn standard_preset_keeps_scope_controls_open() {
+        for (width, height) in WINDOWS {
+            let layouts = CardLayouts::preset(LayoutPreset::Standard, card_area(width, height));
+            let rigol = &layouts.tabs["rigol"];
+            for id in ["rigol_waveform", "rigol_acquisition", "rigol_measurements"] {
+                assert!(!rigol.cards[id].collapsed, "{width}x{height}: {id} collapsed");
+            }
+        }
+    }
 }

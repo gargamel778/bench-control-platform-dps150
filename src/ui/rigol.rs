@@ -1,4 +1,5 @@
 use std::fmt::Display;
+use std::ops::RangeInclusive;
 
 use eframe::egui::{self, ComboBox, Context, RichText, ScrollArea, TextEdit, Ui};
 use egui_material_icons::icons::*;
@@ -6,12 +7,18 @@ use egui_plot::{HLine, Legend, Line, LineStyle, Plot, PlotPoints, VLine};
 
 use crate::app::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
 use crate::devices::rigol::model::{
-    AcquireType, BandwidthLimit, ChannelCoupling, Field, MeasurementKind, MeasurementResult,
+    AcquireType, BandwidthLimit, ChannelCoupling, Field, MeasurementKind,
     MeasurementSlotConfig, MemoryDepth, RigolWaveform, RunState, TriggerSlope, TriggerSource,
     TriggerSweep, format_measurement_value, format_sample_rate, format_time,
 };
 use crate::ui::card_layout::{CardState, snapping_card};
 use crate::ui::theme;
+
+/// The waveform plot stops shrinking with its card below this height.
+const MIN_PLOT_HEIGHT: f32 = 240.0;
+
+/// Fixed width so cursor buttons don't jump around while their values change.
+const CURSOR_BUTTON_WIDTH: f32 = 112.0;
 
 pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     let mut layout = app.settings.card_layouts.tab_mut("rigol").clone();
@@ -32,8 +39,11 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     snapping_card(ctx, &mut layout, "rigol_waveform", "Waveform Plot", ICON_SHOW_CHART,
         CardState::new(200.0, 220.0, 860.0, 560.0), true, force, |ui| {
         render_waveform_toolbar(app, ui);
-        ui.add_space(8.0);
-        render_waveform_plot(app, ui, "rigol_waveform_plot", 420.0);
+        ui.add_space(6.0);
+        // The plot fills the rest of the card, so resizing the card resizes
+        // the plot. Nothing may follow it or the card grows every frame.
+        let plot_height = ui.available_height().max(MIN_PLOT_HEIGHT);
+        render_waveform_plot(app, ui, "rigol_waveform_plot", plot_height);
     });
 
     // Right-aligned collapsed cards — pinned to right window edge.
@@ -130,6 +140,8 @@ fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
 
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
+        // First in the row: a nested group cannot wrap and would widen the card.
+        theme::status_badge(ui, &app.rigol_connection);
         if ui
             .add_enabled(
                 !app.rigol_connection.is_connected(),
@@ -151,8 +163,6 @@ fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
         if ui.button("Refresh Status").clicked() {
             app.refresh_rigol();
         }
-        ui.add_space(8.0);
-        theme::status_badge(ui, &app.rigol_connection);
     });
 }
 
@@ -305,7 +315,9 @@ fn acquisition_content(app: &mut HomeControlApp, ui: &mut Ui) {
 fn instrument_content(app: &mut HomeControlApp, ui: &mut Ui) {
     if let Some(snapshot) = &app.rigol_snapshot {
             if let Some(identity) = &snapshot.identity {
-                theme::kv_row(ui, "Identity", identity.to_string());
+                theme::kv_row(ui, "Model", format!("{} {}", identity.manufacturer, identity.model));
+                theme::kv_row(ui, "Serial", &identity.serial);
+                theme::kv_row(ui, "Firmware", &identity.firmware);
             }
             ui.horizontal(|ui| {
                 ui.add_sized(
@@ -369,11 +381,16 @@ fn instrument_content(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
+    let connected = app.rigol_connection.is_connected();
     let focus_enabled = app.is_rigol_channel_enabled(app.rigol_waveform_channel);
     let has_visible_enabled_channels = !app.visible_enabled_rigol_waveform_channels().is_empty();
     let has_cached_waveforms = app.primary_rigol_waveform().is_some();
 
     ui.horizontal_wrapped(|ui| {
+        if !connected && theme::accent_button(ui, "Connect").clicked() {
+            app.connect_rigol();
+        }
+
         ComboBox::from_label("Focus")
             .selected_text(format!("CH{}", app.rigol_waveform_channel))
             .show_ui(ui, |ui| {
@@ -388,11 +405,12 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
 
         if ui
             .add_enabled(
-                app.rigol_connection.is_connected()
+                connected
                     && has_visible_enabled_channels
                     && app.rigol_waveform_status != WaveformStatus::Fetching,
-                egui::Button::new("Refresh Waveforms"),
+                egui::Button::new("Refresh"),
             )
+            .on_hover_text("Fetch the visible channels once")
             .clicked()
         {
             app.refresh_rigol_waveform();
@@ -400,72 +418,72 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
 
         let live_response = ui.add_enabled(
             has_visible_enabled_channels,
-            egui::Checkbox::new(&mut app.rigol_waveform_live, "Live plot"),
+            egui::Checkbox::new(&mut app.rigol_waveform_live, "Live"),
         );
         if !has_visible_enabled_channels {
             live_response
                 .on_hover_text("Make at least one enabled channel visible to plot waveforms.");
         }
-        if app.rigol_waveform_live {
-            theme::muted(ui, &format!("({} Hz)", app.rigol_waveform_rate_hz()));
-        }
         waveform_rate_selector(app, ui);
 
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            waveform_status_label(app, ui);
-        });
-    });
-
-    ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("Visible").size(12.0).color(theme::MUTED));
+        ui.separator();
         for channel in 1..=4 {
             let visible = app.is_rigol_waveform_channel_visible(channel);
             let enabled = app.is_rigol_channel_enabled(channel);
+            let color = theme::channel_color(channel);
             let label = if enabled {
-                format!("CH{channel}")
+                RichText::new(format!("CH{channel}")).color(color)
             } else {
-                format!("CH{channel} off")
+                RichText::new(format!("CH{channel} off")).color(theme::MUTED)
             };
             if ui
                 .add(
                     egui::Button::new(label)
                         .selected(visible)
-                        .stroke(egui::Stroke::new(1.0, waveform_trace_color(channel))),
+                        .stroke(egui::Stroke::new(1.0, color)),
                 )
+                .on_hover_text("Show or hide this channel in the plot")
                 .clicked()
             {
                 app.set_rigol_waveform_channel_visible(channel, !visible);
             }
         }
         if !focus_enabled {
-            theme::muted(
+            toolbar_note(
                 ui,
-                &format!(
-                    "Focused CH{} is disabled on the Rigol",
-                    app.rigol_waveform_channel
-                ),
+                &format!("Focused CH{} is off on the scope", app.rigol_waveform_channel),
+                theme::MUTED,
             );
         }
+
+        ui.separator();
+        waveform_status_label(app, ui);
     });
 
-    ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Cursors").size(12.0).color(theme::MUTED));
 
-        let can_place_cursors = has_cached_waveforms;
-        for target in [
-            WaveformCursorTarget::TimeA,
-            WaveformCursorTarget::TimeB,
-            WaveformCursorTarget::VoltageA,
-            WaveformCursorTarget::VoltageB,
+        let [t1, t2] = app.rigol_waveform_time_cursors;
+        let [v1, v2] = app.rigol_waveform_voltage_cursors;
+        for (target, value) in [
+            (WaveformCursorTarget::TimeA, t1.map(format_time)),
+            (WaveformCursorTarget::TimeB, t2.map(format_time)),
+            (WaveformCursorTarget::VoltageA, v1.map(format_volts)),
+            (WaveformCursorTarget::VoltageB, v2.map(format_volts)),
         ] {
             let selected = app.rigol_waveform_cursor_target == Some(target);
+            let text = match value {
+                Some(value) => format!("{} {value}", target.short_label()),
+                None => target.short_label().to_string(),
+            };
             if ui
                 .add_enabled(
-                    can_place_cursors,
-                    egui::Button::new(target.short_label()).selected(selected),
+                    has_cached_waveforms,
+                    egui::Button::new(text)
+                        .selected(selected)
+                        .min_size(egui::vec2(CURSOR_BUTTON_WIDTH, 0.0)),
                 )
+                .on_hover_text("Arm, then click or drag in the plot to place this cursor")
                 .clicked()
             {
                 app.set_rigol_waveform_cursor_target(Some(target));
@@ -473,18 +491,74 @@ fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
         }
 
         if ui
-            .add_enabled(can_place_cursors, egui::Button::new("Reset"))
+            .add_enabled(has_cached_waveforms, egui::Button::new("Reset"))
             .clicked()
         {
             app.reset_rigol_waveform_cursors();
         }
 
-        let hint = match app.rigol_waveform_cursor_target {
-            Some(target) => format!("{} armed: click or drag in the plot", target.short_label()),
-            None => "Arm a cursor to place it without panning the plot".to_string(),
-        };
-        theme::muted(ui, &hint);
+        let dt = t1.zip(t2).map(|(a, b)| (b - a).abs());
+        let dv = v1.zip(v2).map(|(a, b)| (b - a).abs());
+        cursor_readout(ui, "dT", dt.map(format_time));
+        cursor_readout(
+            ui,
+            "1/dT",
+            dt.filter(|value| *value > 0.0)
+                .map(|value| format_measurement_value(MeasurementKind::Frequency, 1.0 / value)),
+        );
+        cursor_readout(ui, "dV", dv.map(format_volts));
+
+        if let Some(target) = app.rigol_waveform_cursor_target {
+            toolbar_note(
+                ui,
+                &format!("{} armed: click or drag in the plot", target.short_label()),
+                theme::MUTED,
+            );
+        }
     });
+}
+
+/// One label so the wrapping toolbar moves it to the next row as a whole
+/// instead of letting it overflow (which would widen the card).
+fn cursor_readout(ui: &mut Ui, label: &str, value: Option<String>) {
+    let Some(value) = value else {
+        return;
+    };
+    let mut job = egui::text::LayoutJob::default();
+    let style = ui.style().clone();
+    for text in [
+        RichText::new(format!("{label} ")).size(12.0).color(theme::MUTED),
+        RichText::new(value).size(13.0).strong().color(theme::TEXT),
+    ] {
+        text.append_to(&mut job, &style, egui::FontSelection::Default, egui::Align::Center);
+    }
+    ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
+}
+
+fn format_volts(value: f64) -> String {
+    format_measurement_value(MeasurementKind::Vrms, value)
+}
+
+/// Tick label with one SI prefix for the whole visible range, so all ticks
+/// on an axis share a unit (e.g. "-10 us", "0 us", "10 us").
+fn axis_tick(value: f64, range: &RangeInclusive<f64>, unit: &str) -> String {
+    let span = range.start().abs().max(range.end().abs());
+    let (scale, prefix) = if span >= 1.0 {
+        (1.0, "")
+    } else if span >= 1e-3 {
+        (1e3, "m")
+    } else if span >= 1e-6 {
+        (1e6, "u")
+    } else {
+        (1e9, "n")
+    };
+    let scaled = value * scale;
+    if scaled.abs() < 1e-9 {
+        return format!("0 {prefix}{unit}");
+    }
+    let text = format!("{scaled:.3}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    format!("{text} {prefix}{unit}")
 }
 
 fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, plot_height: f32) {
@@ -494,7 +568,7 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
     let visible_enabled_channels = app.visible_enabled_rigol_waveform_channels();
 
     match primary_waveform {
-        Some(waveform) if !visible_waveforms.is_empty() => {
+        Some(_) if !visible_waveforms.is_empty() => {
             let time_cursors = app.rigol_waveform_time_cursors;
             let voltage_cursors = app.rigol_waveform_voltage_cursors;
             let active_cursor = app.rigol_waveform_cursor_target;
@@ -507,6 +581,16 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
             let mut plot = Plot::new(plot_id)
                 .height(plot_height)
                 .legend(Legend::default())
+                .x_axis_formatter(|mark, range| axis_tick(mark.value, range, "s"))
+                .y_axis_formatter(|mark, range| axis_tick(mark.value, range, "V"))
+                .label_formatter(|name, point| {
+                    let coords = format!("{}  {}", format_time(point.x), format_volts(point.y));
+                    if name.is_empty() {
+                        coords
+                    } else {
+                        format!("{name}\n{coords}")
+                    }
+                })
                 .allow_boxed_zoom(false)
                 .allow_drag(active_cursor.is_none())
                 .allow_scroll(false)
@@ -524,7 +608,7 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
                     plot_ui.line(
                         Line::new(points)
                             .name(format!("CH{}", trace.channel))
-                            .color(waveform_trace_color(trace.channel))
+                            .color(theme::channel_color(trace.channel))
                             .width(if trace.channel == app.rigol_waveform_channel {
                                 2.2
                             } else {
@@ -563,11 +647,6 @@ fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, pl
 
             app.rigol_waveform_plot_hovered =
                 plot_response.response.contains_pointer();
-
-            ui.add_space(6.0);
-            render_waveform_meta(ui, &waveform, &visible_waveforms);
-            ui.add_space(8.0);
-            render_waveform_cursor_readouts(app, ui, &waveform);
         }
         _ => {
             let (rect, response) = ui.allocate_exact_size(
@@ -654,239 +733,76 @@ fn waveform_rate_selector(app: &mut HomeControlApp, ui: &mut Ui) {
         });
 }
 
-fn render_waveform_meta(
-    ui: &mut Ui,
-    waveform: &RigolWaveform,
-    visible_waveforms: &[RigolWaveform],
-) {
-    ui.horizontal_wrapped(|ui| {
-        let channels = visible_waveforms
-            .iter()
-            .map(|trace| format!("CH{}", trace.channel))
-            .collect::<Vec<_>>()
-            .join(", ");
-        theme::muted(ui, &format!("Visible: {channels}"));
-        theme::muted(ui, &format!("Samples: {}", waveform.sample_count));
-        theme::muted(ui, &format!("dt: {}", format_time(waveform.x_increment)));
-        theme::muted(ui, &format!("dv: {:.4} V", waveform.y_increment));
-        theme::muted(
-            ui,
-            &format!(
-                "Origin: {}, {:.3} V",
-                format_time(waveform.x_origin),
-                waveform.y_origin
-            ),
-        );
-        if let Some((start, end)) = waveform.time_range() {
-            theme::muted(
-                ui,
-                &format!("Range: {} to {}", format_time(start), format_time(end)),
-            );
-        }
-        if let Some((min, max)) = waveform.voltage_range() {
-            theme::muted(ui, &format!("Voltage: {min:.3} V to {max:.3} V"));
-        }
-    });
-}
-
-fn waveform_trace_color(channel: u8) -> egui::Color32 {
-    match channel {
-        1 => theme::ACCENT_WARM,
-        2 => egui::Color32::from_rgb(92, 208, 132),
-        3 => egui::Color32::from_rgb(104, 182, 255),
-        4 => egui::Color32::from_rgb(232, 210, 92),
-        _ => theme::TEXT_SECONDARY,
-    }
-}
-
-fn render_waveform_cursor_readouts(app: &HomeControlApp, ui: &mut Ui, waveform: &RigolWaveform) {
-    let t1 = app.rigol_waveform_time_cursors[0];
-    let t2 = app.rigol_waveform_time_cursors[1];
-    let v1 = app.rigol_waveform_voltage_cursors[0];
-    let v2 = app.rigol_waveform_voltage_cursors[1];
-    let dt = match (t1, t2) {
-        (Some(a), Some(b)) => Some((b - a).abs()),
-        _ => None,
-    };
-    let dv = match (v1, v2) {
-        (Some(a), Some(b)) => Some((b - a).abs()),
-        _ => None,
-    };
-
-    theme::card(ui, |ui| {
-        if ui.available_width() >= 720.0 {
-            ui.columns(2, |cols| {
-                render_cursor_group(
-                    &mut cols[0],
-                    "Time Cursors",
-                    [
-                        (
-                            "T1",
-                            t1.map(format_time).unwrap_or_else(|| "--".to_string()),
-                        ),
-                        (
-                            "T2",
-                            t2.map(format_time).unwrap_or_else(|| "--".to_string()),
-                        ),
-                        (
-                            "dT",
-                            dt.map(format_time).unwrap_or_else(|| "--".to_string()),
-                        ),
-                        (
-                            "1/dT",
-                            dt.filter(|value| *value > 0.0)
-                                .map(|value| {
-                                    format_measurement_value(
-                                        MeasurementKind::Frequency,
-                                        1.0 / value,
-                                    )
-                                })
-                                .unwrap_or_else(|| "--".to_string()),
-                        ),
-                    ],
-                );
-                render_cursor_group(
-                    &mut cols[1],
-                    "Voltage Cursors",
-                    [
-                        (
-                            "V1",
-                            v1.map(|value| format_measurement_value(MeasurementKind::Vrms, value))
-                                .unwrap_or_else(|| "--".to_string()),
-                        ),
-                        (
-                            "V2",
-                            v2.map(|value| format_measurement_value(MeasurementKind::Vrms, value))
-                                .unwrap_or_else(|| "--".to_string()),
-                        ),
-                        (
-                            "dV",
-                            dv.map(|value| format_measurement_value(MeasurementKind::Vpp, value))
-                                .unwrap_or_else(|| "--".to_string()),
-                        ),
-                        (
-                            "Span",
-                            waveform
-                                .voltage_range()
-                                .map(|(min, max)| {
-                                    format_measurement_value(
-                                        MeasurementKind::Vpp,
-                                        (max - min).abs(),
-                                    )
-                                })
-                                .unwrap_or_else(|| "--".to_string()),
-                        ),
-                    ],
-                );
-            });
-        } else {
-            render_cursor_group(
-                ui,
-                "Time Cursors",
-                [
-                    (
-                        "T1",
-                        t1.map(format_time).unwrap_or_else(|| "--".to_string()),
-                    ),
-                    (
-                        "T2",
-                        t2.map(format_time).unwrap_or_else(|| "--".to_string()),
-                    ),
-                    (
-                        "dT",
-                        dt.map(format_time).unwrap_or_else(|| "--".to_string()),
-                    ),
-                    (
-                        "1/dT",
-                        dt.filter(|value| *value > 0.0)
-                            .map(|value| {
-                                format_measurement_value(MeasurementKind::Frequency, 1.0 / value)
-                            })
-                            .unwrap_or_else(|| "--".to_string()),
-                    ),
-                ],
-            );
-            ui.add_space(6.0);
-            render_cursor_group(
-                ui,
-                "Voltage Cursors",
-                [
-                    (
-                        "V1",
-                        v1.map(|value| format_measurement_value(MeasurementKind::Vrms, value))
-                            .unwrap_or_else(|| "--".to_string()),
-                    ),
-                    (
-                        "V2",
-                        v2.map(|value| format_measurement_value(MeasurementKind::Vrms, value))
-                            .unwrap_or_else(|| "--".to_string()),
-                    ),
-                    (
-                        "dV",
-                        dv.map(|value| format_measurement_value(MeasurementKind::Vpp, value))
-                            .unwrap_or_else(|| "--".to_string()),
-                    ),
-                    (
-                        "Span",
-                        waveform
-                            .voltage_range()
-                            .map(|(min, max)| {
-                                format_measurement_value(MeasurementKind::Vpp, (max - min).abs())
-                            })
-                            .unwrap_or_else(|| "--".to_string()),
-                    ),
-                ],
-            );
-        }
-    });
-}
-
-fn render_cursor_group(ui: &mut Ui, title: &str, values: [(&str, String); 4]) {
-    ui.label(
-        RichText::new(title)
-            .size(12.5)
-            .strong()
-            .color(theme::TEXT_SECONDARY),
-    );
-    ui.add_space(4.0);
-
-    for (label, value) in values {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(label).size(12.0).color(theme::MUTED));
-            ui.label(RichText::new(value).size(14.0).strong().color(theme::TEXT));
-        });
-    }
-}
-
 fn waveform_status_label(app: &HomeControlApp, ui: &mut Ui) {
     match app.rigol_waveform_status {
-        WaveformStatus::Idle => theme::muted(ui, "No waveform yet"),
+        WaveformStatus::Idle => {
+            toolbar_note(ui, "No waveform yet", theme::MUTED);
+        }
         WaveformStatus::Fetching => {
-            ui.label(
-                RichText::new("Fetching waveform...")
-                    .size(11.0)
-                    .color(theme::WARN),
-            );
+            toolbar_note(ui, "Fetching waveform...", theme::WARN);
         }
         WaveformStatus::Ready => {
             let suffix = app
                 .rigol_waveform_last_fetch
                 .map(|last| format!("Updated {} ms ago", last.elapsed().as_millis()))
                 .unwrap_or_else(|| "Waveform ready".to_string());
-            ui.label(RichText::new(suffix).size(11.0).color(theme::OK));
+            let response = toolbar_note(ui, &suffix, theme::OK);
+            if let Some(meta) = waveform_meta_text(app) {
+                response.on_hover_text(meta);
+            }
         }
         WaveformStatus::Error => {
-            ui.label(
-                RichText::new(
-                    app.rigol_waveform_error
-                        .as_deref()
-                        .unwrap_or("Waveform failed"),
-                )
-                .size(11.0)
-                .color(theme::ERROR),
-            );
+            let error = app
+                .rigol_waveform_error
+                .as_deref()
+                .unwrap_or("Waveform failed");
+            ui.add(
+                egui::Label::new(RichText::new(error).size(11.0).color(theme::ERROR)).truncate(),
+            )
+            .on_hover_text(error);
         }
     }
+}
+
+/// Small status text that the wrapping toolbar keeps on one line.
+fn toolbar_note(ui: &mut Ui, text: &str, color: egui::Color32) -> egui::Response {
+    ui.add(
+        egui::Label::new(RichText::new(text).size(11.0).color(color))
+            .wrap_mode(egui::TextWrapMode::Extend),
+    )
+}
+
+/// Acquisition details of the focused waveform, shown on hover over the
+/// waveform status.
+fn waveform_meta_text(app: &HomeControlApp) -> Option<String> {
+    let waveform = app.primary_rigol_waveform()?;
+    let channels = app
+        .visible_rigol_waveforms()
+        .iter()
+        .map(|trace| format!("CH{}", trace.channel))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut lines = vec![
+        format!("Visible: {channels}"),
+        format!("Samples: {}", waveform.sample_count),
+        format!(
+            "dt: {}   dv: {:.4} V",
+            format_time(waveform.x_increment),
+            waveform.y_increment
+        ),
+        format!(
+            "Origin: {}, {:.3} V",
+            format_time(waveform.x_origin),
+            waveform.y_origin
+        ),
+    ];
+    if let Some((start, end)) = waveform.time_range() {
+        lines.push(format!("Range: {} to {}", format_time(start), format_time(end)));
+    }
+    if let Some((min, max)) = waveform.voltage_range() {
+        lines.push(format!("Voltage: {min:.3} V to {max:.3} V"));
+    }
+    Some(lines.join("\n"))
 }
 
 fn render_timebase_content(app: &mut HomeControlApp, ui: &mut Ui) {
@@ -1056,17 +972,15 @@ fn render_channels_content(app: &mut HomeControlApp, ui: &mut Ui) {
 
 fn render_measurements_content(app: &mut HomeControlApp, ui: &mut Ui) {
     let slots = app.settings.rigol_measurement_slots.clone();
-    if ui.available_width() >= 900.0 {
-        ui.columns(2, |cols| {
-            for (index, slot_config) in slots.iter().cloned().enumerate() {
-                render_measurement_card(app, &mut cols[index % 2], index, slot_config);
+    egui::Grid::new("rigol_measurement_grid")
+        .num_columns(3)
+        .spacing([8.0, 6.0])
+        .show(ui, |ui| {
+            for (index, slot_config) in slots.into_iter().enumerate() {
+                render_measurement_row(app, ui, index, slot_config);
+                ui.end_row();
             }
         });
-    } else {
-        for (index, slot_config) in slots.iter().cloned().enumerate() {
-            render_measurement_card(app, ui, index, slot_config);
-        }
-    }
 }
 
 fn render_screenshot_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
@@ -1090,33 +1004,29 @@ fn render_screenshot_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
         }
 
         ui.checkbox(&mut app.screenshot_auto_refresh, "Auto-refresh");
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            screenshot_status_label(app, ui);
-        });
+        screenshot_status_label(app, ui);
     });
 }
 
 fn screenshot_status_label(app: &HomeControlApp, ui: &mut Ui) {
     match app.screenshot_status {
-        ScreenshotStatus::Idle => theme::muted(ui, "No preview yet"),
+        ScreenshotStatus::Idle => {
+            toolbar_note(ui, "No preview yet", theme::MUTED);
+        }
         ScreenshotStatus::Fetching => {
-            ui.label(
-                RichText::new("Fetching screenshot...")
-                    .size(11.0)
-                    .color(theme::WARN),
-            );
+            toolbar_note(ui, "Fetching screenshot...", theme::WARN);
         }
         ScreenshotStatus::Ready => {
             let label = app
                 .screenshot_last_fetch
                 .map(|last| format!("Updated {} s ago", last.elapsed().as_secs()))
                 .unwrap_or_else(|| "Ready".to_string());
-            ui.label(RichText::new(label).size(11.0).color(theme::OK));
+            toolbar_note(ui, &label, theme::OK);
         }
         ScreenshotStatus::Error => {
             let msg = app.screenshot_error.as_deref().unwrap_or("Unknown error");
-            ui.label(RichText::new(msg).size(11.0).color(theme::ERROR));
+            ui.add(egui::Label::new(RichText::new(msg).size(11.0).color(theme::ERROR)).truncate())
+                .on_hover_text(msg);
         }
     }
 }
@@ -1183,10 +1093,26 @@ fn export_content(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn console_content(app: &mut HomeControlApp, ui: &mut Ui) {
-    ui.horizontal(|ui| {
+    // Buttons are laid out right to left first, so the input can take
+    // exactly the remaining width and never widens the card. The row is
+    // bounded to one button height or it would claim the whole card.
+    let row_height = ui.text_style_height(&egui::TextStyle::Button)
+        + 2.0 * ui.spacing().button_padding.y;
+    let row_size = egui::vec2(ui.available_width(), row_height);
+    let row_layout = egui::Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(row_size, row_layout, |ui| {
+        if ui.button("Clear").clicked() {
+            app.rigol_console_history.clear();
+        }
+        if ui.button("Send").clicked() {
+            app.send_rigol_command();
+        }
+        if ui.button("Query").clicked() {
+            app.send_rigol_query();
+        }
         let response = ui.add(
             TextEdit::singleline(&mut app.rigol_console_input)
-                .desired_width(400.0)
+                .desired_width(f32::INFINITY)
                 .hint_text("Enter SCPI command..."),
         );
         if response.has_focus() {
@@ -1203,15 +1129,6 @@ fn console_content(app: &mut HomeControlApp, ui: &mut Ui) {
             } else {
                 app.send_rigol_command();
             }
-        }
-        if ui.button("Query").clicked() {
-            app.send_rigol_query();
-        }
-        if ui.button("Send").clicked() {
-            app.send_rigol_command();
-        }
-        if ui.button("Clear").clicked() {
-            app.rigol_console_history.clear();
         }
     });
     theme::muted(
@@ -1269,12 +1186,7 @@ fn render_channel_card(
     channel: &crate::devices::rigol::model::ChannelSnapshot,
 ) {
     let index = usize::from(channel.channel.saturating_sub(1));
-    let ch_color = match channel.channel {
-        1 => egui::Color32::from_rgb(255, 220, 50),  // yellow
-        2 => egui::Color32::from_rgb(80, 220, 255),   // cyan
-        3 => egui::Color32::from_rgb(220, 100, 255),  // magenta
-        _ => egui::Color32::from_rgb(80, 140, 255),   // blue
-    };
+    let ch_color = theme::channel_color(channel.channel);
     egui::Frame::group(ui.style())
         .fill(theme::SURFACE_RAISED)
         .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
@@ -1404,85 +1316,75 @@ fn render_channel_card(
     });
 }
 
-fn render_measurement_card(
+fn render_measurement_row(
     app: &mut HomeControlApp,
     ui: &mut Ui,
     index: usize,
     slot_config: MeasurementSlotConfig,
 ) {
-    let result_text = app
+    let slot = app
         .rigol_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.measurements.get(index))
-        .map(|slot| measurement_text(Some(slot)))
+        .cloned();
+    let value_text = slot
+        .as_ref()
+        .and_then(|slot| slot.result.value.as_ref())
+        .map(|value| format_measurement_value(value.kind, value.value))
         .unwrap_or_else(|| "--".to_string());
-    let result_meta = app
-        .rigol_snapshot
-        .as_ref()
-        .and_then(|snapshot| snapshot.measurements.get(index))
-        .map(|slot| {
-            slot.result
-                .value
-                .as_ref()
-                .map(|value| format!("{} on CH{}", value.kind, value.channel))
-                .unwrap_or_else(|| format!("{} on CH{}", slot.config.kind, slot.config.channel))
-        })
-        .unwrap_or_else(|| "Waiting for live data".to_string());
+    // The result can lag behind a slot change, so say what it was measured as.
+    let value_hover = slot.map(|slot| match (&slot.result.value, slot.result.error) {
+        (Some(value), _) => format!("{} on CH{}", value.kind, value.channel),
+        (None, Some(error)) => error,
+        (None, None) => format!("{} on CH{}", slot.config.kind, slot.config.channel),
+    });
 
-    theme::card(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(format!("Slot {}", index + 1))
-                    .size(13.0)
-                    .strong()
-                    .color(theme::TEXT_SECONDARY),
-            );
-
-            ComboBox::from_id_salt(format!("rigol_measure_channel_{index}"))
-                .selected_text(format!("CH{}", slot_config.channel))
-                .show_ui(ui, |ui| {
-                    for channel in 1..=4 {
-                        if ui
-                            .selectable_label(
-                                slot_config.channel == channel,
-                                format!("CH{channel}"),
-                            )
-                            .clicked()
-                        {
-                            let mut next = slot_config.clone();
-                            next.channel = channel;
-                            app.update_rigol_measurement_slot(index, next);
-                            ui.close_menu();
-                        }
-                    }
-                });
-
-            ComboBox::from_id_salt(format!("rigol_measure_kind_{index}"))
-                .selected_text(slot_config.kind.to_string())
-                .show_ui(ui, |ui| {
-                    for &kind in MeasurementKind::ALL {
-                        if ui
-                            .selectable_label(slot_config.kind == kind, kind.to_string())
-                            .clicked()
-                        {
-                            let mut next = slot_config.clone();
-                            next.kind = kind;
-                            app.update_rigol_measurement_slot(index, next);
-                            ui.close_menu();
-                        }
-                    }
-                });
+    ComboBox::from_id_salt(format!("rigol_measure_channel_{index}"))
+        .width(64.0)
+        .selected_text(
+            RichText::new(format!("CH{}", slot_config.channel))
+                .color(theme::channel_color(slot_config.channel)),
+        )
+        .show_ui(ui, |ui| {
+            for channel in 1..=4 {
+                if ui
+                    .selectable_label(slot_config.channel == channel, format!("CH{channel}"))
+                    .clicked()
+                {
+                    let mut next = slot_config.clone();
+                    next.channel = channel;
+                    app.update_rigol_measurement_slot(index, next);
+                    ui.close_menu();
+                }
+            }
         });
 
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new(result_text)
-                .size(18.0)
-                .strong()
-                .color(theme::TEXT),
-        );
-        theme::muted(ui, &result_meta);
-    });
+    ComboBox::from_id_salt(format!("rigol_measure_kind_{index}"))
+        .width(130.0)
+        .selected_text(slot_config.kind.to_string())
+        .show_ui(ui, |ui| {
+            for &kind in MeasurementKind::ALL {
+                if ui
+                    .selectable_label(slot_config.kind == kind, kind.to_string())
+                    .clicked()
+                {
+                    let mut next = slot_config.clone();
+                    next.kind = kind;
+                    app.update_rigol_measurement_slot(index, next);
+                    ui.close_menu();
+                }
+            }
+        });
+
+    let value = ui.label(
+        RichText::new(value_text)
+            .size(15.0)
+            .strong()
+            .color(theme::TEXT),
+    );
+    if let Some(text) = value_hover {
+        value.on_hover_text(text);
+    }
 }
 
 fn field_text<T: Display>(field: &Field<T>) -> String {
@@ -1495,14 +1397,4 @@ fn field_text_with<T>(field: &Field<T>, formatter: impl FnOnce(&T) -> String) ->
         (None, Some(error)) => format!("-- ({error})"),
         (None, None) => "--".to_string(),
     }
-}
-
-fn measurement_text(slot: Option<&crate::devices::rigol::model::MeasurementSlotResult>) -> String {
-    let Some(slot) = slot else {
-        return "--".to_string();
-    };
-
-    field_text_with(&slot.result, |value: &MeasurementResult| {
-        format_measurement_value(value.kind, value.value)
-    })
 }

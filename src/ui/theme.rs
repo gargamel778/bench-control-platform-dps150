@@ -21,6 +21,18 @@ pub const WARN: Color32 = Color32::from_rgb(255, 208, 96);
 pub const ERROR: Color32 = Color32::from_rgb(255, 118, 118);
 pub const ERROR_DIM: Color32 = Color32::from_rgb(70, 28, 28);
 
+/// Oscilloscope channel colors as on the Rigol front panel: CH1 yellow,
+/// CH2 cyan, CH3 magenta, CH4 blue. Used for traces and channel controls.
+pub fn channel_color(channel: u8) -> Color32 {
+    match channel {
+        1 => Color32::from_rgb(255, 220, 50),
+        2 => Color32::from_rgb(80, 220, 255),
+        3 => Color32::from_rgb(220, 100, 255),
+        4 => Color32::from_rgb(80, 140, 255),
+        _ => TEXT_SECONDARY,
+    }
+}
+
 pub fn apply_theme(ctx: &Context) {
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);

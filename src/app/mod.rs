@@ -8,7 +8,9 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, CentralPanel, Context, Layout, RichText, SidePanel, TopBottomPanel};
+use eframe::egui::{
+    self, CentralPanel, ComboBox, Context, Layout, RichText, SidePanel, TopBottomPanel,
+};
 use image::ImageReader;
 use rfd::FileDialog;
 use time::{OffsetDateTime, macros::format_description};
@@ -27,9 +29,14 @@ use crate::devices::rigol::model::{
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
 use crate::ui;
+use crate::ui::card_layout::{CardLayouts, LayoutPreset};
 use crate::ui::theme;
 
 const MAX_CONSOLE_HISTORY: usize = 80;
+
+/// How long the startup preset keeps following window size changes (the OS
+/// may shrink the initial viewport to fit the display after the first frame).
+const STARTUP_LAYOUT_SETTLE_SECS: f64 = 1.0;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ConsoleEntry {
@@ -84,8 +91,12 @@ pub struct HomeControlApp {
     pub(crate) settings_dirty: bool,
     /// When `true`, the next frame will use `current_pos()` and disable
     /// egui's window constraint to force cards to their stored positions.
-    /// Set on startup, Reset Layout, and Load Profile.
+    /// Set on startup, Apply Preset, and Load Profile.
     pub(crate) card_layout_force_reposition: bool,
+    /// Preset picked in the sidebar; built next frame for the real window size.
+    pub(crate) layout_preset_request: Option<LayoutPreset>,
+    /// Startup preset and the card area it was last built for.
+    startup_layout: Option<(LayoutPreset, egui::Rect)>,
     pub(crate) status: String,
     pub(crate) logs: LogStore,
     // Rigol
@@ -158,6 +169,8 @@ impl HomeControlApp {
             settings,
             settings_dirty: false,
             card_layout_force_reposition: true,
+            layout_preset_request: None,
+            startup_layout: None,
             status: "Ready".to_string(),
             logs: LogStore::default(),
             rigol_runtime: RigolRuntimeHandle::spawn(cc.egui_ctx.clone()),
@@ -213,17 +226,19 @@ impl HomeControlApp {
             fnirsi_opp_input: String::new(),
         };
 
-        // Always start with factory-default card positions so the first
-        // frame is clean. A startup profile overrides this if configured.
-        // The user's TOML positions are intentionally NOT reused for initial
-        // placement — they are only updated as the user drags/resizes during
-        // the session. This avoids stale positions from old app versions.
+        // Always start with the standard preset, built for the real window
+        // size on the first frames. A startup profile overrides this if
+        // configured. The user's TOML positions are intentionally NOT reused
+        // for initial placement — they are only updated as the user
+        // drags/resizes during the session. This avoids stale positions from
+        // old app versions.
         app.settings.card_layouts = if let Some(layouts) =
             app.settings.layout_profiles.startup_layouts()
         {
             layouts
         } else {
-            ui::card_layout::CardLayouts::factory_default()
+            app.startup_layout = Some((LayoutPreset::Standard, egui::Rect::NOTHING));
+            CardLayouts::factory_default()
         };
 
         if let Some(message) = startup_log {
@@ -1293,6 +1308,30 @@ impl HomeControlApp {
         }
     }
 
+    /// Build a pending layout preset for `card_area`, the window region left
+    /// free by the sidebar and status bar.
+    fn apply_layout_preset(&mut self, ctx: &Context, card_area: egui::Rect) {
+        let preset = if let Some(preset) = self.layout_preset_request.take() {
+            self.startup_layout = None;
+            preset
+        } else if let Some((preset, built_for)) = self.startup_layout {
+            if ctx.input(|i| i.time) > STARTUP_LAYOUT_SETTLE_SECS {
+                self.startup_layout = None;
+                return;
+            }
+            if built_for == card_area {
+                return;
+            }
+            self.startup_layout = Some((preset, card_area));
+            preset
+        } else {
+            return;
+        };
+        self.settings.card_layouts = CardLayouts::preset(preset, card_area);
+        self.card_layout_force_reposition = true;
+        ui::card_layout::reset_card_windows(ctx);
+    }
+
     fn handle_waveform_auto_refresh(&mut self, ctx: &Context) {
         let interval = rigol_waveform_poll_interval(self.rigol_waveform_rate_hz());
 
@@ -1403,20 +1442,24 @@ impl eframe::App for HomeControlApp {
                 );
                 ui.add_space(4.0);
 
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new("Reset Layout").size(10.0).color(theme::WARN),
-                        )
-                        .stroke(egui::Stroke::new(1.0, theme::WARN.gamma_multiply(0.3))),
-                    )
-                    .on_hover_text("Clear all card positions and reset to defaults")
-                    .clicked()
-                {
-                    self.settings.card_layouts = ui::card_layout::CardLayouts::factory_default();
-                    self.card_layout_force_reposition = true;
-                    self.mark_settings_dirty();
-                }
+                ComboBox::from_id_salt("layout_preset")
+                    .selected_text(RichText::new("Apply preset").size(11.0).color(theme::WARN))
+                    .width(150.0)
+                    .show_ui(ui, |ui| {
+                        for preset in LayoutPreset::ALL {
+                            if ui
+                                .selectable_label(false, preset.label())
+                                .on_hover_text(preset.description())
+                                .clicked()
+                            {
+                                self.layout_preset_request = Some(preset);
+                                self.mark_settings_dirty();
+                                ui.close_menu();
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("Rearrange all cards for the current window size");
 
                 ui.add_space(6.0);
 
@@ -1508,6 +1551,8 @@ impl eframe::App for HomeControlApp {
                                 {
                                     self.settings.card_layouts = layouts;
                                     self.card_layout_force_reposition = true;
+                                    self.startup_layout = None;
+                                    ui::card_layout::reset_card_windows(ui.ctx());
                                     self.mark_settings_dirty();
                                 }
                             }
@@ -1520,6 +1565,19 @@ impl eframe::App for HomeControlApp {
                     ui.add_space(8.0);
                 });
             });
+
+        // ── Bottom status bar ──
+        // Added before the central panel so cards are laid out above it.
+        TopBottomPanel::bottom("status_bar")
+            .exact_height(28.0)
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(&self.status).small().color(theme::MUTED));
+                });
+            });
+
+        self.apply_layout_preset(ctx, ctx.available_rect());
 
         // ── Central content ──
         CentralPanel::default().show(ctx, |ui| {
@@ -1536,16 +1594,6 @@ impl eframe::App for HomeControlApp {
             AppTab::Fnirsi => ui::fnirsi::show(self, ctx),
             AppTab::Logs => {} // rendered inline above
         };
-
-        // ── Bottom status bar ──
-        TopBottomPanel::bottom("status_bar")
-            .exact_height(28.0)
-            .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(&self.status).small().color(theme::MUTED));
-                });
-            });
 
         // Clear after one frame — positions have been applied.
         self.card_layout_force_reposition = false;
