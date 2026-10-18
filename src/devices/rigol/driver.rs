@@ -38,6 +38,10 @@ pub type Result<T> = std::result::Result<T, RigolError>;
 
 pub const MAX_PLOT_POINTS: usize = 1800;
 
+/// Points in a NORMal-mode (screen) waveform read; the scope rejects a larger
+/// `:WAVeform:STOP`.
+const SCREEN_WAVEFORM_POINTS: u32 = 1000;
+
 /// Thin typed wrapper around a SCPI client for the supported Rigol feature set.
 pub struct Dho900 {
     client: ScpiClient,
@@ -363,18 +367,11 @@ impl Dho900 {
         self.client.command(":WAVeform:MODE NORMal")?;
         self.client.command(":WAVeform:FORMat BYTE")?;
         self.client.command(":WAVeform:STARt 1")?;
-
-        // Ask the instrument how many points are currently available so the
-        // follow-up binary transfer uses the active acquisition depth.
-        let points_str = self.client.query_text(":WAVeform:POINts?")?;
-        let points: u32 = match points_str.trim().parse() {
-            Ok(n) => n,
-            Err(e) => {
-                warn!("failed to parse waveform point count '{}': {e}, defaulting to 1000", points_str.trim());
-                1000
-            }
-        };
-        self.client.command(&format!(":WAVeform:STOP {points}"))?;
+        // POINts? only echoes STOP - STARt + 1, so it cannot be used to size
+        // the read: a stale STOP would be written back forever. Always request
+        // the whole screen record.
+        self.client
+            .command(&format!(":WAVeform:STOP {SCREEN_WAVEFORM_POINTS}"))?;
 
         self.client
             .with_timeout(Duration::from_secs(10), |client| {
@@ -665,8 +662,13 @@ pub fn parse_waveform_preamble(resp: &str) -> Result<WaveformPreamble> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::Duration;
+
     use super::{
-        MAX_PLOT_POINTS, acquire_type_to_scpi, channel_coupling_to_scpi,
+        Dho900, MAX_PLOT_POINTS, acquire_type_to_scpi, channel_coupling_to_scpi,
         parse_acquire_type_response, parse_identity_response, parse_memory_depth_response,
         parse_run_state_response, parse_trigger_source_response, parse_trigger_sweep_response,
         parse_waveform_preamble, trigger_source_to_scpi, trigger_sweep_to_scpi,
@@ -674,6 +676,8 @@ mod tests {
     use crate::devices::rigol::model::{
         AcquireType, ChannelCoupling, MemoryDepth, RunState, TriggerSource, TriggerSweep,
     };
+    use crate::protocol::scpi::ScpiClient;
+    use crate::transport::tcp::TcpConnection;
 
     #[test]
     fn parses_identity_response() {
@@ -747,6 +751,61 @@ mod tests {
         assert_eq!(parse_run_state_response("STOP"), RunState::Stop);
         assert_eq!(parse_run_state_response("SING"), RunState::Single);
         assert_eq!(parse_run_state_response("SINGLE"), RunState::Single);
+    }
+
+    /// Serves one connection like a DHO924S in NORMal waveform mode: STOP
+    /// starts stale at 12, POINts? echoes STOP - STARt + 1, and a STOP past
+    /// the 1000-point screen record is rejected, keeping the old value.
+    fn spawn_fake_scope_with_stale_stop() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            let (mut start, mut stop) = (1_usize, 12_usize);
+            for line in BufReader::new(stream).lines() {
+                let line = line.unwrap();
+                let (cmd, arg) = line.split_once(' ').unwrap_or((line.as_str(), ""));
+                match cmd {
+                    ":WAVeform:STARt" => start = arg.parse().unwrap(),
+                    ":WAVeform:STOP" => {
+                        let requested: usize = arg.parse().unwrap();
+                        if requested <= 1000 {
+                            stop = requested;
+                        }
+                    }
+                    ":WAVeform:POINts?" => writeln!(writer, "{}", stop - start + 1).unwrap(),
+                    ":WAVeform:PREamble?" => writeln!(
+                        writer,
+                        "0,0,{},1,5.000000E-4,-5.000000E-1,0.000000,3.4133E-03,0,128",
+                        stop - start + 1
+                    )
+                    .unwrap(),
+                    ":WAVeform:DATA?" => {
+                        let len = stop - start + 1;
+                        write!(writer, "#9{len:09}").unwrap();
+                        writer.write_all(&vec![128; len]).unwrap();
+                        writer.write_all(b"\n").unwrap();
+                    }
+                    _ => {}
+                }
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn waveform_capture_reads_the_full_screen_despite_stale_stop() {
+        let port = spawn_fake_scope_with_stale_stop();
+        let conn = TcpConnection::connect("127.0.0.1", port, Duration::from_secs(2)).unwrap();
+        let mut scope = Dho900::new(ScpiClient::new(conn));
+
+        let waveform = scope.capture_waveform(1).unwrap();
+
+        assert_eq!(waveform.sample_count, 1000);
+        let (start, end) = waveform.time_range().unwrap();
+        assert!((start - -0.5).abs() < 1e-9);
+        assert!((end - -0.0005).abs() < 1e-9);
     }
 
     #[test]
