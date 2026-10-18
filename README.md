@@ -10,6 +10,7 @@ Today the project supports:
 - Rigol DHO924S oscilloscope over TCP/SCPI
 - Hanmatek HM310T power supply over USB serial/Modbus RTU
 - FNIRSI IPS3608 power supply over USB CDC (FNIRSI binary protocol)
+- FNIRSI FNB58 USB power meter over USB HID
 
 The repository is also structured as a foundation for adding more instruments
 and expanding beyond the currently tested macOS setup.
@@ -63,6 +64,21 @@ little-endian values, 8-bit additive checksum). The app polls the `0xFF`
 full-state dump every 500 ms and closes the PC session on disconnect so the
 front panel is released.
 
+### FNIRSI FNB58
+
+- Auto-detect the meter by USB ID (`2E3C:5558`) and show its serial number
+- Stream voltage, current, power, D+/D-, and temperature at 100 samples/s,
+  shown as 100 ms averages
+- Trend plot of voltage, current, or power over the last 30 s to 10 min
+- Energy (mWh), capacity (mAh), duration, and peak current/power integrated
+  from every 10 ms sample; reset from the UI or on connect
+
+The FNB58 is a composite USB device (mass storage, CDC, HID); only the
+64-byte HID reports carry measurements. The app sends a single `0x82` start
+request and a `0x83` keepalive every second, at least 100 ms apart. It never
+sends the `0x81` probe that other tools use: on the tested meter, `0x81`
+followed by back-to-back requests froze the firmware until a power cycle.
+
 ## Build and Run
 
 Stable Rust is enough for local development.
@@ -84,6 +100,13 @@ voltage setpoint and restores it):
 
 ```bash
 FNIRSI_PORT=/dev/cu.usbmodemXXXX cargo test hardware_round_trip -- --ignored
+```
+
+Hardware checks against a connected FNB58 (read-only). macOS opens the HID
+device exclusively, so close the app first and run the tests one at a time:
+
+```bash
+cargo test fnb58_ -- --ignored --test-threads=1
 ```
 
 ## Settings and Local State
@@ -121,7 +144,7 @@ startup profile. Profiles store positions, sizes, and collapse state.
 - `src/ui/`: egui rendering for overview, device pages, logs, and theme helpers
 - `src/devices/`: device-specific models, drivers, and runtimes
 - `src/protocol/`: reusable SCPI, Modbus, and FNIRSI framing/parsing helpers
-- `src/transport/`: TCP and serial transport implementations
+- `src/transport/`: TCP, serial, and USB HID transport implementations
 - `src/core/`: settings, logging, and shared UI/application types
 
 Each device runtime owns a worker thread. The UI sends commands over channels,
@@ -136,4 +159,8 @@ the worker performs blocking I/O, and the UI consumes events on the next frame.
 - IPS3608 CC/CV and protection codes follow the DPS-150 mapping; only the
   idle (CV, no trip) values have been observed on hardware
 - Rigol status refresh is read-heavy and reconnects per operation by design
+- FNB58: only the first attached meter is used; tested on one meter (firmware
+  version not read). The protocol stays unverified for the FNB48/FNB48S/C1,
+  so they are not detected. Totals live in the app, not on the meter, and
+  restart on every connect
 - Packaging and installers are not implemented yet

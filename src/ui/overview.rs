@@ -24,6 +24,11 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
         fnirsi_content(app, ui);
     });
 
+    snapping_card(ctx, &mut layout, "overview_fnb58", "FNIRSI FNB58", ICON_USB,
+        CardState::new(200.0, 340.0, 460.0, 300.0), true, force, |ui| {
+        fnb58_content(app, ui);
+    });
+
     snapping_card(ctx, &mut layout, "overview_actions", "Quick Actions", ICON_PLAY_ARROW,
         CardState::new(200.0, 380.0, 460.0, 100.0), true, force, |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -36,6 +41,9 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
             if ui.button("Connect IPS3608").clicked() {
                 app.connect_fnirsi();
             }
+            if ui.button("Connect FNB58").clicked() {
+                app.connect_fnb58();
+            }
             if ui.button("Refresh All").clicked() {
                 app.refresh_rigol();
                 app.refresh_hanmatek();
@@ -44,6 +52,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
             if ui.button("Refresh Ports").clicked() {
                 app.refresh_hanmatek_ports();
                 app.refresh_fnirsi_ports();
+                app.refresh_fnb58_devices();
             }
         });
     });
@@ -240,6 +249,42 @@ fn fnirsi_content(app: &mut HomeControlApp, ui: &mut Ui) {
             if ui.button("Disconnect").clicked() {
                 app.disconnect_fnirsi();
             }
+        }
+    });
+}
+
+fn fnb58_content(app: &mut HomeControlApp, ui: &mut Ui) {
+    theme::status_badge(ui, &app.fnb58_connection);
+    ui.add_space(4.0);
+
+    let device = app
+        .fnb58_devices
+        .first()
+        .map_or_else(|| "Not found".to_string(), |device| device.serial.clone());
+    theme::kv_row(ui, "Serial", device);
+
+    if let Some(reading) = &app.fnb58_reading {
+        theme::kv_row(ui, "Voltage", format!("{:.4} V", reading.voltage));
+        theme::kv_row(ui, "Current", format!("{:.4} A", reading.current));
+        theme::kv_row(ui, "Power", format!("{:.3} W", reading.power));
+        theme::kv_row(
+            ui,
+            "Energy",
+            format!("{:.3} mWh", reading.totals.energy_wh * 1_000.0),
+        );
+    } else {
+        ui.add_space(4.0);
+        theme::muted(ui, "Not connected or no data.");
+    }
+
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        if !app.fnb58_connection.is_connected() {
+            if ui.button("Connect").clicked() {
+                app.connect_fnb58();
+            }
+        } else if ui.button("Disconnect").clicked() {
+            app.disconnect_fnb58();
         }
     });
 }

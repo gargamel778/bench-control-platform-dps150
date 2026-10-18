@@ -913,7 +913,7 @@ fn format_volts(value: f64) -> String {
 
 /// Tick label with one SI prefix for the whole visible range, so all ticks
 /// on an axis share a unit (e.g. "-10 us", "0 us", "10 us").
-fn axis_tick(value: f64, range: &RangeInclusive<f64>, unit: &str) -> String {
+pub(crate) fn axis_tick(value: f64, range: &RangeInclusive<f64>, unit: &str) -> String {
     let span = range.start().abs().max(range.end().abs());
     let (scale, prefix) = if span >= 1.0 {
         (1.0, "")

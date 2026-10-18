@@ -254,13 +254,19 @@ fn overview_preset(tab: &mut TabLayout, a: Area) {
     tab.put("overview_rigol", col_x(0.0), a.y0, cw, device_h);
     tab.put("overview_hanmatek", col_x(1.0), a.y0, cw, device_h);
     if three_columns {
+        // Actions and activity share the two columns right of the FNB58.
+        let wide = 2.0 * cw + GRID_SIZE;
+        let (actions_h, activity_h) = (120.0, 260.0);
         tab.put("overview_fnirsi", col_x(2.0), a.y0, cw, device_h);
-        tab.put("overview_actions", col_x(0.0), row2, cw, actions_h);
-        tab.put("overview_activity", col_x(1.0), row2, 2.0 * cw + GRID_SIZE, activity_h);
+        tab.put("overview_fnb58", col_x(0.0), row2, cw, device_h);
+        tab.put("overview_actions", col_x(1.0), row2, wide, actions_h);
+        let activity_y = row2 + actions_h + GRID_SIZE;
+        tab.put("overview_activity", col_x(1.0), activity_y, wide, activity_h);
     } else {
         tab.put("overview_fnirsi", col_x(0.0), row2, cw, device_h);
-        tab.put("overview_actions", col_x(1.0), row2, cw, actions_h);
-        let row3 = row2 + actions_h + GRID_SIZE;
+        tab.put("overview_fnb58", col_x(1.0), row2, cw, device_h);
+        let row3 = row2 + device_h + GRID_SIZE;
+        tab.put("overview_actions", col_x(0.0), row3, cw, actions_h);
         tab.put("overview_activity", col_x(1.0), row3, cw, activity_h);
     }
 }
@@ -390,6 +396,28 @@ fn psu_preset(tab: &mut TabLayout, prefix: &str, a: Area, output_h: f32) {
     );
 }
 
+/// USB meter page: connection and totals on the left, live readings and
+/// the trend plot (filling the height) on the right.
+fn meter_preset(tab: &mut TabLayout, a: Area) {
+    let cw = snap_down((a.width() - GRID_SIZE) / 3.0).clamp(380.0, 460.0);
+    let right_x = a.x0 + cw + GRID_SIZE;
+    let right_w = a.x1 - right_x;
+    let connection_h = 180.0;
+    let measurements_h = 200.0;
+
+    // Shown instead of the live cards while no reading arrived yet.
+    tab.put("fnb58_placeholder", a.x0, a.y0 + connection_h + GRID_SIZE, cw, 100.0);
+    Column::new(tab, a.x0, a.y0, cw).fill(
+        &[("fnb58_connection", connection_h, 0), ("fnb58_totals", 220.0, 1)],
+        &[("fnb58_details", 200.0)],
+        a.y1,
+    );
+
+    tab.put("fnb58_measurements", right_x, a.y0, right_w, measurements_h);
+    let trend_y = a.y0 + measurements_h + GRID_SIZE;
+    tab.put("fnb58_trend", right_x, trend_y, right_w, (a.y1 - trend_y).max(240.0));
+}
+
 /// All card layouts, keyed by tab name.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CardLayouts {
@@ -424,6 +452,7 @@ impl CardLayouts {
         rigol_preset(layouts.tab_mut("rigol"), preset, Area::from_rect(below_bar));
         psu_preset(layouts.tab_mut("hanmatek"), "hanmatek", a, 140.0);
         psu_preset(layouts.tab_mut("fnirsi"), "fnirsi", a, 180.0);
+        meter_preset(layouts.tab_mut("fnb58"), a);
         layouts
     }
 }

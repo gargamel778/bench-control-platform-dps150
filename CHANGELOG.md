@@ -1,6 +1,24 @@
 # Changelog
 ## 2026-10-18
 
+### FNIRSI FNB58 USB power meter
+
+- New "FNB58 Meter" page and overview card. The meter is found by USB ID
+  (`2E3C:5558`) at startup and by "Scan"; "Connect" opens its HID interface
+  through the `hidapi` crate.
+- Live voltage, current, power, D+, D-, and temperature as 100 ms averages
+  of the 100 samples/s stream; trend plot of voltage, current, or power over
+  30 s to 10 min (0 s is the latest reading).
+- Energy, capacity, duration, and peak current/power integrated from every
+  10 ms sample, with a Reset button; they restart on connect.
+- Protocol: one `0x82` start request, a `0x83` keepalive every second, every
+  write at least 100 ms after the previous one, reports CRC-8 checked. The
+  `0x81` probe is never sent; together with unpaced writes it froze the
+  meter's firmware during bring-up.
+- Overview presets place the FNB58 card next to the IPS3608 (two columns) or
+  below the Rigol (three columns), with Quick Actions and Recent Activity
+  beside it.
+
 ### Timebase and trigger level steppers
 
 - The control bar's Time and Trig readouts are now steppers:

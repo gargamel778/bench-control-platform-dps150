@@ -18,6 +18,8 @@ use time::{OffsetDateTime, macros::format_description};
 use crate::core::logging::{LogEntry, LogLevel, LogStore};
 use crate::core::settings::{AppSettings, load_settings, save_settings};
 use crate::core::types::{AppTab, ConnectionState};
+use crate::devices::fnb58::model::Fnb58Reading;
+use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::fnirsi::model::{FnirsiConfig, FnirsiSnapshot};
 use crate::devices::fnirsi::runtime::{FnirsiCommand, FnirsiEvent, FnirsiRuntimeHandle};
 use crate::devices::hanmatek::model::{HanmatekConfig, HanmatekSnapshot};
@@ -31,9 +33,14 @@ use crate::devices::rigol::model::{
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
 use crate::ui;
 use crate::ui::card_layout::{CardLayouts, LayoutPreset};
+use crate::transport::hid::HidDeviceSummary;
+use crate::ui::fnb58::TrendQuantity;
 use crate::ui::theme;
 
 const MAX_CONSOLE_HISTORY: usize = 80;
+
+/// FNB58 trend history: 10 minutes of the 10 readings/s the worker emits.
+const MAX_FNB58_HISTORY: usize = 6_000;
 
 /// How long the startup preset keeps following window size changes (the OS
 /// may shrink the initial viewport to fit the display after the first frame).
@@ -187,6 +194,15 @@ pub struct HomeControlApp {
     pub(crate) fnirsi_ovp_input: String,
     pub(crate) fnirsi_ocp_input: String,
     pub(crate) fnirsi_opp_input: String,
+    // FNIRSI FNB58
+    pub(crate) fnb58_runtime: Fnb58RuntimeHandle,
+    pub(crate) fnb58_connection: ConnectionState,
+    pub(crate) fnb58_devices: Vec<HidDeviceSummary>,
+    pub(crate) fnb58_reading: Option<Fnb58Reading>,
+    /// Readings since connect, oldest first, for the trend plot.
+    pub(crate) fnb58_history: VecDeque<Fnb58Reading>,
+    pub(crate) fnb58_trend_quantity: TrendQuantity,
+    pub(crate) fnb58_trend_window_s: f64,
 }
 
 impl HomeControlApp {
@@ -260,6 +276,13 @@ impl HomeControlApp {
             fnirsi_ovp_input: String::new(),
             fnirsi_ocp_input: String::new(),
             fnirsi_opp_input: String::new(),
+            fnb58_runtime: Fnb58RuntimeHandle::spawn(cc.egui_ctx.clone()),
+            fnb58_connection: ConnectionState::Disconnected,
+            fnb58_devices: Vec::new(),
+            fnb58_reading: None,
+            fnb58_history: VecDeque::new(),
+            fnb58_trend_quantity: TrendQuantity::Current,
+            fnb58_trend_window_s: 60.0,
         };
 
         // Always start with the standard preset, built for the real window
@@ -290,6 +313,7 @@ impl HomeControlApp {
         ));
         app.hanmatek_runtime.send(HanmatekCommand::RefreshPorts);
         app.fnirsi_runtime.send(FnirsiCommand::RefreshPorts);
+        app.fnb58_runtime.send(Fnb58Command::RefreshDevices);
         app
     }
 
@@ -1051,6 +1075,24 @@ impl HomeControlApp {
         }
     }
 
+    // --- FNIRSI FNB58 ---
+
+    pub(crate) fn refresh_fnb58_devices(&mut self) {
+        self.fnb58_runtime.send(Fnb58Command::RefreshDevices);
+    }
+
+    pub(crate) fn connect_fnb58(&mut self) {
+        self.fnb58_runtime.send(Fnb58Command::Connect);
+    }
+
+    pub(crate) fn disconnect_fnb58(&mut self) {
+        self.fnb58_runtime.send(Fnb58Command::Disconnect);
+    }
+
+    pub(crate) fn reset_fnb58_totals(&mut self) {
+        self.fnb58_runtime.send(Fnb58Command::ResetTotals);
+    }
+
     fn report_parse_error(&mut self, label: &str, error: impl std::fmt::Display) {
         self.status = format!("Invalid {label}: {error}");
         let message = self.status.clone();
@@ -1288,6 +1330,52 @@ impl HomeControlApp {
                 FnirsiEvent::Notice(message) => {
                     self.status = message.clone();
                     self.record("fnirsi", LogLevel::Info, message);
+                }
+            }
+        }
+
+        while let Ok(event) = self.fnb58_runtime.receiver().try_recv() {
+            match event {
+                Fnb58Event::ConnectionStateChanged(state) => {
+                    self.status = format!("FNB58 {}", state.label().to_lowercase());
+                    match &state {
+                        ConnectionState::Error(message) => {
+                            self.record("fnb58", LogLevel::Error, message);
+                        }
+                        ConnectionState::Connected => {
+                            // Reading times restart at zero for every session.
+                            self.fnb58_history.clear();
+                            self.record("fnb58", LogLevel::Info, "Connected");
+                        }
+                        ConnectionState::Disconnected => {
+                            self.record("fnb58", LogLevel::Info, "Disconnected");
+                        }
+                        ConnectionState::Connecting => {
+                            self.record("fnb58", LogLevel::Info, "Connecting");
+                        }
+                    }
+                    self.fnb58_connection = state;
+                }
+                Fnb58Event::DevicesUpdated(devices) => {
+                    if self.fnb58_devices.is_empty() {
+                        for device in &devices {
+                            let message = format!("Detected FNB58 (serial {})", device.serial);
+                            self.record("fnb58", LogLevel::Info, message);
+                        }
+                    }
+                    self.status = format!("Found {} FNB58 meter(s).", devices.len());
+                    self.fnb58_devices = devices;
+                }
+                Fnb58Event::Reading(reading) => {
+                    if self.fnb58_history.len() == MAX_FNB58_HISTORY {
+                        self.fnb58_history.pop_front();
+                    }
+                    self.fnb58_history.push_back(reading);
+                    self.fnb58_reading = Some(reading);
+                }
+                Fnb58Event::Notice(message) => {
+                    self.status = message.clone();
+                    self.record("fnb58", LogLevel::Info, message);
                 }
             }
         }
@@ -1644,6 +1732,8 @@ impl eframe::App for HomeControlApp {
                 theme::connection_indicator(ui, "Hanmatek", &self.hanmatek_connection);
                 ui.add_space(4.0);
                 theme::connection_indicator(ui, "IPS3608", &self.fnirsi_connection);
+                ui.add_space(4.0);
+                theme::connection_indicator(ui, "FNB58", &self.fnb58_connection);
 
                 // ── Layout profiles ──
                 ui.add_space(16.0);
@@ -1813,6 +1903,7 @@ impl eframe::App for HomeControlApp {
             AppTab::Rigol => ui::rigol::show(self, ctx),
             AppTab::Hanmatek => ui::hanmatek::show(self, ctx),
             AppTab::Fnirsi => ui::fnirsi::show(self, ctx),
+            AppTab::Fnb58 => ui::fnb58::show(self, ctx),
             AppTab::Logs => {} // rendered inline above
         };
 

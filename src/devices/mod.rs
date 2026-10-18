@@ -3,6 +3,7 @@
 //! This module is the lightest-weight place to register new supported device
 //! families before wiring their full runtime and UI integration.
 
+pub mod fnb58;
 pub mod fnirsi;
 pub mod hanmatek;
 pub mod rigol;
@@ -13,6 +14,7 @@ pub enum TransportKind {
     LanScpi,
     SerialModbus,
     SerialFnirsi,
+    UsbHid,
 }
 
 #[allow(dead_code)]
@@ -67,6 +69,12 @@ const FNIRSI_CAPABILITIES: &[CapabilityTag] = &[
     CapabilityTag::ProtectionControl,
 ];
 
+const FNB58_CAPABILITIES: &[CapabilityTag] = &[
+    CapabilityTag::Connect,
+    CapabilityTag::Status,
+    CapabilityTag::LiveTelemetry,
+];
+
 #[allow(dead_code)]
 pub fn supported_devices() -> Vec<DeviceDescriptor> {
     vec![
@@ -87,6 +95,12 @@ pub fn supported_devices() -> Vec<DeviceDescriptor> {
             display_name: "FNIRSI IPS3608 Power Supply",
             transport_kind: TransportKind::SerialFnirsi,
             capabilities: FNIRSI_CAPABILITIES,
+        },
+        DeviceDescriptor {
+            id: "fnirsi-fnb58",
+            display_name: "FNIRSI FNB58 USB Power Meter",
+            transport_kind: TransportKind::UsbHid,
+            capabilities: FNB58_CAPABILITIES,
         },
     ]
 }
