@@ -2,6 +2,8 @@
 //! shows the live values of all instruments. It works on the same
 //! `HomeControlApp` state as the Classic card UI.
 
+pub mod logs;
+pub mod status_bar;
 pub mod tab_bar;
 pub mod theme;
 pub mod widgets;
@@ -9,7 +11,7 @@ pub mod widgets;
 use eframe::egui::{self, Context};
 
 use crate::app::HomeControlApp;
-use crate::core::types::{AppTab, UiMode};
+use crate::core::types::AppTab;
 
 /// The page the new UI shows for a stored tab. It has no Overview page: the
 /// tab bar is the overview.
@@ -27,15 +29,25 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
         app.settings.selected_tab = tab;
         app.mark_settings_dirty();
     }
+    if tab == AppTab::Rigol {
+        crate::ui::rigol::handle_shortcuts(app, ctx);
+    }
 
     tab_bar::show(app, ctx);
+    status_bar::show(app, ctx);
 
-    egui::CentralPanel::default().show(ctx, |ui| {
-        ui.label("New UI");
-        if ui.button("Classic UI").clicked() {
-            app.set_ui_mode(UiMode::Classic);
-        }
-    });
+    let p = theme::palette();
+    egui::CentralPanel::default()
+        .frame(egui::Frame::new().fill(p.bg1))
+        .show(ctx, |ui| {
+            if app.settings.selected_tab == AppTab::Logs {
+                logs::show(app, ui);
+            } else {
+                ui.centered_and_justified(|ui| {
+                    ui.label(egui::RichText::new("This page is not rebuilt yet.").color(p.text3));
+                });
+            }
+        });
 }
 
 #[cfg(test)]
