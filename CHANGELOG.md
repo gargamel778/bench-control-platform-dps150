@@ -1,4 +1,34 @@
 # Changelog
+## 2026-11-11
+
+### New interface, stage 1
+
+- A second interface, "New", next to the card UI ("Classic"). "Classic UI"
+  in the status bar and "New UI" in the Classic sidebar switch between
+  them at runtime; instruments stay connected. The choice is stored as
+  `ui_mode`, and New is the default.
+- Tab bar on every page: connection, state and key values of all four
+  instruments (run state, timebase, trigger level and sample rate of the
+  scope; V, A, W and output state of the supplies, CV/CC for the IPS3608;
+  V, A, W and recording time of the FNB58). A tab without a connection
+  offers Connect, or Scan when no FNB58 is found, and shows a connection
+  error in place of the values.
+- "All outputs off" switches off every connected supply whose output is
+  on.
+- Status bar with the latest log entry (a click opens the log), the
+  oscilloscope shortcuts and the version; Logs page with Copy All and
+  Clear.
+- Instrument pages show the existing cards pinned in fixed places, all
+  open: nothing to drag, resize or collapse. They are stand-ins until each
+  instrument gets its own page.
+- Inter and JetBrains Mono are bundled for the new interface (SIL Open
+  Font License, see `assets/fonts/README.md`). Classic keeps its fonts.
+- The window cannot be made smaller than 1200 x 740.
+- Classic builds its Standard layout for the real window size when it is
+  first shown, also after a start in the new interface.
+- Demo mode for looking at the UI without instruments: `HCP_DEMO` with
+  `HCP_UI`, `HCP_TAB`, `HCP_WINDOW` and `HCP_CAPTURE` (see README).
+
 ## 2026-10-18
 
 ### FNIRSI FNB58 USB power meter

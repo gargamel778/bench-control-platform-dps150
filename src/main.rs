@@ -28,7 +28,10 @@ fn main() -> eframe::Result<()> {
 
     let options = NativeOptions {
         renderer: eframe::Renderer::Wgpu,
-        viewport: ViewportBuilder::default().with_inner_size(window_size),
+        viewport: ViewportBuilder::default()
+            .with_inner_size(window_size)
+            // The fixed pages of the new interface need this much room.
+            .with_min_inner_size([1200.0, 740.0]),
         ..NativeOptions::default()
     };
 

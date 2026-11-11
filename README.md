@@ -98,6 +98,24 @@ cargo check
 cargo test
 ```
 
+The UI can be looked at without instruments. Demo mode fills the app with
+fixed sample data, neither reads nor writes `settings.toml`, and scans for
+no instrument:
+
+| Variable | Values | Effect |
+|---|---|---|
+| `HCP_DEMO` | `1`, `connected`, `mixed` | demo mode; `mixed` shows a disconnected, a failed and a missing instrument |
+| `HCP_UI` | `classic`, `new` | interface to start in |
+| `HCP_TAB` | `overview`, `rigol`, `hanmatek`, `fnirsi`, `fnb58`, `logs` | page to start on |
+| `HCP_WINDOW` | `<width>x<height>`, e.g. `1200x740` | window size in points |
+| `HCP_CAPTURE` | path of a `.png` file | save the window once, then quit |
+
+The last four only work together with `HCP_DEMO`.
+
+```bash
+HCP_DEMO=1 HCP_UI=new HCP_TAB=fnirsi HCP_WINDOW=1440x900 HCP_CAPTURE=target/captures/fnirsi.png cargo run
+```
+
 Hardware check against a connected IPS3608 (output must be off; it nudges the
 voltage setpoint and restores it):
 
@@ -122,9 +140,30 @@ directory.
 
 Persisted values include the selected tab, Rigol connection defaults, Hanmatek
 and IPS3608 serial defaults, measurement slot configuration, waveform polling rate, the
-last export directory, and the four layout profile slots.
+last export directory, the four layout profile slots, and the interface
+(`ui_mode`).
+
+## Interface
+
+The app has two interfaces that work on the same running state:
+
+- **New** (default): fixed pages with nothing to drag or resize. A tab bar
+  shows the connection, state and key values of all four instruments on
+  every page, offers Connect for an instrument that is not connected, and
+  has "All outputs off" for the supplies. The status bar shows the latest
+  log entry, and there is a Logs page. At this stage each instrument page
+  shows the existing cards pinned in place; purpose-built pages replace
+  them one instrument at a time.
+- **Classic**: the movable cards described under "Card Layouts".
+
+"Classic UI" in the status bar switches to the Classic interface, "New UI"
+in its sidebar switches back. Instruments stay connected. The choice is
+stored in `settings.toml` as `ui_mode`. The window cannot be made smaller
+than 1200 x 740.
 
 ## Card Layouts
+
+This section describes the Classic interface.
 
 Every page is made of movable, resizable cards that snap to a 20 px grid.
 The sidebar's "Apply preset" menu rebuilds all pages for the current window
@@ -145,6 +184,8 @@ startup profile. Profiles store positions, sizes, and collapse state.
 
 - `src/app/`: central app state, event draining, screenshot decode, and refresh logic
 - `src/ui/`: egui rendering for overview, device pages, logs, and theme helpers
+  (the Classic interface)
+- `src/ui/console/`: the new interface (tab bar, status bar, pages, theme)
 - `src/devices/`: device-specific models, drivers, and runtimes
 - `src/protocol/`: reusable SCPI, Modbus, and FNIRSI framing/parsing helpers
 - `src/transport/`: TCP, serial, and USB HID transport implementations

@@ -218,6 +218,7 @@ selected_tab = "Hanmatek"
             deserialize_settings(old_file).unwrap().ui_mode,
             UiMode::default()
         );
+        assert_eq!(UiMode::default(), UiMode::New);
 
         let mut settings = AppSettings::default();
         for mode in [UiMode::Classic, UiMode::New] {

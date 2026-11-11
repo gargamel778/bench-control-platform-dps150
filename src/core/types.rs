@@ -48,9 +48,9 @@ impl AppTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum UiMode {
     /// Movable cards (`ui::card_layout` and the page modules next to it).
-    #[default]
     Classic,
     /// Fixed pages (`ui::console`).
+    #[default]
     New,
 }
 
