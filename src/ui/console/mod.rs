@@ -2,7 +2,9 @@
 //! shows the live values of all instruments. It works on the same
 //! `HomeControlApp` state as the Classic card UI.
 
+pub mod tab_bar;
 pub mod theme;
+pub mod widgets;
 
 use eframe::egui::{self, Context};
 
@@ -25,6 +27,8 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
         app.settings.selected_tab = tab;
         app.mark_settings_dirty();
     }
+
+    tab_bar::show(app, ctx);
 
     egui::CentralPanel::default().show(ctx, |ui| {
         ui.label("New UI");

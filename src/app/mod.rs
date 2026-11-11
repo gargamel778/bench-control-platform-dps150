@@ -403,6 +403,35 @@ impl HomeControlApp {
         self.styled_for = Some(mode);
     }
 
+    fn hanmatek_output_live(&self) -> bool {
+        let output = self.hanmatek_snapshot.as_ref().map(|s| s.output_enabled);
+        output_is_live(&self.hanmatek_connection, output)
+    }
+
+    fn fnirsi_output_live(&self) -> bool {
+        let output = self.fnirsi_snapshot.as_ref().map(|s| s.output_enabled);
+        output_is_live(&self.fnirsi_connection, output)
+    }
+
+    /// Whether "All outputs off" has anything to switch off.
+    pub(crate) fn any_output_live(&self) -> bool {
+        self.hanmatek_output_live() || self.fnirsi_output_live()
+    }
+
+    /// Switch off the output of every connected supply that has it on.
+    pub(crate) fn all_outputs_off(&mut self) {
+        let (hanmatek, fnirsi) = (self.hanmatek_output_live(), self.fnirsi_output_live());
+        if hanmatek {
+            self.set_hanmatek_output(false);
+        }
+        if fnirsi {
+            self.set_fnirsi_output(false);
+        }
+        if hanmatek || fnirsi {
+            self.record("app", LogLevel::Info, "All outputs off");
+        }
+    }
+
     /// Switch between the Classic and the new interface.
     pub(crate) fn set_ui_mode(&mut self, mode: UiMode) {
         if self.settings.ui_mode != mode {
@@ -2031,6 +2060,12 @@ impl eframe::App for HomeControlApp {
     }
 }
 
+/// A supply's output counts as live only while the supply is connected: a
+/// snapshot left over from before a disconnect says nothing about it.
+pub(crate) fn output_is_live(connection: &ConnectionState, output_enabled: Option<bool>) -> bool {
+    connection.is_connected() && output_enabled == Some(true)
+}
+
 /// The startup preset follows window size changes during the first
 /// `STARTUP_LAYOUT_SETTLE_SECS` seconds in which the Classic UI is shown.
 fn startup_layout_settled(now: f64, classic_since: f64) -> bool {
@@ -2109,6 +2144,18 @@ mod tests {
 
     use super::default_rigol_waveform_cursor_values;
     use crate::devices::rigol::model::RigolWaveform;
+
+    #[test]
+    fn only_a_connected_supply_with_output_on_counts_as_live() {
+        use super::output_is_live;
+        use crate::core::types::ConnectionState;
+        assert!(output_is_live(&ConnectionState::Connected, Some(true)));
+        assert!(!output_is_live(&ConnectionState::Connected, Some(false)));
+        assert!(!output_is_live(&ConnectionState::Connected, None));
+        assert!(!output_is_live(&ConnectionState::Disconnected, Some(true)));
+        assert!(!output_is_live(&ConnectionState::Connecting, Some(true)));
+        assert!(!output_is_live(&ConnectionState::Error("x".into()), Some(true)));
+    }
 
     #[test]
     fn startup_preset_follows_the_window_for_one_second_of_classic_time() {

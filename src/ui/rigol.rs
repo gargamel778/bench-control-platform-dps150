@@ -358,7 +358,7 @@ fn stepper(
 }
 
 /// `format_time` without trailing zeros: "500.000 us" becomes "500 us".
-fn compact_time(seconds: f64) -> String {
+pub(crate) fn compact_time(seconds: f64) -> String {
     let text = format_time(seconds);
     match text.split_once(' ') {
         Some((number, unit)) if number.contains('.') => {
