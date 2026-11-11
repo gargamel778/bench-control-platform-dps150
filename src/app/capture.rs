@@ -1,0 +1,216 @@
+//! Developer options read from the environment: a demo mode with fixed
+//! sample data and a one-shot capture of the window to a PNG file. Both
+//! exist so the UI can be checked without instruments.
+
+use std::path::PathBuf;
+
+use eframe::egui::{self, Context};
+
+use crate::core::types::{AppTab, UiMode};
+
+/// Time the UI gets to settle before the capture: the Classic startup preset
+/// follows the window size for its first second.
+const CAPTURE_AFTER_SECS: f64 = 1.5;
+
+/// Data set of the demo mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DemoVariant {
+    /// All four instruments connected.
+    Connected,
+    /// The scope connected with one failed read, one supply disconnected,
+    /// one supply failed to connect, no meter found.
+    Mixed,
+}
+
+/// Options from the `HCP_*` environment variables.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DevOptions {
+    pub demo: Option<DemoVariant>,
+    pub ui: Option<UiMode>,
+    pub tab: Option<AppTab>,
+    pub window: Option<[f32; 2]>,
+    pub capture: Option<PathBuf>,
+}
+
+impl DevOptions {
+    pub fn from_env() -> Result<Self, String> {
+        Self::parse(|key| std::env::var(key).ok())
+    }
+
+    /// `get` returns the value of an environment variable; an empty value
+    /// counts as unset. Everything but `HCP_DEMO` is only accepted in demo
+    /// mode, so a stray variable can never redirect or close a normal run.
+    pub fn parse(get: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let get = |key: &str| get(key).filter(|value| !value.trim().is_empty());
+
+        let demo = match get("HCP_DEMO").as_deref() {
+            None => None,
+            Some("1" | "connected") => Some(DemoVariant::Connected),
+            Some("mixed") => Some(DemoVariant::Mixed),
+            Some(other) => {
+                return Err(format!(
+                    "HCP_DEMO must be 1, connected or mixed, not \"{other}\""
+                ));
+            }
+        };
+        let ui = match get("HCP_UI").as_deref() {
+            None => None,
+            Some("classic") => Some(UiMode::Classic),
+            Some("new") => Some(UiMode::New),
+            Some(other) => {
+                return Err(format!("HCP_UI must be classic or new, not \"{other}\""));
+            }
+        };
+        let tab = match get("HCP_TAB").as_deref() {
+            None => None,
+            Some("overview") => Some(AppTab::Overview),
+            Some("rigol") => Some(AppTab::Rigol),
+            Some("hanmatek") => Some(AppTab::Hanmatek),
+            Some("fnirsi") => Some(AppTab::Fnirsi),
+            Some("fnb58") => Some(AppTab::Fnb58),
+            Some("logs") => Some(AppTab::Logs),
+            Some(other) => {
+                return Err(format!(
+                    "HCP_TAB must be overview, rigol, hanmatek, fnirsi, fnb58 or logs, \
+                     not \"{other}\""
+                ));
+            }
+        };
+        let window = match get("HCP_WINDOW") {
+            None => None,
+            Some(text) => Some(
+                parse_window(&text)
+                    .ok_or_else(|| format!("HCP_WINDOW must look like 1440x900, not \"{text}\""))?,
+            ),
+        };
+        let capture = get("HCP_CAPTURE").map(PathBuf::from);
+
+        if demo.is_none() {
+            let set = [
+                ("HCP_UI", ui.is_some()),
+                ("HCP_TAB", tab.is_some()),
+                ("HCP_WINDOW", window.is_some()),
+                ("HCP_CAPTURE", capture.is_some()),
+            ];
+            if let Some((name, _)) = set.iter().find(|(_, is_set)| *is_set) {
+                return Err(format!(
+                    "{name} only works in demo mode: set HCP_DEMO=1 as well"
+                ));
+            }
+        }
+
+        Ok(Self {
+            demo,
+            ui,
+            tab,
+            window,
+            capture,
+        })
+    }
+}
+
+/// `<width>x<height>` in points, both positive.
+fn parse_window(text: &str) -> Option<[f32; 2]> {
+    let (width, height) = text.split_once('x')?;
+    let width: f32 = width.trim().parse().ok()?;
+    let height: f32 = height.trim().parse().ok()?;
+    (width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0)
+        .then_some([width, height])
+}
+
+/// Saves the window to a PNG file once, then closes the app.
+pub(crate) struct Capture {
+    path: PathBuf,
+    requested: bool,
+}
+
+impl Capture {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            requested: false,
+        }
+    }
+
+    /// Call once per frame after the UI was drawn.
+    pub(crate) fn step(&mut self, ctx: &Context) {
+        // Keep frames coming until the screenshot arrived.
+        ctx.request_repaint();
+
+        let image = ctx.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(image) = image {
+            let [width, height] = image.size;
+            let saved = image::save_buffer(
+                &self.path,
+                image.as_raw(),
+                width as u32,
+                height as u32,
+                image::ExtendedColorType::Rgba8,
+            );
+            if let Err(error) = saved {
+                eprintln!("HCP_CAPTURE: cannot write {}: {error}", self.path.display());
+                std::process::exit(1);
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+
+        if !self.requested && ctx.input(|input| input.time) > CAPTURE_AFTER_SECS {
+            self.requested = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    use super::{DemoVariant, DevOptions};
+    use crate::core::types::{AppTab, UiMode};
+
+    fn parse(pairs: &[(&str, &str)]) -> Result<DevOptions, String> {
+        let map: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        DevOptions::parse(|key| map.get(key).cloned())
+    }
+
+    #[test]
+    fn parses_dev_options() {
+        let options = parse(&[
+            ("HCP_DEMO", "1"),
+            ("HCP_UI", "new"),
+            ("HCP_TAB", "fnirsi"),
+            ("HCP_WINDOW", "1200x740"),
+            ("HCP_CAPTURE", "/tmp/x.png"),
+        ])
+        .unwrap();
+        assert_eq!(options.demo, Some(DemoVariant::Connected));
+        assert_eq!(options.ui, Some(UiMode::New));
+        assert_eq!(options.tab, Some(AppTab::Fnirsi));
+        assert_eq!(options.window, Some([1200.0, 740.0]));
+        assert_eq!(options.capture, Some(PathBuf::from("/tmp/x.png")));
+        assert_eq!(
+            parse(&[("HCP_DEMO", "mixed")]).unwrap().demo,
+            Some(DemoVariant::Mixed)
+        );
+    }
+
+    #[test]
+    fn dev_options_need_demo_mode_and_valid_values() {
+        assert_eq!(parse(&[]).unwrap(), DevOptions::default());
+        assert!(parse(&[("HCP_CAPTURE", "/tmp/x.png")]).is_err());
+        assert!(parse(&[("HCP_UI", "new")]).is_err());
+        assert!(parse(&[("HCP_DEMO", "1"), ("HCP_WINDOW", "wide")]).is_err());
+        assert!(parse(&[("HCP_DEMO", "1"), ("HCP_TAB", "settings")]).is_err());
+        assert!(parse(&[("HCP_DEMO", "yes")]).is_err());
+    }
+}

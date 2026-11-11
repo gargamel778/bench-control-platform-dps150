@@ -16,18 +16,28 @@ fn main() -> eframe::Result<()> {
         .with_target(false)
         .init();
 
+    // Developer options from the environment (demo mode, window capture).
+    let dev = match app::DevOptions::from_env() {
+        Ok(dev) => dev,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    let window_size = dev.window.unwrap_or([1440.0, 1080.0]);
+
     let options = NativeOptions {
         renderer: eframe::Renderer::Wgpu,
-        viewport: ViewportBuilder::default().with_inner_size([1440.0, 1080.0]),
+        viewport: ViewportBuilder::default().with_inner_size(window_size),
         ..NativeOptions::default()
     };
 
     eframe::run_native(
         "homeControlPlatform",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             egui_material_icons::initialize(&cc.egui_ctx);
-            Ok(Box::new(app::HomeControlApp::new(cc)))
+            Ok(Box::new(app::HomeControlApp::new(cc, dev)))
         }),
     )
 }

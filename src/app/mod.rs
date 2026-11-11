@@ -38,6 +38,11 @@ use crate::transport::hid::HidDeviceSummary;
 use crate::ui::fnb58::TrendQuantity;
 use crate::ui::theme;
 
+pub(crate) mod capture;
+pub(crate) mod demo;
+
+pub use capture::DevOptions;
+
 const MAX_CONSOLE_HISTORY: usize = 80;
 
 /// FNB58 trend history: 10 minutes of the 10 readings/s the worker emits.
@@ -134,6 +139,10 @@ pub struct HomeControlApp {
     /// `egui` time of the first frame that showed the Classic UI in this
     /// session; the startup preset settles relative to it.
     classic_since: Option<f64>,
+    /// Demo mode (`HCP_DEMO`): sample data, settings neither read nor saved.
+    demo: Option<capture::DemoVariant>,
+    /// Pending one-shot capture of the window (`HCP_CAPTURE`).
+    capture: Option<capture::Capture>,
     pub(crate) status: String,
     pub(crate) logs: LogStore,
     // Rigol
@@ -211,13 +220,24 @@ pub struct HomeControlApp {
 }
 
 impl HomeControlApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, dev: DevOptions) -> Self {
         ui::theme::apply_theme(&cc.egui_ctx);
 
-        let (settings, startup_log) = match load_settings() {
-            Ok(settings) => (settings, None),
-            Err(error) => (AppSettings::default(), Some(error)),
+        // Demo mode never reads or writes the settings file.
+        let (mut settings, startup_log) = if dev.demo.is_some() {
+            (AppSettings::default(), None)
+        } else {
+            match load_settings() {
+                Ok(settings) => (settings, None),
+                Err(error) => (AppSettings::default(), Some(error)),
+            }
         };
+        if let Some(ui_mode) = dev.ui {
+            settings.ui_mode = ui_mode;
+        }
+        if let Some(tab) = dev.tab {
+            settings.selected_tab = tab;
+        }
 
         let mut app = Self {
             settings,
@@ -226,6 +246,8 @@ impl HomeControlApp {
             layout_preset_request: None,
             startup_layout: None,
             classic_since: None,
+            demo: dev.demo,
+            capture: dev.capture.map(capture::Capture::new),
             status: "Ready".to_string(),
             logs: LogStore::default(),
             rigol_runtime: RigolRuntimeHandle::spawn(cc.egui_ctx.clone()),
@@ -315,12 +337,18 @@ impl HomeControlApp {
             );
         }
 
-        app.rigol_runtime.send(RigolCommand::SetMeasurementSlots(
-            app.settings.rigol_measurement_slots.clone(),
-        ));
-        app.hanmatek_runtime.send(HanmatekCommand::RefreshPorts);
-        app.fnirsi_runtime.send(FnirsiCommand::RefreshPorts);
-        app.fnb58_runtime.send(Fnb58Command::RefreshDevices);
+        match app.demo {
+            // Demo mode shows sample data and leaves the workers idle.
+            Some(variant) => demo::apply(&mut app, variant),
+            None => {
+                app.rigol_runtime.send(RigolCommand::SetMeasurementSlots(
+                    app.settings.rigol_measurement_slots.clone(),
+                ));
+                app.hanmatek_runtime.send(HanmatekCommand::RefreshPorts);
+                app.fnirsi_runtime.send(FnirsiCommand::RefreshPorts);
+                app.fnb58_runtime.send(Fnb58Command::RefreshDevices);
+            }
+        }
         app
     }
 
@@ -335,6 +363,17 @@ impl HomeControlApp {
 
     pub(crate) fn mark_settings_dirty(&mut self) {
         self.settings_dirty = true;
+    }
+
+    pub(crate) fn is_demo(&self) -> bool {
+        self.demo.is_some()
+    }
+
+    /// Advance a pending window capture; called at the end of every frame.
+    fn step_capture(&mut self, ctx: &Context) {
+        if let Some(capture) = &mut self.capture {
+            capture.step(ctx);
+        }
     }
 
     /// Switch between the Classic and the new interface.
@@ -1430,6 +1469,10 @@ impl HomeControlApp {
         if !self.settings_dirty {
             return;
         }
+        if self.is_demo() {
+            self.settings_dirty = false;
+            return;
+        }
         match save_settings(&self.settings) {
             Ok(()) => self.settings_dirty = false,
             Err(error) => {
@@ -1706,6 +1749,7 @@ impl eframe::App for HomeControlApp {
         if self.settings.ui_mode == UiMode::New {
             ui::console::show(self, ctx);
             self.persist_settings_if_needed();
+            self.step_capture(ctx);
             return;
         }
         let now = ctx.input(|i| i.time);
@@ -1955,6 +1999,7 @@ impl eframe::App for HomeControlApp {
         self.card_layout_force_reposition = false;
 
         self.persist_settings_if_needed();
+        self.step_capture(ctx);
     }
 }
 
