@@ -109,7 +109,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     }
 }
 
-fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
     match app.fnb58_devices.as_slice() {
         [] => theme::kv_row(ui, "Device", "No FNB58 found"),
         [device, rest @ ..] => {
@@ -149,7 +149,7 @@ fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
     );
 }
 
-fn measurements_content(reading: &Fnb58Reading, ui: &mut Ui) {
+pub(crate) fn measurements_content(reading: &Fnb58Reading, ui: &mut Ui) {
     ui.columns(3, |cols| {
         theme::metric_card(&mut cols[0], "Voltage", &format!("{:.4}", reading.voltage), "V");
         theme::metric_card(&mut cols[1], "Current", &format!("{:.4}", reading.current), "A");
@@ -168,7 +168,7 @@ fn measurements_content(reading: &Fnb58Reading, ui: &mut Ui) {
     });
 }
 
-fn trend_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn trend_content(app: &mut HomeControlApp, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         for quantity in TrendQuantity::ALL {
             ui.selectable_value(&mut app.fnb58_trend_quantity, quantity, quantity.label());
@@ -229,7 +229,7 @@ fn trend_content(app: &mut HomeControlApp, ui: &mut Ui) {
     });
 }
 
-fn totals_content(app: &mut HomeControlApp, reading: &Fnb58Reading, ui: &mut Ui) {
+pub(crate) fn totals_content(app: &mut HomeControlApp, reading: &Fnb58Reading, ui: &mut Ui) {
     let totals = &reading.totals;
     theme::kv_row(ui, "Energy", format!("{:.3} mWh", totals.energy_wh * 1_000.0));
     theme::kv_row(ui, "Capacity", format!("{:.3} mAh", totals.capacity_ah * 1_000.0));
@@ -252,7 +252,7 @@ fn totals_content(app: &mut HomeControlApp, reading: &Fnb58Reading, ui: &mut Ui)
     });
 }
 
-fn recording_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn recording_content(app: &mut HomeControlApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         if app.fnb58_recording.is_some() {
             if theme::danger_button(ui, "Stop").clicked() {
@@ -283,7 +283,7 @@ fn recording_content(app: &mut HomeControlApp, ui: &mut Ui) {
     }
 }
 
-fn details_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn details_content(app: &mut HomeControlApp, ui: &mut Ui) {
     let device = app.fnb58_devices.first();
     theme::kv_row(ui, "Product", device.map_or("-", |device| device.product.as_str()));
     theme::kv_row(ui, "Serial", device.map_or("-", |device| device.serial.as_str()));

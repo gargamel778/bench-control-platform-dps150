@@ -3,6 +3,7 @@
 //! `HomeControlApp` state as the Classic card UI.
 
 pub mod logs;
+pub mod standin;
 pub mod status_bar;
 pub mod tab_bar;
 pub mod theme;
@@ -36,18 +37,13 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     tab_bar::show(app, ctx);
     status_bar::show(app, ctx);
 
-    let p = theme::palette();
-    egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(p.bg1))
-        .show(ctx, |ui| {
-            if app.settings.selected_tab == AppTab::Logs {
-                logs::show(app, ui);
-            } else {
-                ui.centered_and_justified(|ui| {
-                    ui.label(egui::RichText::new("This page is not rebuilt yet.").color(p.text3));
-                });
-            }
-        });
+    if app.settings.selected_tab == AppTab::Logs {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(theme::palette().bg1))
+            .show(ctx, |ui| logs::show(app, ui));
+    } else {
+        standin::show(app, ctx);
+    }
 }
 
 #[cfg(test)]

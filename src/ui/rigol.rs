@@ -21,7 +21,7 @@ use crate::ui::card_layout::{CardState, SCOPE_BAR_HEIGHT, snapping_card};
 use crate::ui::theme;
 
 /// The waveform plot stops shrinking with its card below this height.
-const MIN_PLOT_HEIGHT: f32 = 240.0;
+pub(crate) const MIN_PLOT_HEIGHT: f32 = 240.0;
 
 /// Fixed width so cursor buttons don't jump around while their values change.
 const CURSOR_BUTTON_WIDTH: f32 = 112.0;
@@ -456,7 +456,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     }
 }
 
-fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Host").size(12.0).color(theme::MUTED));
         if ui
@@ -514,7 +514,7 @@ fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
     });
 }
 
-fn acquisition_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn acquisition_content(app: &mut HomeControlApp, ui: &mut Ui) {
     let connected = app.rigol_connection.is_connected();
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -664,7 +664,7 @@ fn acquisition_content(app: &mut HomeControlApp, ui: &mut Ui) {
         }
 }
 
-fn instrument_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn instrument_content(app: &mut HomeControlApp, ui: &mut Ui) {
     if let Some(snapshot) = &app.rigol_snapshot {
             if let Some(identity) = &snapshot.identity {
                 theme::kv_row(ui, "Model", format!("{} {}", identity.manufacturer, identity.model));
@@ -732,7 +732,7 @@ fn instrument_content(app: &mut HomeControlApp, ui: &mut Ui) {
     }
 }
 
-fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
     let connected = app.rigol_connection.is_connected();
     let focus_enabled = app.is_rigol_channel_enabled(app.rigol_waveform_channel);
     let has_visible_enabled_channels = !app.visible_enabled_rigol_waveform_channels().is_empty();
@@ -1009,7 +1009,7 @@ fn scroll_plot_scales(app: &mut HomeControlApp, ui: &Ui, hovered: bool) {
     }
 }
 
-fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, plot_height: f32) {
+pub(crate) fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, plot_height: f32) {
     let visible_waveforms: Vec<RigolWaveform> =
         app.visible_rigol_waveforms().into_iter().cloned().collect();
     let primary_waveform = app.primary_rigol_waveform().cloned();
@@ -1304,7 +1304,7 @@ fn waveform_meta_text(app: &HomeControlApp) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-fn render_timebase_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn render_timebase_content(app: &mut HomeControlApp, ui: &mut Ui) {
     let current_scale = app
         .rigol_snapshot
         .as_ref()
@@ -1335,7 +1335,7 @@ fn render_timebase_content(app: &mut HomeControlApp, ui: &mut Ui) {
     });
 }
 
-fn render_trigger_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn render_trigger_content(app: &mut HomeControlApp, ui: &mut Ui) {
     let snapshot = app.rigol_snapshot.clone();
         let current_source = snapshot
             .as_ref()
@@ -1450,7 +1450,7 @@ fn render_trigger_content(app: &mut HomeControlApp, ui: &mut Ui) {
         });
 }
 
-fn render_channels_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn render_channels_content(app: &mut HomeControlApp, ui: &mut Ui) {
     let Some(snapshot) = app.rigol_snapshot.clone() else {
         theme::muted(ui, "Connect to configure channels.");
         return;
@@ -1469,7 +1469,7 @@ fn render_channels_content(app: &mut HomeControlApp, ui: &mut Ui) {
     }
 }
 
-fn render_measurements_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn render_measurements_content(app: &mut HomeControlApp, ui: &mut Ui) {
     let slots = app.settings.rigol_measurement_slots.clone();
     egui::Grid::new("rigol_measurement_grid")
         .num_columns(3)
@@ -1482,7 +1482,7 @@ fn render_measurements_content(app: &mut HomeControlApp, ui: &mut Ui) {
         });
 }
 
-fn render_screenshot_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn render_screenshot_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         let can_fetch = app.rigol_connection.is_connected()
             && app.screenshot_status != ScreenshotStatus::Fetching;
@@ -1530,7 +1530,7 @@ fn screenshot_status_label(app: &HomeControlApp, ui: &mut Ui) {
     }
 }
 
-fn render_screenshot_image(app: &HomeControlApp, ui: &mut Ui, max_width: f32, empty_height: f32) {
+pub(crate) fn render_screenshot_image(app: &HomeControlApp, ui: &mut Ui, max_width: f32, empty_height: f32) {
     if let Some(texture) = &app.screenshot_texture {
         let available_width = ui.available_width();
         let tex_size = texture.size_vec2();
@@ -1563,7 +1563,7 @@ fn render_screenshot_image(app: &HomeControlApp, ui: &mut Ui, max_width: f32, em
     }
 }
 
-fn export_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn export_content(app: &mut HomeControlApp, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         if ui.button("Save Screenshot to File").clicked() {
             app.save_rigol_screenshot();
@@ -1591,7 +1591,7 @@ fn export_content(app: &mut HomeControlApp, ui: &mut Ui) {
     );
 }
 
-fn console_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn console_content(app: &mut HomeControlApp, ui: &mut Ui) {
     // Buttons are laid out right to left first, so the input can take
     // exactly the remaining width and never widens the card. The row is
     // bounded to one button height or it would claim the whole card.

@@ -1,6 +1,6 @@
 //! Small shared pieces of the new interface.
 
-use eframe::egui::{CornerRadius, Sense, Ui, Vec2};
+use eframe::egui::{CornerRadius, Frame, Margin, RichText, Sense, Stroke, Ui, Vec2};
 
 use super::theme::{self, UI_SEMIBOLD, palette};
 
@@ -77,4 +77,29 @@ pub fn chip(ui: &mut Ui, chip: &Chip) {
     }
     let text_pos = rect.left_center() + Vec2::new(PADDING + lead, -galley.size().y / 2.0);
     painter.galley(text_pos, galley, text);
+}
+
+/// A fixed card: a framed area with an icon and a title above its content.
+/// It takes the full available width and cannot be moved, resized or
+/// collapsed.
+pub fn pinned_card(ui: &mut Ui, icon: &str, title: &str, add_contents: impl FnOnce(&mut Ui)) {
+    let p = palette();
+    Frame::new()
+        .fill(p.bg2)
+        .stroke(Stroke::new(1.0, p.line))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon).size(14.0).color(p.text2));
+                ui.label(
+                    RichText::new(title)
+                        .font(theme::font(UI_SEMIBOLD, 12.5))
+                        .color(p.text),
+                );
+            });
+            ui.add_space(6.0);
+            add_contents(ui);
+        });
 }

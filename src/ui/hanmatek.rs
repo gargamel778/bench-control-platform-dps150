@@ -73,7 +73,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     }
 }
 
-fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Port").size(12.0).color(theme::MUTED));
         ComboBox::from_id_salt("hanmatek_port_select")
@@ -172,7 +172,7 @@ fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
     });
 }
 
-fn output_state_content(
+pub(crate) fn output_state_content(
     app: &mut HomeControlApp,
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
@@ -211,7 +211,7 @@ fn output_state_content(
     });
 }
 
-fn measurements_content(
+pub(crate) fn measurements_content(
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
 ) {
@@ -237,7 +237,7 @@ fn measurements_content(
     });
 }
 
-fn setpoints_content(
+pub(crate) fn setpoints_content(
     app: &mut HomeControlApp,
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
@@ -269,7 +269,7 @@ fn setpoints_content(
     }
 }
 
-fn protection_content(
+pub(crate) fn protection_content(
     app: &mut HomeControlApp,
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
@@ -336,7 +336,7 @@ fn protection_content(
     });
 }
 
-fn presets_content(
+pub(crate) fn presets_content(
     app: &mut HomeControlApp,
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
@@ -375,7 +375,7 @@ fn presets_content(
     }
 }
 
-fn device_details_content(
+pub(crate) fn device_details_content(
     app: &mut HomeControlApp,
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,

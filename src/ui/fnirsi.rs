@@ -65,7 +65,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     }
 }
 
-fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Port").size(12.0).color(theme::MUTED));
         ComboBox::from_id_salt("fnirsi_port_select")
@@ -150,7 +150,7 @@ fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
     theme::muted(ui, "Disconnect hands control back to the front panel.");
 }
 
-fn output_state_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui: &mut Ui) {
+pub(crate) fn output_state_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui: &mut Ui) {
     let (output_color, output_bg, output_text) = if snapshot.output_enabled {
         (theme::OK, theme::OK_DIM, "OUTPUT  ON")
     } else {
@@ -202,7 +202,7 @@ fn output_state_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui:
     );
 }
 
-fn measurements_content(snapshot: &FnirsiSnapshot, ui: &mut Ui) {
+pub(crate) fn measurements_content(snapshot: &FnirsiSnapshot, ui: &mut Ui) {
     ui.columns(3, |cols| {
         theme::metric_card(
             &mut cols[0],
@@ -225,7 +225,7 @@ fn measurements_content(snapshot: &FnirsiSnapshot, ui: &mut Ui) {
     });
 }
 
-fn setpoints_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui: &mut Ui) {
+pub(crate) fn setpoints_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui: &mut Ui) {
     theme::muted(
         ui,
         "Values are only applied when you click the Apply button.",
@@ -253,7 +253,7 @@ fn setpoints_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui: &m
     }
 }
 
-fn protection_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui: &mut Ui) {
+pub(crate) fn protection_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui: &mut Ui) {
     if theme::setpoint_row(
         ui,
         "OVP",
@@ -299,7 +299,7 @@ fn protection_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui: &
     );
 }
 
-fn presets_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui: &mut Ui) {
+pub(crate) fn presets_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui: &mut Ui) {
     theme::muted(
         ui,
         "Save current setpoints or recall stored presets (M1\u{2013}M6).",
@@ -334,7 +334,7 @@ fn presets_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui: &mut
     }
 }
 
-fn device_details_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui: &mut Ui) {
+pub(crate) fn device_details_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui: &mut Ui) {
     theme::kv_row(ui, "Model", snapshot.model.clone());
     theme::kv_row(
         ui,
