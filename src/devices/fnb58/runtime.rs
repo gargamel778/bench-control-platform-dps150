@@ -2,8 +2,12 @@
 //!
 //! One worker thread owns the HID session. While connected it reads the
 //! 100 samples/s stream continuously, integrates every sample into the
-//! running totals, and emits one averaged reading per batch.
+//! running totals, and emits one averaged reading per batch. A recording
+//! writes every raw sample to CSV here as well, so the UI thread does no
+//! file I/O; it ends with the session.
 
+use std::io::{self, Write};
+use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -13,6 +17,7 @@ use egui::Context;
 use crate::core::types::ConnectionState;
 use crate::devices::fnb58::driver::{DeviceError, Fnb58, USB_PID, USB_VID};
 use crate::devices::fnb58::model::{Fnb58Reading, Totals};
+use crate::devices::fnb58::recorder::{Recorder, RecordingStatus};
 use crate::protocol::fnb58::{SAMPLE_INTERVAL_S, Sample};
 use crate::transport::hid::{HidDeviceSummary, HidPort, find_devices};
 
@@ -27,6 +32,8 @@ pub enum Fnb58Command {
     Connect,
     Disconnect,
     ResetTotals,
+    StartRecording { path: PathBuf },
+    StopRecording,
     Shutdown,
 }
 
@@ -36,6 +43,8 @@ pub enum Fnb58Event {
     ConnectionStateChanged(ConnectionState),
     DevicesUpdated(Vec<HidDeviceSummary>),
     Reading(Fnb58Reading),
+    /// After every recorded batch, and `None` once the recording ended.
+    Recording(Option<RecordingStatus>),
     Notice(String),
 }
 
@@ -99,6 +108,7 @@ impl Session {
 
 fn worker_loop(receiver: Receiver<Fnb58Command>, sender: Sender<Fnb58Event>, repaint_ctx: Context) {
     let mut session: Option<Session> = None;
+    let mut recorder: Option<Recorder> = None;
     loop {
         // While connected, reading the stream paces the loop.
         let command = if session.is_some() {
@@ -116,13 +126,16 @@ fn worker_loop(receiver: Receiver<Fnb58Command>, sender: Sender<Fnb58Event>, rep
 
         match command {
             Some(Fnb58Command::Shutdown) => break,
-            Some(command) => handle_command(command, &mut session, &sender, &repaint_ctx),
+            Some(command) => {
+                handle_command(command, &mut session, &mut recorder, &sender, &repaint_ctx)
+            }
             None => {
                 let Some(active) = session.as_mut() else {
                     continue;
                 };
                 match active.device.read_samples(BATCH_WINDOW) {
                     Ok(samples) => {
+                        record(&mut recorder, &samples, &sender, &repaint_ctx);
                         if let Some(reading) = active.reading(&samples) {
                             emit(&sender, &repaint_ctx, Fnb58Event::Reading(reading));
                         }
@@ -136,11 +149,14 @@ fn worker_loop(receiver: Receiver<Fnb58Command>, sender: Sender<Fnb58Event>, rep
                                 error.to_string(),
                             )),
                         );
+                        stop_recording(&mut recorder, &sender, &repaint_ctx);
                     }
                 }
             }
         }
     }
+    // Flushes a recording still running at shutdown.
+    stop_recording(&mut recorder, &sender, &repaint_ctx);
 }
 
 fn emit(sender: &Sender<Fnb58Event>, repaint_ctx: &Context, event: Fnb58Event) {
@@ -151,6 +167,7 @@ fn emit(sender: &Sender<Fnb58Event>, repaint_ctx: &Context, event: Fnb58Event) {
 fn handle_command(
     command: Fnb58Command,
     session: &mut Option<Session>,
+    recorder: &mut Option<Recorder>,
     sender: &Sender<Fnb58Event>,
     repaint_ctx: &Context,
 ) {
@@ -166,6 +183,7 @@ fn handle_command(
         Fnb58Command::Connect => {
             // Release the previous session before opening the device again.
             *session = None;
+            stop_recording(recorder, sender, repaint_ctx);
             emit(
                 sender,
                 repaint_ctx,
@@ -198,6 +216,7 @@ fn handle_command(
                 repaint_ctx,
                 Fnb58Event::ConnectionStateChanged(ConnectionState::Disconnected),
             );
+            stop_recording(recorder, sender, repaint_ctx);
         }
         Fnb58Command::ResetTotals => match session.as_mut() {
             Some(active) => {
@@ -214,8 +233,100 @@ fn handle_command(
                 Fnb58Event::Notice("FNB58 is not connected".to_string()),
             ),
         },
+        Fnb58Command::StartRecording { path } => {
+            if session.is_none() {
+                emit(
+                    sender,
+                    repaint_ctx,
+                    Fnb58Event::Notice("FNB58 is not connected".to_string()),
+                );
+                return;
+            }
+            start_recording(recorder, path, Recorder::create, sender, repaint_ctx);
+        }
+        Fnb58Command::StopRecording => stop_recording(recorder, sender, repaint_ctx),
         Fnb58Command::Shutdown => {}
     }
+}
+
+/// Replaces the running recording, if any, with the one `open` creates.
+fn start_recording<W: Write>(
+    recorder: &mut Option<Recorder<W>>,
+    path: PathBuf,
+    open: impl FnOnce(PathBuf) -> io::Result<Recorder<W>>,
+    sender: &Sender<Fnb58Event>,
+    repaint_ctx: &Context,
+) {
+    // Finish the old file before `open` could truncate it.
+    stop_recording(recorder, sender, repaint_ctx);
+    match open(path.clone()) {
+        Ok(started) => {
+            let status = started.status();
+            *recorder = Some(started);
+            emit(
+                sender,
+                repaint_ctx,
+                Fnb58Event::Notice(format!("Recording to {}", path.display())),
+            );
+            emit(sender, repaint_ctx, Fnb58Event::Recording(Some(status)));
+        }
+        Err(error) => emit(
+            sender,
+            repaint_ctx,
+            Fnb58Event::Notice(format!("Recording to {} failed: {error}", path.display())),
+        ),
+    }
+}
+
+/// Appends a batch to the running recording; a failed write ends it.
+fn record<W: Write>(
+    recorder: &mut Option<Recorder<W>>,
+    samples: &[Sample],
+    sender: &Sender<Fnb58Event>,
+    repaint_ctx: &Context,
+) {
+    let Some(active) = recorder.as_mut() else {
+        return;
+    };
+    match active.write(samples) {
+        Ok(()) => emit(
+            sender,
+            repaint_ctx,
+            Fnb58Event::Recording(Some(active.status())),
+        ),
+        Err(error) => end_recording(recorder, Err(error), sender, repaint_ctx),
+    }
+}
+
+fn stop_recording<W: Write>(
+    recorder: &mut Option<Recorder<W>>,
+    sender: &Sender<Fnb58Event>,
+    repaint_ctx: &Context,
+) {
+    end_recording(recorder, Ok(()), sender, repaint_ctx);
+}
+
+/// Ends the running recording, if any, and reports its rows and path.
+/// `written` is the outcome of the last write.
+fn end_recording<W: Write>(
+    recorder: &mut Option<Recorder<W>>,
+    written: io::Result<()>,
+    sender: &Sender<Fnb58Event>,
+    repaint_ctx: &Context,
+) {
+    let Some(active) = recorder.take() else {
+        return;
+    };
+    let RecordingStatus { path, rows } = active.status();
+    let message = match written.and_then(|()| active.finish()) {
+        Ok(()) => format!("Recorded {rows} samples to {}", path.display()),
+        Err(error) => format!(
+            "Recording to {} failed after {rows} samples: {error}",
+            path.display()
+        ),
+    };
+    emit(sender, repaint_ctx, Fnb58Event::Recording(None));
+    emit(sender, repaint_ctx, Fnb58Event::Notice(message));
 }
 
 fn connect() -> Result<(Session, Vec<Sample>), DeviceError> {
@@ -231,11 +342,187 @@ fn connect() -> Result<(Session, Vec<Sample>), DeviceError> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::io::{self, BufWriter, Write};
+    use std::path::PathBuf;
+    use std::rc::Rc;
     use std::time::{Duration, Instant};
 
-    use super::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
+    use crossbeam_channel::{Receiver, unbounded};
+
+    use super::{
+        Fnb58Command, Fnb58Event, Fnb58RuntimeHandle, record, start_recording, stop_recording,
+    };
     use crate::core::types::ConnectionState;
+    use crate::devices::fnb58::recorder::{CSV_HEADER, Recorder};
+    use crate::protocol::fnb58::Sample;
     use egui::Context;
+
+    /// Appends to a buffer the test keeps; fails once `room` bytes are used.
+    struct FakeWriter {
+        written: Rc<RefCell<Vec<u8>>>,
+        room: usize,
+    }
+
+    impl Write for FakeWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let mut written = self.written.borrow_mut();
+            if written.len() + buf.len() > self.room {
+                return Err(io::Error::other("disk full"));
+            }
+            written.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn fake_writer(room: usize) -> (FakeWriter, Rc<RefCell<Vec<u8>>>) {
+        let written = Rc::new(RefCell::new(Vec::new()));
+        let writer = FakeWriter {
+            written: Rc::clone(&written),
+            room,
+        };
+        (writer, written)
+    }
+
+    fn batch() -> [Sample; 4] {
+        [Sample {
+            voltage: 5.0,
+            current: 0.5,
+            dp: 0.6,
+            dn: 0.0,
+            temperature: 25.0,
+        }; 4]
+    }
+
+    /// Pending recording events as text: notices, `<path> <rows>`, `ended`.
+    fn recording_events(receiver: &Receiver<Fnb58Event>) -> Vec<String> {
+        receiver
+            .try_iter()
+            .map(|event| match event {
+                Fnb58Event::Recording(Some(status)) => {
+                    format!("{} {}", status.path.display(), status.rows)
+                }
+                Fnb58Event::Recording(None) => "ended".to_string(),
+                Fnb58Event::Notice(message) => message,
+                other => panic!("unexpected event: {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn recording_buffers_every_sample_and_reports_rows_on_stop() {
+        let (sender, receiver) = unbounded();
+        let ctx = Context::default();
+        let (writer, written) = fake_writer(usize::MAX);
+        let mut recorder = None;
+        let open = |path| Recorder::new(path, BufWriter::new(writer));
+        start_recording(&mut recorder, PathBuf::from("a.csv"), open, &sender, &ctx);
+        assert_eq!(
+            recording_events(&receiver),
+            ["Recording to a.csv", "a.csv 0"]
+        );
+
+        record(&mut recorder, &batch(), &sender, &ctx);
+        record(&mut recorder, &batch(), &sender, &ctx);
+        assert_eq!(recording_events(&receiver), ["a.csv 4", "a.csv 8"]);
+        assert!(
+            written.borrow().is_empty(),
+            "rows reach the writer in blocks"
+        );
+
+        stop_recording(&mut recorder, &sender, &ctx);
+        assert_eq!(
+            recording_events(&receiver),
+            ["ended", "Recorded 8 samples to a.csv"]
+        );
+        let csv = String::from_utf8(written.borrow().clone()).unwrap();
+        let lines: Vec<_> = csv.lines().collect();
+        assert_eq!(lines.len(), 9);
+        assert_eq!(lines[0], CSV_HEADER);
+        assert_eq!(lines[1], "0.00,5.00000,0.50000,2.500000,0.600,0.000,25.0");
+        assert!(lines[8].starts_with("0.07,"), "{}", lines[8]);
+
+        // Nothing is recorded or reported once stopped.
+        record(&mut recorder, &batch(), &sender, &ctx);
+        stop_recording(&mut recorder, &sender, &ctx);
+        assert!(recording_events(&receiver).is_empty());
+    }
+
+    #[test]
+    fn failed_write_ends_the_recording() {
+        let (sender, receiver) = unbounded();
+        let ctx = Context::default();
+        // Room for the header only.
+        let (writer, _) = fake_writer(CSV_HEADER.len() + 1);
+        let mut recorder = None;
+        let open = |path| Recorder::new(path, writer);
+        start_recording(&mut recorder, PathBuf::from("a.csv"), open, &sender, &ctx);
+        receiver.try_iter().for_each(drop);
+
+        record(&mut recorder, &batch(), &sender, &ctx);
+        assert!(recorder.is_none());
+        assert_eq!(
+            recording_events(&receiver),
+            [
+                "ended",
+                "Recording to a.csv failed after 0 samples: disk full"
+            ]
+        );
+    }
+
+    #[test]
+    fn starting_again_finishes_the_running_recording() {
+        let (sender, receiver) = unbounded();
+        let ctx = Context::default();
+        let (first, _) = fake_writer(usize::MAX);
+        let (second, _) = fake_writer(usize::MAX);
+        let mut recorder = None;
+        let open = |path| Recorder::new(path, first);
+        start_recording(&mut recorder, PathBuf::from("a.csv"), open, &sender, &ctx);
+        record(&mut recorder, &batch(), &sender, &ctx);
+        receiver.try_iter().for_each(drop);
+
+        let open = |path| Recorder::new(path, second);
+        start_recording(&mut recorder, PathBuf::from("b.csv"), open, &sender, &ctx);
+        assert_eq!(
+            recording_events(&receiver),
+            [
+                "ended",
+                "Recorded 4 samples to a.csv",
+                "Recording to b.csv",
+                "b.csv 0"
+            ]
+        );
+
+        // A file that cannot be created still ends the previous recording.
+        let open = |_| Err::<Recorder<FakeWriter>, _>(io::Error::other("read-only"));
+        start_recording(&mut recorder, PathBuf::from("c.csv"), open, &sender, &ctx);
+        assert!(recorder.is_none());
+        assert_eq!(
+            recording_events(&receiver),
+            [
+                "ended",
+                "Recorded 0 samples to b.csv",
+                "Recording to c.csv failed: read-only"
+            ]
+        );
+    }
+
+    #[test]
+    fn record_without_connection_reports_it() {
+        let path = std::env::temp_dir().join("fnb58-not-connected.csv");
+        let runtime = Fnb58RuntimeHandle::spawn(Context::default());
+        runtime.send(Fnb58Command::StartRecording { path: path.clone() });
+        match runtime.receiver().recv().unwrap() {
+            Fnb58Event::Notice(message) => assert!(message.contains("not connected")),
+            other => panic!("unexpected event: {other:?}"),
+        }
+        assert!(!path.exists());
+    }
 
     #[test]
     fn reset_without_connection_reports_it() {
@@ -260,8 +547,9 @@ mod tests {
         events
     }
 
-    /// Scans, streams for 2 s, resets the totals, disconnects and connects
-    /// again on a real FNB58: `cargo test fnb58_runtime_session -- --ignored`.
+    /// Scans, streams for 2 s, resets the totals, records for 1 s,
+    /// disconnects and connects again on a real FNB58:
+    /// `cargo test fnb58_runtime_session -- --ignored`.
     #[test]
     #[ignore = "needs an FNB58 on USB"]
     fn fnb58_runtime_session() {
@@ -312,12 +600,49 @@ mod tests {
                 .unwrap();
             assert!(reading.totals.elapsed_s < 0.5, "{reading:?}");
 
+            let path = std::env::temp_dir().join(format!("fnb58-recording-{round}.csv"));
+            runtime.send(Fnb58Command::StartRecording { path: path.clone() });
+            let events = collect(&runtime, Duration::from_secs(1));
+            let rows = events.iter().rev().find_map(|event| match event {
+                Fnb58Event::Recording(Some(status)) => Some(status.rows),
+                _ => None,
+            });
+            // 100 samples/s.
+            assert!(rows >= Some(80), "round {round}: {rows:?} rows");
+
+            // Round 0 stops the recording; in round 1 the disconnect does.
+            if round == 0 {
+                runtime.send(Fnb58Command::StopRecording);
+            }
             runtime.send(Fnb58Command::Disconnect);
             let events = collect(&runtime, Duration::from_millis(300));
             assert!(events.iter().any(|event| matches!(
                 event,
                 Fnb58Event::ConnectionStateChanged(ConnectionState::Disconnected)
             )));
+            assert!(
+                events
+                    .iter()
+                    .any(|event| matches!(event, Fnb58Event::Recording(None)))
+            );
+            let recorded = events
+                .iter()
+                .find_map(|event| match event {
+                    Fnb58Event::Notice(message) => message
+                        .strip_prefix("Recorded ")?
+                        .split_once(' ')?
+                        .0
+                        .parse::<usize>()
+                        .ok(),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("round {round}: {events:?}"));
+            let csv = std::fs::read_to_string(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            let lines: Vec<_> = csv.lines().collect();
+            assert_eq!(lines.len(), recorded + 1, "round {round}");
+            let last_t: f64 = lines[recorded].split(',').next().unwrap().parse().unwrap();
+            assert!((last_t - (recorded - 1) as f64 * 0.01).abs() < 1e-6);
         }
     }
 }

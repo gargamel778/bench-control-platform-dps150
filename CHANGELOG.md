@@ -11,6 +11,13 @@
   30 s to 10 min (0 s is the latest reading).
 - Energy, capacity, duration, and peak current/power integrated from every
   10 ms sample, with a Reset button; they restart on connect.
+- "Recording" card: Record asks for a CSV file (in the last export folder)
+  and writes every raw 10 ms sample to it, not the 100 ms averages; columns
+  `t_s,voltage_V,current_A,power_W,dp_V,dn_V,temp_C`, with `t_s` the sample
+  time since the recording started. The card shows file name, elapsed time
+  and rows. The worker thread writes the file through a buffer; Stop, a
+  disconnect, or a stream error ends the recording and logs its rows and
+  path.
 - Protocol: one `0x82` start request, a `0x83` keepalive every second, every
   write at least 100 ms after the previous one, reports CRC-8 checked. The
   `0x81` probe is never sent; together with unpaced writes it froze the

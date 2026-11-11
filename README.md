@@ -72,6 +72,9 @@ front panel is released.
 - Trend plot of voltage, current, or power over the last 30 s to 10 min
 - Energy (mWh), capacity (mAh), duration, and peak current/power integrated
   from every 10 ms sample; reset from the UI or on connect
+- Record every raw 10 ms sample to a CSV file (`t_s`, `voltage_V`,
+  `current_A`, `power_W`, `dp_V`, `dn_V`, `temp_C`; `t_s` counts from the
+  recording start); the recording stops on disconnect or a stream error
 
 The FNB58 is a composite USB device (mass storage, CDC, HID); only the
 64-byte HID reports carry measurements. The app sends a single `0x82` start

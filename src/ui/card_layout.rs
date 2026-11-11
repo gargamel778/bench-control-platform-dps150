@@ -408,7 +408,11 @@ fn meter_preset(tab: &mut TabLayout, a: Area) {
     // Shown instead of the live cards while no reading arrived yet.
     tab.put("fnb58_placeholder", a.x0, a.y0 + connection_h + GRID_SIZE, cw, 100.0);
     Column::new(tab, a.x0, a.y0, cw).fill(
-        &[("fnb58_connection", connection_h, 0), ("fnb58_totals", 220.0, 1)],
+        &[
+            ("fnb58_connection", connection_h, 0),
+            ("fnb58_totals", 220.0, 1),
+            ("fnb58_recording", 140.0, 2),
+        ],
         &[("fnb58_details", 200.0)],
         a.y1,
     );

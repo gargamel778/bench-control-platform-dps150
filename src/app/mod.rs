@@ -19,6 +19,7 @@ use crate::core::logging::{LogEntry, LogLevel, LogStore};
 use crate::core::settings::{AppSettings, load_settings, save_settings};
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::model::Fnb58Reading;
+use crate::devices::fnb58::recorder::RecordingStatus;
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::fnirsi::model::{FnirsiConfig, FnirsiSnapshot};
 use crate::devices::fnirsi::runtime::{FnirsiCommand, FnirsiEvent, FnirsiRuntimeHandle};
@@ -203,6 +204,7 @@ pub struct HomeControlApp {
     pub(crate) fnb58_history: VecDeque<Fnb58Reading>,
     pub(crate) fnb58_trend_quantity: TrendQuantity,
     pub(crate) fnb58_trend_window_s: f64,
+    pub(crate) fnb58_recording: Option<RecordingStatus>,
 }
 
 impl HomeControlApp {
@@ -283,6 +285,7 @@ impl HomeControlApp {
             fnb58_history: VecDeque::new(),
             fnb58_trend_quantity: TrendQuantity::Current,
             fnb58_trend_window_s: 60.0,
+            fnb58_recording: None,
         };
 
         // Always start with the standard preset, built for the real window
@@ -1093,6 +1096,18 @@ impl HomeControlApp {
         self.fnb58_runtime.send(Fnb58Command::ResetTotals);
     }
 
+    pub(crate) fn start_fnb58_recording(&mut self) {
+        let Some(path) = self.pick_save_file(&format!("fnb58-{}.csv", file_timestamp())) else {
+            return;
+        };
+        self.fnb58_runtime
+            .send(Fnb58Command::StartRecording { path });
+    }
+
+    pub(crate) fn stop_fnb58_recording(&mut self) {
+        self.fnb58_runtime.send(Fnb58Command::StopRecording);
+    }
+
     fn report_parse_error(&mut self, label: &str, error: impl std::fmt::Display) {
         self.status = format!("Invalid {label}: {error}");
         let message = self.status.clone();
@@ -1373,6 +1388,7 @@ impl HomeControlApp {
                     self.fnb58_history.push_back(reading);
                     self.fnb58_reading = Some(reading);
                 }
+                Fnb58Event::Recording(status) => self.fnb58_recording = status,
                 Fnb58Event::Notice(message) => {
                     self.status = message.clone();
                     self.record("fnb58", LogLevel::Info, message);
@@ -1919,6 +1935,16 @@ fn timestamp_string() -> String {
         .unwrap_or_else(|_| OffsetDateTime::now_utc())
         .format(&format_description!("[hour]:[minute]:[second]"))
         .unwrap_or_else(|_| "time".to_string())
+}
+
+/// Local date and time for default file names, e.g. `20261018-143005`.
+fn file_timestamp() -> String {
+    OffsetDateTime::now_local()
+        .unwrap_or_else(|_| OffsetDateTime::now_utc())
+        .format(&format_description!(
+            "[year][month][day]-[hour][minute][second]"
+        ))
+        .unwrap_or_else(|_| "recording".to_string())
 }
 
 fn rigol_channel_index(channel: u8) -> Option<usize> {

@@ -82,6 +82,11 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
             totals_content(app, &reading, ui);
         });
 
+        snapping_card(ctx, &mut layout, "fnb58_recording", "Recording", ICON_FIBER_MANUAL_RECORD,
+            CardState::new(200.0, 680.0, 400.0, 140.0), true, force, |ui| {
+            recording_content(app, ui);
+        });
+
         snapping_card(ctx, &mut layout, "fnb58_details", "Device Details", ICON_INFO,
             CardState::new(200.0, 460.0, 400.0, 200.0), false, force, |ui| {
             details_content(app, ui);
@@ -245,6 +250,37 @@ fn totals_content(app: &mut HomeControlApp, reading: &Fnb58Reading, ui: &mut Ui)
         }
         theme::muted(ui, "From every 10 ms sample; reset on connect.");
     });
+}
+
+fn recording_content(app: &mut HomeControlApp, ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        if app.fnb58_recording.is_some() {
+            if theme::danger_button(ui, "Stop").clicked() {
+                app.stop_fnb58_recording();
+            }
+            ui.label(RichText::new("REC").size(12.0).color(theme::ERROR).strong());
+        } else if ui
+            .add_enabled(
+                app.fnb58_connection.is_connected(),
+                egui::Button::new("Record"),
+            )
+            .clicked()
+        {
+            app.start_fnb58_recording();
+        }
+    });
+
+    ui.add_space(4.0);
+    match &app.fnb58_recording {
+        Some(status) => {
+            // The activity log has the full path.
+            let file = status.path.file_name().unwrap_or(status.path.as_os_str());
+            theme::kv_row(ui, "File", file.to_string_lossy());
+            theme::kv_row(ui, "Elapsed", format_duration(status.elapsed_s()));
+            theme::kv_row(ui, "Rows", status.rows.to_string());
+        }
+        None => theme::muted(ui, "Writes every 10 ms sample to CSV; stops on disconnect."),
+    }
 }
 
 fn details_content(app: &mut HomeControlApp, ui: &mut Ui) {
