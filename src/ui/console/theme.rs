@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use eframe::egui::epaint::text::{FontInsert, FontPriority};
 use eframe::egui::{
-    self, Color32, Context, CornerRadius, FontDefinitions, FontFamily, FontId, Stroke, Style,
-    TextStyle, Visuals,
+    self, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke,
+    Style, TextStyle, Visuals,
 };
 
 /// Color tokens of a skin. Green, amber and red mean state only; the accent
@@ -110,13 +110,44 @@ pub const UI_SEMIBOLD: &str = "ui-semibold";
 pub const MONO: &str = "mono";
 pub const MONO_SEMIBOLD: &str = "mono-semibold";
 
+/// The bundled fonts (`assets/fonts`, SIL Open Font License): name, data
+/// and the family each one leads.
+const BUNDLED: [(&str, &[u8], &str); 5] = [
+    (
+        "Inter-Regular",
+        include_bytes!("../../../assets/fonts/Inter-Regular.ttf"),
+        UI,
+    ),
+    (
+        "Inter-Medium",
+        include_bytes!("../../../assets/fonts/Inter-Medium.ttf"),
+        UI_MEDIUM,
+    ),
+    (
+        "Inter-SemiBold",
+        include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf"),
+        UI_SEMIBOLD,
+    ),
+    (
+        "JetBrainsMono-Medium",
+        include_bytes!("../../../assets/fonts/JetBrainsMono-Medium.ttf"),
+        MONO,
+    ),
+    (
+        "JetBrainsMono-SemiBold",
+        include_bytes!("../../../assets/fonts/JetBrainsMono-SemiBold.ttf"),
+        MONO_SEMIBOLD,
+    ),
+];
+
 /// A font of one of the families above.
 pub fn font(family: &str, size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(family.into()))
 }
 
 /// All fonts of the app: egui's defaults and the Material icons, as the
-/// Classic interface uses them, plus the named families of the new one.
+/// Classic interface uses them, plus the named families of the new one with
+/// their bundled fonts.
 pub fn font_definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
 
@@ -149,6 +180,18 @@ pub fn font_definitions() -> FontDefinitions {
         fonts
             .families
             .insert(FontFamily::Name(name.into()), monospace.clone());
+    }
+
+    // Each bundled font leads its family; the rest stays as fallback.
+    for (name, bytes, family) in BUNDLED {
+        fonts
+            .font_data
+            .insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
+        fonts
+            .families
+            .entry(FontFamily::Name(family.into()))
+            .or_default()
+            .insert(0, name.to_owned());
     }
     fonts
 }
@@ -248,6 +291,17 @@ mod tests {
                 assert!(defs.font_data.contains_key(name), "{family:?} names {name}");
             }
         }
+    }
+
+    #[test]
+    fn named_families_start_with_the_bundled_fonts() {
+        let defs = font_definitions();
+        let first = |name: &str| defs.families[&FontFamily::Name(name.into())][0].clone();
+        assert_eq!(first(UI), "Inter-Regular");
+        assert_eq!(first(UI_MEDIUM), "Inter-Medium");
+        assert_eq!(first(UI_SEMIBOLD), "Inter-SemiBold");
+        assert_eq!(first(MONO), "JetBrainsMono-Medium");
+        assert_eq!(first(MONO_SEMIBOLD), "JetBrainsMono-SemiBold");
     }
 
     #[test]

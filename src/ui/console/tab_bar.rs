@@ -24,7 +24,7 @@ use crate::ui::rigol::compact_time;
 pub const TAB_BAR_HEIGHT: f32 = 52.0;
 
 /// Width of the tools at the right end of the bar.
-const TOOLS_WIDTH: f32 = 238.0;
+const TOOLS_WIDTH: f32 = 212.0;
 /// Below this tab width the role label is left out.
 const ROLE_MIN_TAB_WIDTH: f32 = 250.0;
 
@@ -344,7 +344,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
 
 /// One instrument tab in `rect`.
 fn tab(ui: &mut Ui, rect: Rect, summary: &TabSummary, selected: bool) -> Option<Click> {
-    const PADDING: f32 = 14.0;
+    const PADDING: f32 = 12.0;
     let p = palette();
     let mut click = None;
 
