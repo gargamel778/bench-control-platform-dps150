@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::types::AppTab;
+use crate::core::types::{AppTab, UiMode};
 use crate::devices::rigol::model::{
     MeasurementSlotConfig, default_measurement_slots, normalize_measurement_slots,
 };
@@ -46,6 +46,8 @@ pub struct AppSettings {
     pub card_layouts: CardLayouts,
     #[serde(default)]
     pub layout_profiles: LayoutProfiles,
+    #[serde(default)]
+    pub ui_mode: UiMode,
 }
 
 impl Default for AppSettings {
@@ -66,6 +68,7 @@ impl Default for AppSettings {
             export_dir: None,
             card_layouts: CardLayouts::factory_default(),
             layout_profiles: LayoutProfiles::default(),
+            ui_mode: UiMode::default(),
         }
     }
 }
@@ -151,7 +154,7 @@ pub fn serialize_settings(settings: &AppSettings) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::{AppSettings, deserialize_settings, serialize_settings};
-    use crate::core::types::AppTab;
+    use crate::core::types::{AppTab, UiMode};
     use crate::devices::rigol::model::{MeasurementKind, MeasurementSlotConfig};
     use crate::ui::card_layout::{CardLayouts, LayoutProfiles};
 
@@ -190,12 +193,44 @@ mod tests {
             export_dir: Some("/tmp".into()),
             card_layouts: CardLayouts::factory_default(),
             layout_profiles: LayoutProfiles::default(),
+            ui_mode: UiMode::New,
         };
 
         let encoded = serialize_settings(&settings).unwrap();
         let decoded = deserialize_settings(&encoded).unwrap();
 
         assert_eq!(decoded, settings);
+    }
+
+    #[test]
+    fn ui_mode_defaults_when_missing_and_round_trips() {
+        let old_file = r#"
+rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 2800
+hanmatek_port = "/dev/cu.usbserial-XXXX"
+hanmatek_baud = 9600
+hanmatek_slave = 1
+hanmatek_timeout_ms = 450
+selected_tab = "Hanmatek"
+"#;
+        assert_eq!(
+            deserialize_settings(old_file).unwrap().ui_mode,
+            UiMode::default()
+        );
+
+        let mut settings = AppSettings::default();
+        for mode in [UiMode::Classic, UiMode::New] {
+            settings.ui_mode = mode;
+            let text = serialize_settings(&settings).unwrap();
+            assert_eq!(deserialize_settings(&text).unwrap().ui_mode, mode);
+        }
+        settings.ui_mode = UiMode::Classic;
+        assert!(
+            serialize_settings(&settings)
+                .unwrap()
+                .contains("ui_mode = \"Classic\"")
+        );
     }
 
     #[test]

@@ -17,7 +17,7 @@ use time::{OffsetDateTime, macros::format_description};
 
 use crate::core::logging::{LogEntry, LogLevel, LogStore};
 use crate::core::settings::{AppSettings, load_settings, save_settings};
-use crate::core::types::{AppTab, ConnectionState};
+use crate::core::types::{AppTab, ConnectionState, UiMode};
 use crate::devices::fnb58::model::Fnb58Reading;
 use crate::devices::fnb58::recorder::RecordingStatus;
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
@@ -131,6 +131,9 @@ pub struct HomeControlApp {
     pub(crate) layout_preset_request: Option<LayoutPreset>,
     /// Startup preset and the card area it was last built for.
     startup_layout: Option<(LayoutPreset, egui::Rect)>,
+    /// `egui` time of the first frame that showed the Classic UI in this
+    /// session; the startup preset settles relative to it.
+    classic_since: Option<f64>,
     pub(crate) status: String,
     pub(crate) logs: LogStore,
     // Rigol
@@ -222,6 +225,7 @@ impl HomeControlApp {
             card_layout_force_reposition: true,
             layout_preset_request: None,
             startup_layout: None,
+            classic_since: None,
             status: "Ready".to_string(),
             logs: LogStore::default(),
             rigol_runtime: RigolRuntimeHandle::spawn(cc.egui_ctx.clone()),
@@ -331,6 +335,14 @@ impl HomeControlApp {
 
     pub(crate) fn mark_settings_dirty(&mut self) {
         self.settings_dirty = true;
+    }
+
+    /// Switch between the Classic and the new interface.
+    pub(crate) fn set_ui_mode(&mut self, mode: UiMode) {
+        if self.settings.ui_mode != mode {
+            self.settings.ui_mode = mode;
+            self.mark_settings_dirty();
+        }
     }
 
     pub(crate) fn rigol_waveform_rate_hz(&self) -> u8 {
@@ -1451,13 +1463,14 @@ impl HomeControlApp {
     }
 
     /// Build a pending layout preset for `card_area`, the window region left
-    /// free by the sidebar and status bar.
-    fn apply_layout_preset(&mut self, ctx: &Context, card_area: egui::Rect) {
+    /// free by the sidebar and status bar. `classic_since` is the time of the
+    /// first Classic frame; the app may have started in the new UI.
+    fn apply_layout_preset(&mut self, ctx: &Context, card_area: egui::Rect, classic_since: f64) {
         let preset = if let Some(preset) = self.layout_preset_request.take() {
             self.startup_layout = None;
             preset
         } else if let Some((preset, built_for)) = self.startup_layout {
-            if ctx.input(|i| i.time) > STARTUP_LAYOUT_SETTLE_SECS {
+            if startup_layout_settled(ctx.input(|i| i.time), classic_since) {
                 self.startup_layout = None;
                 return;
             }
@@ -1690,6 +1703,14 @@ impl eframe::App for HomeControlApp {
         self.handle_pending_rigol_steps(ctx);
         self.rigol_waveform_plot_hovered = false;
 
+        if self.settings.ui_mode == UiMode::New {
+            ui::console::show(self, ctx);
+            self.persist_settings_if_needed();
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let classic_since = *self.classic_since.get_or_insert(now);
+
         // ── Sidebar navigation ──
         SidePanel::left("nav_panel")
             .exact_width(180.0)
@@ -1883,6 +1904,13 @@ impl eframe::App for HomeControlApp {
                 // Bottom spacer
                 ui.with_layout(Layout::bottom_up(egui::Align::Center), |ui| {
                     ui.add_space(8.0);
+                    if ui
+                        .button(RichText::new("New UI").size(11.0))
+                        .on_hover_text("Switch to the interface with fixed pages")
+                        .clicked()
+                    {
+                        self.set_ui_mode(UiMode::New);
+                    }
                 });
             });
 
@@ -1897,7 +1925,7 @@ impl eframe::App for HomeControlApp {
                 });
             });
 
-        self.apply_layout_preset(ctx, ctx.available_rect());
+        self.apply_layout_preset(ctx, ctx.available_rect(), classic_since);
 
         // Added after the preset is built for the full card area; presets
         // reserve the bar height on the oscilloscope page themselves.
@@ -1928,6 +1956,12 @@ impl eframe::App for HomeControlApp {
 
         self.persist_settings_if_needed();
     }
+}
+
+/// The startup preset follows window size changes during the first
+/// `STARTUP_LAYOUT_SETTLE_SECS` seconds in which the Classic UI is shown.
+fn startup_layout_settled(now: f64, classic_since: f64) -> bool {
+    now - classic_since > STARTUP_LAYOUT_SETTLE_SECS
 }
 
 fn timestamp_string() -> String {
@@ -2002,6 +2036,16 @@ mod tests {
 
     use super::default_rigol_waveform_cursor_values;
     use crate::devices::rigol::model::RigolWaveform;
+
+    #[test]
+    fn startup_preset_follows_the_window_for_one_second_of_classic_time() {
+        use super::startup_layout_settled;
+        assert!(!startup_layout_settled(0.5, 0.0));
+        assert!(startup_layout_settled(1.5, 0.0));
+        // Started in the new UI; Classic first shown after 20 s.
+        assert!(!startup_layout_settled(20.4, 20.0));
+        assert!(startup_layout_settled(21.1, 20.0));
+    }
 
     #[test]
     fn default_waveform_cursor_values_land_inside_ranges() {
