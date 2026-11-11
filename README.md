@@ -159,7 +159,8 @@ The app has two interfaces that work on the same running state:
 
 "Classic UI" in the status bar switches to the Classic interface, "New UI"
 in its sidebar switches back. Instruments stay connected. The choice is
-stored in `settings.toml` as `ui_mode`. The window cannot be made smaller
+stored in `settings.toml` as `ui_mode` (`"New"` or `"Classic"`; the
+lowercase spellings are read as well). The window cannot be made smaller
 than 1200 x 740.
 
 ## Card Layouts

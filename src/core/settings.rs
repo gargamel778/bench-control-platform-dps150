@@ -235,6 +235,32 @@ selected_tab = "Hanmatek"
     }
 
     #[test]
+    fn ui_mode_reads_the_lowercase_spellings_of_the_start_option() {
+        // `HCP_UI` takes `classic` and `new`; a hand-edited file may use them.
+        let file = |ui_mode: &str| {
+            format!(
+                r#"
+rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 2800
+hanmatek_port = "/dev/cu.usbserial-XXXX"
+hanmatek_baud = 9600
+hanmatek_slave = 1
+hanmatek_timeout_ms = 450
+selected_tab = "Hanmatek"
+ui_mode = "{ui_mode}"
+"#
+            )
+        };
+        let read = |ui_mode: &str| deserialize_settings(&file(ui_mode)).map(|s| s.ui_mode);
+
+        assert_eq!(read("classic"), Ok(UiMode::Classic));
+        assert_eq!(read("new"), Ok(UiMode::New));
+        assert_eq!(read("Classic"), Ok(UiMode::Classic));
+        assert_eq!(read("New"), Ok(UiMode::New));
+    }
+
+    #[test]
     fn settings_upgrade_missing_measurement_slots() {
         let decoded = deserialize_settings(
             r#"
