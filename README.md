@@ -99,8 +99,9 @@ cargo test
 ```
 
 The UI can be looked at without instruments. Demo mode fills the app with
-fixed sample data, neither reads nor writes `settings.toml`, and scans for
-no instrument:
+fixed sample data and neither reads nor writes `settings.toml`. It runs
+without the instrument workers, so nothing in it, Connect and Scan
+included, reaches a device:
 
 | Variable | Values | Effect |
 |---|---|---|

@@ -67,6 +67,19 @@ impl HanmatekRuntimeHandle {
         }
     }
 
+    /// A handle without a worker thread: commands go nowhere and no event
+    /// ever arrives. Demo mode uses it, so nothing there reaches an instrument.
+    pub fn idle() -> Self {
+        let (command_tx, _) = unbounded();
+        let (_, event_rx) = unbounded();
+
+        Self {
+            sender: command_tx,
+            receiver: event_rx,
+            join: None,
+        }
+    }
+
     pub fn send(&self, command: HanmatekCommand) {
         let _ = self.sender.send(command);
     }

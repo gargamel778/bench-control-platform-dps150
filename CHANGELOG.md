@@ -27,7 +27,8 @@
 - Classic builds its Standard layout for the real window size when it is
   first shown, also after a start in the new interface.
 - Demo mode for looking at the UI without instruments: `HCP_DEMO` with
-  `HCP_UI`, `HCP_TAB`, `HCP_WINDOW` and `HCP_CAPTURE` (see README).
+  `HCP_UI`, `HCP_TAB`, `HCP_WINDOW` and `HCP_CAPTURE` (see README). It runs
+  without the instrument workers, so none of its controls reaches a device.
 
 ## 2026-10-18
 

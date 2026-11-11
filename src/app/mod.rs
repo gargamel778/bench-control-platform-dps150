@@ -247,6 +247,26 @@ impl HomeControlApp {
             settings.selected_tab = tab;
         }
 
+        // Demo mode gets runtimes without a worker thread, so that nothing in
+        // it (Connect, Scan, an output control) can reach an instrument.
+        let ctx = &cc.egui_ctx;
+        let demo = dev.demo.is_some();
+        let (rigol_runtime, hanmatek_runtime, fnirsi_runtime, fnb58_runtime) = if demo {
+            (
+                RigolRuntimeHandle::idle(),
+                HanmatekRuntimeHandle::idle(),
+                FnirsiRuntimeHandle::idle(),
+                Fnb58RuntimeHandle::idle(),
+            )
+        } else {
+            (
+                RigolRuntimeHandle::spawn(ctx.clone()),
+                HanmatekRuntimeHandle::spawn(ctx.clone()),
+                FnirsiRuntimeHandle::spawn(ctx.clone()),
+                Fnb58RuntimeHandle::spawn(ctx.clone()),
+            )
+        };
+
         let mut app = Self {
             settings,
             settings_dirty: false,
@@ -261,7 +281,7 @@ impl HomeControlApp {
             styled_for: None,
             status: "Ready".to_string(),
             logs: LogStore::default(),
-            rigol_runtime: RigolRuntimeHandle::spawn(cc.egui_ctx.clone()),
+            rigol_runtime,
             rigol_connection: ConnectionState::Disconnected,
             rigol_snapshot: None,
             rigol_console_input: String::new(),
@@ -297,7 +317,7 @@ impl HomeControlApp {
             screenshot_last_fetch: None,
             screenshot_auto_refresh: false,
             screenshot_png_cache: None,
-            hanmatek_runtime: HanmatekRuntimeHandle::spawn(cc.egui_ctx.clone()),
+            hanmatek_runtime,
             hanmatek_connection: ConnectionState::Disconnected,
             hanmatek_ports: Vec::new(),
             hanmatek_snapshot: None,
@@ -306,7 +326,7 @@ impl HomeControlApp {
             hanmatek_ovp_input: String::new(),
             hanmatek_ocp_input: String::new(),
             hanmatek_opp_input: String::new(),
-            fnirsi_runtime: FnirsiRuntimeHandle::spawn(cc.egui_ctx.clone()),
+            fnirsi_runtime,
             fnirsi_connection: ConnectionState::Disconnected,
             fnirsi_ports: Vec::new(),
             fnirsi_snapshot: None,
@@ -315,7 +335,7 @@ impl HomeControlApp {
             fnirsi_ovp_input: String::new(),
             fnirsi_ocp_input: String::new(),
             fnirsi_opp_input: String::new(),
-            fnb58_runtime: Fnb58RuntimeHandle::spawn(cc.egui_ctx.clone()),
+            fnb58_runtime,
             fnb58_connection: ConnectionState::Disconnected,
             fnb58_devices: Vec::new(),
             fnb58_reading: None,
@@ -349,7 +369,7 @@ impl HomeControlApp {
         }
 
         match app.demo {
-            // Demo mode shows sample data and leaves the workers idle.
+            // Demo mode shows sample data; it has no workers to start.
             Some(variant) => demo::apply(&mut app, variant),
             None => {
                 app.rigol_runtime.send(RigolCommand::SetMeasurementSlots(
@@ -2155,6 +2175,28 @@ mod tests {
         assert!(!output_is_live(&ConnectionState::Disconnected, Some(true)));
         assert!(!output_is_live(&ConnectionState::Connecting, Some(true)));
         assert!(!output_is_live(&ConnectionState::Error("x".into()), Some(true)));
+    }
+
+    #[test]
+    fn demo_mode_runs_no_instrument_workers() {
+        use super::{DevOptions, HomeControlApp, capture::DemoVariant};
+        use crossbeam_channel::TryRecvError;
+
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let dev = DevOptions {
+            demo: Some(DemoVariant::Mixed),
+            ..Default::default()
+        };
+        let app = HomeControlApp::new(&cc, dev);
+
+        // A worker holds the sending end of its event channel for as long as
+        // it lives. A closed channel means there is no worker that a Connect,
+        // a Scan or any other control could reach.
+        let closed = Some(TryRecvError::Disconnected);
+        assert_eq!(app.rigol_runtime.receiver().try_recv().err(), closed);
+        assert_eq!(app.hanmatek_runtime.receiver().try_recv().err(), closed);
+        assert_eq!(app.fnirsi_runtime.receiver().try_recv().err(), closed);
+        assert_eq!(app.fnb58_runtime.receiver().try_recv().err(), closed);
     }
 
     #[test]
