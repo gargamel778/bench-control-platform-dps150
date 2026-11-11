@@ -372,6 +372,8 @@ fn tab(ui: &mut Ui, rect: Rect, summary: &TabSummary, selected: bool) -> Option<
     ui.scope_builder(builder, |ui| {
         // Nothing may spill into the neighbouring tab.
         ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+        // Text that can be selected would take the click from the tab.
+        ui.style_mut().interaction.selectable_labels = false;
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
         ui.add_space(8.0);
 
@@ -572,6 +574,7 @@ mod tests {
     use crate::devices::fnirsi::model::ProtectionState;
     use crate::devices::hanmatek::model::ProtectionStatus;
     use crate::devices::rigol::model::Field;
+    use eframe::egui::Pos2;
 
     fn chip(text: &str, kind: ChipKind) -> Chip {
         Chip {
@@ -721,6 +724,111 @@ mod tests {
         // The first value is shown even if it is too wide.
         assert_eq!(fitting(&[60.0, 60.0], 20.0, 10.0), 1);
         assert_eq!(fitting(&[], 20.0, 100.0), 0);
+    }
+
+    /// Draws `summary` as a tab without a window, clicks every few pixels
+    /// across it and returns what each click did.
+    fn click_all_over(summary: &TabSummary) -> Vec<(Pos2, Option<Click>)> {
+        let ctx = Context::default();
+        theme::install_fonts(&ctx);
+        ctx.set_style(theme::console_style(&egui::Style::default()));
+        let rect = Rect::from_min_size(Pos2::new(20.0, 10.0), Vec2::new(300.0, TAB_BAR_HEIGHT));
+        let frame = |events: Vec<egui::Event>| {
+            let mut click = None;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(340.0, 80.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    click = tab(ui, rect, summary, false);
+                });
+            });
+            click
+        };
+        let button = |pos: Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+
+        // A click goes to what the frame before it showed at that place.
+        frame(Vec::new());
+        let mut clicks = Vec::new();
+        // 4 px apart: closer than the narrowest piece of text is wide.
+        for row in 0..13 {
+            for column in 0..75 {
+                let offset = Vec2::new(2.0 + 4.0 * column as f32, 2.0 + 4.0 * row as f32);
+                let pos = rect.min + offset;
+                frame(vec![egui::Event::PointerMoved(pos), button(pos, true)]);
+                clicks.push((pos, frame(vec![button(pos, false)])));
+            }
+        }
+        clicks
+    }
+
+    #[test]
+    fn a_click_anywhere_on_a_tab_selects_its_page() {
+        // Name, role, chips, values and notes are all part of the tab.
+        for summary in [
+            rigol_summary(&ON, Some(&demo::rigol_snapshot())),
+            fnirsi_summary(&ON, Some(&demo::fnirsi_snapshot())),
+            hanmatek_summary(&ConnectionState::Connecting, None),
+        ] {
+            let missed: Vec<Pos2> = click_all_over(&summary)
+                .into_iter()
+                .filter(
+                    |(_, click)| !matches!(click, Some(Click::Select(tab)) if *tab == summary.tab),
+                )
+                .map(|(pos, _)| pos)
+                .collect();
+            assert!(
+                missed.is_empty(),
+                "{}: {} clicks did not select the page, the first at {:?}",
+                summary.name,
+                missed.len(),
+                missed.first()
+            );
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_tab_with_a_button_selects_the_page_or_presses_the_button() {
+        let busy = ConnectionState::Error(
+            "Resource busy: /dev/cu.usbmodem14201 is in use by another program".into(),
+        );
+        for (summary, action) in [
+            (
+                hanmatek_summary(&ConnectionState::Disconnected, None),
+                TabAction::Connect,
+            ),
+            (
+                fnb58_summary(&ConnectionState::Disconnected, false, None, None),
+                TabAction::Scan,
+            ),
+            (fnirsi_summary(&busy, None), TabAction::Connect),
+        ] {
+            let clicks = click_all_over(&summary);
+            let pressed = clicks
+                .iter()
+                .filter(|(_, click)| matches!(click, Some(Click::Act(tab, act)) if *tab == summary.tab && *act == action))
+                .count();
+            let selected = clicks
+                .iter()
+                .filter(
+                    |(_, click)| matches!(click, Some(Click::Select(tab)) if *tab == summary.tab),
+                )
+                .count();
+            assert!(pressed > 0, "{}: no click reached the button", summary.name);
+            assert_eq!(
+                pressed + selected,
+                clicks.len(),
+                "{}: clicks without effect",
+                summary.name
+            );
+        }
     }
 
     #[test]
