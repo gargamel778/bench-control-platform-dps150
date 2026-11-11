@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -143,6 +144,12 @@ pub struct HomeControlApp {
     demo: Option<capture::DemoVariant>,
     /// Pending one-shot capture of the window (`HCP_CAPTURE`).
     capture: Option<capture::Capture>,
+    /// Style of the Classic interface, as `ui::theme::apply_theme` set it.
+    classic_style: Arc<egui::Style>,
+    /// Style of the new interface.
+    console_style: Arc<egui::Style>,
+    /// Interface whose style egui has at the moment.
+    styled_for: Option<UiMode>,
     pub(crate) status: String,
     pub(crate) logs: LogStore,
     // Rigol
@@ -222,6 +229,7 @@ pub struct HomeControlApp {
 impl HomeControlApp {
     pub fn new(cc: &eframe::CreationContext<'_>, dev: DevOptions) -> Self {
         ui::theme::apply_theme(&cc.egui_ctx);
+        let classic_style = cc.egui_ctx.style();
 
         // Demo mode never reads or writes the settings file.
         let (mut settings, startup_log) = if dev.demo.is_some() {
@@ -248,6 +256,9 @@ impl HomeControlApp {
             classic_since: None,
             demo: dev.demo,
             capture: dev.capture.map(capture::Capture::new),
+            classic_style,
+            console_style: Arc::new(ui::console::theme::console_style(&egui::Style::default())),
+            styled_for: None,
             status: "Ready".to_string(),
             logs: LogStore::default(),
             rigol_runtime: RigolRuntimeHandle::spawn(cc.egui_ctx.clone()),
@@ -374,6 +385,22 @@ impl HomeControlApp {
         if let Some(capture) = &mut self.capture {
             capture.step(ctx);
         }
+    }
+
+    /// Give egui the style of the interface that is shown. Both theme slots
+    /// get it, so the look survives a light/dark switch of the system.
+    fn sync_style(&mut self, ctx: &Context) {
+        let mode = self.settings.ui_mode;
+        if self.styled_for == Some(mode) {
+            return;
+        }
+        let style = match mode {
+            UiMode::Classic => self.classic_style.clone(),
+            UiMode::New => self.console_style.clone(),
+        };
+        ctx.set_style_of(egui::Theme::Dark, style.clone());
+        ctx.set_style_of(egui::Theme::Light, style);
+        self.styled_for = Some(mode);
     }
 
     /// Switch between the Classic and the new interface.
@@ -1746,6 +1773,7 @@ impl eframe::App for HomeControlApp {
         self.handle_pending_rigol_steps(ctx);
         self.rigol_waveform_plot_hovered = false;
 
+        self.sync_style(ctx);
         if self.settings.ui_mode == UiMode::New {
             ui::console::show(self, ctx);
             self.persist_settings_if_needed();

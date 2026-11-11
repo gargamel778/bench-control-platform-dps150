@@ -36,7 +36,7 @@ fn main() -> eframe::Result<()> {
         "homeControlPlatform",
         options,
         Box::new(move |cc| {
-            egui_material_icons::initialize(&cc.egui_ctx);
+            ui::console::theme::install_fonts(&cc.egui_ctx);
             Ok(Box::new(app::HomeControlApp::new(cc, dev)))
         }),
     )

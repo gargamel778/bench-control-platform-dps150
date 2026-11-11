@@ -2,6 +2,8 @@
 //! shows the live values of all instruments. It works on the same
 //! `HomeControlApp` state as the Classic card UI.
 
+pub mod theme;
+
 use eframe::egui::{self, Context};
 
 use crate::app::HomeControlApp;
