@@ -368,6 +368,9 @@ mod tests {
     #[test]
     fn the_bench_leaves_the_settings_file_alone() {
         let path = crate::core::settings::settings_path().unwrap();
+        // Test builds never point at the owner's configuration directory.
+        let config_dir = dirs::config_dir().unwrap();
+        assert!(!path.starts_with(&config_dir), "{path:?}");
         let stamp = || {
             std::fs::metadata(&path)
                 .and_then(|meta| meta.modified())

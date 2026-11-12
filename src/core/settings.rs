@@ -80,12 +80,23 @@ impl AppSettings {
     }
 }
 
+#[cfg(not(test))]
 pub fn settings_path() -> Result<PathBuf, String> {
     let Some(config_dir) = dirs::config_dir() else {
         return Err("app config directory is unavailable".to_string());
     };
     Ok(config_dir
         .join("homeControlPlatform")
+        .join(SETTINGS_FILE_NAME))
+}
+
+/// Test builds keep their settings in a directory of their own under the
+/// system's temporary directory, one per test process, so no test can read or
+/// overwrite the owner's settings file.
+#[cfg(test)]
+pub fn settings_path() -> Result<PathBuf, String> {
+    Ok(std::env::temp_dir()
+        .join(format!("homeControlPlatform-test-{}", std::process::id()))
         .join(SETTINGS_FILE_NAME))
 }
 
