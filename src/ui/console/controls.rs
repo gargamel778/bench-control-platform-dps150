@@ -323,7 +323,6 @@ pub fn toggle(ui: &mut Ui, name: &str, text: &str, width: f32, on: bool) -> Resp
     response
 }
 
-#[allow(dead_code)] // until Task 11
 pub fn checkbox(ui: &mut Ui, name: &str, text: &str, checked: bool) -> Response {
     let p = palette();
     let font = theme::font(UI, 11.5);
@@ -449,7 +448,6 @@ pub fn segmented(
     picked
 }
 
-#[allow(dead_code)] // until Task 11
 pub fn tabs(ui: &mut Ui, name: &str, labels: &[&str], selected: usize) -> Option<usize> {
     let p = palette();
     let font = theme::font(UI, 12.0);

@@ -2,15 +2,17 @@
 //! acquisition at the top; the tab group below them.
 
 use eframe::egui::{
-    self, Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+    self, Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Label, Layout, Margin, Rect,
+    RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
 
-use super::slot;
-use crate::app::{HomeControlApp, WaveformCursorTarget};
+use super::{InspectorTab, connection_fields, slot};
+use crate::app::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget};
+use crate::core::types::ConnectionState;
 use crate::devices::rigol::model::{
     AcquireType, Field, MeasurementKind, MeasurementSlotConfig, MemoryDepth, format_sample_rate,
 };
-use crate::ui::console::controls::{self, ChipLook, Seg, segment_ids, tip};
+use crate::ui::console::controls::{self, ChipLook, Look, Seg, segment_ids, tip};
 use crate::ui::console::format::{measurement, si};
 use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, palette};
 use crate::ui::theme::channel_color;
@@ -37,6 +39,17 @@ const LABEL_COLUMN: f32 = 58.0;
 /// Space between the label column and the control of a form row.
 const LABEL_GAP: f32 = 8.0;
 const FORM_DROPDOWN: f32 = 96.0;
+/// Height of the tab row.
+const TABS_HEIGHT: f32 = 32.0;
+/// Space between the rows of a tab body.
+const TAB_GAP: f32 = 8.0;
+/// Height of a row of the Device tab.
+const IDENTITY_ROW: f32 = 22.0;
+const TABS: [(InspectorTab, &str); 3] = [
+    (InspectorTab::Screen, "Screen"),
+    (InspectorTab::Export, "Export"),
+    (InspectorTab::Device, "Device"),
+];
 const MEASUREMENTS_HEIGHT: f32 = HEADER + 4.0 * MEASUREMENT_ROW + BOTTOM;
 const CURSORS_HEIGHT: f32 = HEADER + CURSOR_ROW + GAP + CURSOR_ROW + GAP + CELL_HEIGHT + BOTTOM;
 
@@ -201,13 +214,34 @@ pub fn acquire(app: &HomeControlApp) -> AcquireModel {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeviceModel {
+    pub model: String,
+    pub serial: String,
+    pub firmware: String,
+}
+
+/// The identity the scope reported; "--" without one.
+pub fn device(app: &HomeControlApp) -> DeviceModel {
+    let identity = app
+        .rigol_snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.identity.as_ref());
+    let text = |value: Option<String>| value.unwrap_or_else(|| "--".to_string());
+    DeviceModel {
+        model: text(identity.map(|id| format!("{} {}", id.manufacturer, id.model))),
+        serial: text(identity.map(|id| id.serial.clone())),
+        firmware: text(identity.map(|id| id.firmware.clone())),
+    }
+}
+
 /// The read error of `field` if it has no value.
 fn read_error<T>(field: &Field<T>) -> Option<String> {
     field.value.is_none().then(|| field.error.clone()).flatten()
 }
 
-/// The sections from the top, each with a 1 px line under it. The region
-/// below them stays for the tab group.
+/// The sections from the top, each with a 1 px line under it; the tab group
+/// takes what they leave.
 pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
     let area = ui.max_rect();
     let acquire = acquire(app);
@@ -234,6 +268,249 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
     cursor_section(app, ui, inner);
     let inner = section(ui, acquire_height);
     acquire_section(app, ui, inner, &acquire);
+    tab_group(
+        app,
+        ui,
+        Rect::from_min_max(pos2(area.left(), top), area.max),
+    );
+}
+
+/// The tab row at the top of `area`, the body of the selected tab below it.
+/// The body scrolls when it is higher than what is left.
+fn tab_group(app: &mut HomeControlApp, ui: &mut Ui, area: Rect) {
+    let row = Rect::from_min_size(area.min, vec2(area.width(), TABS_HEIGHT));
+    let stroke = Stroke::new(1.0, palette().line);
+    ui.painter()
+        .hline(row.x_range(), row.bottom() - 0.5, stroke);
+    slot(ui, row.shrink2(vec2(PADDING, 0.0)), "tabs", true, |ui| {
+        let labels = TABS.map(|(_, label)| label);
+        let selected = TABS
+            .iter()
+            .position(|(tab, _)| *tab == app.console.scope.tab)
+            .unwrap_or(0);
+        if let Some(index) = controls::tabs(ui, "scope.tabs", &labels, selected) {
+            app.console.scope.tab = TABS[index].0;
+        }
+    });
+
+    let body = Rect::from_min_max(pos2(area.left(), row.bottom()), area.max);
+    if body.height() <= 0.0 {
+        return;
+    }
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .id_salt("tab.body")
+            .max_rect(body)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    ScrollArea::vertical()
+        .id_salt("scope.tab.scroll")
+        .auto_shrink([false, false])
+        .show(&mut child, |ui| {
+            Frame::new()
+                .inner_margin(Margin::same(PADDING as i8))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(GAP, TAB_GAP);
+                    match app.console.scope.tab {
+                        InspectorTab::Screen => screen_tab(app, ui),
+                        InspectorTab::Export => export_tab(app, ui),
+                        InspectorTab::Device => device_tab(app, ui),
+                    }
+                });
+        });
+}
+
+fn screen_tab(app: &mut HomeControlApp, ui: &mut Ui) {
+    let p = palette();
+    let connected = app.rigol_connection.is_connected();
+    let width = ui.available_width();
+    let radius = CornerRadius::same(6);
+    let stroke = Stroke::new(1.0, p.line);
+    if let Some(texture) = &app.screenshot_texture {
+        let size = texture.size_vec2();
+        let height = width * size.y / size.x.max(1.0);
+        let response = ui.add(
+            egui::Image::new(texture)
+                .fit_to_exact_size(vec2(width, height))
+                .corner_radius(radius),
+        );
+        ui.painter()
+            .rect_stroke(response.rect, radius, stroke, StrokeKind::Inside);
+    } else {
+        let (rect, _) = ui.allocate_exact_size(vec2(width, width * 0.6), Sense::hover());
+        ui.painter()
+            .rect(rect, radius, p.plot_bg, stroke, StrokeKind::Inside);
+        let text = if connected {
+            "No capture yet"
+        } else {
+            NOT_CONNECTED
+        };
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            text,
+            theme::font(UI, 12.0),
+            p.text3,
+        );
+    }
+
+    let off = (!connected).then_some(NOT_CONNECTED);
+    ui.horizontal(|ui| {
+        let can_capture = connected && app.screenshot_status != ScreenshotStatus::Fetching;
+        let clicked = ui
+            .add_enabled_ui(can_capture, |ui| {
+                controls::small_button(ui, "scope.screen.capture", "Capture", 62.0).clicked()
+            })
+            .inner;
+        if clicked {
+            app.fetch_screenshot();
+        }
+        tip(ui, &[controls::id("scope.screen.capture")], off);
+        let clicked = ui
+            .add_enabled_ui(app.screenshot_png_cache.is_some(), |ui| {
+                controls::small_button(ui, "scope.screen.save", "Save PNG", 72.0).clicked()
+            })
+            .inner;
+        if clicked {
+            app.save_screenshot_to_file();
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let auto = app.screenshot_auto_refresh;
+            if controls::checkbox(ui, "scope.screen.auto", "Auto-refresh", auto).clicked() {
+                app.screenshot_auto_refresh = !auto;
+            }
+        });
+    });
+
+    let (text, color) = match app.screenshot_status {
+        ScreenshotStatus::Idle => ("No preview yet".to_string(), p.text3),
+        ScreenshotStatus::Fetching => ("Fetching screenshot...".to_string(), p.warn),
+        ScreenshotStatus::Ready => {
+            let text = app
+                .screenshot_last_fetch
+                .map_or("Ready".to_string(), |last| {
+                    format!("Updated {} s ago", last.elapsed().as_secs())
+                });
+            (text, p.ok)
+        }
+        ScreenshotStatus::Error => {
+            let error = app.screenshot_error.as_deref().unwrap_or("Unknown error");
+            (error.to_string(), p.bad)
+        }
+    };
+    let text = RichText::new(text).font(theme::font(UI, 11.0)).color(color);
+    ui.add(Label::new(text).truncate());
+}
+
+fn export_tab(app: &mut HomeControlApp, ui: &mut Ui) {
+    let p = palette();
+    let connected = app.rigol_connection.is_connected();
+    let off = (!connected).then_some(NOT_CONNECTED);
+    let name = "scope.export.screenshot";
+    let clicked = ui
+        .add_enabled_ui(connected, |ui| {
+            controls::button(ui, name, "Save screenshot to file", 200.0, Look::Plain).clicked()
+        })
+        .inner;
+    if clicked {
+        app.save_rigol_screenshot();
+    }
+    tip(ui, &[controls::id(name)], off);
+    let name = "scope.export.csv";
+    let text = format!("Export CH{} as CSV", app.rigol_waveform_channel);
+    let clicked = ui
+        .add_enabled_ui(connected, |ui| {
+            controls::button(ui, name, &text, 200.0, Look::Plain).clicked()
+        })
+        .inner;
+    if clicked {
+        app.export_rigol_waveform();
+    }
+    tip(ui, &[controls::id(name)], off);
+    let note = "Waveform export stops acquisition, reads memory, writes CSV, then resumes.";
+    let note = RichText::new(note)
+        .font(theme::font(UI, 11.0))
+        .color(p.text3);
+    ui.add(Label::new(note).wrap());
+}
+
+fn device_tab(app: &mut HomeControlApp, ui: &mut Ui) {
+    let p = palette();
+    let model = device(app);
+    ui.scope(|ui| {
+        ui.style_mut().interaction.selectable_labels = true;
+        for (label, value) in [
+            ("Model", &model.model),
+            ("Serial", &model.serial),
+            ("Firmware", &model.firmware),
+        ] {
+            let size = vec2(ui.available_width(), IDENTITY_ROW);
+            let layout = Layout::left_to_right(Align::Center);
+            ui.allocate_ui_with_layout(size, layout, |ui| {
+                let label = RichText::new(label)
+                    .font(theme::font(UI, 12.0))
+                    .color(p.text3);
+                ui.add(Label::new(label).selectable(false));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let value = RichText::new(value.as_str())
+                        .font(theme::font(MONO, 12.0))
+                        .color(p.text);
+                    ui.add(Label::new(value).truncate());
+                });
+            });
+        }
+    });
+
+    connection_fields(app, ui, "scope.device");
+
+    let connected = app.rigol_connection.is_connected();
+    let idle = matches!(
+        app.rigol_connection,
+        ConnectionState::Disconnected | ConnectionState::Error(_)
+    );
+    let off = (!connected).then_some(NOT_CONNECTED);
+    ui.horizontal_wrapped(|ui| {
+        let buttons: [(&str, &str, f32, bool, fn(&mut HomeControlApp)); 3] = [
+            (
+                "scope.device.connect",
+                "Connect",
+                80.0,
+                idle,
+                HomeControlApp::connect_rigol,
+            ),
+            (
+                "scope.device.disconnect",
+                "Disconnect",
+                96.0,
+                connected,
+                HomeControlApp::disconnect_rigol,
+            ),
+            (
+                "scope.device.refresh",
+                "Refresh status",
+                116.0,
+                connected,
+                HomeControlApp::refresh_rigol,
+            ),
+        ];
+        for (name, text, width, enabled, action) in buttons {
+            // `add_enabled_ui` places its child without the wrap check.
+            if ui.available_size_before_wrap().x < width {
+                ui.end_row();
+            }
+            let clicked = ui
+                .add_enabled_ui(enabled, |ui| {
+                    controls::button(ui, name, text, width, Look::Plain).clicked()
+                })
+                .inner;
+            if clicked {
+                action(app);
+            }
+            if name != "scope.device.connect" {
+                tip(ui, &[controls::id(name)], off);
+            }
+        }
+    });
 }
 
 /// The heading row of a section in `inner`, with `text` at the left.
@@ -533,12 +810,13 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::{HomeControlApp, WaveformCursorTarget};
+    use crate::app::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget};
     use crate::core::types::ConnectionState;
     use crate::devices::rigol::model::{
         AcquireType, Field, MeasurementKind, MeasurementResult, MemoryDepth,
     };
     use crate::devices::rigol::runtime::RigolCommand;
+    use crate::ui::console::scope::InspectorTab;
     use crate::ui::console::testing::{Bench, Driver, assert_laid_out};
 
     const SIZES: [[f32; 2]; 4] = [
@@ -794,5 +1072,121 @@ mod tests {
         assert!(window.contains_rect(small.item("scope.acquire.averages", 0)));
         small.click_item("scope.acquire.averages", 0);
         assert_eq!(small.sent(), vec![RigolCommand::SetAverages(2)]);
+    }
+
+    #[test]
+    fn the_device_tab_shows_identity_or_dashes() {
+        let shown = device(&demo(&[]));
+        assert_eq!(
+            (
+                shown.model.as_str(),
+                shown.serial.as_str(),
+                shown.firmware.as_str()
+            ),
+            ("RIGOL TECHNOLOGIES DHO924S", "DHO9S254400123", "00.01.04")
+        );
+        let off = device(&demo(&[DemoState::ScopeOff]));
+        assert_eq!(
+            (
+                off.model.as_str(),
+                off.serial.as_str(),
+                off.firmware.as_str()
+            ),
+            ("--", "--", "--")
+        );
+    }
+
+    #[test]
+    fn tabs_switch_and_their_controls_do_their_job() {
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        // Screen is the first tab.
+        assert!(bench.shown("scope.screen.capture") && !bench.shown("scope.export.csv"));
+        bench.click("scope.screen.save"); // nothing captured yet: disabled
+        bench.click("scope.screen.capture");
+        assert_eq!(bench.sent(), vec![RigolCommand::FetchScreenshot]);
+        assert_eq!(bench.app.screenshot_status, ScreenshotStatus::Fetching);
+        bench.click("scope.screen.auto");
+        assert!(bench.app.screenshot_auto_refresh);
+
+        bench.click_item("scope.tabs", 1);
+        bench.frame();
+        assert_eq!(bench.app.console.scope.tab, InspectorTab::Export);
+        assert!(bench.shown("scope.export.csv") && !bench.shown("scope.screen.capture"));
+        // Demo mode: no file dialog, one log line per click.
+        let logged = bench.app.logs.entries().len();
+        bench.click("scope.export.screenshot");
+        bench.click("scope.export.csv");
+        assert_eq!(bench.app.logs.entries().len(), logged + 2);
+        assert!(bench.sent().is_empty());
+
+        bench.click_item("scope.tabs", 2);
+        bench.frame();
+        bench.click("scope.device.connect"); // connected: disabled
+        bench.click("scope.device.refresh");
+        bench.click("scope.device.disconnect");
+        assert_eq!(
+            bench.sent(),
+            vec![RigolCommand::RefreshStatus, RigolCommand::Disconnect]
+        );
+
+        // Not connected: of the three only Connect works, and nothing can be exported.
+        let mut off = Bench::scope(
+            [1440.0, 900.0],
+            &[DemoState::ScopeOff, DemoState::TabDevice],
+        );
+        off.click("scope.device.refresh");
+        off.click("scope.device.disconnect");
+        off.click("scope.device.connect");
+        assert!(matches!(off.sent().as_slice(), [RigolCommand::Connect(_)]));
+        off.click_item("scope.tabs", 1);
+        off.frame();
+        let logged = off.app.logs.entries().len();
+        off.click("scope.export.csv");
+        off.click("scope.export.screenshot");
+        assert_eq!(off.app.logs.entries().len(), logged);
+    }
+
+    #[test]
+    fn the_tab_body_scrolls_instead_of_pushing_the_sections() {
+        // The smallest window while averaging: about 100 px are left for the tab body.
+        let mut bench = Bench::scope([1200.0, 740.0], &[DemoState::Wide, DemoState::TabDevice]);
+        let region = bench.rect("scope.region.inspector");
+        let tabs = bench.rect("scope.tabs");
+        assert!(region.contains_rect(tabs));
+        assert!(tabs.top() >= bench.rect("scope.acquire.averages").bottom());
+        assert_eq!(bench.clipped(), Vec::<String>::new());
+
+        // At the reference size the whole Device tab is visible.
+        let bench = Bench::scope([1440.0, 900.0], &[DemoState::TabDevice]);
+        let region = bench.rect("scope.region.inspector");
+        for name in [
+            "scope.device.host",
+            "scope.device.connect",
+            "scope.device.disconnect",
+            "scope.device.refresh",
+        ] {
+            assert!(region.contains_rect(bench.rect(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_device_buttons_wrap_inside_the_padding() {
+        for size in [[1200.0, 740.0], [1440.0, 900.0]] {
+            let bench = Bench::scope(size, &[DemoState::TabDevice]);
+            let inner = bench
+                .rect("scope.region.inspector")
+                .shrink2(Vec2::new(PADDING, 0.0));
+            for name in [
+                "scope.device.connect",
+                "scope.device.disconnect",
+                "scope.device.refresh",
+            ] {
+                let rect = bench.rect(name);
+                assert!(
+                    inner.left() <= rect.left() && rect.right() <= inner.right(),
+                    "{size:?} {name} at {rect:?} leaves {inner:?}"
+                );
+            }
+        }
     }
 }

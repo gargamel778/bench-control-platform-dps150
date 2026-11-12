@@ -30,7 +30,6 @@ pub enum InspectorTab {
 /// Session state of the oscilloscope page. Not saved. Later tasks add fields.
 #[derive(Debug, Default)]
 pub struct ScopeUi {
-    #[allow(dead_code)] // until Task 11
     pub tab: InspectorTab,
     pub drawer_open: bool,
     /// The value being typed, if any.
