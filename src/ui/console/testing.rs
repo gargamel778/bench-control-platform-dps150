@@ -14,6 +14,7 @@ use crate::app::capture::{DemoState, DemoVariant};
 use crate::app::{DevOptions, HomeControlApp};
 use crate::core::types::{AppTab, UiMode};
 use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
+use crate::ui::console::controls::{self, id};
 use crate::ui::console::theme;
 
 /// Length of a frame unless a helper says otherwise.
@@ -21,11 +22,6 @@ const FRAME_DT: f64 = 1.0 / 60.0;
 
 /// Frame length while a button is held.
 const HOLD_DT: f64 = 0.05;
-
-/// The egui id of the control called `name` (as `controls::id`, Task 4).
-fn id(name: &str) -> egui::Id {
-    egui::Id::new(name)
-}
 
 /// What a test drives: an egui context and a way to run one frame of it.
 pub(crate) trait Driver {
@@ -73,6 +69,8 @@ pub(crate) trait Driver {
         }
     }
 
+    /// Clicks 1/30 s apart count as double and triple clicks in egui; each
+    /// still reports `clicked()`, so controls react to `clicked()` only.
     fn click_button(&mut self, pos: Pos2, button: PointerButton) {
         self.step(
             vec![Event::PointerMoved(pos), pointer_button(pos, button, true)],
@@ -237,9 +235,11 @@ impl Bench {
         self.commands.try_iter().collect()
     }
 
-    /// Texts a control had to cut. Empty until Task 4.
+    /// Texts a control had to cut in one frame.
     pub fn clipped(&mut self) -> Vec<String> {
-        Vec::new()
+        controls::take_clipped();
+        self.frame();
+        controls::take_clipped()
     }
 }
 

@@ -3,6 +3,8 @@
 //! `HomeControlApp` state as the Classic card UI.
 
 #[allow(dead_code)] // until Task 6
+pub mod controls;
+#[allow(dead_code)] // until Task 6
 pub mod format;
 pub mod logs;
 pub mod scope;
