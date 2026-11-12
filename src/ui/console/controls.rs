@@ -739,31 +739,41 @@ struct Hold {
     held: f64,
     seen: f64,
     reported: u32,
+    /// When the press it belongs to began.
+    since: Option<f64>,
 }
+
+/// The most time one frame adds to a hold: a stalled frame owes one repeat
+/// at most.
+const MAX_HOLD_FRAME: f64 = 0.1;
 
 /// Steps the held or clicked stepper button `response` owes this frame. It
 /// repeats only while the primary button is down on it and the pointer is
 /// over it; time spent off the button does not count.
 fn button_steps(ui: &Ui, response: &Response) -> u32 {
     let key = response.id.with("held");
-    let (now, primary, pointer) = ui.input(|input| {
+    let (now, primary, pointer, since) = ui.input(|input| {
         (
             input.time,
             input.pointer.primary_down(),
             input.pointer.latest_pos(),
+            input.pointer.press_start_time(),
         )
     });
     let down = ui.is_enabled() && primary && response.is_pointer_button_down_on();
     let previous: Option<Hold> = ui.data(|data| data.get_temp(key));
     let (mut steps, reported) = if down {
         let over = pointer.is_some_and(|pos| response.rect.contains(pos));
-        let mut hold = previous.unwrap_or(Hold {
+        // A hold of an earlier press, left over because the control was not
+        // drawn when it ended, does not count.
+        let mut hold = previous.filter(|hold| hold.since == since).unwrap_or(Hold {
             held: 0.0,
             seen: now,
             reported: 0,
+            since,
         });
         if over {
-            hold.held += now - hold.seen;
+            hold.held += (now - hold.seen).clamp(0.0, MAX_HOLD_FRAME);
         }
         hold.seen = now;
         let due = repeats_due(hold.held).max(hold.reported);
@@ -1332,6 +1342,42 @@ mod tests {
         }
         stage.step(vec![primary(away, false)], 1.0 / 60.0);
         assert_eq!(stage.state.steps, 0);
+    }
+
+    #[test]
+    fn a_long_frame_or_a_stale_hold_pays_out_at_most_one_step() {
+        let mut stage = stage();
+        let plus = stage.part("t.stepper", "plus").center();
+        let primary = |pressed| Event::PointerButton {
+            pos: plus,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        // One frame of 5 s with the button held.
+        stage.step(vec![Event::PointerMoved(plus), primary(true)], 1.0 / 60.0);
+        stage.step(vec![], 5.0);
+        stage.step(vec![primary(false)], 1.0 / 60.0);
+        assert!(stage.state.steps <= 1, "{} steps", stage.state.steps);
+
+        // A hold left over from a press whose end the control did not see,
+        // found while the button is down again.
+        stage.state.steps = 0;
+        stage.step(vec![Event::PointerMoved(plus), primary(true)], 1.0 / 60.0);
+        let key = id("t.stepper").with("plus").with("held");
+        let stale = Hold {
+            held: 1.0,
+            seen: 0.0,
+            reported: 7,
+            since: Some(0.0),
+        };
+        stage.ctx().data_mut(|data| data.insert_temp(key, stale));
+        for _ in 0..4 {
+            stage.step(vec![], 0.05); // 0.2 s: below the repeat delay
+        }
+        assert_eq!(stage.state.steps, 0);
+        stage.step(vec![primary(false)], 1.0 / 60.0);
+        assert_eq!(stage.state.steps, 1); // the click
     }
 
     #[test]
