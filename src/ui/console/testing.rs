@@ -69,13 +69,15 @@ pub(crate) trait Driver {
         }
     }
 
-    /// Clicks 1/30 s apart count as double and triple clicks in egui; each
-    /// still reports `clicked()`, so controls react to `clicked()` only.
+    /// The pointer moves to `pos` in one frame, presses in the next and
+    /// releases in the one after, as a hand does: egui resolves a press
+    /// against the widgets of the frame before it, so the press finds what
+    /// the move frame drew. Clicks 0.05 s apart count as double and triple
+    /// clicks in egui; each still reports `clicked()`, so controls react to
+    /// `clicked()` only.
     fn click_button(&mut self, pos: Pos2, button: PointerButton) {
-        self.step(
-            vec![Event::PointerMoved(pos), pointer_button(pos, button, true)],
-            FRAME_DT,
-        );
+        self.step(vec![Event::PointerMoved(pos)], FRAME_DT);
+        self.step(vec![pointer_button(pos, button, true)], FRAME_DT);
         self.step(vec![pointer_button(pos, button, false)], FRAME_DT);
     }
 
@@ -98,11 +100,12 @@ pub(crate) trait Driver {
         self.click_at(pos);
     }
 
-    /// Open the dropdown `name` and click its row `row`. A popup is laid out
-    /// in the wrong place for its first two frames.
+    /// Open the dropdown `name` and click its row `row`. The popup appears
+    /// in the release frame of the click, where one that opens upwards is
+    /// not in its place yet; the frame after that has it in place.
     fn pick(&mut self, name: &str, row: usize) {
         self.click(name);
-        self.frames(2);
+        self.frame();
         self.click_item(name, row);
     }
 
@@ -383,6 +386,40 @@ mod tests {
             let rect = Rect::from_min_size(Pos2::new(state.1, 20.0), Vec2::splat(30.0));
             ui.interact(rect, id("bench.probe"), eframe::egui::Sense::click());
         }
+    }
+
+    /// A small button `bench.under`, drawn every frame, and while `cover`
+    /// a big button `bench.cover` on top of it for one frame.
+    #[derive(Default)]
+    struct Covered {
+        cover: bool,
+        under_clicks: usize,
+        cover_clicks: usize,
+    }
+
+    fn covered(ui: &mut eframe::egui::Ui, state: &mut Covered) {
+        let under = Rect::from_min_size(Pos2::new(40.0, 40.0), Vec2::splat(20.0));
+        let sense = eframe::egui::Sense::click();
+        if ui.interact(under, id("bench.under"), sense).clicked() {
+            state.under_clicks += 1;
+        }
+        if state.cover {
+            let cover = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::splat(60.0));
+            if ui.interact(cover, id("bench.cover"), sense).clicked() {
+                state.cover_clicks += 1;
+            }
+            state.cover = false;
+        }
+    }
+
+    #[test]
+    fn a_click_finds_the_control_drawn_when_it_starts() {
+        let mut stage = Stage::new(Covered::default(), covered);
+        stage.state.cover = true;
+        stage.frame(); // the cover is drawn once, then never again
+        assert!(stage.shown("bench.cover"));
+        stage.click("bench.under");
+        assert_eq!((stage.state.under_clicks, stage.state.cover_clicks), (1, 0));
     }
 
     #[test]

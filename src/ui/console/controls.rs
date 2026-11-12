@@ -568,10 +568,6 @@ pub fn menu(
     .flatten();
     if picked.is_some() {
         ui.memory_mut(|memory| memory.close_popup());
-        // egui finds the widget under the next press among those of the
-        // pass before it. A pass without the closed list keeps that press
-        // from landing on one of its rows.
-        ui.ctx().request_discard("a menu closed");
         activated(name);
     }
     picked
@@ -830,15 +826,11 @@ pub fn stepper(
     } else {
         ui.skip_ahead_auto_ids(OPEN_FIELD_AUTO_IDS);
     }
-    if !is_open(edit, name) {
-        // Also in the frame its field closes: the next press finds the
-        // value on top of the field.
+    if !was_open {
         let response = pointing(ui.interact(middle, id(name).with("value"), Sense::click()));
         if response.clicked() {
             open(ui, name, value.edit_text, edit);
         }
-    }
-    if !was_open {
         let color = if value.pending { p.warn } else { p.text };
         let galley = fitted(ui, value.text, font, color, slot - 8.0);
         paint_centered(ui, middle, galley);
@@ -910,17 +902,12 @@ pub fn value_field(
     } else {
         ui.skip_ahead_auto_ids(OPEN_FIELD_AUTO_IDS);
     }
-    if is_open(edit, name) {
+    if was_open {
         return typed;
     }
-    // Also in the frame its field closes: the next press finds the value on
-    // top of the field.
     let response = pointing(ui.interact(rect, id(name).with("value"), Sense::click()));
     if response.clicked() {
         open(ui, name, value.edit_text, edit);
-    }
-    if was_open {
-        return typed;
     }
     if !framed && response.hovered() {
         ui.painter().rect_stroke(
