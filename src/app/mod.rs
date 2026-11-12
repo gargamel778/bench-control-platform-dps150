@@ -224,6 +224,8 @@ pub struct HomeControlApp {
     pub(crate) fnb58_trend_quantity: TrendQuantity,
     pub(crate) fnb58_trend_window_s: f64,
     pub(crate) fnb58_recording: Option<RecordingStatus>,
+    // New interface
+    pub(crate) console: ui::console::ConsoleState,
 }
 
 impl HomeControlApp {
@@ -343,6 +345,7 @@ impl HomeControlApp {
             fnb58_trend_quantity: TrendQuantity::Current,
             fnb58_trend_window_s: 60.0,
             fnb58_recording: None,
+            console: Default::default(),
         };
 
         // Always start with the standard preset, built for the real window
@@ -370,7 +373,10 @@ impl HomeControlApp {
 
         match app.demo {
             // Demo mode shows sample data; it has no workers to start.
-            Some(variant) => demo::apply(&mut app, variant),
+            Some(variant) => {
+                demo::apply(&mut app, variant);
+                demo::apply_states(&mut app, &dev.states);
+            }
             None => {
                 app.rigol_runtime.send(RigolCommand::SetMeasurementSlots(
                     app.settings.rigol_measurement_slots.clone(),
@@ -498,6 +504,10 @@ impl HomeControlApp {
     }
 
     pub(crate) fn refresh_rigol_waveform(&mut self) {
+        // No worker would ever answer: the status would stay "Fetching".
+        if self.rigol_runtime.is_idle() {
+            return;
+        }
         if self.rigol_waveform_status == WaveformStatus::Fetching {
             return;
         }
@@ -778,6 +788,10 @@ impl HomeControlApp {
     }
 
     pub(crate) fn fetch_screenshot(&mut self) {
+        // No worker would ever answer: the status would stay "Fetching".
+        if self.rigol_runtime.is_idle() {
+            return;
+        }
         if self.screenshot_status == ScreenshotStatus::Fetching {
             return;
         }
@@ -1260,6 +1274,15 @@ impl HomeControlApp {
     }
 
     fn pick_save_file(&mut self, suggested_name: &str) -> Option<PathBuf> {
+        // Demo mode has no worker that would write the file.
+        if self.is_demo() {
+            self.record(
+                "app",
+                LogLevel::Info,
+                format!("Demo mode: {suggested_name} is not saved"),
+            );
+            return None;
+        }
         let mut dialog = FileDialog::new().set_file_name(suggested_name);
         if let Some(dir) = &self.settings.export_dir {
             dialog = dialog.set_directory(dir);
@@ -2197,6 +2220,35 @@ mod tests {
         assert_eq!(app.hanmatek_runtime.receiver().try_recv().err(), closed);
         assert_eq!(app.fnirsi_runtime.receiver().try_recv().err(), closed);
         assert_eq!(app.fnb58_runtime.receiver().try_recv().err(), closed);
+    }
+
+    #[test]
+    fn demo_mode_starts_nothing_that_waits_for_an_answer() {
+        use super::{
+            DevOptions, HomeControlApp, ScreenshotStatus, WaveformStatus, capture::DemoVariant,
+        };
+
+        // As under HCP_DEMO: handles without a worker.
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let dev = DevOptions {
+            demo: Some(DemoVariant::Connected),
+            ..Default::default()
+        };
+        let mut app = HomeControlApp::new(&cc, dev);
+        assert!(app.rigol_runtime.is_idle());
+
+        app.refresh_rigol_waveform();
+        assert_eq!(app.rigol_waveform_status, WaveformStatus::Ready);
+        app.fetch_screenshot();
+        assert_eq!(app.screenshot_status, ScreenshotStatus::Idle);
+
+        // No file dialog either; one log line per attempt instead.
+        let logged = app.logs.entries().len();
+        app.export_rigol_waveform();
+        app.save_rigol_screenshot();
+        app.start_fnb58_recording();
+        assert_eq!(app.logs.entries().len(), logged + 3);
+        assert!(app.logs.entries().back().unwrap().message.starts_with("Demo mode: fnb58-"));
     }
 
     #[test]

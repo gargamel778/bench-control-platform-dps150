@@ -22,6 +22,51 @@ pub enum DemoVariant {
     Mixed,
 }
 
+/// A state the demo data is put in after it was applied (`HCP_STATE`), so
+/// that rare views can be looked at and tested without instruments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DemoState {
+    /// The scope is disconnected.
+    ScopeOff,
+    /// The scope failed to connect.
+    ScopeFailed,
+    /// No channel is shown in the plot.
+    NoChannel,
+    /// No waveform has been fetched.
+    NoWaveform,
+    /// The last waveform fetch failed.
+    WaveError,
+    /// Realistic values that are as long as they get, four channels on.
+    Wide,
+    /// The SCPI drawer is open and has four entries.
+    Drawer,
+    /// The inspector shows its Export tab.
+    TabExport,
+    /// The inspector shows its Device tab.
+    TabDevice,
+    /// The plot fits the data instead of showing the scope screen.
+    Fit,
+    /// All four cursors are placed and T2 is armed.
+    Armed,
+}
+
+impl DemoState {
+    /// The `HCP_STATE` token of every state.
+    pub const ALL: [(&'static str, DemoState); 11] = [
+        ("scope-off", DemoState::ScopeOff),
+        ("scope-failed", DemoState::ScopeFailed),
+        ("no-channel", DemoState::NoChannel),
+        ("no-waveform", DemoState::NoWaveform),
+        ("wave-error", DemoState::WaveError),
+        ("wide", DemoState::Wide),
+        ("drawer", DemoState::Drawer),
+        ("tab-export", DemoState::TabExport),
+        ("tab-device", DemoState::TabDevice),
+        ("fit", DemoState::Fit),
+        ("armed", DemoState::Armed),
+    ];
+}
+
 /// Options from the `HCP_*` environment variables.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DevOptions {
@@ -30,6 +75,8 @@ pub struct DevOptions {
     pub tab: Option<AppTab>,
     pub window: Option<[f32; 2]>,
     pub capture: Option<PathBuf>,
+    /// Applied in this order after the demo data.
+    pub states: Vec<DemoState>,
 }
 
 impl DevOptions {
@@ -84,6 +131,10 @@ impl DevOptions {
             ),
         };
         let capture = get("HCP_CAPTURE").map(PathBuf::from);
+        let states = match get("HCP_STATE") {
+            None => Vec::new(),
+            Some(text) => parse_states(&text)?,
+        };
 
         if demo.is_none() {
             let set = [
@@ -91,6 +142,7 @@ impl DevOptions {
                 ("HCP_TAB", tab.is_some()),
                 ("HCP_WINDOW", window.is_some()),
                 ("HCP_CAPTURE", capture.is_some()),
+                ("HCP_STATE", !states.is_empty()),
             ];
             if let Some((name, _)) = set.iter().find(|(_, is_set)| *is_set) {
                 return Err(format!(
@@ -105,8 +157,31 @@ impl DevOptions {
             tab,
             window,
             capture,
+            states,
         })
     }
+}
+
+/// A comma-separated list of `DemoState` tokens; blanks around a token are
+/// ignored.
+fn parse_states(text: &str) -> Result<Vec<DemoState>, String> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .map(|token| {
+            DemoState::ALL
+                .iter()
+                .find(|(name, _)| *name == token)
+                .map(|(_, state)| *state)
+                .ok_or_else(|| {
+                    let names: Vec<&str> = DemoState::ALL.iter().map(|(name, _)| *name).collect();
+                    format!(
+                        "HCP_STATE: unknown state \"{token}\"; known states: {}",
+                        names.join(", ")
+                    )
+                })
+        })
+        .collect()
 }
 
 /// `<width>x<height>` in points, both positive.
@@ -212,5 +287,31 @@ mod tests {
         assert!(parse(&[("HCP_DEMO", "1"), ("HCP_WINDOW", "wide")]).is_err());
         assert!(parse(&[("HCP_DEMO", "1"), ("HCP_TAB", "settings")]).is_err());
         assert!(parse(&[("HCP_DEMO", "yes")]).is_err());
+    }
+
+    #[test]
+    fn parses_state_tokens() {
+        use super::DemoState;
+        let options =
+            parse(&[("HCP_DEMO", "1"), ("HCP_STATE", "wide, drawer,tab-device")]).unwrap();
+        assert_eq!(
+            options.states,
+            vec![DemoState::Wide, DemoState::Drawer, DemoState::TabDevice]
+        );
+        assert!(parse(&[("HCP_DEMO", "1")]).unwrap().states.is_empty());
+        for (token, state) in DemoState::ALL {
+            let options = parse(&[("HCP_DEMO", "1"), ("HCP_STATE", token)]).unwrap();
+            assert_eq!(options.states, vec![state], "{token}");
+        }
+    }
+
+    #[test]
+    fn state_tokens_need_demo_mode_and_known_names() {
+        assert!(parse(&[("HCP_STATE", "wide")]).is_err());
+        let error = parse(&[("HCP_DEMO", "1"), ("HCP_STATE", "wide,sideways")]).unwrap_err();
+        assert!(
+            error.contains("sideways") && error.contains("scope-off"),
+            "{error}"
+        );
     }
 }

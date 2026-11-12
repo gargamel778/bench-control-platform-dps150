@@ -6,8 +6,8 @@ use std::f64::consts::PI;
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
 
-use super::capture::DemoVariant;
-use super::{HomeControlApp, WaveformStatus};
+use super::capture::{DemoState, DemoVariant};
+use super::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
 use crate::core::logging::LogLevel;
 use crate::core::types::ConnectionState;
 use crate::devices::fnb58::model::{Fnb58Reading, Totals};
@@ -16,11 +16,12 @@ use crate::devices::fnirsi::model::{self as fnirsi, FnirsiSnapshot, RegulationMo
 use crate::devices::hanmatek::model::{self as hanmatek, HanmatekSnapshot};
 use crate::devices::rigol::model::{
     AcquireType, BandwidthLimit, ChannelCoupling, ChannelSnapshot, Field, InstrumentIdentity,
-    MeasurementResult, MeasurementSlotResult, MemoryDepth, RigolSnapshot, RigolWaveform, RunState,
-    TimebaseSnapshot, TriggerSlope, TriggerSnapshot, TriggerSource, TriggerSweep,
-    default_measurement_slots,
+    MeasurementKind, MeasurementResult, MeasurementSlotConfig, MeasurementSlotResult, MemoryDepth,
+    RigolSnapshot, RigolWaveform, RunState, TimebaseSnapshot, TriggerSlope, TriggerSnapshot,
+    TriggerSource, TriggerSweep, default_measurement_slots,
 };
 use crate::transport::hid::HidDeviceSummary;
+use crate::ui::console::scope::InspectorTab;
 
 const RIGOL_HOST: &str = "192.168.1.50";
 const HANMATEK_PORT: &str = "/dev/cu.usbserial-1420";
@@ -28,6 +29,15 @@ const FNIRSI_PORT: &str = "/dev/cu.usbmodem14201";
 const FNIRSI_ERROR: &str =
     "Failed to open /dev/cu.usbmodem14201: No such file or directory (os error 2)";
 const RECORDING_FILE: &str = "fnb58-20261111-193855.csv";
+const RIGOL_CONNECT_ERROR: &str =
+    "Failed to connect to 192.168.1.50:5555: Connection refused (os error 61)";
+const RIGOL_WAVEFORM_ERROR: &str =
+    "Waveform refresh failed: timed out waiting for a response from 192.168.1.50:5555";
+
+/// Wide data: a fine-adjusted timebase of 123.5 us/div at -123.4 ms.
+const WIDE_SCALE_S: f64 = 123.5e-6;
+const WIDE_OFFSET_S: f64 = -123.4e-3;
+const WIDE_STEP_S: f64 = 1.235e-6;
 
 /// Waveforms cover the scope screen: 10 divisions of 200 us.
 const WAVE_POINTS: usize = 1000;
@@ -124,6 +134,145 @@ pub(crate) fn rigol_waveforms() -> Vec<RigolWaveform> {
         fetched_at: SystemTime::now(),
     };
     vec![trace(1, square_wave), trace(2, rc_response)]
+}
+
+/// `rigol_snapshot()` with values that are as long as they get: all four
+/// channels on, fine-adjusted settings, averaging and long measurements.
+pub(crate) fn rigol_snapshot_wide() -> RigolSnapshot {
+    let channel = |channel: u8,
+                   scale: f64,
+                   offset: f64,
+                   coupling: ChannelCoupling,
+                   probe: f64,
+                   limit: BandwidthLimit,
+                   inverted: bool| ChannelSnapshot {
+        channel,
+        enabled: Field::ok(true),
+        scale_volts: Field::ok(scale),
+        offset_volts: Field::ok(offset),
+        coupling: Field::ok(coupling),
+        probe_ratio: Field::ok(probe),
+        bandwidth_limit: Field::ok(limit),
+        inverted: Field::ok(inverted),
+    };
+    let measurements = wide_measurement_slots()
+        .into_iter()
+        .zip([-123.4e6, -1.234e-3, 1.25e6, 0.1234])
+        .map(|(config, value)| MeasurementSlotResult {
+            result: Field::ok(MeasurementResult {
+                kind: config.kind,
+                channel: config.channel,
+                value,
+            }),
+            config,
+        })
+        .collect();
+
+    RigolSnapshot {
+        run_state: Field::ok(RunState::Single),
+        acquire_type: Field::ok(AcquireType::Average),
+        memory_depth: Field::ok(MemoryDepth::K100),
+        sample_rate: Field::ok(1.25e9),
+        averages: Field::ok(65536),
+        timebase: TimebaseSnapshot {
+            scale_seconds: Field::ok(WIDE_SCALE_S),
+            offset_seconds: Field::ok(WIDE_OFFSET_S),
+        },
+        channels: vec![
+            channel(
+                1,
+                0.1235,
+                -0.1503,
+                ChannelCoupling::Gnd,
+                1000.0,
+                BandwidthLimit::Mhz20,
+                true,
+            ),
+            channel(
+                2,
+                0.5,
+                -12.35,
+                ChannelCoupling::Dc,
+                10.0,
+                BandwidthLimit::Off,
+                false,
+            ),
+            channel(
+                3,
+                2.0,
+                1.5,
+                ChannelCoupling::Ac,
+                1.0,
+                BandwidthLimit::Off,
+                false,
+            ),
+            channel(
+                4,
+                0.02,
+                0.0,
+                ChannelCoupling::Dc,
+                10.0,
+                BandwidthLimit::Mhz20,
+                false,
+            ),
+        ],
+        trigger: TriggerSnapshot {
+            source: Field::ok(TriggerSource::Channel(4)),
+            level_volts: Field::ok(-0.1503),
+            sweep_mode: Field::ok(TriggerSweep::Normal),
+            slope: Field::ok(TriggerSlope::Either),
+        },
+        measurements,
+        ..rigol_snapshot()
+    }
+}
+
+/// The measurement slots of the wide data.
+fn wide_measurement_slots() -> Vec<MeasurementSlotConfig> {
+    [
+        (4, MeasurementKind::PositiveSlewRate),
+        (3, MeasurementKind::PeriodArea),
+        (2, MeasurementKind::Frequency),
+        (1, MeasurementKind::PeriodicVrms),
+    ]
+    .into_iter()
+    .map(|(channel, kind)| MeasurementSlotConfig { channel, kind })
+    .collect()
+}
+
+/// Four traces over the ten divisions of `rigol_snapshot_wide()`, each on
+/// the screen of its own channel: from `c` to `c + a` divisions off the
+/// centre line.
+pub(crate) fn rigol_waveforms_wide() -> Vec<RigolWaveform> {
+    let scope = rigol_snapshot_wide();
+    let x_origin = WIDE_OFFSET_S - 5.0 * WIDE_SCALE_S;
+    let trace = |channel: u8, centre: f64, amplitude: f64, shape: fn(f64) -> f64| {
+        let settings = &scope.channels[usize::from(channel - 1)];
+        let scale = settings.scale_volts.value.unwrap_or(1.0);
+        let offset = settings.offset_volts.value.unwrap_or(0.0);
+        RigolWaveform {
+            channel,
+            points: (0..WAVE_POINTS)
+                .map(|index| {
+                    let t = x_origin + index as f64 * WIDE_STEP_S;
+                    let divisions = centre + amplitude * shape(-1.0 + index as f64 * 0.002) / 3.3;
+                    [t, divisions * scale - offset]
+                })
+                .collect(),
+            sample_count: WAVE_POINTS,
+            x_increment: WIDE_STEP_S,
+            y_increment: scale / 25.0,
+            x_origin,
+            y_origin: 0.0,
+            fetched_at: SystemTime::now(),
+        }
+    };
+    vec![
+        trace(1, 2.0, 1.5, square_wave),
+        trace(2, 0.0, 1.5, rc_response),
+        trace(3, -2.0, 1.0, square_wave),
+        trace(4, -3.5, 1.0, rc_response),
+    ]
 }
 
 /// Square wave with a little ringing after each edge; `t_ms` in milliseconds.
@@ -340,6 +489,96 @@ pub(crate) fn apply(app: &mut HomeControlApp, variant: DemoVariant) {
     app.record("rigol", LogLevel::Info, "Waveform CH1, CH2 updated");
 }
 
+/// Put the demo data in `states`, in this order (`HCP_STATE`). Call after
+/// `apply`. Nothing is sent to a worker.
+pub(crate) fn apply_states(app: &mut HomeControlApp, states: &[DemoState]) {
+    for state in states {
+        match state {
+            DemoState::ScopeOff => {
+                disconnect_scope(app, ConnectionState::Disconnected);
+                app.record("rigol", LogLevel::Info, "Disconnected");
+            }
+            DemoState::ScopeFailed => {
+                disconnect_scope(app, ConnectionState::Error(RIGOL_CONNECT_ERROR.to_string()));
+                app.record("rigol", LogLevel::Error, RIGOL_CONNECT_ERROR);
+            }
+            DemoState::NoChannel => {
+                app.rigol_waveform_visible_channels = [false; 4];
+                app.rigol_waveforms.fill(None);
+                app.rigol_waveform_status = WaveformStatus::Idle;
+            }
+            DemoState::NoWaveform => {
+                app.rigol_waveforms.fill(None);
+                app.rigol_waveform_time_cursors = [None, None];
+                app.rigol_waveform_voltage_cursors = [None, None];
+                app.rigol_waveform_status = WaveformStatus::Idle;
+                app.rigol_waveform_last_fetch = None;
+            }
+            DemoState::WaveError => {
+                app.rigol_waveform_status = WaveformStatus::Error;
+                app.rigol_waveform_error = Some(RIGOL_WAVEFORM_ERROR.to_string());
+                app.record("rigol", LogLevel::Error, RIGOL_WAVEFORM_ERROR);
+            }
+            DemoState::Wide => apply_wide(app),
+            DemoState::Drawer => {
+                app.console.scope.drawer_open = true;
+                for (command, response) in [
+                    (":TRIGger:EDGE:LEVel?", "1.650000E+0"),
+                    (":ACQuire:TYPE?", "NORM"),
+                    (":TIMebase:MAIN:SCALe 2.0E-4", "OK"),
+                    (
+                        "*IDN?",
+                        "RIGOL TECHNOLOGIES,DHO924S,DHO9S254400123,00.01.04",
+                    ),
+                ] {
+                    app.push_console_entry(command.to_string(), Some(response.to_string()), None);
+                }
+            }
+            DemoState::TabExport => app.console.scope.tab = InspectorTab::Export,
+            DemoState::TabDevice => app.console.scope.tab = InspectorTab::Device,
+            DemoState::Fit => app.rigol_waveform_screen_view = false,
+            DemoState::Armed => {
+                app.reset_rigol_waveform_cursors();
+                app.rigol_waveform_cursor_target = Some(WaveformCursorTarget::TimeB);
+            }
+        }
+    }
+}
+
+/// What the app does when the scope reports `state` after a disconnect.
+fn disconnect_scope(app: &mut HomeControlApp, state: ConnectionState) {
+    app.rigol_connection = state;
+    app.screenshot_status = ScreenshotStatus::Idle;
+    app.rigol_waveform_status = WaveformStatus::Idle;
+    app.rigol_waveforms.fill(None);
+    app.rigol_waveform_error = None;
+    app.rigol_waveform_last_fetch = None;
+    app.rigol_waveform_time_cursors = [None, None];
+    app.rigol_waveform_voltage_cursors = [None, None];
+    app.rigol_waveform_cursor_target = None;
+    app.rigol_snapshot = None;
+    app.clear_rigol_inputs();
+}
+
+/// The wide data of the scope, all four channels shown, focus on CH1.
+fn apply_wide(app: &mut HomeControlApp) {
+    let scope = rigol_snapshot_wide();
+    app.settings.rigol_measurement_slots = wide_measurement_slots();
+    app.clear_rigol_inputs();
+    app.seed_rigol_inputs(&scope);
+    app.rigol_snapshot = Some(scope);
+    for waveform in rigol_waveforms_wide() {
+        let index = usize::from(waveform.channel - 1);
+        app.rigol_waveforms[index] = Some(waveform);
+    }
+    app.rigol_waveform_visible_channels = [true; 4];
+    app.rigol_waveform_channel = 1;
+    app.rigol_waveform_status = WaveformStatus::Ready;
+    app.rigol_waveform_error = None;
+    app.rigol_waveform_last_fetch = Some(Instant::now());
+    app.reset_rigol_waveform_cursors();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,5 +644,104 @@ mod tests {
         assert!((last.current - 0.4213).abs() < 1e-9);
         assert!((last.totals.energy_wh - 0.128412).abs() < 1e-9);
         assert_eq!(fnb58_recording().rows, 19_200);
+    }
+
+    #[test]
+    fn wide_demo_data_has_long_values_on_four_channels() {
+        use crate::devices::rigol::model::AcquireType;
+        let scope = rigol_snapshot_wide();
+        assert!(
+            scope
+                .channels
+                .iter()
+                .all(|channel| channel.enabled.value == Some(true))
+        );
+        assert_eq!(scope.timebase.scale_seconds.value, Some(123.5e-6));
+        assert_eq!(scope.timebase.offset_seconds.value, Some(-123.4e-3));
+        assert_eq!(scope.trigger.level_volts.value, Some(-0.1503));
+        assert_eq!(scope.sample_rate.value, Some(1.25e9));
+        assert_eq!(scope.acquire_type.value, Some(AcquireType::Average));
+        assert_eq!(scope.channels[0].probe_ratio.value, Some(1000.0));
+
+        let waves = rigol_waveforms_wide();
+        assert_eq!(
+            waves.iter().map(|wave| wave.channel).collect::<Vec<_>>(),
+            vec![1, 2, 3, 4]
+        );
+        for wave in &waves {
+            // Every trace lies on the screen of its own channel: within 4 divisions.
+            let channel = &scope.channels[usize::from(wave.channel - 1)];
+            let scale = channel.scale_volts.value.unwrap();
+            let offset = channel.offset_volts.value.unwrap();
+            let (low, high) = wave.voltage_range().unwrap();
+            assert!((low + offset) / scale > -4.0, "CH{}", wave.channel);
+            assert!((high + offset) / scale < 4.0, "CH{}", wave.channel);
+            // Ten divisions of 123.5 us around the timebase offset.
+            let (start, _) = wave.time_range().unwrap();
+            assert!((start - (-123.4e-3 - 5.0 * 123.5e-6)).abs() < 1e-9);
+            assert!((wave.x_increment * wave.sample_count as f64 - 1.235e-3).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn states_change_what_the_scope_page_starts_with() {
+        use crate::app::WaveformCursorTarget;
+        use crate::app::capture::DemoState;
+        use crate::devices::rigol::model::MeasurementKind;
+        use crate::ui::console::scope::InspectorTab;
+        use crate::ui::console::testing::Bench;
+        let app = |states: &[DemoState]| Bench::scope([1440.0, 900.0], states).app;
+
+        let off = app(&[DemoState::ScopeOff]);
+        assert_eq!(off.rigol_connection, ConnectionState::Disconnected);
+        assert!(off.rigol_snapshot.is_none());
+        assert!(off.rigol_waveforms.iter().all(Option::is_none));
+
+        let failed = app(&[DemoState::ScopeFailed]);
+        assert!(matches!(&failed.rigol_connection,
+            ConnectionState::Error(text) if text.contains("Connection refused")));
+
+        assert!(
+            app(&[DemoState::NoChannel])
+                .visible_enabled_rigol_waveform_channels()
+                .is_empty()
+        );
+
+        let empty = app(&[DemoState::NoWaveform]);
+        assert!(empty.primary_rigol_waveform().is_none());
+        assert_eq!(empty.rigol_waveform_status, WaveformStatus::Idle);
+
+        let error = app(&[DemoState::WaveError]);
+        assert_eq!(error.rigol_waveform_status, WaveformStatus::Error);
+        assert!(error.rigol_waveform_error.is_some());
+
+        let all = app(&[
+            DemoState::Wide,
+            DemoState::Drawer,
+            DemoState::TabDevice,
+            DemoState::Fit,
+            DemoState::Armed,
+        ]);
+        assert_eq!(
+            all.visible_enabled_rigol_waveform_channels(),
+            vec![1, 2, 3, 4]
+        );
+        assert_eq!(
+            all.settings.rigol_measurement_slots[0].kind,
+            MeasurementKind::PositiveSlewRate
+        );
+        assert!(all.console.scope.drawer_open);
+        assert_eq!(all.rigol_console_history.len(), 4);
+        assert_eq!(all.console.scope.tab, InspectorTab::Device);
+        assert!(!all.rigol_waveform_screen_view);
+        assert_eq!(
+            all.rigol_waveform_cursor_target,
+            Some(WaveformCursorTarget::TimeB)
+        );
+        assert!(
+            all.rigol_waveform_voltage_cursors
+                .iter()
+                .all(Option::is_some)
+        );
     }
 }

@@ -44,7 +44,7 @@ use crate::transport::tcp::TcpConnection;
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Commands sent from the UI thread to the Rigol worker thread.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum RigolCommand {
     Connect(RigolConfig),
     Disconnect,
@@ -129,6 +129,7 @@ pub struct RigolRuntimeHandle {
     sender: Sender<RigolCommand>,
     receiver: Receiver<RigolEvent>,
     join: Option<JoinHandle<()>>,
+    idle: bool,
 }
 
 impl RigolRuntimeHandle {
@@ -142,6 +143,7 @@ impl RigolRuntimeHandle {
             sender: command_tx,
             receiver: event_rx,
             join: Some(join),
+            idle: false,
         }
     }
 
@@ -155,7 +157,28 @@ impl RigolRuntimeHandle {
             sender: command_tx,
             receiver: event_rx,
             join: None,
+            idle: true,
         }
+    }
+
+    /// No worker thread behind this handle: commands go nowhere and no answer comes.
+    pub fn is_idle(&self) -> bool {
+        self.idle
+    }
+
+    /// No worker either, but the commands can be read back. For tests.
+    #[cfg(test)]
+    pub fn probe() -> (Self, Receiver<RigolCommand>) {
+        let (command_tx, command_rx) = unbounded();
+        let (_, event_rx) = unbounded();
+
+        let handle = Self {
+            sender: command_tx,
+            receiver: event_rx,
+            join: None,
+            idle: false,
+        };
+        (handle, command_rx)
     }
 
     pub fn send(&self, command: RigolCommand) {

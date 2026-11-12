@@ -1,0 +1,370 @@
+#![allow(dead_code)]
+//! Test only: the new interface without a window. `Bench` runs the whole app
+//! on the oscilloscope page, `Stage` a single control or two; both are
+//! driven through `Driver`. A tool box: not every helper is used by every
+//! test.
+
+use crossbeam_channel::Receiver;
+use eframe::App as _;
+use eframe::egui::{
+    self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Vec2,
+};
+
+use crate::app::capture::{DemoState, DemoVariant};
+use crate::app::{DevOptions, HomeControlApp};
+use crate::core::types::{AppTab, UiMode};
+use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
+use crate::ui::console::theme;
+
+/// Length of a frame unless a helper says otherwise.
+const FRAME_DT: f64 = 1.0 / 60.0;
+
+/// Frame length while a button is held.
+const HOLD_DT: f64 = 0.05;
+
+/// The egui id of the control called `name` (as `controls::id`, Task 4).
+fn id(name: &str) -> egui::Id {
+    egui::Id::new(name)
+}
+
+/// What a test drives: an egui context and a way to run one frame of it.
+pub(crate) trait Driver {
+    fn ctx(&self) -> &egui::Context;
+
+    /// One frame with `events`; egui's clock advances by `dt` seconds.
+    fn step(&mut self, events: Vec<Event>, dt: f64);
+
+    fn frame(&mut self) {
+        self.step(vec![], FRAME_DT);
+    }
+
+    fn frames(&mut self, count: usize) {
+        for _ in 0..count {
+            self.frame();
+        }
+    }
+
+    /// Whether the control called `name` was drawn in the last frame.
+    fn shown(&self, name: &str) -> bool {
+        self.ctx().read_response(id(name)).is_some()
+    }
+
+    /// Where the control called `name` was drawn in the last frame.
+    fn rect(&self, name: &str) -> Rect {
+        match self.ctx().read_response(id(name)) {
+            Some(response) => response.rect,
+            None => panic!("{name} was not drawn"),
+        }
+    }
+
+    /// Where the part `part` of the control called `name` was drawn.
+    fn part(&self, name: &str, part: &str) -> Rect {
+        match self.ctx().read_response(id(name).with(part)) {
+            Some(response) => response.rect,
+            None => panic!("{name} {part} was not drawn"),
+        }
+    }
+
+    /// Where the segment, tab or menu row `index` of `name` was drawn.
+    fn item(&self, name: &str, index: usize) -> Rect {
+        match self.ctx().read_response(id(name).with(index)) {
+            Some(response) => response.rect,
+            None => panic!("{name} {index} was not drawn"),
+        }
+    }
+
+    fn click_button(&mut self, pos: Pos2, button: PointerButton) {
+        self.step(
+            vec![Event::PointerMoved(pos), pointer_button(pos, button, true)],
+            FRAME_DT,
+        );
+        self.step(vec![pointer_button(pos, button, false)], FRAME_DT);
+    }
+
+    fn click_at(&mut self, pos: Pos2) {
+        self.click_button(pos, PointerButton::Primary);
+    }
+
+    fn click(&mut self, name: &str) {
+        let pos = self.rect(name).center();
+        self.click_at(pos);
+    }
+
+    fn click_part(&mut self, name: &str, part: &str) {
+        let pos = self.part(name, part).center();
+        self.click_at(pos);
+    }
+
+    fn click_item(&mut self, name: &str, index: usize) {
+        let pos = self.item(name, index).center();
+        self.click_at(pos);
+    }
+
+    /// Open the dropdown `name` and click its row `row`. A popup is laid out
+    /// in the wrong place for its first two frames.
+    fn pick(&mut self, name: &str, row: usize) {
+        self.click(name);
+        self.frames(2);
+        self.click_item(name, row);
+    }
+
+    /// Click the field `name`, type `text` and press Enter.
+    fn type_into(&mut self, name: &str, text: &str) {
+        self.click(name);
+        self.frame();
+        self.step(vec![Event::Text(text.to_string())], FRAME_DT);
+        self.key(Key::Enter);
+    }
+
+    fn key(&mut self, key: Key) {
+        self.step(
+            vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            FRAME_DT,
+        );
+    }
+
+    fn wheel(&mut self, pos: Pos2, delta: Vec2, modifiers: Modifiers) {
+        self.step(vec![Event::PointerMoved(pos)], FRAME_DT);
+        self.frame();
+        self.step(
+            vec![Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta,
+                modifiers,
+            }],
+            FRAME_DT,
+        );
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2, button: PointerButton) {
+        self.step(
+            vec![
+                Event::PointerMoved(from),
+                pointer_button(from, button, true),
+            ],
+            FRAME_DT,
+        );
+        self.step(vec![Event::PointerMoved(from.lerp(to, 0.5))], FRAME_DT);
+        self.step(vec![Event::PointerMoved(to)], FRAME_DT);
+        self.step(vec![pointer_button(to, button, false)], FRAME_DT);
+    }
+
+    /// Hold the primary button at `pos` for `seconds`.
+    fn hold(&mut self, pos: Pos2, seconds: f64) {
+        let button = PointerButton::Primary;
+        self.step(
+            vec![Event::PointerMoved(pos), pointer_button(pos, button, true)],
+            FRAME_DT,
+        );
+        let mut held = 0.0;
+        while held < seconds - 1e-9 {
+            self.step(vec![], HOLD_DT);
+            held += HOLD_DT;
+        }
+        self.step(vec![pointer_button(pos, button, false)], FRAME_DT);
+    }
+}
+
+fn pointer_button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+fn raw_input(size: Vec2, clock: f64, events: Vec<Event>) -> RawInput {
+    RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+        time: Some(clock),
+        events,
+        ..Default::default()
+    }
+}
+
+/// The whole app, headless: demo mode with all instruments connected, the new
+/// interface, the oscilloscope page, `states` applied, and a Rigol handle
+/// that records commands. Every frame runs `HomeControlApp::update`.
+pub(crate) struct Bench {
+    pub app: HomeControlApp,
+    ctx: egui::Context,
+    frame: eframe::Frame,
+    commands: Receiver<RigolCommand>,
+    size: Vec2,
+    clock: f64,
+}
+
+impl Bench {
+    /// A bench of `size` points on which two frames have run.
+    pub fn scope(size: [f32; 2], states: &[DemoState]) -> Self {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = HomeControlApp::new(
+            &cc,
+            DevOptions {
+                demo: Some(DemoVariant::Connected),
+                ui: Some(UiMode::New),
+                tab: Some(AppTab::Rigol),
+                states: states.to_vec(),
+                ..Default::default()
+            },
+        );
+        let (handle, commands) = RigolRuntimeHandle::probe();
+        app.rigol_runtime = handle;
+
+        let mut bench = Self {
+            app,
+            ctx,
+            frame: eframe::Frame::_new_kittest(),
+            commands,
+            size: Vec2::from(size),
+            clock: 0.0,
+        };
+        bench.frames(2);
+        bench
+    }
+
+    /// The commands sent to the Rigol worker since the last call.
+    pub fn sent(&mut self) -> Vec<RigolCommand> {
+        self.commands.try_iter().collect()
+    }
+
+    /// Texts a control had to cut. Empty until Task 4.
+    pub fn clipped(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+impl Driver for Bench {
+    fn ctx(&self) -> &egui::Context {
+        &self.ctx
+    }
+
+    fn step(&mut self, events: Vec<Event>, dt: f64) {
+        self.clock += dt;
+        let input = raw_input(self.size, self.clock, events);
+        let Self {
+            app, ctx, frame, ..
+        } = self;
+        let _ = ctx.run(input, |ctx| app.update(ctx, frame));
+    }
+}
+
+/// Size of the window of a `Stage`.
+const STAGE_SIZE: Vec2 = Vec2::new(600.0, 400.0);
+
+/// A single control or two, headless: `draw` runs every frame in the central
+/// panel of a 600 x 400 window with the console fonts and style.
+pub(crate) struct Stage<S> {
+    pub state: S,
+    ctx: egui::Context,
+    draw: fn(&mut egui::Ui, &mut S),
+    clock: f64,
+}
+
+impl<S> Stage<S> {
+    /// A stage on which two frames have run.
+    pub fn new(state: S, draw: fn(&mut egui::Ui, &mut S)) -> Self {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let style = std::sync::Arc::new(theme::console_style(&egui::Style::default()));
+        ctx.set_style_of(egui::Theme::Dark, style.clone());
+        ctx.set_style_of(egui::Theme::Light, style);
+
+        let mut stage = Self {
+            state,
+            ctx,
+            draw,
+            clock: 0.0,
+        };
+        stage.frames(2);
+        stage
+    }
+}
+
+impl<S> Driver for Stage<S> {
+    fn ctx(&self) -> &egui::Context {
+        &self.ctx
+    }
+
+    fn step(&mut self, events: Vec<Event>, dt: f64) {
+        self.clock += dt;
+        let input = raw_input(STAGE_SIZE, self.clock, events);
+        let Self {
+            state, ctx, draw, ..
+        } = self;
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| draw(ui, state));
+        });
+    }
+}
+
+/// Panics unless every named control lies inside `region` and no two overlap.
+pub(crate) fn assert_laid_out<N: AsRef<str>>(driver: &impl Driver, region: Rect, names: &[N]) {
+    let rects: Vec<(&str, Rect)> = names
+        .iter()
+        .map(|name| (name.as_ref(), driver.rect(name.as_ref())))
+        .collect();
+    for (name, rect) in &rects {
+        assert!(
+            region.contains_rect(*rect),
+            "{name} at {rect:?} leaves its region {region:?}"
+        );
+    }
+    for (index, (name, rect)) in rects.iter().enumerate() {
+        for (other, other_rect) in &rects[index + 1..] {
+            let overlap = rect.intersect(*other_rect);
+            assert!(
+                overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                "{name} at {rect:?} overlaps {other} at {other_rect:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Bench, Driver};
+    use crate::app::WaveformStatus;
+    use crate::devices::rigol::runtime::RigolCommand;
+
+    #[test]
+    fn the_bench_drives_the_app_and_sees_its_commands() {
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        assert!(bench.sent().is_empty());
+        bench.key(eframe::egui::Key::S);
+        assert_eq!(bench.sent(), vec![RigolCommand::Single]);
+        // A request that waits for an answer starts: the probe is not idle.
+        bench.key(eframe::egui::Key::R);
+        assert_eq!(
+            bench.sent(),
+            vec![RigolCommand::RefreshWaveforms {
+                channels: vec![1, 2]
+            }]
+        );
+        assert_eq!(bench.app.rigol_waveform_status, WaveformStatus::Fetching);
+    }
+
+    #[test]
+    fn the_bench_leaves_the_settings_file_alone() {
+        let path = crate::core::settings::settings_path().unwrap();
+        let stamp = || {
+            std::fs::metadata(&path)
+                .and_then(|meta| meta.modified())
+                .ok()
+        };
+        let before = stamp();
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        bench.app.set_rigol_waveform_rate_hz(20); // marks the settings as changed
+        bench.frame();
+        assert_eq!(stamp(), before);
+    }
+}

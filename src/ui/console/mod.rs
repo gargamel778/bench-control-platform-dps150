@@ -5,9 +5,12 @@
 #[allow(dead_code)] // until Task 6
 pub mod format;
 pub mod logs;
+pub mod scope;
 pub mod standin;
 pub mod status_bar;
 pub mod tab_bar;
+#[cfg(test)]
+pub(crate) mod testing;
 pub mod theme;
 pub mod widgets;
 
@@ -15,6 +18,12 @@ use eframe::egui::{self, Context};
 
 use crate::app::HomeControlApp;
 use crate::core::types::AppTab;
+
+/// Session state of the new interface, apart from the Classic input buffers.
+#[derive(Debug, Default)]
+pub struct ConsoleState {
+    pub scope: scope::ScopeUi,
+}
 
 /// The page the new UI shows for a stored tab. It has no Overview page: the
 /// tab bar is the overview.
