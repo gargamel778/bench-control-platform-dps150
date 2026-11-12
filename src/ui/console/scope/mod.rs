@@ -449,6 +449,22 @@ mod tests {
     }
 
     #[test]
+    fn a_window_far_below_the_minimum_panics_nowhere() {
+        use eframe::egui::{PointerButton, vec2};
+        for states in [&[][..], &[DemoState::Wide, DemoState::Drawer][..]] {
+            // 308 points: below that the shell's tab bar trips an egui debug
+            // assertion (milestone 1, not this page).
+            let mut bench = Bench::scope([308.0, 200.0], states);
+            bench.frames(3);
+            let plot = bench.rect("scope.region.plot");
+            let from = plot.center();
+            bench.drag(from, from + vec2(40.0, 20.0), PointerButton::Primary);
+            bench.drag(from, from - vec2(40.0, 20.0), PointerButton::Primary);
+            bench.frames(3);
+        }
+    }
+
+    #[test]
     fn a_disconnected_scope_shows_no_value_and_no_read_error() {
         let mut bench = Bench::scope([1440.0, 900.0], &[]);
         // The last snapshot is still there and reports CH3 as "channel disabled".

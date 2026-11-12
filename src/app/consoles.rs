@@ -1,7 +1,10 @@
 //! What the consoles of the new interface need from the app: scope values as
 //! numbers, their pending state and read errors, and the focus rule.
 
+use eframe::egui::Vec2;
+
 use super::{HomeControlApp, SteppedSetting};
+use crate::core::types::UiMode;
 use crate::devices::rigol::model::{ChannelSnapshot, Field};
 
 impl HomeControlApp {
@@ -75,6 +78,18 @@ impl HomeControlApp {
     }
 }
 
+/// The smallest inner size of the window, in egui points at zoom factor
+/// `zoom`. The fixed pages of the new interface need 1200 x 740 points at any
+/// zoom; Classic keeps the minimum the window was opened with, 1200 x 740
+/// at zoom 1.
+pub(crate) fn min_window_size(mode: UiMode, zoom: f32) -> Vec2 {
+    let size = Vec2::new(1200.0, 740.0);
+    match mode {
+        UiMode::New => size,
+        UiMode::Classic => size / zoom,
+    }
+}
+
 /// The focus channel for what the scope reports: `on` and `shown` per channel 1 to 4.
 pub(crate) fn focus_after(focus: u8, on: [bool; 4], shown: [bool; 4]) -> u8 {
     let focus_on = (1..=4).contains(&focus) && on[usize::from(focus - 1)];
@@ -90,9 +105,12 @@ pub(crate) fn focus_after(focus: u8, on: [bool; 4], shown: [bool; 4]) -> u8 {
 mod tests {
     use std::time::Duration;
 
-    use super::focus_after;
+    use eframe::egui::Vec2;
+
+    use super::{focus_after, min_window_size};
     use crate::app::SteppedSetting;
     use crate::app::capture::DemoState;
+    use crate::core::types::UiMode;
     use crate::devices::rigol::model::Field;
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::ui::console::testing::{Bench, Driver};
@@ -272,6 +290,30 @@ mod tests {
         bench.app.follow_rigol_focus();
         assert_eq!(bench.app.rigol_waveform_channel, 3);
         assert!(bench.sent().is_empty());
+    }
+
+    #[test]
+    fn the_new_interface_keeps_its_minimum_in_points_at_any_zoom() {
+        for zoom in [0.5, 1.0, 1.1, 1.3, 2.0, 3.0] {
+            assert_eq!(min_window_size(UiMode::New, zoom), Vec2::new(1200.0, 740.0));
+            // Classic: the same pixels as at zoom 1, fewer points when zoomed in.
+            assert_eq!(
+                min_window_size(UiMode::Classic, zoom) * zoom,
+                Vec2::new(1200.0, 740.0)
+            );
+        }
+    }
+
+    #[test]
+    fn the_app_sends_the_minimum_when_zoom_or_interface_change() {
+        let mut bench = bench();
+        assert_eq!(bench.app.min_size_sent, Some(Vec2::new(1200.0, 740.0)));
+        bench.ctx().set_zoom_factor(1.5);
+        bench.frames(2);
+        assert_eq!(bench.app.min_size_sent, Some(Vec2::new(1200.0, 740.0)));
+        bench.app.set_ui_mode(UiMode::Classic);
+        bench.frames(2);
+        assert_eq!(bench.app.min_size_sent, Some(Vec2::new(800.0, 740.0 / 1.5)));
     }
 
     #[test]

@@ -146,7 +146,7 @@ fn divisions(origin: f64, step: f64, range: [f64; 2]) -> Vec<(i64, f64)> {
     let margin = 1e-6;
     let first = ((range[0] - origin) / step + margin).ceil() as i64;
     let last = ((range[1] - origin) / step - margin).floor() as i64;
-    (first..=last.min(first + 200))
+    (first..=last.min(first.saturating_add(200)))
         .map(|index| (index, origin + index as f64 * step))
         .collect()
 }

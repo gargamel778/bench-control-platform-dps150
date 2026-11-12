@@ -153,6 +153,8 @@ pub struct HomeControlApp {
     console_style: Arc<egui::Style>,
     /// Interface whose style egui has at the moment.
     styled_for: Option<UiMode>,
+    /// Smallest window size last sent to the window, in egui points.
+    pub(crate) min_size_sent: Option<egui::Vec2>,
     pub(crate) status: String,
     pub(crate) logs: LogStore,
     // Rigol
@@ -284,6 +286,7 @@ impl HomeControlApp {
             classic_style,
             console_style: Arc::new(ui::console::theme::console_style(&egui::Style::default())),
             styled_for: None,
+            min_size_sent: None,
             status: "Ready".to_string(),
             logs: LogStore::default(),
             rigol_runtime,
@@ -430,6 +433,16 @@ impl HomeControlApp {
         ctx.set_style_of(egui::Theme::Dark, style.clone());
         ctx.set_style_of(egui::Theme::Light, style);
         self.styled_for = Some(mode);
+    }
+
+    /// Keep the window's minimum size right for the interface that is shown
+    /// at the current zoom; sent only when it changes.
+    fn sync_min_size(&mut self, ctx: &Context) {
+        let size = consoles::min_window_size(self.settings.ui_mode, ctx.zoom_factor());
+        if self.min_size_sent != Some(size) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(size));
+            self.min_size_sent = Some(size);
+        }
     }
 
     fn hanmatek_output_live(&self) -> bool {
@@ -1868,6 +1881,7 @@ impl eframe::App for HomeControlApp {
         self.rigol_waveform_plot_hovered = false;
 
         self.sync_style(ctx);
+        self.sync_min_size(ctx);
         if self.settings.ui_mode == UiMode::New {
             ui::console::show(self, ctx);
             self.persist_settings_if_needed();

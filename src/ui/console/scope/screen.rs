@@ -112,8 +112,12 @@ impl View {
         ]
     }
 
-    /// The view after its content was dragged by `delta` pixels.
+    /// The view after its content was dragged by `delta` pixels; unchanged
+    /// on a plot without area.
     pub fn dragged(&self, rect: Rect, delta: Vec2) -> Self {
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return *self;
+        }
         let dx = -f64::from(delta.x) / f64::from(rect.width()) * (self.x[1] - self.x[0]);
         let dy = f64::from(delta.y) / f64::from(rect.height()) * (self.y[1] - self.y[0]);
         Self {
@@ -153,7 +157,9 @@ pub fn grid_lines(range: [f64; 2], step: f64) -> Vec<f64> {
     if last < first {
         return Vec::new();
     }
-    let count = ((last - first) as usize + 1).min(MAX_GRID_LINES);
+    let count = ((last - first) as usize)
+        .saturating_add(1)
+        .min(MAX_GRID_LINES);
     (0..count)
         .map(|index| (first + index as f64) * step)
         .collect()
@@ -200,6 +206,19 @@ mod tests {
 
     fn close(a: f64, b: f64) {
         assert!((a - b).abs() <= 1e-9 * b.abs().max(1.0), "{a} != {b}");
+    }
+
+    #[test]
+    fn a_plot_without_area_is_never_moved_and_grids_stay_bounded() {
+        let view = View {
+            x: [-1e-3, 1e-3],
+            y: [-4.0, 4.0],
+        };
+        for size in [Vec2::ZERO, Vec2::new(0.0, 100.0), Vec2::new(100.0, -5.0)] {
+            let rect = Rect::from_min_size(Pos2::new(10.0, 10.0), size);
+            assert_eq!(view.dragged(rect, Vec2::new(30.0, 20.0)), view, "{size:?}");
+        }
+        assert_eq!(grid_lines([-1e300, 1e300], 1e-300).len(), MAX_GRID_LINES);
     }
 
     #[test]
