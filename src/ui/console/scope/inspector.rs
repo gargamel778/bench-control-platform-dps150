@@ -8,7 +8,7 @@ use eframe::egui::{
 use super::slot;
 use crate::app::{HomeControlApp, WaveformCursorTarget};
 use crate::devices::rigol::model::{
-    AcquireType, MeasurementKind, MeasurementSlotConfig, MemoryDepth, format_sample_rate,
+    AcquireType, Field, MeasurementKind, MeasurementSlotConfig, MemoryDepth, format_sample_rate,
 };
 use crate::ui::console::controls::{self, ChipLook, Seg, segment_ids, tip};
 use crate::ui::console::format::{measurement, si};
@@ -158,8 +158,12 @@ pub struct AcquireModel {
     pub kind_hover: Option<String>,
     /// Index of Auto, 1k, 10k, 100k, 1M, 10M, 25M, 50M.
     pub depth: Option<usize>,
+    /// The read error of the memory depth.
+    pub depth_hover: Option<String>,
     /// Only while the type is Average: the count, or "--".
     pub averages: Option<String>,
+    /// Only while the type is Average: the read error of the count.
+    pub averages_hover: Option<String>,
 }
 
 pub fn acquire(app: &HomeControlApp) -> AcquireModel {
@@ -174,6 +178,7 @@ pub fn acquire(app: &HomeControlApp) -> AcquireModel {
         (Some(_), Some(_)) => None,
         (None, _) => snapshot.and_then(|snapshot| snapshot.acquire_type.error.clone()),
     };
+    let averaging = reported == Some(&AcquireType::Average);
     AcquireModel {
         rate: snapshot
             .and_then(|snapshot| snapshot.sample_rate.value)
@@ -184,12 +189,21 @@ pub fn acquire(app: &HomeControlApp) -> AcquireModel {
         depth: snapshot
             .and_then(|snapshot| snapshot.memory_depth.value)
             .and_then(|depth| DEPTHS.iter().position(|each| *each == depth)),
-        averages: (reported == Some(&AcquireType::Average)).then(|| {
+        depth_hover: snapshot.and_then(|snapshot| read_error(&snapshot.memory_depth)),
+        averages: averaging.then(|| {
             snapshot
                 .and_then(|snapshot| snapshot.averages.value)
                 .map_or("--".to_string(), |count| count.to_string())
         }),
+        averages_hover: snapshot
+            .filter(|_| averaging)
+            .and_then(|snapshot| read_error(&snapshot.averages)),
     }
+}
+
+/// The read error of `field` if it has no value.
+fn read_error<T>(field: &Field<T>) -> Option<String> {
+    field.value.is_none().then(|| field.error.clone()).flatten()
 }
 
 /// The sections from the top, each with a 1 px line under it. The region
@@ -477,7 +491,11 @@ fn acquire_section(app: &mut HomeControlApp, ui: &mut Ui, inner: Rect, model: &A
         {
             app.set_rigol_memory_depth(DEPTHS[index]);
         }
-        tip(ui, &[controls::id(name)], off);
+        tip(
+            ui,
+            &[controls::id(name)],
+            off.or(model.depth_hover.as_deref()),
+        );
     });
 
     if let Some(averages) = &model.averages {
@@ -492,7 +510,11 @@ fn acquire_section(app: &mut HomeControlApp, ui: &mut Ui, inner: Rect, model: &A
             {
                 app.set_rigol_averages(2 << index);
             }
-            tip(ui, &[controls::id(name)], off);
+            tip(
+                ui,
+                &[controls::id(name)],
+                off.or(model.averages_hover.as_deref()),
+            );
         });
     }
 }
@@ -512,6 +534,7 @@ mod tests {
     use super::*;
     use crate::app::capture::DemoState;
     use crate::app::{HomeControlApp, WaveformCursorTarget};
+    use crate::core::types::ConnectionState;
     use crate::devices::rigol::model::{
         AcquireType, Field, MeasurementKind, MeasurementResult, MemoryDepth,
     };
@@ -666,6 +689,46 @@ mod tests {
                 assert_eq!(bench.clipped(), Vec::<String>::new(), "{size:?} {states:?}");
             }
         }
+    }
+
+    #[test]
+    fn failed_reads_of_the_acquire_settings_show_on_hover() {
+        let mut app = demo(&[DemoState::Wide]); // averaging
+        let snapshot = app.rigol_snapshot.as_mut().unwrap();
+        snapshot.memory_depth = Field::err("depth timeout");
+        snapshot.averages = Field::err("averages timeout");
+        let model = acquire(&app);
+        assert_eq!(
+            (model.depth, model.depth_hover.as_deref()),
+            (None, Some("depth timeout"))
+        );
+        assert_eq!(
+            (model.averages.as_deref(), model.averages_hover.as_deref()),
+            (Some("--"), Some("averages timeout"))
+        );
+        // A value that was read has no hover text.
+        let model = acquire(&demo(&[DemoState::Wide]));
+        assert_eq!((model.depth_hover, model.averages_hover), (None, None));
+    }
+
+    #[test]
+    fn a_disconnected_scope_shows_no_measurement_and_takes_no_acquire_setting() {
+        let mut bench = Bench::scope([1440.0, 900.0], &[DemoState::Wide]);
+        // The last snapshot is still there.
+        bench.app.rigol_connection = ConnectionState::Disconnected;
+        bench.frame();
+        assert!(bench.app.rigol_snapshot.is_some());
+        let rows = measurement_rows(&bench.app);
+        assert_eq!(rows.len(), 4);
+        assert!(rows.iter().all(|row| row.value == "--"), "{rows:?}");
+
+        // Nothing is known about the acquisition, so there is no Averages row.
+        assert!(!bench.shown("scope.acquire.averages"));
+        bench.click_item("scope.acquire.type", 1);
+        bench.click("scope.acquire.depth");
+        bench.frames(2);
+        assert!(!bench.ctx().memory(|memory| memory.any_popup_open()));
+        assert!(bench.sent().is_empty());
     }
 
     #[test]
