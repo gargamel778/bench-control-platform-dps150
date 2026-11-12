@@ -1,14 +1,12 @@
 //! The channel strip of the oscilloscope page: four tiles, one per channel.
 
 use eframe::egui::text::{LayoutJob, TextFormat};
-use eframe::egui::{
-    Align, Color32, CursorIcon, Layout, Painter, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2,
-};
+use eframe::egui::{Color32, CursorIcon, Painter, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
-use super::{Setting, setting};
+use super::{Setting, setting, slot, value_spec};
 use crate::app::{HomeControlApp, SteppedSetting};
 use crate::devices::rigol::model::{BandwidthLimit, ChannelCoupling, format_compact_number};
-use crate::ui::console::controls::{self, ChipLook, Seg, Stepped, ValueSpec, stepper_parts, tip};
+use crate::ui::console::controls::{self, ChipLook, Seg, Stepped, stepper_parts, tip};
 use crate::ui::console::format::parse_value;
 use crate::ui::console::theme::{self, MONO, UI, UI_SEMIBOLD, palette};
 use crate::ui::theme::channel_color;
@@ -221,12 +219,7 @@ fn draw_tile(app: &mut HomeControlApp, ui: &mut Ui, model: &TileModel, compact: 
     slot(ui, scale, "scale", scale_known, |ui| {
         let name = part("scale");
         let volts = |text: &str| parse_value(text, "V").filter(|value| *value > 0.0);
-        let spec = ValueSpec {
-            text: &model.scale.text,
-            edit_text: model.scale.text.trim_end_matches("/div"),
-            pending: model.scale.pending,
-            parse: &volts,
-        };
+        let spec = value_spec(&model.scale, &volts);
         match controls::stepper(
             ui,
             &name,
@@ -252,12 +245,7 @@ fn draw_tile(app: &mut HomeControlApp, ui: &mut Ui, model: &TileModel, compact: 
     slot(ui, offset, "offset", model.on, |ui| {
         let name = part("offset");
         let volts = |text: &str| parse_value(text, "V");
-        let spec = ValueSpec {
-            text: &model.offset.text,
-            edit_text: &model.offset.text,
-            pending: model.offset.pending,
-            parse: &volts,
-        };
+        let spec = value_spec(&model.offset, &volts);
         let edit = &mut app.console.scope.edit;
         if let Some(value) = controls::value_field(ui, &name, label, spec, width, false, edit) {
             app.set_rigol_value(SteppedSetting::ChannelOffset(channel), value);
@@ -301,21 +289,6 @@ fn draw_tile(app: &mut HomeControlApp, ui: &mut Ui, model: &TileModel, compact: 
         painter.galley(label_at, label, Color32::PLACEHOLDER);
         painter.galley(value_at, value, Color32::PLACEHOLDER);
     });
-}
-
-/// A child `Ui` of `rect` for one control, disabled unless `enabled`. A
-/// disabled `Ui` also paints faded.
-fn slot(ui: &mut Ui, rect: Rect, salt: &str, enabled: bool, add: impl FnOnce(&mut Ui)) {
-    let mut child = ui.new_child(
-        UiBuilder::new()
-            .id_salt(salt)
-            .max_rect(rect)
-            .layout(Layout::left_to_right(Align::Center)),
-    );
-    if !enabled {
-        child.disable();
-    }
-    add(&mut child);
 }
 
 /// "FOCUS", from the left of `rect`, vertically centred.

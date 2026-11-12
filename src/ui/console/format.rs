@@ -78,7 +78,6 @@ fn decimals_for(magnitude: f64) -> usize {
 }
 
 /// A measurement result of the scope. `--` for the scope's "no value" marker.
-#[allow(dead_code)] // until Task 10
 pub fn measurement(kind: MeasurementKind, value: f64) -> String {
     use MeasurementKind as K;
     if is_invalid_measurement_value(value) {

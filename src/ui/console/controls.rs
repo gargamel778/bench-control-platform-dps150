@@ -250,7 +250,6 @@ pub fn button(ui: &mut Ui, name: &str, text: &str, width: f32, look: Look) -> Re
     response
 }
 
-#[allow(dead_code)] // until Task 10
 pub fn small_button(ui: &mut Ui, name: &str, text: &str, width: f32) -> Response {
     let (rect, response) = simple(ui, name, vec2(width, 22.0));
     let color = paint_button(ui, rect, &response, Look::Plain, 5);
@@ -569,6 +568,10 @@ pub fn menu(
     .flatten();
     if picked.is_some() {
         ui.memory_mut(|memory| memory.close_popup());
+        // egui finds the widget under the next press among those of the
+        // pass before it. A pass without the closed list keeps that press
+        // from landing on one of its rows.
+        ui.ctx().request_discard("a menu closed");
         activated(name);
     }
     picked

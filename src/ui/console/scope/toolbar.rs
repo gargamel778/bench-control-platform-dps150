@@ -2,17 +2,17 @@
 //! view and tools. One row from `TOOLBAR_ONE_ROW_FROM` on, two rows below.
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, CursorIcon, Layout, Painter, Rect, Sense, Shape, Stroke,
-    StrokeKind, Ui, UiBuilder, pos2, vec2,
+    self, Color32, CornerRadius, CursorIcon, Painter, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
+    pos2, vec2,
 };
 use egui_material_icons::icons::{ICON_DOWNLOAD, ICON_PHOTO_CAMERA, ICON_REFRESH, ICON_TERMINAL};
 
 use super::layout::{TOOLBAR_ROW, toolbar_rows};
-use super::{InspectorTab, Setting, setting};
+use super::{InspectorTab, Setting, setting, slot, value_spec};
 use crate::app::{HomeControlApp, ScreenshotStatus, SteppedSetting, WaveformStatus};
 use crate::devices::rigol::model::{TriggerSlope, TriggerSource, TriggerSweep};
 use crate::ui::console::controls::{
-    self, ChipLook, Look, Seg, Stepped, ValueSpec, segment_ids, stepper_parts, tip,
+    self, ChipLook, Look, Seg, Stepped, segment_ids, stepper_parts, tip,
 };
 use crate::ui::console::format::parse_value;
 use crate::ui::console::tab_bar::run_chip;
@@ -256,18 +256,12 @@ fn place(
     items: &[Item],
 ) {
     for (index, item) in items.iter().enumerate() {
-        let slot = Rect::from_min_size(pos2(x, row.top()), vec2(width(*item), row.height()));
-        x = slot.right() + GAP;
-        let mut child = ui.new_child(
-            UiBuilder::new()
-                .id_salt(("scope.toolbar", block, index))
-                .max_rect(slot)
-                .layout(Layout::left_to_right(Align::Center)),
-        );
-        if !enabled(*item, model) {
-            child.disable();
-        }
-        draw(app, &mut child, model, *item);
+        let rect = Rect::from_min_size(pos2(x, row.top()), vec2(width(*item), row.height()));
+        x = rect.right() + GAP;
+        let salt = ("scope.toolbar", block, index);
+        slot(ui, rect, salt, enabled(*item, model), |ui| {
+            draw(app, ui, model, *item)
+        });
     }
 }
 
@@ -496,16 +490,6 @@ fn draw(app: &mut HomeControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item)
             }
             tip(ui, &[controls::id("scope.scpi")], Some("SCPI console"));
         }
-    }
-}
-
-/// The value of a stepper or of Pos. The field starts with the text without "/div".
-fn value_spec<'a>(setting: &'a Setting, parse: &'a dyn Fn(&str) -> Option<f64>) -> ValueSpec<'a> {
-    ValueSpec {
-        text: &setting.text,
-        edit_text: setting.text.trim_end_matches("/div"),
-        pending: setting.pending,
-        parse,
     }
 }
 

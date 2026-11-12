@@ -1,17 +1,18 @@
 //! The oscilloscope page of the new interface.
 
 pub mod channels;
+pub mod inspector;
 pub mod layout;
 pub mod plot;
 pub mod screen;
 pub mod toolbar;
 
 use eframe::egui::{
-    self, Color32, Context, DragValue, Frame, Rect, Sense, Stroke, TextEdit, Ui, UiBuilder, pos2,
-    vec2,
+    self, Align, Color32, Context, DragValue, Frame, Layout, Rect, Sense, Stroke, TextEdit, Ui,
+    UiBuilder, pos2, vec2,
 };
 
-use super::controls::{self, Edit};
+use super::controls::{self, Edit, ValueSpec};
 use super::format::si_short;
 use super::theme::{self as console_theme, UI, palette};
 use crate::app::{HomeControlApp, SteppedSetting};
@@ -86,6 +87,42 @@ pub(super) fn setting(
             .then(|| app.rigol_value_error(which))
             .flatten(),
     }
+}
+
+/// The value of a stepper or a value field. The field starts with the text
+/// without "/div".
+pub(super) fn value_spec<'a>(
+    setting: &'a Setting,
+    parse: &'a dyn Fn(&str) -> Option<f64>,
+) -> ValueSpec<'a> {
+    ValueSpec {
+        text: &setting.text,
+        edit_text: setting.text.trim_end_matches("/div"),
+        pending: setting.pending,
+        parse,
+    }
+}
+
+/// A child `Ui` of `rect` for one control, laid out left to right and
+/// vertically centred, disabled unless `enabled`. A disabled `Ui` also
+/// paints faded.
+pub(super) fn slot(
+    ui: &mut Ui,
+    rect: Rect,
+    salt: impl std::hash::Hash,
+    enabled: bool,
+    add: impl FnOnce(&mut Ui),
+) {
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .id_salt(salt)
+            .max_rect(rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    if !enabled {
+        child.disable();
+    }
+    add(&mut child);
 }
 
 /// Width of the connection fields.
@@ -217,7 +254,9 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
             region(ui, r.strip, "strip", p.bg1, top, |ui| {
                 channels::show(app, ui)
             });
-            region(ui, r.inspector, "inspector", p.bg1, left, |_| {});
+            region(ui, r.inspector, "inspector", p.bg1, left, |ui| {
+                inspector::show(app, ui)
+            });
         });
 }
 
