@@ -364,6 +364,16 @@ fn galley(ui: &Ui, text: &str, family: &str, size: f32, color: Color32) -> Arc<G
     ui.fonts(|fonts| fonts.layout_no_wrap(text.to_owned(), theme::font(family, size), color))
 }
 
+/// The channel and y of the dotted trigger level line, if one is drawn: only
+/// for a level on screen. A clamped marker keeps its tag at the edge, but a
+/// line there would claim a level that is not there.
+fn trigger_line(scene: &Scene) -> Option<(u8, f32)> {
+    scene
+        .trigger
+        .filter(|trigger| !trigger.clamped)
+        .map(|trigger| (trigger.channel, trigger.y))
+}
+
 /// Grid, trigger line, traces, tags, trigger position and labels.
 fn paint(app: &HomeControlApp, ui: &Ui, rect: Rect, scene: &Scene) {
     let p = palette();
@@ -414,9 +424,9 @@ fn paint(app: &HomeControlApp, ui: &Ui, rect: Rect, scene: &Scene) {
     }
 
     // The trigger level across the plot.
-    if let Some(trigger) = scene.trigger {
-        let color = channel_color(trigger.channel).gamma_multiply(0.45);
-        let dots = [pos2(rect.left(), trigger.y), pos2(rect.right(), trigger.y)];
+    if let Some((channel, y)) = trigger_line(scene) {
+        let color = channel_color(channel).gamma_multiply(0.45);
+        let dots = [pos2(rect.left(), y), pos2(rect.right(), y)];
         painter.extend(Shape::dotted_line(&dots, color, 8.0, 1.0));
     }
 
@@ -844,5 +854,22 @@ mod tests {
                 channels: vec![1, 2]
             }]
         );
+    }
+
+    #[test]
+    fn the_trigger_level_line_is_drawn_only_where_the_level_is_on_screen() {
+        // Default demo: CH1 at 1.65 V, on screen: the line runs at the marker.
+        let drawn = scene(&demo(&[]), RECT);
+        let trigger = drawn.trigger.unwrap();
+        assert!(!trigger.clamped);
+        assert_eq!(trigger_line(&drawn), Some((1, trigger.y)));
+
+        // Wide: CH4 at -150.3 mV is 7.5 divisions below the centre. The tag stays
+        // at the edge, but no line claims a level that is not there.
+        let drawn = scene(&demo(&[DemoState::Wide]), RECT);
+        let trigger = drawn.trigger.unwrap();
+        assert_eq!(trigger.channel, 4);
+        assert!(trigger.clamped);
+        assert_eq!(trigger_line(&drawn), None);
     }
 }
