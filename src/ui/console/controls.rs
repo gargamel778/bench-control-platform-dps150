@@ -584,6 +584,10 @@ fn open(ui: &Ui, name: &str, text: &str, edit: &mut Option<Edit>) {
     activated(name);
 }
 
+/// Auto ids `open_field` takes from its `Ui`. A closed field skips as many,
+/// so the widgets after it keep their ids when it opens or closes.
+const OPEN_FIELD_AUTO_IDS: usize = 1;
+
 /// The open text field of the control `name` in `rect`. Returns the value
 /// applied this frame. It decides from the keys and the pointer alone, not
 /// from egui's focus: Escape closes, Enter applies or marks the text, a press
@@ -636,7 +640,7 @@ fn open_field(
             .max_rect(inner)
             .layout(Layout::left_to_right(Align::Center)),
     );
-    child.add_sized(
+    let response = child.add_sized(
         inner.size(),
         TextEdit::singleline(&mut typing.text)
             .id(field)
@@ -646,6 +650,10 @@ fn open_field(
             .text_color(p.text)
             .horizontal_align(align),
     );
+    // The mark of a rejected Enter lasts until the text changes.
+    if response.changed() {
+        typing.invalid = false;
+    }
 
     if escape {
         *edit = None;
@@ -664,21 +672,49 @@ fn open_field(
     None
 }
 
-/// Steps the held or clicked stepper button `response` owes this frame.
+/// How long a stepper button has been held over it, when that was last
+/// looked at, and the repeats reported so far.
+#[derive(Clone, Copy)]
+struct Hold {
+    held: f64,
+    seen: f64,
+    reported: u32,
+}
+
+/// Steps the held or clicked stepper button `response` owes this frame. It
+/// repeats only while the primary button is down on it and the pointer is
+/// over it; time spent off the button does not count.
 fn button_steps(ui: &Ui, response: &Response) -> u32 {
     let key = response.id.with("held");
-    let now = ui.input(|input| input.time);
-    let down = ui.is_enabled() && response.is_pointer_button_down_on();
-    let previous: Option<(f64, u32)> = ui.data(|data| data.get_temp(key));
+    let (now, primary, pointer) = ui.input(|input| {
+        (
+            input.time,
+            input.pointer.primary_down(),
+            input.pointer.latest_pos(),
+        )
+    });
+    let down = ui.is_enabled() && primary && response.is_pointer_button_down_on();
+    let previous: Option<Hold> = ui.data(|data| data.get_temp(key));
     let (mut steps, reported) = if down {
-        let (since, reported) = previous.unwrap_or((now, 0));
-        let due = repeats_due(now - since);
-        ui.data_mut(|data| data.insert_temp(key, (since, due)));
+        let over = pointer.is_some_and(|pos| response.rect.contains(pos));
+        let mut hold = previous.unwrap_or(Hold {
+            held: 0.0,
+            seen: now,
+            reported: 0,
+        });
+        if over {
+            hold.held += now - hold.seen;
+        }
+        hold.seen = now;
+        let due = repeats_due(hold.held).max(hold.reported);
+        let steps = due - hold.reported;
+        hold.reported = due;
+        ui.data_mut(|data| data.insert_temp(key, hold));
         ui.ctx().request_repaint();
-        (due.saturating_sub(reported), due)
+        (steps, due)
     } else {
-        ui.data_mut(|data| data.remove::<(f64, u32)>(key));
-        (0, previous.map_or(0, |(_, reported)| reported))
+        ui.data_mut(|data| data.remove::<Hold>(key));
+        (0, previous.map_or(0, |hold| hold.reported))
     };
     // A release after a repeat adds no step.
     if response.clicked() && reported == 0 {
@@ -737,7 +773,8 @@ pub fn stepper(
     let font = theme::font(MONO_SEMIBOLD, size);
     let was_open = is_open(edit, name);
     if was_open {
-        let field = middle.shrink2(vec2(1.0, 0.0));
+        // Inside the frame's top and bottom line, so its stroke shows.
+        let field = middle.shrink2(vec2(1.0, 1.0));
         if let Some(typed) = open_field(
             ui,
             name,
@@ -749,6 +786,8 @@ pub fn stepper(
         ) {
             stepped = Stepped::Value(typed);
         }
+    } else {
+        ui.skip_ahead_auto_ids(OPEN_FIELD_AUTO_IDS);
     }
     if !is_open(edit, name) {
         // Also in the frame its field closes: the next press finds the
@@ -827,6 +866,8 @@ pub fn value_field(
             value.parse,
             edit,
         );
+    } else {
+        ui.skip_ahead_auto_ids(OPEN_FIELD_AUTO_IDS);
     }
     if is_open(edit, name) {
         return typed;
@@ -869,7 +910,7 @@ pub fn section_label(ui: &mut Ui, text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::{self, Color32, Key, Modifiers, Vec2};
+    use eframe::egui::{self, Color32, Event, Key, Modifiers, PointerButton, Vec2};
 
     use super::*;
     use crate::ui::console::format::parse_value;
@@ -1151,5 +1192,104 @@ mod tests {
             ),
             (0, None, None)
         );
+    }
+
+    /// A stepper or a value field, then a plain egui button with an auto id.
+    #[derive(Default)]
+    struct Before {
+        field: bool,
+        edit: Option<Edit>,
+        plain: Option<egui::Rect>,
+        plain_clicks: usize,
+    }
+
+    fn stage_before(field: bool) -> Stage<Before> {
+        let state = Before {
+            field,
+            ..Default::default()
+        };
+        Stage::new(state, |ui, before| {
+            let value = ValueSpec {
+                text: "200 us/div",
+                edit_text: "200 us",
+                pending: false,
+                parse: &seconds,
+            };
+            if before.field {
+                value_field(ui, "t.field", "Delay", value, 160.0, true, &mut before.edit);
+            } else {
+                stepper(ui, "t.field", value, 112.0, false, &mut before.edit);
+            }
+            let plain = ui.button("Plain");
+            if plain.clicked() {
+                before.plain_clicks += 1;
+            }
+            before.plain = Some(plain.rect);
+        })
+    }
+
+    #[test]
+    fn a_widget_after_an_open_field_keeps_its_click() {
+        for field in [false, true] {
+            let mut stage = stage_before(field);
+            stage.click("t.field");
+            stage.frame();
+            assert!(stage.state.edit.is_some(), "field {field}");
+            let plain = stage.state.plain.unwrap().center();
+            stage.click_at(plain);
+            stage.frame();
+            assert_eq!(stage.state.edit, None, "field {field}");
+            assert_eq!(stage.state.plain_clicks, 1, "field {field}");
+        }
+    }
+
+    #[test]
+    fn a_stepper_button_repeats_only_for_the_primary_button_over_it() {
+        let mut stage = stage();
+        let plus = stage.part("t.stepper", "plus").center();
+        for button in [PointerButton::Secondary, PointerButton::Middle] {
+            let press = |pressed| Event::PointerButton {
+                pos: plus,
+                button,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            stage.step(vec![Event::PointerMoved(plus), press(true)], 1.0 / 60.0);
+            for _ in 0..20 {
+                stage.step(vec![], 0.05);
+            }
+            stage.step(vec![press(false)], 1.0 / 60.0);
+        }
+        assert_eq!(stage.state.steps, 0);
+
+        // Pressed, then moved off the button: no repeats, and the release
+        // outside adds no step.
+        let away = egui::pos2(560.0, 380.0);
+        let primary = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        stage.step(
+            vec![Event::PointerMoved(plus), primary(plus, true)],
+            1.0 / 60.0,
+        );
+        stage.step(vec![Event::PointerMoved(away)], 1.0 / 60.0);
+        for _ in 0..20 {
+            stage.step(vec![], 0.05);
+        }
+        stage.step(vec![primary(away, false)], 1.0 / 60.0);
+        assert_eq!(stage.state.steps, 0);
+    }
+
+    #[test]
+    fn the_mark_of_a_rejected_value_goes_when_the_text_changes() {
+        let mut stage = stage();
+        stage.type_into("t.stepper", "abc");
+        assert!(stage.state.edit.as_ref().is_some_and(|edit| edit.invalid));
+        stage.step(vec![Event::Text("d".into())], 1.0 / 60.0);
+        let edit = stage.state.edit.clone().expect("the field stays open");
+        assert_eq!((edit.text.as_str(), edit.invalid), ("abcd", false));
     }
 }
