@@ -42,29 +42,29 @@ pub(crate) trait Driver {
 
     /// Whether the control called `name` was drawn in the last frame.
     fn shown(&self, name: &str) -> bool {
-        self.ctx().read_response(id(name)).is_some()
+        last_frame(self.ctx(), id(name)).is_some()
     }
 
     /// Where the control called `name` was drawn in the last frame.
     fn rect(&self, name: &str) -> Rect {
-        match self.ctx().read_response(id(name)) {
-            Some(response) => response.rect,
+        match last_frame(self.ctx(), id(name)) {
+            Some(rect) => rect,
             None => panic!("{name} was not drawn"),
         }
     }
 
     /// Where the part `part` of the control called `name` was drawn.
     fn part(&self, name: &str, part: &str) -> Rect {
-        match self.ctx().read_response(id(name).with(part)) {
-            Some(response) => response.rect,
+        match last_frame(self.ctx(), id(name).with(part)) {
+            Some(rect) => rect,
             None => panic!("{name} {part} was not drawn"),
         }
     }
 
     /// Where the segment, tab or menu row `index` of `name` was drawn.
     fn item(&self, name: &str, index: usize) -> Rect {
-        match self.ctx().read_response(id(name).with(index)) {
-            Some(response) => response.rect,
+        match last_frame(self.ctx(), id(name).with(index)) {
+            Some(rect) => rect,
             None => panic!("{name} {index} was not drawn"),
         }
     }
@@ -167,6 +167,13 @@ pub(crate) trait Driver {
         }
         self.step(vec![pointer_button(pos, button, false)], FRAME_DT);
     }
+}
+
+/// Where the widget `id` sat in the frame that just ran, if it was drawn.
+/// Not `Context::read_response`: between frames egui's `this_pass` holds
+/// the frame before last, and `read_response` looks there first.
+fn last_frame(ctx: &egui::Context, id: egui::Id) -> Option<Rect> {
+    ctx.viewport(|viewport| viewport.prev_pass.widgets.get(id).map(|widget| widget.rect))
 }
 
 fn pointer_button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
@@ -332,7 +339,9 @@ pub(crate) fn assert_laid_out<N: AsRef<str>>(driver: &impl Driver, region: Rect,
 
 #[cfg(test)]
 mod tests {
-    use super::{Bench, Driver};
+    use eframe::egui::{Pos2, Rect, Vec2};
+
+    use super::{Bench, Driver, Stage, id};
     use crate::app::WaveformStatus;
     use crate::devices::rigol::runtime::RigolCommand;
 
@@ -366,5 +375,28 @@ mod tests {
         bench.app.set_rigol_waveform_rate_hz(20); // marks the settings as changed
         bench.frame();
         assert_eq!(stamp(), before);
+    }
+
+    /// A probe for the lookups: drawn while `.0`, with its left edge at `.1`.
+    fn probe(ui: &mut eframe::egui::Ui, state: &mut (bool, f32)) {
+        if state.0 {
+            let rect = Rect::from_min_size(Pos2::new(state.1, 20.0), Vec2::splat(30.0));
+            ui.interact(rect, id("bench.probe"), eframe::egui::Sense::click());
+        }
+    }
+
+    #[test]
+    fn lookups_read_the_frame_that_just_ran() {
+        let mut stage = Stage::new((true, 10.0), probe);
+        assert!(stage.shown("bench.probe"));
+        stage.state.0 = false;
+        stage.frame();
+        assert!(!stage.shown("bench.probe"));
+
+        stage.state = (true, 10.0);
+        stage.frames(2);
+        stage.state.1 = 50.0;
+        stage.frame();
+        assert_eq!(stage.rect("bench.probe").min.x, 50.0);
     }
 }
