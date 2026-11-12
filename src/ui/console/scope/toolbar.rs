@@ -513,7 +513,7 @@ fn run_button(ui: &mut Ui, run: &Chip) -> egui::Response {
     let p = palette();
     let (rect, _) = ui.allocate_exact_size(vec2(78.0, 28.0), Sense::hover());
     let response = ui
-        .interact(rect, controls::id("scope.run"), Sense::click())
+        .interact(rect, controls::id("scope.run"), Sense::CLICK)
         .on_hover_cursor(CursorIcon::PointingHand);
     let (fill, stroke, ink) = match run.kind {
         ChipKind::Ok | ChipKind::OkSolid => (p.ok_bg, p.ok, p.ok),

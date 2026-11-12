@@ -679,7 +679,7 @@ fn cursor_button(
     let p = palette();
     let (rect, _) = ui.allocate_exact_size(ui.max_rect().size(), Sense::hover());
     let response = ui
-        .interact(rect, controls::id(name), Sense::click())
+        .interact(rect, controls::id(name), Sense::CLICK)
         .on_hover_cursor(CursorIcon::PointingHand);
     let stroke = if armed {
         Stroke::new(2.0, p.accent)

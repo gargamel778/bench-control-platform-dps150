@@ -133,7 +133,7 @@ fn draw_tile(app: &mut HomeControlApp, ui: &mut Ui, model: &TileModel, compact: 
     // The tile itself first, so that its controls lie on top of it. It
     // senses clicks also while off: egui gives a click near a widget that
     // senses none to a clickable neighbour within its interact radius.
-    let response = ui.interact(rect, controls::id(&name), Sense::click());
+    let response = ui.interact(rect, controls::id(&name), Sense::CLICK);
     if model.on {
         if response.clicked() {
             app.set_rigol_waveform_channel(channel);

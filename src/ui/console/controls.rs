@@ -28,6 +28,12 @@ const REPEAT_INTERVAL: f64 = 0.1;
 /// ids `id(name).with("minus")`, `.with("plus")`, `.with("value")`, `.with("edit")`;
 /// segments, tabs and menu rows have `id(name).with(index)` with a `usize` index.
 pub fn id(name: &str) -> egui::Id {
+    #[cfg(test)]
+    NAMES.with_borrow_mut(|names| {
+        if !names.contains(name) {
+            names.insert(name.to_owned());
+        }
+    });
     egui::Id::new(name)
 }
 
@@ -111,6 +117,28 @@ pub enum Stepped {
 thread_local! {
     static CLIPPED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     static ACTIVATED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    static NAMES: std::cell::RefCell<std::collections::HashSet<String>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
+/// The name of the control whose id, or the id of one of its parts,
+/// segments, tabs or menu rows, is `widget`; among the names `id` was asked
+/// for on this thread.
+#[cfg(test)]
+pub(crate) fn name_of(widget: egui::Id) -> Option<String> {
+    NAMES.with_borrow(|names| {
+        names
+            .iter()
+            .find(|name| {
+                let base = egui::Id::new(name.as_str());
+                base == widget
+                    || ["minus", "plus", "value", "edit", "popup"]
+                        .iter()
+                        .any(|part| base.with(part) == widget)
+                    || (0..64usize).any(|index| base.with(index) == widget)
+            })
+            .cloned()
+    })
 }
 
 /// Texts `fitted` had to cut on this thread since the last call.
@@ -201,7 +229,7 @@ fn pointing(response: Response) -> Response {
 /// Takes `size` and senses clicks on all of it under `id(name)`.
 fn clickable(ui: &mut Ui, name: &str, size: Vec2) -> (Rect, Response) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let response = pointing(ui.interact(rect, id(name), Sense::click()));
+    let response = pointing(ui.interact(rect, id(name), Sense::CLICK));
     (rect, response)
 }
 
@@ -397,7 +425,7 @@ pub fn segmented(
     for (index, (width, content)) in segments.iter().enumerate() {
         let segment = Rect::from_min_size(pos2(x, rect.top()), vec2(*width, height));
         x += width;
-        let response = pointing(ui.interact(segment, id(name).with(index), Sense::click()));
+        let response = pointing(ui.interact(segment, id(name).with(index), Sense::CLICK));
         if response.clicked() {
             picked = Some(index);
         }
@@ -461,7 +489,7 @@ pub fn tabs(ui: &mut Ui, name: &str, labels: &[&str], selected: usize) -> Option
         let label_width = text_width(ui, label, font.clone());
         let tab = Rect::from_min_size(pos2(x, rect.top()), vec2(label_width + 20.0, 32.0));
         x = tab.right();
-        let response = pointing(ui.interact(tab, id(name).with(index), Sense::click()));
+        let response = pointing(ui.interact(tab, id(name).with(index), Sense::CLICK));
         if response.clicked() {
             picked = Some(index);
         }
@@ -523,7 +551,7 @@ pub fn menu(
         let mut picked = None;
         for (index, row) in rows.iter().enumerate() {
             let (rect, _) = ui.allocate_exact_size(vec2(row_width, MENU_ROW), Sense::hover());
-            let response = pointing(ui.interact(rect, id(name).with(index), Sense::click()));
+            let response = pointing(ui.interact(rect, id(name).with(index), Sense::CLICK));
             if response.clicked() {
                 picked = Some(index);
             }
@@ -791,7 +819,7 @@ pub fn stepper(
         ("plus", plus, ICON_ADD, 1),
     ] {
         let response =
-            pointing(ui.interact(part_rect, id(name).with(part), Sense::click_and_drag()));
+            pointing(ui.interact(part_rect, id(name).with(part), Sense::CLICK | Sense::DRAG));
         steps += sign * button_steps(ui, &response) as i32;
         let galley = fitted(ui, icon, theme::font(ICONS, icon_size), p.text2, side);
         paint_centered(ui, part_rect, galley);
@@ -822,7 +850,7 @@ pub fn stepper(
         ui.skip_ahead_auto_ids(OPEN_FIELD_AUTO_IDS);
     }
     if !was_open {
-        let response = pointing(ui.interact(middle, id(name).with("value"), Sense::click()));
+        let response = pointing(ui.interact(middle, id(name).with("value"), Sense::CLICK));
         if response.clicked() {
             open(ui, name, value.edit_text, edit);
         }
@@ -900,7 +928,7 @@ pub fn value_field(
     if was_open {
         return typed;
     }
-    let response = pointing(ui.interact(rect, id(name).with("value"), Sense::click()));
+    let response = pointing(ui.interact(rect, id(name).with("value"), Sense::CLICK));
     if response.clicked() {
         open(ui, name, value.edit_text, edit);
     }

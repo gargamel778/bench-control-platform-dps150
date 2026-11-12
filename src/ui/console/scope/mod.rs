@@ -306,6 +306,7 @@ mod tests {
     use crate::app::SteppedSetting;
     use crate::app::capture::DemoState;
     use crate::core::types::{AppTab, ConnectionState};
+    use crate::ui::console::controls;
     use crate::ui::console::testing::{Bench, Driver};
 
     fn near(a: Rect, b: Rect) -> bool {
@@ -387,6 +388,63 @@ mod tests {
                 // No control anywhere on the page had to cut its text.
                 assert_eq!(bench.clipped(), Vec::<String>::new(), "{size:?} {states:?}");
             }
+        }
+    }
+
+    /// The widget that has the keyboard focus, with where it was drawn.
+    fn focused(bench: &Bench) -> Option<(eframe::egui::Id, Rect)> {
+        let id = bench.ctx().memory(|memory| memory.focused())?;
+        let rect = bench
+            .ctx()
+            .viewport(|viewport| viewport.prev_pass.widgets.get(id).map(|widget| widget.rect))?;
+        Some((id, rect))
+    }
+
+    #[test]
+    fn tab_reaches_no_control_of_the_page_but_its_text_inputs() {
+        use eframe::egui::{Key, TextEdit};
+        let size = [1440.0, 900.0];
+        let page = Rect::from_min_max(Pos2::new(0.0, 52.0), Pos2::new(size[0], size[1] - 24.0));
+        // What Space sends on an untouched page: the Run/Stop shortcut.
+        let mut fresh = Bench::scope(size, &[]);
+        fresh.key(Key::Space);
+        let run_stop = fresh.sent();
+        assert_eq!(run_stop.len(), 1);
+        for states in [&[][..], &[DemoState::Drawer][..]] {
+            let mut bench = Bench::scope(size, states);
+            let mut text_inputs = 0;
+            for tab in 1..=60 {
+                bench.key(Key::Tab);
+                let Some((id, rect)) = focused(&bench) else {
+                    continue;
+                };
+                let text_input = TextEdit::load_state(bench.ctx(), id).is_some();
+                if let Some(name) = controls::name_of(id) {
+                    assert!(text_input, "{states:?}: Tab {tab} focuses {name}");
+                }
+                if page.contains(rect.center()) && text_input {
+                    text_inputs += 1;
+                }
+            }
+            assert!(bench.sent().is_empty(), "{states:?}");
+            // With the drawer open the SCPI field is one of the stops.
+            assert_eq!(text_inputs > 0, !states.is_empty(), "{states:?}");
+
+            // Tab on to the stop of the cycle where nothing has the focus
+            // (the tab bar and status bar of the shell are stops as well).
+            for _ in 0..20 {
+                if bench.ctx().memory(|memory| memory.focused()).is_none() {
+                    break;
+                }
+                bench.key(Key::Tab);
+            }
+            assert_eq!(
+                bench.ctx().memory(|memory| memory.focused()),
+                None,
+                "{states:?}"
+            );
+            bench.key(Key::Space);
+            assert_eq!(bench.sent(), run_stop, "{states:?}");
         }
     }
 

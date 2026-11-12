@@ -467,7 +467,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
 /// click or drag places the armed cursor or else drags the view, a middle
 /// click puts the view back.
 fn pointer(app: &mut HomeControlApp, ui: &Ui, rect: Rect, drawn: &Scene) -> Response {
-    let response = ui.interact(rect, controls::id("scope.plot"), Sense::click_and_drag());
+    let response = ui.interact(rect, controls::id("scope.plot"), Sense::CLICK | Sense::DRAG);
     app.rigol_waveform_plot_hovered = response.contains_pointer();
     scroll_plot_scales(app, ui, app.rigol_waveform_plot_hovered);
     let Some(view) = drawn.view else {
