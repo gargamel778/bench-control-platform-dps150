@@ -772,6 +772,29 @@ mod tests {
     }
 
     #[test]
+    fn enter_on_an_unchanged_value_sends_nothing() {
+        let mut bench = bench();
+        let snapshot = bench.app.rigol_snapshot.as_mut().unwrap();
+        // More digits than the fields show ("1.654", "123.5 us").
+        snapshot.trigger.level_volts = Field::ok(1.6543);
+        snapshot.timebase.offset_seconds = Field::ok(123.456e-6);
+        bench.frame();
+        for (name, setting) in [
+            ("scope.level", SteppedSetting::TriggerLevel),
+            ("scope.pos", SteppedSetting::TimebaseOffset),
+        ] {
+            bench.click(name);
+            bench.frame();
+            assert!(bench.app.console.scope.edit.is_some(), "{name}");
+            bench.key(eframe::egui::Key::Enter);
+            bench.frame();
+            assert_eq!(bench.app.console.scope.edit, None, "{name}");
+            assert!(!bench.app.rigol_value_pending(setting), "{name}");
+        }
+        assert_eq!(bench.sent(), Vec::new());
+    }
+
+    #[test]
     fn steps_and_typed_values_show_at_once_as_pending() {
         let mut bench = bench();
         bench.click_part("scope.timebase", "plus");

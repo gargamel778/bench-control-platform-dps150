@@ -650,15 +650,16 @@ const OPEN_FIELD_AUTO_IDS: usize = 1;
 
 /// The open text field of the control `name` in `rect`. Returns the value
 /// applied this frame. It decides from the keys and the pointer alone, not
-/// from egui's focus: Escape closes, Enter applies or marks the text, a press
-/// outside closes.
+/// from egui's focus: Escape closes, Enter applies or marks the text (and
+/// closes without applying anything while it is still `value.edit_text`), a
+/// press outside closes.
 fn open_field(
     ui: &mut Ui,
     name: &str,
     rect: Rect,
     font: FontId,
     align: Align,
-    parse: &dyn Fn(&str) -> Option<f64>,
+    value: &ValueSpec<'_>,
     edit: &mut Option<Edit>,
 ) -> Option<f64> {
     let p = palette();
@@ -717,8 +718,11 @@ fn open_field(
 
     if escape {
         *edit = None;
+    } else if enter && typing.text == value.edit_text {
+        // Nothing was typed: the value it shows is not sent again.
+        *edit = None;
     } else if enter {
-        match parse(&typing.text) {
+        match (value.parse)(&typing.text) {
             Some(value) => {
                 *edit = None;
                 activated(name);
@@ -845,15 +849,8 @@ pub fn stepper(
     if was_open {
         // Inside the frame's top and bottom line, so its stroke shows.
         let field = middle.shrink2(vec2(1.0, 1.0));
-        if let Some(typed) = open_field(
-            ui,
-            name,
-            field,
-            font.clone(),
-            Align::Center,
-            value.parse,
-            edit,
-        ) {
+        if let Some(typed) = open_field(ui, name, field, font.clone(), Align::Center, &value, edit)
+        {
             stepped = Stepped::Value(typed);
         }
     } else {
@@ -929,7 +926,7 @@ pub fn value_field(
             field,
             value_font.clone(),
             Align::Max,
-            value.parse,
+            &value,
             edit,
         );
     } else {
@@ -1342,6 +1339,28 @@ mod tests {
         }
         stage.step(vec![primary(away, false)], 1.0 / 60.0);
         assert_eq!(stage.state.steps, 0);
+    }
+
+    #[test]
+    fn enter_on_an_unchanged_value_closes_the_field_and_applies_nothing() {
+        let mut stage = stage();
+        stage.click("t.stepper");
+        stage.frame();
+        assert!(stage.state.edit.is_some());
+        take_activated();
+        stage.key(Key::Enter);
+        assert_eq!(stage.state.edit, None);
+        assert_eq!((stage.state.value, stage.state.steps), (None, 0));
+        assert_eq!(take_activated(), Vec::<String>::new());
+
+        let mut stage = stage_before(true);
+        stage.click("t.field");
+        stage.frame();
+        assert!(stage.state.edit.is_some());
+        take_activated();
+        stage.key(Key::Enter);
+        assert_eq!(stage.state.edit, None);
+        assert_eq!(take_activated(), Vec::<String>::new());
     }
 
     #[test]
