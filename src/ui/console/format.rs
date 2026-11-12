@@ -161,6 +161,7 @@ pub fn parse_value(text: &str, unit: &str) -> Option<f64> {
 /// The factor of a leading SI prefix and the text after it.
 fn prefix_of(text: &str) -> Option<(f64, &str)> {
     let factor = match text.chars().next()? {
+        'p' => 1e-12,
         'n' => 1e-9,
         'u' => 1e-6,
         'm' => 1e-3,
@@ -256,7 +257,14 @@ mod tests {
         close("0,5", "V", 0.5);
         close("2k", "Hz", 2000.0);
         close("1.25 GHz", "Hz", 1.25e9);
+        close("500 ps", "s", 500e-12);
+        close("500p", "s", 500e-12);
+        close("20 ns", "s", 20e-9);
+        close("2K", "Hz", 2000.0);
+        close("1.5 MHz", "Hz", 1.5e6);
         assert_eq!(parse_value("0", "V"), Some(0.0));
+        // What the page prints can be confirmed with Enter.
+        close(&si_short(500e-12, "s"), "s", 500e-12);
     }
 
     #[test]
