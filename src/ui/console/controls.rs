@@ -44,12 +44,14 @@ pub struct Edit {
 pub enum Look {
     Plain,
     Selected,
+    #[allow(dead_code)] // until Task 7
     Ghost,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChipLook {
     Solid,
+    #[allow(dead_code)] // until Task 9
     Outline,
     Off,
 }
@@ -221,6 +223,7 @@ pub fn button(ui: &mut Ui, name: &str, text: &str, width: f32, look: Look) -> Re
     response
 }
 
+#[allow(dead_code)] // until Task 10
 pub fn small_button(ui: &mut Ui, name: &str, text: &str, width: f32) -> Response {
     let (rect, response) = simple(ui, name, vec2(width, 22.0));
     let color = paint_button(ui, rect, &response, Look::Plain, 5);
@@ -274,6 +277,7 @@ pub fn switch(ui: &mut Ui, name: &str, label: &str, on: bool) -> Response {
     response
 }
 
+#[allow(dead_code)] // until Task 9
 pub fn toggle(ui: &mut Ui, name: &str, text: &str, width: f32, on: bool) -> Response {
     let p = palette();
     let (rect, response) = simple(ui, name, vec2(width, 18.0));
@@ -294,6 +298,7 @@ pub fn toggle(ui: &mut Ui, name: &str, text: &str, width: f32, on: bool) -> Resp
     response
 }
 
+#[allow(dead_code)] // until Task 11
 pub fn checkbox(ui: &mut Ui, name: &str, text: &str, checked: bool) -> Response {
     let p = palette();
     let font = theme::font(UI, 11.5);
@@ -419,6 +424,7 @@ pub fn segmented(
     picked
 }
 
+#[allow(dead_code)] // until Task 11
 pub fn tabs(ui: &mut Ui, name: &str, labels: &[&str], selected: usize) -> Option<usize> {
     let p = palette();
     let font = theme::font(UI, 12.0);

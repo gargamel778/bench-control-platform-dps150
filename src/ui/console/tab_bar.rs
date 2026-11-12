@@ -124,16 +124,22 @@ fn output_chip(enabled: bool) -> Chip {
     }
 }
 
+/// The state chip of a reported run state: RUN, AUTO, SINGLE, STOP, the raw
+/// text of an unknown state, or "--" if it was not read.
+pub fn run_chip(state: Option<&RunState>) -> Chip {
+    match state {
+        Some(RunState::Run) => chip("RUN", ChipKind::Ok),
+        Some(RunState::Auto) => chip("AUTO", ChipKind::Ok),
+        Some(RunState::Single) => chip("SINGLE", ChipKind::Warn),
+        Some(RunState::Stop) => chip("STOP", ChipKind::Bad),
+        Some(RunState::Unknown(raw)) => chip(raw, ChipKind::Neutral),
+        None => chip("--", ChipKind::Neutral),
+    }
+}
+
 pub fn rigol_summary(connection: &ConnectionState, snapshot: Option<&RigolSnapshot>) -> TabSummary {
     let data = snapshot.map(|snapshot| {
-        let run = match &snapshot.run_state.value {
-            Some(RunState::Run) => chip("RUN", ChipKind::Ok),
-            Some(RunState::Auto) => chip("AUTO", ChipKind::Ok),
-            Some(RunState::Single) => chip("SINGLE", ChipKind::Warn),
-            Some(RunState::Stop) => chip("STOP", ChipKind::Bad),
-            Some(RunState::Unknown(raw)) => chip(raw, ChipKind::Neutral),
-            None => chip("--", ChipKind::Neutral),
-        };
+        let run = run_chip(snapshot.run_state.value.as_ref());
         let or_dashes = |text: Option<String>| text.unwrap_or_else(|| "--".to_string());
         let timebase = snapshot
             .timebase

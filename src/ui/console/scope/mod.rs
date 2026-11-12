@@ -1,12 +1,14 @@
 //! The oscilloscope page of the new interface.
 
 pub mod layout;
+pub mod toolbar;
 
 use eframe::egui::{self, Color32, Context, Frame, Rect, Sense, Stroke, Ui, UiBuilder};
 
 use super::controls::{self, Edit};
+use super::format::si_short;
 use super::theme::palette;
-use crate::app::HomeControlApp;
+use crate::app::{HomeControlApp, SteppedSetting};
 
 /// The tabs of the inspector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -24,8 +26,47 @@ pub struct ScopeUi {
     pub tab: InspectorTab,
     pub drawer_open: bool,
     /// The value being typed, if any.
-    #[allow(dead_code)] // until Task 6
     pub edit: Option<Edit>,
+}
+
+/// A scope setting as the page shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Setting {
+    /// Reported by the scope, or the step or typed value it has not confirmed.
+    pub value: Option<f64>,
+    /// `si_short` of the value, with "/div" if asked for; "--" without a value.
+    pub text: String,
+    pub pending: bool,
+    /// The read error if there is no value.
+    pub error: Option<String>,
+}
+
+/// `which` as the page shows it, in `unit`. Without a connection nothing is known.
+pub(super) fn setting(
+    app: &HomeControlApp,
+    which: SteppedSetting,
+    unit: &str,
+    per_div: bool,
+) -> Setting {
+    let value = if app.rigol_connection.is_connected() {
+        app.rigol_stepped_value(which)
+    } else {
+        None
+    };
+    let text = match value {
+        Some(value) if per_div => format!("{}/div", si_short(value, unit)),
+        Some(value) => si_short(value, unit),
+        None => "--".to_string(),
+    };
+    Setting {
+        value,
+        text,
+        pending: value.is_some() && app.rigol_value_pending(which),
+        error: value
+            .is_none()
+            .then(|| app.rigol_value_error(which))
+            .flatten(),
+    }
 }
 
 /// Which edges of a region carry a 1 px separator line.
@@ -57,7 +98,9 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
                 left: true,
                 ..Edges::default()
             };
-            region(ui, r.toolbar, "toolbar", p.bg1, bottom, |_| {});
+            region(ui, r.toolbar, "toolbar", p.bg1, bottom, |ui| {
+                toolbar::show(app, ui)
+            });
             region(ui, r.plot, "plot", p.plot_bg, Edges::default(), |_| {});
             if let Some(drawer) = r.drawer {
                 region(ui, drawer, "drawer", p.bg1, top, |_| {});
@@ -78,7 +121,7 @@ fn region(
     edges: Edges,
     add_contents: impl FnOnce(&mut Ui),
 ) {
-    let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
+    let mut child = ui.new_child(UiBuilder::new().id_salt(name).max_rect(rect));
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     child.interact(
         rect,

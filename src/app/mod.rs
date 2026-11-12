@@ -66,10 +66,9 @@ const STEP_READBACK_TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SteppedSetting {
     ChannelScale(u8),
-    #[allow(dead_code)] // until Task 6
+    #[allow(dead_code)] // until Task 7
     ChannelOffset(u8),
     TimebaseScale,
-    #[allow(dead_code)] // until Task 6
     TimebaseOffset,
     TriggerLevel,
 }

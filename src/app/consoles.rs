@@ -4,7 +4,6 @@
 use super::{HomeControlApp, SteppedSetting};
 use crate::devices::rigol::model::{ChannelSnapshot, Field};
 
-#[allow(dead_code)] // until Task 6
 impl HomeControlApp {
     /// Set a scope value the user typed. It is shown at once and sent after
     /// `STEP_SEND_DELAY`, exactly like a step; also when the scope did not
@@ -73,7 +72,6 @@ impl HomeControlApp {
 }
 
 /// The focus channel for what the scope reports: `on` and `shown` per channel 1 to 4.
-#[allow(dead_code)] // until Task 6
 pub(crate) fn focus_after(focus: u8, on: [bool; 4], shown: [bool; 4]) -> u8 {
     let focus_on = (1..=4).contains(&focus) && on[usize::from(focus - 1)];
     if focus_on {

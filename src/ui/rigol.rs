@@ -118,17 +118,17 @@ pub fn handle_shortcuts(app: &mut HomeControlApp, ctx: &Context) {
 }
 
 /// The Run/Stop toggle stops an acquiring scope and starts a stopped one.
-fn run_toggle_stops(state: Option<&RunState>) -> bool {
+pub(crate) fn run_toggle_stops(state: Option<&RunState>) -> bool {
     matches!(state, Some(RunState::Run | RunState::Auto | RunState::Single))
 }
 
-fn current_run_state(app: &HomeControlApp) -> Option<&RunState> {
+pub(crate) fn current_run_state(app: &HomeControlApp) -> Option<&RunState> {
     app.rigol_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.run_state.value.as_ref())
 }
 
-fn toggle_run_stop(app: &mut HomeControlApp) {
+pub(crate) fn toggle_run_stop(app: &mut HomeControlApp) {
     if run_toggle_stops(current_run_state(app)) {
         app.rigol_stop();
     } else {

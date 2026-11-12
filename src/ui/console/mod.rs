@@ -2,9 +2,7 @@
 //! shows the live values of all instruments. It works on the same
 //! `HomeControlApp` state as the Classic card UI.
 
-#[allow(dead_code)] // until Task 6
 pub mod controls;
-#[allow(dead_code)] // until Task 6
 pub mod format;
 pub mod logs;
 pub mod scope;
