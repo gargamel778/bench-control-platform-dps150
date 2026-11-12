@@ -1321,12 +1321,14 @@ impl HomeControlApp {
                     match &state {
                         ConnectionState::Error(message) => {
                             self.record("rigol", LogLevel::Error, message);
+                            self.forget_moved_scope_view();
                         }
                         ConnectionState::Connected => {
                             self.record("rigol", LogLevel::Info, "Connected");
                         }
                         ConnectionState::Disconnected => {
                             self.record("rigol", LogLevel::Info, "Disconnected");
+                            self.forget_moved_scope_view();
                             self.screenshot_status = ScreenshotStatus::Idle;
                             self.rigol_waveform_status = WaveformStatus::Idle;
                             self.rigol_waveforms.fill(None);

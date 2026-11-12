@@ -558,6 +558,7 @@ fn disconnect_scope(app: &mut HomeControlApp, state: ConnectionState) {
     app.rigol_waveform_cursor_target = None;
     app.rigol_snapshot = None;
     app.clear_rigol_inputs();
+    app.forget_moved_scope_view();
 }
 
 /// The wide data of the scope, all four channels shown, focus on CH1.

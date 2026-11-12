@@ -69,6 +69,14 @@ impl HomeControlApp {
         );
     }
 
+    /// The scope connection ended: a view the user dragged the plot of the
+    /// new page to, and a drag in progress, are over, also while another tab
+    /// is shown.
+    pub(crate) fn forget_moved_scope_view(&mut self) {
+        self.console.scope.moved = None;
+        self.console.scope.drag_from = None;
+    }
+
     /// Choose the Screen view (`true`) or the Fit view; a moved Classic plot
     /// is put back, as its own "Screen" button does.
     pub(crate) fn set_rigol_screen_view(&mut self, screen: bool) {

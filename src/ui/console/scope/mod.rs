@@ -48,7 +48,21 @@ pub struct ScopeUi {
 pub struct Moved {
     /// It belongs to the Screen view; false: to the Fit view.
     pub screen: bool,
+    /// The time axis (x range) of the view it was dragged from.
+    pub base_x: [f64; 2],
     pub view: View,
+}
+
+impl Moved {
+    /// Whether it still applies to the `base` view of that kind: the time axis
+    /// is the one it was dragged from. Only x counts: the Fit view's y range
+    /// follows the data on every refresh.
+    pub fn belongs_to(&self, screen: bool, base: View) -> bool {
+        let tolerance = 1e-9 * (base.x[1] - base.x[0]).abs();
+        self.screen == screen
+            && (self.base_x[0] - base.x[0]).abs() <= tolerance
+            && (self.base_x[1] - base.x[1]).abs() <= tolerance
+    }
 }
 
 /// A scope setting as the page shows it.

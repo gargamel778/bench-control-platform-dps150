@@ -68,6 +68,9 @@ pub struct Scene {
     pub screen: bool,
     /// Only in the Traces state.
     pub view: Option<View>,
+    /// The view without a moved one: the scope screen or the fitted data.
+    /// Only in the Traces state.
+    pub base: Option<View>,
     /// The focus channel's mapping; Screen view only.
     pub focus: Option<Vertical>,
     /// In drawing order: the focus channel last.
@@ -211,6 +214,7 @@ pub fn scene(app: &HomeControlApp, rect: Rect) -> Scene {
         state,
         screen,
         view: None,
+        base: None,
         focus: None,
         traces: Vec::new(),
         ground: Vec::new(),
@@ -248,17 +252,19 @@ pub fn scene(app: &HomeControlApp, rect: Rect) -> Scene {
             .collect();
         (View::fit(&waveforms), None, mapping)
     };
-    let Some(view) = view else {
+    let Some(base_view) = view else {
         return scene;
     };
-    // A view the user dragged belongs to the view kind it was dragged in.
+    // A view the user dragged belongs to the view kind and the time axis it
+    // was dragged on.
     let view = app
         .console
         .scope
         .moved
-        .filter(|moved| moved.screen == screen)
-        .map_or(view, |moved| moved.view);
+        .filter(|moved| moved.belongs_to(screen, base_view))
+        .map_or(base_view, |moved| moved.view);
     scene.view = Some(view);
+    scene.base = Some(base_view);
     if screen {
         scene.focus = vertical(app, focus_channel);
     }
@@ -433,6 +439,15 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
         app.console.scope.moved = None;
         app.console.scope.drag_from = None;
     }
+    // A moved view of another view kind or another time axis is over.
+    let scope = &mut app.console.scope;
+    if let Some(moved) = scope.moved
+        && !drawn
+            .base
+            .is_some_and(|base| moved.belongs_to(drawn.screen, base))
+    {
+        scope.moved = None;
+    }
     match drawn.state {
         PlotState::Traces => {
             let placed = |app: &HomeControlApp| {
@@ -471,6 +486,7 @@ fn pointer(app: &mut HomeControlApp, ui: &Ui, rect: Rect, drawn: &Scene) -> Resp
     app.rigol_waveform_plot_hovered = response.contains_pointer();
     scroll_plot_scales(app, ui, app.rigol_waveform_plot_hovered);
     let Some(view) = drawn.view else {
+        app.console.scope.drag_from = None;
         return response;
     };
     if response.clicked_by(PointerButton::Middle) {
@@ -503,12 +519,19 @@ fn pointer(app: &mut HomeControlApp, ui: &Ui, rect: Rect, drawn: &Scene) -> Resp
     let scope = &mut app.console.scope;
     if response.dragged_by(PointerButton::Primary) {
         let origin = ui.input(|input| input.pointer.press_origin());
-        if let (Some(from), Some(origin), Some(pos)) =
-            (scope.drag_from, origin, response.interact_pointer_pos())
-        {
-            scope.moved = Some(Moved {
+        if let (Some(from), Some(origin), Some(pos), Some(base)) = (
+            scope.drag_from,
+            origin,
+            response.interact_pointer_pos(),
+            drawn.base,
+        ) {
+            // A view that sits where the base view is, is not moved; a press
+            // without movement changes nothing.
+            let view = from.dragged(rect, pos - origin);
+            scope.moved = (view != base).then_some(Moved {
                 screen: drawn.screen,
-                view: from.dragged(rect, pos - origin),
+                base_x: base.x,
+                view,
             });
         }
     } else {
@@ -1234,6 +1257,99 @@ mod tests {
         );
         let off = scene(&demo(&[DemoState::ScopeOff]), RECT);
         assert_eq!(readout(&off, RECT, pos2(750.0, 100.0)), None);
+    }
+
+    /// Every cached waveform with `change` applied to it.
+    fn refresh(
+        bench: &mut Bench,
+        change: impl Fn(&mut crate::devices::rigol::model::RigolWaveform),
+    ) {
+        for waveform in bench.app.rigol_waveforms.iter_mut().flatten() {
+            change(waveform);
+        }
+        bench.frame();
+    }
+
+    fn drag_one_division(bench: &mut Bench) -> Moved {
+        let rect = bench.rect("scope.plot");
+        let from = rect.center();
+        bench.drag(
+            from,
+            from + Vec2::new(rect.width() / 10.0, 0.0),
+            PointerButton::Primary,
+        );
+        bench
+            .app
+            .console
+            .scope
+            .moved
+            .expect("the drag moved the view")
+    }
+
+    #[test]
+    fn a_new_time_axis_ends_a_moved_view() {
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        drag_one_division(&mut bench);
+        // 200 us/div -> 2 ms/div: the next waveform spans ten times as long.
+        refresh(&mut bench, |waveform| {
+            waveform.x_increment *= 10.0;
+            waveform.x_origin *= 10.0;
+            for point in &mut waveform.points {
+                point[0] *= 10.0;
+            }
+        });
+        assert_eq!(bench.app.console.scope.moved, None);
+        let base = View::screen(bench.app.primary_rigol_waveform().unwrap());
+        assert_eq!(scene(&bench.app, RECT).view, base);
+    }
+
+    #[test]
+    fn a_refresh_on_the_same_time_axis_keeps_a_moved_view() {
+        for screen in [true, false] {
+            let mut bench = Bench::scope([1440.0, 900.0], &[]);
+            bench.app.set_rigol_screen_view(screen);
+            bench.frame();
+            let moved = drag_one_division(&mut bench);
+            assert_eq!(moved.screen, screen);
+            // New samples, same time axis: in the Fit view the fitted y range changes.
+            refresh(&mut bench, |waveform| {
+                for point in &mut waveform.points {
+                    point[1] += 0.5;
+                }
+            });
+            assert_eq!(
+                bench.app.console.scope.moved,
+                Some(moved),
+                "screen {screen}"
+            );
+            assert_eq!(
+                scene(&bench.app, RECT).view,
+                Some(moved.view),
+                "screen {screen}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_long_press_without_movement_moves_nothing() {
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        let center = bench.rect("scope.plot").center();
+        bench.hold(center, 1.2);
+        bench.frame();
+        assert_eq!(bench.app.console.scope.moved, None);
+        assert_eq!(bench.app.console.scope.drag_from, None);
+    }
+
+    #[test]
+    fn losing_the_connection_on_another_tab_ends_a_moved_view() {
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        drag_one_division(&mut bench);
+        bench.app.settings.selected_tab = crate::core::types::AppTab::Logs;
+        bench.frame();
+        crate::app::demo::apply_states(&mut bench.app, &[DemoState::ScopeOff]);
+        bench.frame();
+        assert_eq!(bench.app.console.scope.moved, None);
+        assert_eq!(bench.app.console.scope.drag_from, None);
     }
 
     #[test]
