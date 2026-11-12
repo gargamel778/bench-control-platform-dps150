@@ -29,6 +29,10 @@ const TIME_WIDTH: f32 = 74.0;
 /// Space between the controls of a row.
 const GAP: f32 = 6.0;
 const FIELD_HEIGHT: f32 = 26.0;
+/// The narrowest a single-line `TextEdit` gets: egui 0.31.1 never makes its
+/// inner width less than 24 px (`MIN_WIDTH` in `text_edit/builder.rs`) and
+/// adds its default margin of 4 px on each side.
+const FIELD_MIN_WIDTH: f32 = 24.0 + 2.0 * 4.0;
 const QUERY_WIDTH: f32 = 52.0;
 const SEND_WIDTH: f32 = 48.0;
 const CLEAR_WIDTH: f32 = 48.0;
@@ -195,18 +199,22 @@ fn input_row(app: &mut HomeControlApp, ui: &mut Ui, row: Rect) {
 
     let id = controls::id("scope.drawer.input");
     // A window too narrow for the field leaves it out; the buttons stay.
-    if field.width() > 0.0 {
+    if field.width() >= FIELD_MIN_WIDTH {
         command_field(app, ui, field, id);
     }
 
     slot(ui, query, "drawer.query", true, |ui| {
-        if controls::small_button(ui, "scope.drawer.query", "Query", QUERY_WIDTH).clicked() {
+        let button = controls::small_button(ui, "scope.drawer.query", "Query", QUERY_WIDTH);
+        hold_keyboard_while_pressed(ui, &button, id);
+        if button.clicked() {
             app.send_rigol_query();
             keep_keyboard(ui, id);
         }
     });
     slot(ui, send, "drawer.send", true, |ui| {
-        if controls::small_button(ui, "scope.drawer.send", "Send", SEND_WIDTH).clicked() {
+        let button = controls::small_button(ui, "scope.drawer.send", "Send", SEND_WIDTH);
+        hold_keyboard_while_pressed(ui, &button, id);
+        if button.clicked() {
             app.send_rigol_command();
             keep_keyboard(ui, id);
         }
@@ -261,12 +269,23 @@ fn command_field(app: &mut HomeControlApp, ui: &mut Ui, field: Rect, id: egui::I
     }
 }
 
+/// While `button` is pressed, the field `id` keeps the keyboard if it had it
+/// in the frame before: the press takes the focus away from the field, and
+/// on release the lock of `keep_keyboard` only takes if the field still had
+/// the focus in the frame before.
+fn hold_keyboard_while_pressed(ui: &Ui, button: &egui::Response, id: egui::Id) {
+    if button.is_pointer_button_down_on() && ui.memory(|memory| memory.had_focus_last_frame(id)) {
+        keep_keyboard(ui, id);
+    }
+}
+
 /// Give the keyboard to the field `id` and keep the arrow keys in it.
 /// egui creates the focus without a key filter, and the field only sets its
 /// own in the next frame; without the lock an arrow key in between would move
 /// the focus to another control. The lock takes only if the field had the
-/// focus in the frame before (after Enter); after a click on Query or Send,
-/// and in the drawer's first frame, the field sets it one frame later.
+/// focus in the frame before: after Enter, and after a click on Query or Send
+/// started while the field had the focus (`hold_keyboard_while_pressed`). In
+/// the drawer's first frame the field sets it one frame later.
 fn keep_keyboard(ui: &Ui, id: egui::Id) {
     let filter = EventFilter {
         horizontal_arrows: true,
@@ -441,11 +460,36 @@ mod tests {
 
     #[test]
     fn a_page_too_narrow_for_the_field_leaves_it_out() {
-        let mut bench = Bench::scope([400.0, 740.0], &[DemoState::Drawer]);
-        bench.frame();
-        assert!(bench.shown("scope.region.drawer"));
-        assert!(!bench.shown("scope.drawer.input"));
-        let region = bench.rect("scope.region.drawer");
-        assert_laid_out(&bench, region, &["scope.drawer.query", "scope.drawer.send"]);
+        for width in (400..=460).step_by(4) {
+            let mut bench = Bench::scope([width as f32, 740.0], &[DemoState::Drawer]);
+            bench.frame();
+            assert!(bench.shown("scope.region.drawer"), "{width}");
+            let region = bench.rect("scope.region.drawer");
+            let mut names = vec!["scope.drawer.query", "scope.drawer.send"];
+            if bench.shown("scope.drawer.input") {
+                names.push("scope.drawer.input");
+            }
+            assert_laid_out(&bench, region, &names);
+        }
+        let bench = Bench::scope([1200.0, 740.0], &[DemoState::Drawer]);
+        assert!(bench.shown("scope.drawer.input"));
+    }
+
+    #[test]
+    fn an_arrow_key_just_after_a_click_on_query_or_send_stays_in_the_field() {
+        for (button, text) in [
+            ("scope.drawer.send", ":RUN"),
+            ("scope.drawer.query", ":RUN?"),
+        ] {
+            let mut bench = Bench::scope([1440.0, 900.0], &[DemoState::Drawer]);
+            type_text(&mut bench, text);
+            bench.click(button);
+            bench.sent();
+            bench.key(Key::ArrowDown);
+            assert!(field_focused(&bench), "{button}");
+            // The field is empty: Enter sends nothing, and no control took the key.
+            bench.key(Key::Enter);
+            assert_eq!(bench.sent(), Vec::<RigolCommand>::new(), "{button}");
+        }
     }
 }
