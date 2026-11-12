@@ -340,6 +340,57 @@ mod tests {
     }
 
     #[test]
+    fn the_whole_page_fits_in_every_state_at_every_size() {
+        use DemoState::*;
+        let state_sets: [&[DemoState]; 13] = [
+            &[],
+            &[Wide],
+            &[Wide, Drawer],
+            &[ScopeOff],
+            &[ScopeFailed],
+            &[NoChannel],
+            &[NoWaveform],
+            &[WaveError],
+            &[TabExport],
+            &[TabDevice],
+            &[Fit],
+            &[Armed],
+            &[Wide, Drawer, TabDevice, Armed, Fit],
+        ];
+        for size in [
+            [1200.0, 740.0],
+            [1280.0, 800.0],
+            [1440.0, 900.0],
+            [1920.0, 1080.0],
+        ] {
+            let page = Rect::from_min_max(Pos2::new(0.0, 52.0), Pos2::new(size[0], size[1] - 24.0));
+            for states in state_sets {
+                let mut bench = Bench::scope(size, states);
+                let expected = layout::regions(page, states.contains(&Drawer));
+                assert!(
+                    near(bench.rect("scope.region.toolbar"), expected.toolbar),
+                    "{size:?} {states:?}"
+                );
+                assert!(
+                    near(bench.rect("scope.region.plot"), expected.plot),
+                    "{size:?} {states:?}"
+                );
+                assert!(
+                    near(bench.rect("scope.region.strip"), expected.strip),
+                    "{size:?} {states:?}"
+                );
+                assert!(
+                    near(bench.rect("scope.region.inspector"), expected.inspector),
+                    "{size:?} {states:?}"
+                );
+                assert_eq!(bench.shown("scope.region.drawer"), states.contains(&Drawer));
+                // No control anywhere on the page had to cut its text.
+                assert_eq!(bench.clipped(), Vec::<String>::new(), "{size:?} {states:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_disconnected_scope_shows_no_value_and_no_read_error() {
         let mut bench = Bench::scope([1440.0, 900.0], &[]);
         // The last snapshot is still there and reports CH3 as "channel disabled".

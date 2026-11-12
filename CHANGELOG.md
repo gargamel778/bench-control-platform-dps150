@@ -1,4 +1,36 @@
 # Changelog
+## 2026-11-12
+
+### New interface, stage 2: oscilloscope page
+
+- The oscilloscope has its own page in the new interface, in place of the
+  pinned cards: a toolbar (run control, timebase, trigger, view, live,
+  capture, export, SCPI), the plot, four channel tiles and an inspector
+  with measurements, cursors, acquisition and the tabs Screen, Export and
+  Device. All regions sit in fixed places; the toolbar has one row from
+  1409 px window width, two below.
+- New "Screen" view: every channel is drawn in its own V/div and offset,
+  as on the scope's screen. "Fit" puts all traces on one volt axis. The
+  trigger level is a dotted line where it is on screen, or the "T" tag at
+  the top or bottom edge.
+- Channel tiles with switch, coupling, V/div, offset, BW 20M and Invert. A
+  click on a tile makes its channel the focus channel for the wheel, the
+  volt labels and the voltage cursors; the chip shows or hides the trace.
+- Values can be typed with or without a prefix and unit (`200u`,
+  `1.5 ms`, `500 mV`); Enter sends, Esc cancels.
+- A changed value is amber until the scope confirms it. A failed read
+  shows `--`, with the read error on hover.
+- Stepper buttons repeat while held.
+- When the focus channel is switched off, the focus moves to the next
+  shown channel.
+- Measurements and cursors show four significant digits.
+- SCPI console as a drawer under the plot; the field keeps the keyboard
+  after Enter, Query and Send, and Up and Down recall earlier commands.
+- `HCP_STATE` puts the demo data in states such as `scope-off`, `wide` or
+  `drawer` (see README).
+- Demo mode fetches no waveform or screenshot and opens no file dialog.
+- Classic is unchanged.
+
 ## 2026-11-11
 
 ### New interface, stage 1

@@ -40,6 +40,8 @@ and expanding beyond the currently tested macOS setup.
 - Keyboard shortcuts on the oscilloscope page (when no text field has focus):
   Space Run/Stop, S Single, F Force trigger, R refresh waveform, 1-4 toggle
   channel visibility, Esc disarm cursor
+- The items above describe both interfaces; the new one lays them out as
+  described under "Interface"
 
 ### Hanmatek HM310T
 
@@ -110,8 +112,10 @@ included, reaches a device:
 | `HCP_TAB` | `overview`, `rigol`, `hanmatek`, `fnirsi`, `fnb58`, `logs` | page to start on |
 | `HCP_WINDOW` | `<width>x<height>`, e.g. `1200x740` | window size in points |
 | `HCP_CAPTURE` | path of a `.png` file | save the window once, then quit |
+| `HCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed` | states of the demo data |
 
-The last four only work together with `HCP_DEMO`.
+The last five only work together with `HCP_DEMO`. In demo mode nothing is
+fetched from an instrument and no file dialog opens.
 
 ```bash
 HCP_DEMO=1 HCP_UI=new HCP_TAB=fnirsi HCP_WINDOW=1440x900 HCP_CAPTURE=target/captures/fnirsi.png cargo run
@@ -152,10 +156,35 @@ The app has two interfaces that work on the same running state:
   shows the connection, state and key values of all four instruments on
   every page, offers Connect for an instrument that is not connected, and
   has "All outputs off" for the supplies. The status bar shows the latest
-  log entry, and there is a Logs page. At this stage each instrument page
-  shows the existing cards pinned in place; purpose-built pages replace
-  them one instrument at a time.
+  log entry, and there is a Logs page. The oscilloscope has its own page;
+  the supply and FNB58 pages still show the existing cards pinned in
+  place.
 - **Classic**: the movable cards described under "Card Layouts".
+
+Oscilloscope page: a toolbar (run control, timebase, trigger, view, live,
+capture, export, SCPI), the plot, four channel tiles, and an inspector with
+measurements, cursors, acquisition and the tabs Screen, Export and Device;
+the SCPI console opens as a drawer under the plot.
+
+- A click on a tile makes its channel the focus channel for the wheel, the
+  volt labels and the voltage cursors. The chip on a tile shows or hides
+  its trace. When the focus channel is switched off, the focus moves to
+  the next shown channel.
+- "Screen" draws every channel in its own V/div and offset like the scope;
+  "Fit" puts all traces on one volt axis. The dotted trigger level line is
+  drawn where the level is on screen; a level outside the screen shows as
+  the "T" tag pinned at the top or bottom edge.
+- A click on a value lets you type it, with or without a prefix and unit
+  (`200u`, `1.5 ms`, `500 mV`); Enter sends, Esc cancels. A value is amber
+  until the scope confirms it. A stepper button repeats while it is held
+  with the pointer over it. A failed read shows `--`, with the read error
+  on hover.
+- The SCPI field keeps the keyboard after Enter and after Query or Send; Up
+  and Down recall earlier commands with the caret at the end, Esc leaves
+  the field.
+- The toolbar has one row from 1409 px window width. A channel tile labels
+  its offset "Offset" from 268 px tile width and "Off" below; tiles
+  narrower than 258 px (window below 1312 px) show V/div without "/div".
 
 "Classic UI" in the status bar switches to the Classic interface, "New UI"
 in its sidebar switches back. Instruments stay connected. The choice is
