@@ -637,6 +637,31 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_read_says_why_on_hover() {
+        let mut bench = bench();
+        let error = "read failed: no answer within 300 ms";
+        bench
+            .app
+            .rigol_snapshot
+            .as_mut()
+            .unwrap()
+            .timebase
+            .scale_seconds = Field::err(error);
+        bench.frame();
+        assert!(!bench.painted_texts().iter().any(|text| text == error));
+        let over = bench.part("scope.timebase", "value").center();
+        bench.step(vec![eframe::egui::Event::PointerMoved(over)], 1.0 / 60.0);
+        for _ in 0..20 {
+            bench.step(vec![], 0.1);
+        }
+        assert!(
+            bench.painted_texts().iter().any(|text| text == error),
+            "{:?}",
+            bench.painted_texts()
+        );
+    }
+
+    #[test]
     fn failed_reads_show_dashes_and_cannot_be_stepped() {
         let mut bench = bench();
         let snapshot = bench.app.rigol_snapshot.as_mut().unwrap();

@@ -54,6 +54,14 @@ pub fn tip(ui: &Ui, ids: &[egui::Id], text: Option<&str>) {
         return;
     };
     for id in ids {
+        #[cfg(test)]
+        if ui
+            .ctx()
+            .viewport(|viewport| viewport.this_pass.widgets.get(*id).is_none())
+        {
+            let name = name_of(*id).unwrap_or_else(|| format!("{id:?}"));
+            UNTIPPED.with_borrow_mut(|names| names.push(name));
+        }
         let Some(response) = ui.ctx().read_response(*id) else {
             continue;
         };
@@ -117,6 +125,7 @@ pub enum Stepped {
 thread_local! {
     static CLIPPED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     static ACTIVATED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    static UNTIPPED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     static NAMES: std::cell::RefCell<std::collections::HashSet<String>> =
         std::cell::RefCell::new(std::collections::HashSet::new());
 }
@@ -145,6 +154,14 @@ pub(crate) fn name_of(widget: egui::Id) -> Option<String> {
 #[cfg(test)]
 pub(crate) fn take_clipped() -> Vec<String> {
     CLIPPED.with_borrow_mut(std::mem::take)
+}
+
+/// Controls (or parts) `tip` was asked to give a hover text but that were not
+/// drawn in that frame, on this thread since the last call: by name where
+/// `id` knows it, else the egui id.
+#[cfg(test)]
+pub(crate) fn take_untipped() -> Vec<String> {
+    UNTIPPED.with_borrow_mut(std::mem::take)
 }
 
 /// Names of the controls that reported something on this thread since the
@@ -1339,6 +1356,23 @@ mod tests {
         }
         stage.step(vec![primary(away, false)], 1.0 / 60.0);
         assert_eq!(stage.state.steps, 0);
+    }
+
+    #[test]
+    fn a_hover_text_for_a_control_that_was_not_drawn_is_recorded() {
+        let mut stage = stage();
+        take_untipped();
+        stage.frame();
+        assert_eq!(take_untipped(), Vec::<String>::new());
+        let ctx = stage.ctx().clone();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let drawn = button(ui, "t.drawn", "Drawn", 58.0, Look::Plain);
+                tip(ui, &[drawn.id, id("t.typo")], Some("A hover text"));
+                tip(ui, &[id("t.nothing")], None);
+            });
+        });
+        assert_eq!(take_untipped(), ["t.typo"]);
     }
 
     #[test]

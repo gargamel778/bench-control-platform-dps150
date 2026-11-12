@@ -207,6 +207,8 @@ pub(crate) struct Bench {
     commands: Receiver<RigolCommand>,
     size: Vec2,
     clock: f64,
+    /// The texts painted in the last frame.
+    painted: Vec<String>,
 }
 
 impl Bench {
@@ -235,6 +237,7 @@ impl Bench {
             commands,
             size: Vec2::from(size),
             clock: 0.0,
+            painted: Vec::new(),
         };
         bench.frames(2);
         bench
@@ -243,6 +246,11 @@ impl Bench {
     /// The commands sent to the Rigol worker since the last call.
     pub fn sent(&mut self) -> Vec<RigolCommand> {
         self.commands.try_iter().collect()
+    }
+
+    /// The texts painted in the last frame, tooltips included.
+    pub fn painted_texts(&self) -> Vec<String> {
+        self.painted.clone()
     }
 
     /// Texts a control had to cut in one frame.
@@ -264,7 +272,21 @@ impl Driver for Bench {
         let Self {
             app, ctx, frame, ..
         } = self;
-        let _ = ctx.run(input, |ctx| app.update(ctx, frame));
+        let output = ctx.run(input, |ctx| app.update(ctx, frame));
+        self.painted = output
+            .shapes
+            .iter()
+            .flat_map(|clipped| texts_of(&clipped.shape))
+            .collect();
+    }
+}
+
+/// The texts a shape paints.
+fn texts_of(shape: &egui::Shape) -> Vec<String> {
+    match shape {
+        egui::Shape::Text(text) => vec![text.galley.text().to_owned()],
+        egui::Shape::Vec(shapes) => shapes.iter().flat_map(texts_of).collect(),
+        _ => Vec::new(),
     }
 }
 

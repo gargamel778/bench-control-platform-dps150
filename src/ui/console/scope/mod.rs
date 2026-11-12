@@ -399,8 +399,15 @@ mod tests {
                     "{size:?} {states:?}"
                 );
                 assert_eq!(bench.shown("scope.region.drawer"), states.contains(&Drawer));
-                // No control anywhere on the page had to cut its text.
+                // No control anywhere on the page had to cut its text, and
+                // every hover text found the control it belongs to.
+                controls::take_untipped();
                 assert_eq!(bench.clipped(), Vec::<String>::new(), "{size:?} {states:?}");
+                assert_eq!(
+                    controls::take_untipped(),
+                    Vec::<String>::new(),
+                    "{size:?} {states:?}"
+                );
             }
         }
     }
