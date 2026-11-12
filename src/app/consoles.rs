@@ -47,11 +47,15 @@ impl HomeControlApp {
             .find(|snapshot| snapshot.channel == channel)
     }
 
-    /// The focus rule of the new page (spec 7.4): if the focus channel is off,
-    /// the focus moves to the lowest channel that is on and shown, if any.
+    /// The focus rule of the new page (spec 7.4): if the scope reports the
+    /// focus channel off, the focus moves to the lowest channel that is on and
+    /// shown, if any. A failed or missing read of the focus channel keeps it.
     /// Sets `rigol_waveform_channel` only; fetches nothing.
     pub(crate) fn follow_rigol_focus(&mut self) {
-        if self.rigol_snapshot.is_none() {
+        let reported_off = self
+            .rigol_channel(self.rigol_waveform_channel)
+            .is_some_and(|channel| channel.enabled.value == Some(false));
+        if !reported_off {
             return;
         }
         let on = std::array::from_fn(|index| self.is_rigol_channel_enabled(index as u8 + 1));
@@ -268,6 +272,33 @@ mod tests {
         bench.app.follow_rigol_focus();
         assert_eq!(bench.app.rigol_waveform_channel, 3);
         assert!(bench.sent().is_empty());
+    }
+
+    #[test]
+    fn a_failed_read_of_the_focus_channel_keeps_the_focus() {
+        let mut bench = bench(); // CH1 and CH2 on and shown, focus on CH1
+        let set_enabled = |bench: &mut Bench, channel: usize, enabled: Field<bool>| {
+            bench.app.rigol_snapshot.as_mut().unwrap().channels[channel - 1].enabled = enabled;
+        };
+        set_enabled(&mut bench, 1, Field::err("timeout"));
+        bench.app.follow_rigol_focus();
+        assert_eq!(bench.app.rigol_waveform_channel, 1);
+
+        // The next good read says CH1 is on: the focus never left.
+        set_enabled(&mut bench, 1, Field::ok(true));
+        bench.app.follow_rigol_focus();
+        assert_eq!(bench.app.rigol_waveform_channel, 1);
+
+        // A missing channel entry is no report either.
+        bench
+            .app
+            .rigol_snapshot
+            .as_mut()
+            .unwrap()
+            .channels
+            .retain(|c| c.channel != 1);
+        bench.app.follow_rigol_focus();
+        assert_eq!(bench.app.rigol_waveform_channel, 1);
     }
 
     #[test]
