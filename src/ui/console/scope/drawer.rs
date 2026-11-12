@@ -1,8 +1,9 @@
 //! The SCPI drawer of the oscilloscope page.
 
+use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{
-    self, Align, Key, Label, Layout, Margin, Rect, RichText, ScrollArea, Stroke, TextEdit, Ui,
-    UiBuilder, pos2, vec2,
+    self, Align, EventFilter, Key, Label, Layout, Margin, Rect, RichText, ScrollArea, Stroke,
+    TextEdit, Ui, UiBuilder, pos2, vec2,
 };
 use egui_material_icons::icons::ICON_CLOSE;
 
@@ -193,8 +194,30 @@ fn input_row(app: &mut HomeControlApp, ui: &mut Ui, row: Rect) {
     );
 
     let id = controls::id("scope.drawer.input");
+    // A window too narrow for the field leaves it out; the buttons stay.
+    if field.width() > 0.0 {
+        command_field(app, ui, field, id);
+    }
+
+    slot(ui, query, "drawer.query", true, |ui| {
+        if controls::small_button(ui, "scope.drawer.query", "Query", QUERY_WIDTH).clicked() {
+            app.send_rigol_query();
+            keep_keyboard(ui, id);
+        }
+    });
+    slot(ui, send, "drawer.send", true, |ui| {
+        if controls::small_button(ui, "scope.drawer.send", "Send", SEND_WIDTH).clicked() {
+            app.send_rigol_command();
+            keep_keyboard(ui, id);
+        }
+    });
+}
+
+/// The command field `id` in `field`: Enter sends, Up and Down step through
+/// the history. It asks for the keyboard in the drawer's first frame.
+fn command_field(app: &mut HomeControlApp, ui: &mut Ui, field: Rect, id: egui::Id) {
     if !app.console.scope.drawer_was_open {
-        ui.memory_mut(|memory| memory.request_focus(id));
+        keep_keyboard(ui, id);
     }
     let mut child = ui.new_child(UiBuilder::new().id_salt("drawer.input").max_rect(field));
     let response = child.add_sized(
@@ -206,11 +229,26 @@ fn input_row(app: &mut HomeControlApp, ui: &mut Ui, row: Rect) {
             .vertical_align(Align::Center),
     );
     if response.has_focus() {
-        if ui.input(|input| input.key_pressed(Key::ArrowUp)) {
+        let (up, down) = ui.input(|input| {
+            (
+                input.key_pressed(Key::ArrowUp),
+                input.key_pressed(Key::ArrowDown),
+            )
+        });
+        if up {
             app.console_history_up();
         }
-        if ui.input(|input| input.key_pressed(Key::ArrowDown)) {
+        if down {
             app.console_history_down();
+        }
+        if up || down {
+            // The field itself moved the caret to the start or the end.
+            let end = app.rigol_console_input.chars().count();
+            let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            state
+                .cursor
+                .set_char_range(Some(CCursorRange::one(CCursor::new(end))));
+            state.store(ui.ctx(), id);
         }
     }
     if response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
@@ -219,24 +257,31 @@ fn input_row(app: &mut HomeControlApp, ui: &mut Ui, row: Rect) {
         } else {
             app.send_rigol_command();
         }
-        response.request_focus();
+        keep_keyboard(ui, id);
     }
+}
 
-    slot(ui, query, "drawer.query", true, |ui| {
-        if controls::small_button(ui, "scope.drawer.query", "Query", QUERY_WIDTH).clicked() {
-            app.send_rigol_query();
-        }
-    });
-    slot(ui, send, "drawer.send", true, |ui| {
-        if controls::small_button(ui, "scope.drawer.send", "Send", SEND_WIDTH).clicked() {
-            app.send_rigol_command();
-        }
+/// Give the keyboard to the field `id` and keep the arrow keys in it.
+/// egui creates the focus without a key filter, and the field only sets its
+/// own in the next frame; without the lock an arrow key in between would move
+/// the focus to another control. The lock takes only if the field had the
+/// focus in the frame before (after Enter); after a click on Query or Send,
+/// and in the drawer's first frame, the field sets it one frame later.
+fn keep_keyboard(ui: &Ui, id: egui::Id) {
+    let filter = EventFilter {
+        horizontal_arrows: true,
+        vertical_arrows: true,
+        ..EventFilter::default()
+    };
+    ui.memory_mut(|memory| {
+        memory.request_focus(id);
+        memory.set_focus_lock_filter(id, filter);
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::Key;
+    use eframe::egui::{Event, Key};
 
     use super::*;
     use crate::app::ConsoleEntry;
@@ -330,5 +375,77 @@ mod tests {
         assert_eq!(bench.rect("scope.region.plot").height(), 290.0);
         bench.click("scope.drawer.clear");
         assert!(bench.app.rigol_console_history.is_empty());
+    }
+
+    /// Whether the command field has the keyboard focus.
+    fn field_focused(bench: &Bench) -> bool {
+        let field = controls::id("scope.drawer.input");
+        bench.ctx().memory(|memory| memory.has_focus(field))
+    }
+
+    /// Click the field and type `text`, without Enter.
+    fn type_text(bench: &mut Bench, text: &str) {
+        bench.click("scope.drawer.input");
+        bench.step(vec![Event::Text(text.to_string())], 1.0 / 60.0);
+    }
+
+    #[test]
+    fn the_field_keeps_the_keyboard_after_query_and_send() {
+        let mut bench = Bench::scope([1440.0, 900.0], &[DemoState::Drawer]);
+        type_text(&mut bench, "*IDN?");
+        bench.click("scope.drawer.query");
+        assert_eq!(
+            bench.sent(),
+            vec![RigolCommand::QueryScpi("*IDN?".to_string())]
+        );
+        assert!(bench.ctx().wants_keyboard_input() && field_focused(&bench));
+        bench.key(Key::S);
+        assert!(bench.sent().is_empty());
+
+        type_text(&mut bench, ":RUN");
+        bench.click("scope.drawer.send");
+        assert_eq!(
+            bench.sent(),
+            vec![RigolCommand::SendScpi(":RUN".to_string())]
+        );
+        assert!(bench.ctx().wants_keyboard_input() && field_focused(&bench));
+        bench.key(Key::S);
+        assert!(bench.sent().is_empty());
+    }
+
+    #[test]
+    fn an_arrow_key_just_after_enter_stays_in_the_field() {
+        let mut bench = Bench::scope([1440.0, 900.0], &[DemoState::Drawer]);
+        bench.type_into("scope.drawer.input", ":RUN");
+        // No history step to go back to: the key may only not move the focus.
+        bench.key(Key::ArrowDown);
+        bench.frame();
+        assert!(field_focused(&bench));
+        bench.key(Key::Enter);
+        assert!(
+            bench
+                .sent()
+                .iter()
+                .all(|command| matches!(command, RigolCommand::SendScpi(_)))
+        );
+    }
+
+    #[test]
+    fn a_recalled_command_has_the_caret_at_its_end() {
+        let mut bench = Bench::scope([1440.0, 900.0], &[DemoState::Drawer]);
+        bench.type_into("scope.drawer.input", ":CHAN1:DISP");
+        bench.key(Key::ArrowUp);
+        bench.step(vec![Event::Text(" ON".to_string())], 1.0 / 60.0);
+        assert_eq!(bench.app.rigol_console_input, ":CHAN1:DISP ON");
+    }
+
+    #[test]
+    fn a_page_too_narrow_for_the_field_leaves_it_out() {
+        let mut bench = Bench::scope([400.0, 740.0], &[DemoState::Drawer]);
+        bench.frame();
+        assert!(bench.shown("scope.region.drawer"));
+        assert!(!bench.shown("scope.drawer.input"));
+        let region = bench.rect("scope.region.drawer");
+        assert_laid_out(&bench, region, &["scope.drawer.query", "scope.drawer.send"]);
     }
 }
