@@ -464,6 +464,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
             }
             paint(app, ui, rect, &drawn);
             status_box(ui, rect, &drawn.status);
+            paint_cursor_tags(ui, rect, &drawn);
             if response.contains_pointer()
                 && let Some(pos) = ui.input(|input| input.pointer.hover_pos())
             {
@@ -640,32 +641,18 @@ fn paint(app: &HomeControlApp, ui: &Ui, rect: Rect, scene: &Scene) {
         painter.add(Shape::line(trace.points.clone(), stroke));
     }
 
-    // Cursors: dashed lines with their tags, T1 and T2 at the top edge, V1
-    // and V2 clear of the trigger tag at the right edge.
+    // Cursors: dashed lines; their tags come after the status box
+    // (`paint_cursor_tags`).
     let cursor_color = p.plot_cursor.gamma_multiply(0.75);
     for cursor in &scene.cursors {
         let width = if cursor.armed { 2.0 } else { 1.25 };
         let stroke = Stroke::new(width, cursor_color);
-        let time = matches!(
-            cursor.target,
-            WaveformCursorTarget::TimeA | WaveformCursorTarget::TimeB
-        );
-        let (ends, center) = if time {
-            (
-                [pos2(cursor.at, rect.top()), pos2(cursor.at, rect.bottom())],
-                pos2(cursor.at, rect.top() + 7.5),
-            )
+        let ends = if is_time_cursor(cursor) {
+            [pos2(cursor.at, rect.top()), pos2(cursor.at, rect.bottom())]
         } else {
-            (
-                [pos2(rect.left(), cursor.at), pos2(rect.right(), cursor.at)],
-                pos2(rect.right() - 26.0 - 13.0, cursor.at),
-            )
+            [pos2(rect.left(), cursor.at), pos2(rect.right(), cursor.at)]
         };
         painter.extend(Shape::dashed_line(&ends, stroke, 6.0, 4.0));
-        let area = Rect::from_center_size(center, vec2(26.0, 15.0));
-        painter.rect_filled(area, CornerRadius::same(3), p.plot_cursor);
-        let label = galley(ui, cursor.target.short_label(), MONO_SEMIBOLD, 10.0, p.bg0);
-        painter.galley(area.center() - label.size() / 2.0, label, p.bg0);
     }
 
     // Ground tags at the left edge, the trigger tag at the right edge.
@@ -746,6 +733,32 @@ fn paint(app: &HomeControlApp, ui: &Ui, rect: Rect, scene: &Scene) {
 }
 
 /// The waveform status at the top right, with the acquisition details on hover.
+fn is_time_cursor(cursor: &CursorLine) -> bool {
+    matches!(
+        cursor.target,
+        WaveformCursorTarget::TimeA | WaveformCursorTarget::TimeB
+    )
+}
+
+/// The tags of the cursors, T1 and T2 at the top edge, V1 and V2 clear of
+/// the trigger tag at the right edge. Painted over the status box, so a tag
+/// under it stays readable.
+fn paint_cursor_tags(ui: &Ui, rect: Rect, scene: &Scene) {
+    let p = palette();
+    let painter = ui.painter();
+    for cursor in &scene.cursors {
+        let center = if is_time_cursor(cursor) {
+            pos2(cursor.at, rect.top() + 7.5)
+        } else {
+            pos2(rect.right() - 26.0 - 13.0, cursor.at)
+        };
+        let area = Rect::from_center_size(center, vec2(26.0, 15.0));
+        painter.rect_filled(area, CornerRadius::same(3), p.plot_cursor);
+        let label = galley(ui, cursor.target.short_label(), MONO_SEMIBOLD, 10.0, p.bg0);
+        painter.galley(area.center() - label.size() / 2.0, label, p.bg0);
+    }
+}
+
 fn status_box(ui: &mut Ui, rect: Rect, status: &Status) {
     const PAD: f32 = 8.0;
     const DOT: f32 = 7.0;
