@@ -5,16 +5,15 @@
 
 use eframe::egui::{self, Context, Frame, Margin, RichText, ScrollArea, Ui};
 use egui_material_icons::icons::{
-    ICON_ACCESS_TIME, ICON_BATTERY_CHARGING_FULL, ICON_BOLT, ICON_CABLE, ICON_DOWNLOAD,
-    ICON_FIBER_MANUAL_RECORD, ICON_GRAPHIC_EQ, ICON_INFO, ICON_MONITOR, ICON_POWER_SETTINGS_NEW,
-    ICON_SAVE, ICON_SHIELD, ICON_SHOW_CHART, ICON_SPEED, ICON_TERMINAL, ICON_TIMELINE, ICON_TUNE,
+    ICON_BATTERY_CHARGING_FULL, ICON_CABLE, ICON_FIBER_MANUAL_RECORD, ICON_INFO,
+    ICON_POWER_SETTINGS_NEW, ICON_SAVE, ICON_SHIELD, ICON_SPEED, ICON_TIMELINE, ICON_TUNE,
 };
 
 use super::theme::palette;
 use super::widgets::pinned_card;
 use crate::app::HomeControlApp;
 use crate::core::types::AppTab;
-use crate::ui::{fnb58, fnirsi, hanmatek, rigol};
+use crate::ui::{fnb58, fnirsi, hanmatek};
 
 /// Gap between cards and margin around a page.
 const GAP: i8 = 8;
@@ -39,11 +38,10 @@ pub fn columns_for(width: f32) -> usize {
 /// The page of the selected instrument tab.
 pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     match app.settings.selected_tab {
-        AppTab::Rigol => scope(app, ctx),
         AppTab::Hanmatek => hanmatek_page(app, ctx),
         AppTab::Fnirsi => fnirsi_page(app, ctx),
         AppTab::Fnb58 => meter(app, ctx),
-        AppTab::Overview | AppTab::Logs => {}
+        AppTab::Rigol | AppTab::Overview | AppTab::Logs => {}
     }
 }
 
@@ -62,78 +60,6 @@ fn card_column(ui: &mut Ui, add_cards: impl FnOnce(&mut Ui)) {
 
 fn placeholder(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(13.0).color(palette().text3));
-}
-
-fn scope(app: &mut HomeControlApp, ctx: &Context) {
-    rigol::show_control_bar(app, ctx);
-
-    egui::SidePanel::right("standin_scope_cards")
-        .exact_width(SIDE_WIDTH)
-        .resizable(false)
-        .show_separator_line(false)
-        .frame(page_frame(Margin {
-            left: 0,
-            right: GAP,
-            top: GAP,
-            bottom: GAP,
-        }))
-        .show(ctx, |ui| {
-            card_column(ui, |ui| {
-                pinned_card(ui, ICON_SPEED, "Live Measurements", |ui| {
-                    rigol::render_measurements_content(app, ui);
-                });
-                pinned_card(ui, ICON_BOLT, "Trigger", |ui| {
-                    rigol::render_trigger_content(app, ui);
-                });
-                pinned_card(ui, ICON_ACCESS_TIME, "Timebase", |ui| {
-                    rigol::render_timebase_content(app, ui);
-                });
-                pinned_card(ui, ICON_GRAPHIC_EQ, "Channels", |ui| {
-                    // The row of a channel that is off is wider than the
-                    // column ("-- (channel disabled)"); it scrolls sideways
-                    // instead of being cut off.
-                    let width = ui.available_width();
-                    ScrollArea::horizontal()
-                        .id_salt("standin_scope_channels")
-                        .show(ui, |ui| {
-                            ui.set_max_width(width);
-                            rigol::render_channels_content(app, ui);
-                        });
-                });
-                pinned_card(ui, ICON_TUNE, "Acquisition", |ui| {
-                    rigol::acquisition_content(app, ui);
-                });
-                pinned_card(ui, ICON_MONITOR, "Screen Preview", |ui| {
-                    rigol::render_screenshot_toolbar(app, ui);
-                    ui.add_space(6.0);
-                    rigol::render_screenshot_image(app, ui, 360.0, 240.0);
-                });
-                pinned_card(ui, ICON_DOWNLOAD, "Data Export", |ui| {
-                    rigol::export_content(app, ui);
-                });
-                pinned_card(ui, ICON_TERMINAL, "SCPI Console", |ui| {
-                    rigol::console_content(app, ui);
-                });
-                pinned_card(ui, ICON_CABLE, "Connection", |ui| {
-                    rigol::connection_content(app, ui);
-                });
-                pinned_card(ui, ICON_INFO, "Identity and Status", |ui| {
-                    rigol::instrument_content(app, ui);
-                });
-            });
-        });
-
-    egui::CentralPanel::default()
-        .frame(page_frame(Margin::same(GAP)))
-        .show(ctx, |ui| {
-            pinned_card(ui, ICON_SHOW_CHART, "Waveform Plot", |ui| {
-                rigol::render_waveform_toolbar(app, ui);
-                ui.add_space(6.0);
-                // The plot fills the rest of the card; nothing may follow it.
-                let height = ui.available_height().max(rigol::MIN_PLOT_HEIGHT);
-                rigol::render_waveform_plot(app, ui, "rigol_waveform_plot", height);
-            });
-        });
 }
 
 /// A supply page: its cards in two or three columns of equal width.

@@ -50,12 +50,14 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     tab_bar::show(app, ctx);
     status_bar::show(app, ctx);
 
-    if app.settings.selected_tab == AppTab::Logs {
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::palette().bg1))
-            .show(ctx, |ui| logs::show(app, ui));
-    } else {
-        standin::show(app, ctx);
+    match app.settings.selected_tab {
+        AppTab::Logs => {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(theme::palette().bg1))
+                .show(ctx, |ui| logs::show(app, ui));
+        }
+        AppTab::Rigol => scope::show(app, ctx),
+        _ => standin::show(app, ctx),
     }
 }
 
