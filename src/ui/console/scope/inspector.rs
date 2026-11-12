@@ -229,6 +229,7 @@ pub fn device(app: &HomeControlApp) -> DeviceModel {
     let identity = app
         .rigol_snapshot
         .as_ref()
+        .filter(|_| app.rigol_connection.is_connected())
         .and_then(|snapshot| snapshot.identity.as_ref());
     let text = |value: Option<String>| value.unwrap_or_else(|| "--".to_string());
     DeviceModel {
@@ -306,6 +307,8 @@ fn tab_group(app: &mut HomeControlApp, ui: &mut Ui, area: Rect) {
             .max_rect(body)
             .layout(Layout::top_down(Align::Min)),
     );
+    // The scroll area would clip a few points outside the body.
+    child.set_clip_rect(body.intersect(ui.clip_rect()));
     ScrollArea::vertical()
         .id_salt("scope.tab.scroll")
         .auto_shrink([false, false])
@@ -1116,6 +1119,19 @@ mod tests {
                 off.model.as_str(),
                 off.serial.as_str(),
                 off.firmware.as_str()
+            ),
+            ("--", "--", "--")
+        );
+        // A connection error keeps the last snapshot; the identity is not shown.
+        let mut failed = demo(&[]);
+        failed.rigol_connection = ConnectionState::Error("timeout".to_string());
+        assert!(failed.rigol_snapshot.is_some());
+        let failed = device(&failed);
+        assert_eq!(
+            (
+                failed.model.as_str(),
+                failed.serial.as_str(),
+                failed.firmware.as_str()
             ),
             ("--", "--", "--")
         );
