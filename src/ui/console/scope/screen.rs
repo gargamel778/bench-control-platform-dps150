@@ -103,7 +103,6 @@ impl View {
     }
 
     /// The plot coordinates under `pos` in `rect`.
-    #[allow(dead_code)] // until Task 8
     pub fn point(&self, rect: Rect, pos: Pos2) -> [f64; 2] {
         let fx = f64::from(pos.x - rect.left()) / f64::from(rect.width());
         let fy = f64::from(rect.bottom() - pos.y) / f64::from(rect.height());
@@ -114,7 +113,6 @@ impl View {
     }
 
     /// The view after its content was dragged by `delta` pixels.
-    #[allow(dead_code)] // until Task 8
     pub fn dragged(&self, rect: Rect, delta: Vec2) -> Self {
         let dx = -f64::from(delta.x) / f64::from(rect.width()) * (self.x[1] - self.x[0]);
         let dy = f64::from(delta.y) / f64::from(rect.height()) * (self.y[1] - self.y[0]);

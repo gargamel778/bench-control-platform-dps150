@@ -440,6 +440,8 @@ fn draw(app: &mut HomeControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item)
             let segments = [(58.0, Seg::Text("Screen")), (34.0, Seg::Text("Fit"))];
             let selected = Some(if model.screen_view { 0 } else { 1 });
             if let Some(index) = controls::segmented(ui, "scope.view", &segments, selected, false) {
+                // Also on the selected half: it puts a moved view back.
+                app.console.scope.moved = None;
                 app.set_rigol_screen_view(index == 0);
             }
             let hint = "Screen: the scope screen, each channel in its own V/div and offset. \

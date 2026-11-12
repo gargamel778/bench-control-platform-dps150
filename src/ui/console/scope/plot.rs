@@ -2,20 +2,20 @@
 //! for the current app state, the painting, and the empty states.
 
 use eframe::egui::{
-    Align, Color32, CornerRadius, Galley, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder,
-    pos2, vec2,
+    Align, Color32, CornerRadius, Galley, Layout, PointerButton, Pos2, Rect, Response, Sense,
+    Shape, Stroke, Ui, UiBuilder, pos2, vec2,
 };
 use std::sync::Arc;
 
-use super::connection_fields;
 use super::screen::{PlotState, Vertical, View, grid_lines, nice_step, plot_state};
-use crate::app::{HomeControlApp, SteppedSetting, WaveformStatus};
+use super::{Moved, connection_fields};
+use crate::app::{HomeControlApp, SteppedSetting, WaveformCursorTarget, WaveformStatus};
 use crate::core::types::ConnectionState;
 use crate::ui::console::controls::{self, Look};
-use crate::ui::console::format::si_short;
+use crate::ui::console::format::{si, si_short};
 use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_SEMIBOLD, palette};
 use crate::ui::console::widgets::Dot;
-use crate::ui::rigol::waveform_meta_text;
+use crate::ui::rigol::{scroll_plot_scales, waveform_meta_text};
 use crate::ui::theme::channel_color;
 
 /// A marker outside the view sits this far inside the top or bottom edge.
@@ -42,6 +42,15 @@ pub struct Marker {
     pub y: f32,
     /// Outside the view: drawn `CLAMP_INSET` inside the nearer edge.
     pub clamped: bool,
+}
+
+/// A placed cursor in view.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CursorLine {
+    pub target: WaveformCursorTarget,
+    /// x of T1 and T2, y of V1 and V2.
+    pub at: f32,
+    pub armed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,6 +90,8 @@ pub struct Scene {
     pub x_labels: Vec<(f32, String)>,
     /// On every y line.
     pub y_labels: Vec<(f32, String)>,
+    /// The placed cursors that lie in view: T1, T2, V1, V2.
+    pub cursors: Vec<CursorLine>,
     pub status: Status,
 }
 
@@ -211,6 +222,7 @@ pub fn scene(app: &HomeControlApp, rect: Rect) -> Scene {
         y_center: None,
         x_labels: Vec::new(),
         y_labels: Vec::new(),
+        cursors: Vec::new(),
         status: status(app),
     };
     if state != PlotState::Traces {
@@ -239,6 +251,13 @@ pub fn scene(app: &HomeControlApp, rect: Rect) -> Scene {
     let Some(view) = view else {
         return scene;
     };
+    // A view the user dragged belongs to the view kind it was dragged in.
+    let view = app
+        .console
+        .scope
+        .moved
+        .filter(|moved| moved.screen == screen)
+        .map_or(view, |moved| moved.view);
     scene.view = Some(view);
     if screen {
         scene.focus = vertical(app, focus_channel);
@@ -340,24 +359,185 @@ pub fn scene(app: &HomeControlApp, rect: Rect) -> Scene {
         scene.x_center = Some(zero.x).filter(|x| x_in(*x) && view.x[0] <= 0.0 && 0.0 <= view.x[1]);
         scene.y_center = Some(zero.y).filter(|y| y_in(*y) && view.y[0] <= 0.0 && 0.0 <= view.y[1]);
     }
+
+    // Cursors: volts through the focus channel in the Screen view.
+    let armed = app.rigol_waveform_cursor_target;
+    let focus = scene.focus;
+    let [t1, t2] = app.rigol_waveform_time_cursors;
+    let [v1, v2] = app.rigol_waveform_voltage_cursors;
+    let times = [
+        (WaveformCursorTarget::TimeA, t1),
+        (WaveformCursorTarget::TimeB, t2),
+    ];
+    for (target, time) in times {
+        let Some(x) = time.map(|time| pos([time, 0.0]).x).filter(|x| x_in(*x)) else {
+            continue;
+        };
+        scene.cursors.push(CursorLine {
+            target,
+            at: x,
+            armed: armed == Some(target),
+        });
+    }
+    let volts = [
+        (WaveformCursorTarget::VoltageA, v1),
+        (WaveformCursorTarget::VoltageB, v2),
+    ];
+    for (target, volts) in volts {
+        let y = volts
+            .and_then(|volts| {
+                if screen {
+                    focus.map(|focus| focus.div(volts))
+                } else {
+                    Some(volts)
+                }
+            })
+            .map(|y| pos([0.0, y]).y)
+            .filter(|y| y_in(*y));
+        if let Some(y) = y {
+            scene.cursors.push(CursorLine {
+                target,
+                at: y,
+                armed: armed == Some(target),
+            });
+        }
+    }
     scene
+}
+
+/// Time and volts under `pos`: "500.0 us  2.000 V". Volts of the focus
+/// channel in the Screen view; only the time without its mapping.
+pub fn readout(scene: &Scene, rect: Rect, pos: Pos2) -> Option<String> {
+    let view = scene.view?;
+    if !rect.contains(pos) {
+        return None;
+    }
+    let [time, y] = view.point(rect, pos);
+    let volts = if scene.screen {
+        scene.focus.map(|focus| focus.volts(y))
+    } else {
+        Some(y)
+    };
+    let time = si(time, "s");
+    Some(match volts {
+        Some(volts) => format!("{time}  {}", si(volts, "V")),
+        None => time,
+    })
 }
 
 pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
     let rect = ui.max_rect();
-    let scene = scene(app, rect);
+    let mut drawn = scene(app, rect);
     ui.painter().rect_filled(rect, 0.0, palette().plot_bg);
-    match scene.state {
+    if drawn.state != PlotState::Traces {
+        app.console.scope.moved = None;
+        app.console.scope.drag_from = None;
+    }
+    match drawn.state {
         PlotState::Traces => {
-            paint(app, ui, rect, &scene);
-            status_box(ui, rect, &scene.status);
+            let placed = |app: &HomeControlApp| {
+                (
+                    app.console.scope.moved,
+                    app.rigol_waveform_time_cursors,
+                    app.rigol_waveform_voltage_cursors,
+                )
+            };
+            let before = placed(app);
+            let response = pointer(app, ui, rect, &drawn);
+            if placed(app) != before {
+                drawn = scene(app, rect);
+            }
+            paint(app, ui, rect, &drawn);
+            status_box(ui, rect, &drawn.status);
+            if response.contains_pointer()
+                && let Some(pos) = ui.input(|input| input.pointer.hover_pos())
+            {
+                readout_box(ui, rect, &drawn, pos);
+            }
         }
         PlotState::NoWaveform => {
-            empty(app, ui, scene.state);
-            status_box(ui, rect, &scene.status);
+            empty(app, ui, drawn.state);
+            status_box(ui, rect, &drawn.status);
         }
-        _ => empty(app, ui, scene.state),
+        _ => empty(app, ui, drawn.state),
     }
+}
+
+/// What the pointer does on the plot: the wheel steps scales, a primary
+/// click or drag places the armed cursor or else drags the view, a middle
+/// click puts the view back.
+fn pointer(app: &mut HomeControlApp, ui: &Ui, rect: Rect, drawn: &Scene) -> Response {
+    let response = ui.interact(rect, controls::id("scope.plot"), Sense::click_and_drag());
+    app.rigol_waveform_plot_hovered = response.contains_pointer();
+    scroll_plot_scales(app, ui, app.rigol_waveform_plot_hovered);
+    let Some(view) = drawn.view else {
+        return response;
+    };
+    if response.clicked_by(PointerButton::Middle) {
+        app.console.scope.moved = None;
+    }
+
+    let primary =
+        response.clicked_by(PointerButton::Primary) || response.dragged_by(PointerButton::Primary);
+    if let Some(target) = app.rigol_waveform_cursor_target {
+        if primary && let Some(pos) = response.interact_pointer_pos() {
+            let [time, y] = view.point(rect, pos);
+            let volts = if drawn.screen {
+                drawn.focus.map(|focus| focus.volts(y))
+            } else {
+                Some(y)
+            };
+            let time_cursor = matches!(
+                target,
+                WaveformCursorTarget::TimeA | WaveformCursorTarget::TimeB
+            );
+            // Without the focus channel's mapping there are no volts to place.
+            if let Some(volts) = volts.or(time_cursor.then_some(0.0)) {
+                app.place_rigol_waveform_cursor(target, time, volts);
+            }
+        }
+    } else if response.drag_started_by(PointerButton::Primary) {
+        app.console.scope.drag_from = Some(view);
+    }
+
+    let scope = &mut app.console.scope;
+    if response.dragged_by(PointerButton::Primary) {
+        let origin = ui.input(|input| input.pointer.press_origin());
+        if let (Some(from), Some(origin), Some(pos)) =
+            (scope.drag_from, origin, response.interact_pointer_pos())
+        {
+            scope.moved = Some(Moved {
+                screen: drawn.screen,
+                view: from.dragged(rect, pos - origin),
+            });
+        }
+    } else {
+        scope.drag_from = None;
+    }
+    response
+}
+
+/// The time and volts under the pointer, beside it and inside the plot.
+fn readout_box(ui: &Ui, rect: Rect, drawn: &Scene, pos: Pos2) {
+    const GAP: f32 = 12.0;
+    let pad = vec2(6.0, 3.0);
+    let Some(text) = readout(drawn, rect, pos) else {
+        return;
+    };
+    let p = palette();
+    let label = galley(ui, &text, MONO, 10.5, p.text);
+    let size = label.size() + pad * 2.0;
+    let mut min = pos + vec2(GAP, GAP);
+    if min.x + size.x > rect.right() {
+        min.x = pos.x - GAP - size.x;
+    }
+    if min.y + size.y > rect.bottom() {
+        min.y = pos.y - GAP - size.y;
+    }
+    let area = Rect::from_min_size(min, size);
+    let painter = ui.painter();
+    painter.rect_filled(area, CornerRadius::same(4), p.bg0.gamma_multiply(0.85));
+    painter.galley(area.min + pad, label, p.text);
 }
 
 fn galley(ui: &Ui, text: &str, family: &str, size: f32, color: Color32) -> Arc<Galley> {
@@ -435,6 +615,34 @@ fn paint(app: &HomeControlApp, ui: &Ui, rect: Rect, scene: &Scene) {
         let width = if trace.focus { 2.0 } else { 1.5 };
         let stroke = Stroke::new(width, channel_color(trace.channel));
         painter.add(Shape::line(trace.points.clone(), stroke));
+    }
+
+    // Cursors: dashed lines with their tags, T1 and T2 at the top edge, V1
+    // and V2 clear of the trigger tag at the right edge.
+    let cursor_color = p.plot_cursor.gamma_multiply(0.75);
+    for cursor in &scene.cursors {
+        let width = if cursor.armed { 2.0 } else { 1.25 };
+        let stroke = Stroke::new(width, cursor_color);
+        let time = matches!(
+            cursor.target,
+            WaveformCursorTarget::TimeA | WaveformCursorTarget::TimeB
+        );
+        let (ends, center) = if time {
+            (
+                [pos2(cursor.at, rect.top()), pos2(cursor.at, rect.bottom())],
+                pos2(cursor.at, rect.top() + 7.5),
+            )
+        } else {
+            (
+                [pos2(rect.left(), cursor.at), pos2(rect.right(), cursor.at)],
+                pos2(rect.right() - 26.0 - 13.0, cursor.at),
+            )
+        };
+        painter.extend(Shape::dashed_line(&ends, stroke, 6.0, 4.0));
+        let area = Rect::from_center_size(center, vec2(26.0, 15.0));
+        painter.rect_filled(area, CornerRadius::same(3), p.plot_cursor);
+        let label = galley(ui, cursor.target.short_label(), MONO_SEMIBOLD, 10.0, p.bg0);
+        painter.galley(area.center() - label.size() / 2.0, label, p.bg0);
     }
 
     // Ground tags at the left edge, the trigger tag at the right edge.
@@ -649,11 +857,11 @@ fn text_row(ui: &mut Ui, text: Arc<Galley>) {
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::{Pos2, Rect, pos2};
+    use eframe::egui::{Modifiers, PointerButton, Pos2, Rect, Vec2, pos2};
 
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::{HomeControlApp, WaveformStatus};
+    use crate::app::{HomeControlApp, SteppedSetting, WaveformCursorTarget, WaveformStatus};
     use crate::devices::rigol::model::Field;
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::ui::console::testing::{Bench, Driver};
@@ -871,5 +1079,175 @@ mod tests {
         assert_eq!(trigger.channel, 4);
         assert!(trigger.clamped);
         assert_eq!(trigger_line(&drawn), None);
+    }
+
+    #[test]
+    fn cursors_are_lines_and_the_armed_one_is_marked() {
+        let drawn = scene(&demo(&[DemoState::Armed]), RECT);
+        let line = |target| {
+            *drawn
+                .cursors
+                .iter()
+                .find(|line| line.target == target)
+                .unwrap()
+        };
+        // "Reset" puts the time cursors at 30 % and 70 % of the waveform.
+        near(line(WaveformCursorTarget::TimeA).at, 299.7);
+        near(line(WaveformCursorTarget::TimeB).at, 699.3);
+        assert!(
+            line(WaveformCursorTarget::TimeB).armed && !line(WaveformCursorTarget::TimeA).armed
+        );
+        // V1 is the lower voltage: further down on the screen.
+        assert!(line(WaveformCursorTarget::VoltageA).at > line(WaveformCursorTarget::VoltageB).at);
+        // The demo data has time cursors only.
+        assert_eq!(scene(&demo(&[]), RECT).cursors.len(), 2);
+    }
+
+    #[test]
+    fn an_armed_cursor_is_placed_by_a_click_and_moved_by_a_drag() {
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        let rect = bench.rect("scope.plot");
+        let view = View::screen(bench.app.primary_rigol_waveform().unwrap()).unwrap();
+        bench
+            .app
+            .set_rigol_waveform_cursor_target(Some(WaveformCursorTarget::TimeB));
+
+        let pos = rect.lerp_inside(Vec2::new(0.25, 0.5));
+        bench.click_at(pos);
+        let placed = bench.app.rigol_waveform_time_cursors[1].unwrap();
+        assert!((placed - view.point(rect, pos)[0]).abs() < 1e-9);
+        assert!((placed + 500e-6).abs() < 2e-6, "{placed}"); // a quarter of the screen
+        // It stays armed, and a drag moves the cursor, not the view.
+        let to = pos + Vec2::new(rect.width() / 10.0, 0.0);
+        bench.drag(pos, to, PointerButton::Primary);
+        let dragged = bench.app.rigol_waveform_time_cursors[1].unwrap();
+        assert!((dragged - view.point(rect, to)[0]).abs() < 1e-9);
+        assert_eq!(
+            bench.app.rigol_waveform_cursor_target,
+            Some(WaveformCursorTarget::TimeB)
+        );
+        assert!(bench.app.console.scope.moved.is_none());
+
+        // Voltage cursors are volts of the focus channel: CH2, 1 V/div, offset -3.7 V.
+        bench.app.rigol_waveform_channel = 2;
+        bench
+            .app
+            .set_rigol_waveform_cursor_target(Some(WaveformCursorTarget::VoltageA));
+        bench.click_at(rect.lerp_inside(Vec2::new(0.5, 0.75))); // two divisions below the centre
+        let volts = bench.app.rigol_waveform_voltage_cursors[0].unwrap();
+        assert!((volts - 1.7).abs() < 0.02, "{volts}");
+    }
+
+    #[test]
+    fn a_drag_moves_the_view_and_a_middle_click_or_the_view_control_puts_it_back() {
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        let rect = bench.rect("scope.plot");
+        let from = rect.center();
+        let one_division = Vec2::new(rect.width() / 10.0, 0.0);
+        bench.drag(from, from + one_division, PointerButton::Primary);
+        let moved = bench
+            .app
+            .console
+            .scope
+            .moved
+            .expect("the drag moved the view");
+        assert!(moved.screen);
+        // The content went one division to the right: the view starts 200 us earlier.
+        assert!((moved.view.x[0] + 1.2e-3).abs() < 1e-9 && (moved.view.x[1] - 0.8e-3).abs() < 1e-9);
+        assert_eq!(moved.view.y, [-4.0, 4.0]);
+        assert_eq!(scene(&bench.app, RECT).view, Some(moved.view));
+
+        bench.click_button(from, PointerButton::Middle);
+        assert!(bench.app.console.scope.moved.is_none());
+
+        // A trackpad has no middle button: a click on "Screen / Fit" does the same.
+        bench.drag(from, from + one_division, PointerButton::Primary);
+        assert!(bench.app.console.scope.moved.is_some());
+        bench.click_item("scope.view", 0);
+        assert!(bench.app.console.scope.moved.is_none() && bench.app.rigol_waveform_screen_view);
+
+        // The grid moves with the content: after a third of a division its lines
+        // sit on the plot's divisions, not where they were on the screen.
+        bench.drag(from, from + one_division / 3.0, PointerButton::Primary);
+        let moved = bench.app.console.scope.moved.unwrap();
+        assert!((moved.view.x[1] - moved.view.x[0] - 2e-3).abs() < 1e-12);
+        let drawn = scene(&bench.app, RECT);
+        near(drawn.x_lines[0], 100.0 / 3.0);
+        for x in &drawn.x_lines {
+            let divisions = (moved.view.point(RECT, pos2(*x, 0.0))[0] + 1e-3) / 200e-6;
+            assert!((divisions - divisions.round()).abs() < 1e-3, "{x}");
+        }
+    }
+
+    #[test]
+    fn the_wheel_steps_only_over_the_plot() {
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        let plot = bench.rect("scope.plot").center();
+        bench.wheel(plot, Vec2::new(0.0, 40.0), Modifiers::NONE);
+        assert_eq!(
+            bench
+                .app
+                .rigol_stepped_value(SteppedSetting::ChannelScale(1)),
+            Some(0.5)
+        );
+        bench.wheel(plot, Vec2::new(0.0, 40.0), Modifiers::SHIFT);
+        assert_eq!(
+            bench.app.rigol_stepped_value(SteppedSetting::TimebaseScale),
+            Some(0.0001)
+        );
+
+        for name in [
+            "scope.timebase",
+            "scope.level",
+            "scope.region.strip",
+            "scope.region.inspector",
+        ] {
+            let pos = bench.rect(name).center();
+            bench.wheel(pos, Vec2::new(0.0, 120.0), Modifiers::NONE);
+            bench.wheel(pos, Vec2::new(0.0, 120.0), Modifiers::SHIFT);
+        }
+        assert_eq!(
+            bench
+                .app
+                .rigol_stepped_value(SteppedSetting::ChannelScale(1)),
+            Some(0.5)
+        );
+        assert_eq!(
+            bench.app.rigol_stepped_value(SteppedSetting::TimebaseScale),
+            Some(0.0001)
+        );
+    }
+
+    #[test]
+    fn the_pointer_readout_gives_time_and_volts() {
+        let drawn = scene(&demo(&[]), RECT);
+        // Three quarters across, a quarter down: +500 us, two divisions up on CH1.
+        assert_eq!(
+            readout(&drawn, RECT, pos2(750.0, 100.0)).as_deref(),
+            Some("500.0 us  2.000 V")
+        );
+        let fit = scene(&demo(&[DemoState::Fit]), RECT);
+        assert!(
+            readout(&fit, RECT, pos2(750.0, 100.0))
+                .unwrap()
+                .ends_with(" V")
+        );
+        let off = scene(&demo(&[DemoState::ScopeOff]), RECT);
+        assert_eq!(readout(&off, RECT, pos2(750.0, 100.0)), None);
+    }
+
+    #[test]
+    fn losing_the_connection_ends_a_moved_view_and_an_open_field() {
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        let from = bench.rect("scope.plot").center();
+        bench.drag(from, from + Vec2::new(80.0, 20.0), PointerButton::Primary);
+        bench.click("scope.timebase");
+        bench.frame();
+        assert!(bench.app.console.scope.moved.is_some() && bench.app.console.scope.edit.is_some());
+
+        crate::app::demo::apply_states(&mut bench.app, &[DemoState::ScopeOff]);
+        bench.frames(2);
+        assert!(bench.app.console.scope.moved.is_none() && bench.app.console.scope.edit.is_none());
+        assert!(bench.app.console.scope.drag_from.is_none());
     }
 }

@@ -14,6 +14,7 @@ use super::controls::{self, Edit};
 use super::format::si_short;
 use super::theme::{self as console_theme, UI, palette};
 use crate::app::{HomeControlApp, SteppedSetting};
+use screen::View;
 
 /// The tabs of the inspector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -32,6 +33,18 @@ pub struct ScopeUi {
     pub drawer_open: bool,
     /// The value being typed, if any.
     pub edit: Option<Edit>,
+    /// The view the user dragged the plot to, if any.
+    pub moved: Option<Moved>,
+    /// The view when the drag that moves it began.
+    pub drag_from: Option<View>,
+}
+
+/// A view the user dragged away from the scope screen or from the fitted data.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Moved {
+    /// It belongs to the Screen view; false: to the Fit view.
+    pub screen: bool,
+    pub view: View,
 }
 
 /// A scope setting as the page shows it.

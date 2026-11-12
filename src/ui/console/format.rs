@@ -15,7 +15,6 @@ const PREFIXES: [(&str, f64); 8] = [
 ];
 
 /// Four significant digits and an SI prefix: `1.000 kHz`, `500.0 us`. `--` if not finite.
-#[allow(dead_code)] // until Task 8
 pub fn si(value: f64, unit: &str) -> String {
     match scaled(value) {
         Some((mantissa, prefix)) => format!("{mantissa} {prefix}{unit}"),

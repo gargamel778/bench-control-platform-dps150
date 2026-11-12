@@ -988,7 +988,7 @@ fn scope_screen(app: &HomeControlApp, waveform: &RigolWaveform) -> Option<(PlotB
 /// Turn scroll over the plot into steps: vertical scroll steps the focused
 /// channel's V/div, horizontal scroll (or Shift+wheel) the timebase.
 /// Scrolling up or left zooms in (smaller V/div or s/div).
-fn scroll_plot_scales(app: &mut HomeControlApp, ui: &Ui, hovered: bool) {
+pub(crate) fn scroll_plot_scales(app: &mut HomeControlApp, ui: &Ui, hovered: bool) {
     if !hovered {
         app.rigol_plot_scroll = egui::Vec2::ZERO;
         return;
