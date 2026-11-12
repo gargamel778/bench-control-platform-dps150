@@ -217,7 +217,7 @@ fn block(items: &[Item]) -> f32 {
 }
 
 /// The page width from which the toolbar fits into one row.
-#[allow(dead_code)] // until Task 7
+#[cfg(test)]
 pub fn one_row_width() -> f32 {
     PADDING + block(&LEFT) + GAP + block(&RIGHT) + PADDING
 }

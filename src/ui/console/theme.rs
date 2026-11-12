@@ -109,6 +109,10 @@ pub const UI_MEDIUM: &str = "ui-medium";
 pub const UI_SEMIBOLD: &str = "ui-semibold";
 pub const MONO: &str = "mono";
 pub const MONO_SEMIBOLD: &str = "mono-semibold";
+/// Material icons first, then the fallbacks of `UI`: Inter maps glyphs of
+/// its own onto some icon codepoints (U+E145, U+E15B), so icons must not be
+/// drawn in a family that Inter leads.
+pub const ICONS: &str = "icons";
 
 /// The bundled fonts (`assets/fonts`, SIL Open Font License): name, data
 /// and the family each one leads.
@@ -170,7 +174,7 @@ pub fn font_definitions() -> FontDefinitions {
     // Fallbacks of the named families: the default fonts and the icons.
     let proportional = fonts.families[&FontFamily::Proportional].clone();
     let mut monospace = fonts.families[&FontFamily::Monospace].clone();
-    monospace.push(icons);
+    monospace.push(icons.clone());
     for name in [UI, UI_MEDIUM, UI_SEMIBOLD] {
         fonts
             .families
@@ -193,6 +197,12 @@ pub fn font_definitions() -> FontDefinitions {
             .or_default()
             .insert(0, name.to_owned());
     }
+
+    let mut icon_family = vec![icons.clone()];
+    icon_family.extend(fonts.families[&FontFamily::Name(UI.into())].iter().cloned());
+    fonts
+        .families
+        .insert(FontFamily::Name(ICONS.into()), icon_family);
     fonts
 }
 
@@ -302,6 +312,17 @@ mod tests {
         assert_eq!(first(UI_SEMIBOLD), "Inter-SemiBold");
         assert_eq!(first(MONO), "JetBrainsMono-Medium");
         assert_eq!(first(MONO_SEMIBOLD), "JetBrainsMono-SemiBold");
+    }
+
+    #[test]
+    fn the_icon_family_starts_with_the_icon_font_and_falls_back_like_ui() {
+        let defs = font_definitions();
+        let family = |name: &str| defs.families[&FontFamily::Name(name.into())].clone();
+        let icons = family(ICONS);
+        // Inter maps private-use glyphs onto icon codepoints (ICON_ADD, ICON_REMOVE).
+        assert_eq!(icons[0], egui_material_icons::font_insert().name);
+        let ui = family(UI);
+        assert_eq!(icons[1..], ui[..]);
     }
 
     #[test]

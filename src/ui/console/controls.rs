@@ -13,7 +13,7 @@ use eframe::egui::{
 };
 use egui_material_icons::icons::{ICON_ADD, ICON_CHECK, ICON_EXPAND_MORE, ICON_REMOVE};
 
-use super::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_MEDIUM, UI_SEMIBOLD, palette};
+use super::theme::{self, ICONS, MONO, MONO_SEMIBOLD, UI, UI_MEDIUM, UI_SEMIBOLD, palette};
 
 /// Height of a menu row.
 const MENU_ROW: f32 = 24.0;
@@ -240,7 +240,7 @@ pub fn icon_button(ui: &mut Ui, name: &str, icon: &str, selected: bool) -> Respo
         Look::Plain
     };
     let color = paint_button(ui, rect, &response, look, 6);
-    let galley = fitted(ui, icon, theme::font(UI, 16.0), color, 24.0);
+    let galley = fitted(ui, icon, theme::font(ICONS, 16.0), color, 24.0);
     paint_centered(ui, rect, galley);
     response
 }
@@ -309,7 +309,7 @@ pub fn checkbox(ui: &mut Ui, name: &str, text: &str, checked: bool) -> Response 
     if checked {
         ui.painter()
             .rect_filled(check, CornerRadius::same(3), p.accent);
-        let mark = fitted(ui, ICON_CHECK, theme::font(UI, 12.0), p.accent_ink, 13.0);
+        let mark = fitted(ui, ICON_CHECK, theme::font(ICONS, 12.0), p.accent_ink, 13.0);
         paint_centered(ui, check, mark);
     } else {
         ui.painter().rect(
@@ -569,7 +569,13 @@ pub fn dropdown(
     );
     let galley = fitted(ui, text, theme::font(UI_MEDIUM, 12.0), p.text, width - 29.0);
     paint_from(ui, rect, rect.left() + 9.0, galley);
-    let icon = fitted(ui, ICON_EXPAND_MORE, theme::font(UI, 14.0), p.text3, 14.0);
+    let icon = fitted(
+        ui,
+        ICON_EXPAND_MORE,
+        theme::font(ICONS, 14.0),
+        p.text3,
+        14.0,
+    );
     paint_to(ui, rect, rect.right() - 7.0, icon);
     menu(ui, name, &response, rows, selected)
 }
@@ -767,7 +773,7 @@ pub fn stepper(
         let response =
             pointing(ui.interact(part_rect, id(name).with(part), Sense::click_and_drag()));
         steps += sign * button_steps(ui, &response) as i32;
-        let galley = fitted(ui, icon, theme::font(UI, icon_size), p.text2, side);
+        let galley = fitted(ui, icon, theme::font(ICONS, icon_size), p.text2, side);
         paint_centered(ui, part_rect, galley);
     }
 
