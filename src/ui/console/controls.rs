@@ -31,6 +31,34 @@ pub fn id(name: &str) -> egui::Id {
     egui::Id::new(name)
 }
 
+/// The ids of the parts of the stepper `name`.
+pub fn stepper_parts(name: &str) -> [egui::Id; 3] {
+    ["minus", "plus", "value"].map(|part| id(name).with(part))
+}
+
+/// The ids of the first `count` segments of the segmented control `name`.
+pub fn segment_ids(name: &str, count: usize) -> Vec<egui::Id> {
+    (0..count).map(|index| id(name).with(index)).collect()
+}
+
+/// `text` as the hover text of the widgets `ids` drawn this frame, also while
+/// they are disabled.
+pub fn tip(ui: &Ui, ids: &[egui::Id], text: Option<&str>) {
+    let Some(text) = text else {
+        return;
+    };
+    for id in ids {
+        let Some(response) = ui.ctx().read_response(*id) else {
+            continue;
+        };
+        if response.enabled() {
+            response.on_hover_text(text);
+        } else {
+            response.on_disabled_hover_text(text);
+        }
+    }
+}
+
 /// A value being typed. The page keeps one: `ScopeUi::edit: Option<Edit>`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Edit {
@@ -51,7 +79,6 @@ pub enum Look {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChipLook {
     Solid,
-    #[allow(dead_code)] // until Task 9
     Outline,
     Off,
 }
@@ -277,7 +304,6 @@ pub fn switch(ui: &mut Ui, name: &str, label: &str, on: bool) -> Response {
     response
 }
 
-#[allow(dead_code)] // until Task 9
 pub fn toggle(ui: &mut Ui, name: &str, text: &str, width: f32, on: bool) -> Response {
     let p = palette();
     let (rect, response) = simple(ui, name, vec2(width, 18.0));

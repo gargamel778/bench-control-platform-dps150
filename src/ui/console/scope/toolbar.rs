@@ -2,8 +2,8 @@
 //! view and tools. One row from `TOOLBAR_ONE_ROW_FROM` on, two rows below.
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, CursorIcon, Id, Layout, Painter, Rect, Sense, Shape,
-    Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
+    self, Align, Color32, CornerRadius, CursorIcon, Layout, Painter, Rect, Sense, Shape, Stroke,
+    StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
 use egui_material_icons::icons::{ICON_DOWNLOAD, ICON_PHOTO_CAMERA, ICON_REFRESH, ICON_TERMINAL};
 
@@ -11,7 +11,9 @@ use super::layout::{TOOLBAR_ROW, toolbar_rows};
 use super::{InspectorTab, Setting, setting};
 use crate::app::{HomeControlApp, ScreenshotStatus, SteppedSetting, WaveformStatus};
 use crate::devices::rigol::model::{TriggerSlope, TriggerSource, TriggerSweep};
-use crate::ui::console::controls::{self, ChipLook, Look, Seg, Stepped, ValueSpec};
+use crate::ui::console::controls::{
+    self, ChipLook, Look, Seg, Stepped, ValueSpec, segment_ids, stepper_parts, tip,
+};
 use crate::ui::console::format::parse_value;
 use crate::ui::console::tab_bar::run_chip;
 use crate::ui::console::theme::{self, UI_SEMIBOLD, palette};
@@ -512,34 +514,6 @@ fn setting_tip<'a>(setting: &'a Setting, hint: Option<&'a str>) -> Option<&'a st
     match &setting.error {
         Some(error) if setting.value.is_none() => Some(error),
         _ => hint,
-    }
-}
-
-fn stepper_parts(name: &str) -> [Id; 3] {
-    ["minus", "plus", "value"].map(|part| controls::id(name).with(part))
-}
-
-fn segment_ids(name: &str, count: usize) -> Vec<Id> {
-    (0..count)
-        .map(|index| controls::id(name).with(index))
-        .collect()
-}
-
-/// `text` as the hover text of the widgets `ids` drawn this frame, also while
-/// they are disabled.
-fn tip(ui: &Ui, ids: &[Id], text: Option<&str>) {
-    let Some(text) = text else {
-        return;
-    };
-    for id in ids {
-        let Some(response) = ui.ctx().read_response(*id) else {
-            continue;
-        };
-        if response.enabled() {
-            response.on_hover_text(text);
-        } else {
-            response.on_disabled_hover_text(text);
-        }
     }
 }
 

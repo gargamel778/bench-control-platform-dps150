@@ -7,7 +7,7 @@ pub const STRIP_HEIGHT: f32 = 96.0;
 pub const DRAWER_HEIGHT: f32 = 190.0;
 pub const INSPECTOR_WIDE: f32 = 320.0;
 pub const INSPECTOR_NARROW: f32 = 280.0;
-/// From this page width on the inspector is wide and the channel tiles show "/div".
+/// From this page width on the inspector is wide.
 pub const WIDE_FROM: f32 = 1360.0;
 /// From this page width on the toolbar fits into one row (Task 6 has the sum).
 pub const TOOLBAR_ONE_ROW_FROM: f32 = 1409.0;

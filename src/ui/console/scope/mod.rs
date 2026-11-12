@@ -1,5 +1,6 @@
 //! The oscilloscope page of the new interface.
 
+pub mod channels;
 pub mod layout;
 pub mod plot;
 pub mod screen;
@@ -66,7 +67,8 @@ pub(super) fn setting(
     unit: &str,
     per_div: bool,
 ) -> Setting {
-    let value = if app.rigol_connection.is_connected() {
+    let connected = app.rigol_connection.is_connected();
+    let value = if connected {
         app.rigol_stepped_value(which)
     } else {
         None
@@ -80,8 +82,7 @@ pub(super) fn setting(
         value,
         text,
         pending: value.is_some() && app.rigol_value_pending(which),
-        error: value
-            .is_none()
+        error: (connected && value.is_none())
             .then(|| app.rigol_value_error(which))
             .flatten(),
     }
@@ -213,7 +214,9 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
             if let Some(drawer) = r.drawer {
                 region(ui, drawer, "drawer", p.bg1, top, |_| {});
             }
-            region(ui, r.strip, "strip", p.bg1, top, |_| {});
+            region(ui, r.strip, "strip", p.bg1, top, |ui| {
+                channels::show(app, ui)
+            });
             region(ui, r.inspector, "inspector", p.bg1, left, |_| {});
         });
 }
@@ -257,9 +260,10 @@ fn region(
 mod tests {
     use eframe::egui::{Pos2, Rect};
 
-    use super::layout;
+    use super::{layout, setting};
+    use crate::app::SteppedSetting;
     use crate::app::capture::DemoState;
-    use crate::core::types::AppTab;
+    use crate::core::types::{AppTab, ConnectionState};
     use crate::ui::console::testing::{Bench, Driver};
 
     fn near(a: Rect, b: Rect) -> bool {
@@ -291,6 +295,18 @@ mod tests {
             );
             assert_eq!(bench.shown("scope.region.drawer"), drawer);
         }
+    }
+
+    #[test]
+    fn a_disconnected_scope_shows_no_value_and_no_read_error() {
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        // The last snapshot is still there and reports CH3 as "channel disabled".
+        bench.app.rigol_connection = ConnectionState::Disconnected;
+        let scale = setting(&bench.app, SteppedSetting::ChannelScale(3), "V", true);
+        assert_eq!(
+            (scale.value, scale.error, scale.text.as_str()),
+            (None, None, "--")
+        );
     }
 
     #[test]
