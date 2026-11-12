@@ -168,18 +168,26 @@ the SCPI console opens as a drawer under the plot.
 
 - A click on a tile makes its channel the focus channel for the wheel, the
   volt labels and the voltage cursors. The chip on a tile shows or hides
-  its trace. When the focus channel is switched off, the focus moves to
-  the lowest-numbered channel that is on and shown.
+  its trace. When the scope reports the focus channel switched off, the
+  focus moves to the lowest-numbered channel that is on and shown; a
+  failed read of its state keeps the focus.
 - "Screen" draws every channel in its own V/div and offset like the scope;
   "Fit" puts all traces on one volt axis. The dotted trigger level line is
   drawn where the level is on screen; a level outside the screen shows as
   the "T" tag pinned at the top or bottom edge.
 - A click on the timebase, Pos, trigger level, V/div or offset lets you
   type the value, with or without a prefix and unit (`200u`, `1.5 ms`,
-  `500 mV`); Enter sends, Esc cancels. A value is amber
+  `500 mV`, `500p`); Enter sends, Esc cancels. Enter on a value that was
+  not changed sends nothing. A value is amber
   until the scope confirms it. A stepper button repeats while it is held
   with the pointer over it. A failed read shows `--`, with the read error
-  on hover.
+  on hover. A measurement shows `--` after its kind or channel is changed,
+  until the scope reports it for the new setting.
+- A drag on the plot moves the view; a middle click or a click on
+  "Screen / Fit" puts it back, and so does a new time axis or a
+  disconnect.
+- Tab moves only between text fields of the page, never to its buttons,
+  so Space stays Run/Stop.
 - The SCPI field keeps the keyboard after Enter and after Query or Send; Up
   and Down recall earlier commands with the caret at the end, Esc leaves
   the field.
@@ -191,7 +199,8 @@ the SCPI console opens as a drawer under the plot.
 in its sidebar switches back. Instruments stay connected. The choice is
 stored in `settings.toml` as `ui_mode` (`"New"` or `"Classic"`; the
 lowercase spellings are read as well). The window cannot be made smaller
-than 1200 x 740.
+than 1200 x 740; while the new interface is shown that holds at any zoom
+(Cmd and + or -), in Classic it is 1200 x 740 at zoom 1.
 
 ## Card Layouts
 

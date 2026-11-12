@@ -30,6 +30,18 @@
   `drawer` (see README).
 - Demo mode fetches no waveform or screenshot and opens no file dialog.
 - Classic is unchanged apart from the demo-mode rule above.
+- A measurement shows `--` after its kind or channel is changed, until the
+  scope reports a result for the new setting.
+- Enter on a value field that was not changed closes it and sends nothing.
+- Picoseconds can be typed (`500p`, `500 ps`).
+- The window cannot be made smaller than the new interface needs, also
+  when it is zoomed with Cmd and + or -.
+- The focus channel moves only when the scope reports it off, not after a
+  failed read.
+- Tab no longer reaches the buttons of the oscilloscope page, so Space
+  stays Run/Stop.
+- A plot view moved by dragging goes back to the scope screen when the
+  time axis changes or the scope disconnects.
 
 ## 2026-11-11
 
