@@ -44,7 +44,7 @@ pub struct Edit {
 pub enum Look {
     Plain,
     Selected,
-    #[allow(dead_code)] // until Task 7
+    #[allow(dead_code)] // until Task 13
     Ghost,
 }
 

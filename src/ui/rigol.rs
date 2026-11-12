@@ -1273,7 +1273,7 @@ fn toolbar_note(ui: &mut Ui, text: &str, color: egui::Color32) -> egui::Response
 
 /// Acquisition details of the focused waveform, shown on hover over the
 /// waveform status.
-fn waveform_meta_text(app: &HomeControlApp) -> Option<String> {
+pub(crate) fn waveform_meta_text(app: &HomeControlApp) -> Option<String> {
     let waveform = app.primary_rigol_waveform()?;
     let channels = app
         .visible_rigol_waveforms()

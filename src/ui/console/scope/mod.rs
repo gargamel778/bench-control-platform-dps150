@@ -1,13 +1,18 @@
 //! The oscilloscope page of the new interface.
 
 pub mod layout;
+pub mod plot;
+pub mod screen;
 pub mod toolbar;
 
-use eframe::egui::{self, Color32, Context, Frame, Rect, Sense, Stroke, Ui, UiBuilder};
+use eframe::egui::{
+    self, Color32, Context, DragValue, Frame, Rect, Sense, Stroke, TextEdit, Ui, UiBuilder, pos2,
+    vec2,
+};
 
 use super::controls::{self, Edit};
 use super::format::si_short;
-use super::theme::palette;
+use super::theme::{self as console_theme, UI, palette};
 use crate::app::{HomeControlApp, SteppedSetting};
 
 /// The tabs of the inspector.
@@ -69,6 +74,94 @@ pub(super) fn setting(
     }
 }
 
+/// Width of the connection fields.
+const CONNECTION_FIELDS_WIDTH: f32 = 248.0;
+/// Height of the connection fields: two rows of 26 px, 6 px apart.
+pub(super) const CONNECTION_FIELDS_HEIGHT: f32 = 26.0 + 6.0 + 26.0;
+
+/// Host, port and timeout, with the field types of the Classic Connection card.
+/// The host field has the id `controls::id("<prefix>.host")`.
+pub(super) fn connection_fields(app: &mut HomeControlApp, ui: &mut Ui, prefix: &str) {
+    // Label widths: "Host" and "Port", and "Timeout".
+    const SHORT: f32 = 40.0;
+    const LONG: f32 = 54.0;
+    let (area, _) = ui.allocate_exact_size(
+        vec2(CONNECTION_FIELDS_WIDTH, CONNECTION_FIELDS_HEIGHT),
+        Sense::hover(),
+    );
+    let top = area.top();
+    let bottom = area.bottom() - 26.0;
+    // A label of `label_width` and a field of `width` side by side, from `x`
+    // on in the row at `y`. Returns the right edge of the field.
+    let mut changed = false;
+    let mut slot = |ui: &mut Ui,
+                    (x, y): (f32, f32),
+                    (label, label_width, width): (&str, f32, f32),
+                    add: &mut dyn FnMut(&mut Ui) -> egui::Response| {
+        let label_rect = Rect::from_min_size(pos2(x, y), vec2(label_width, 26.0));
+        let galley = controls::fitted(
+            ui,
+            label,
+            console_theme::font(UI, 12.0),
+            palette().text3,
+            label_width,
+        );
+        let at = pos2(
+            label_rect.left(),
+            label_rect.center().y - galley.size().y / 2.0,
+        );
+        ui.painter().galley(at, galley, Color32::PLACEHOLDER);
+        let field = Rect::from_min_size(pos2(label_rect.right(), y), vec2(width, 26.0));
+        let mut child = ui.new_child(UiBuilder::new().id_salt((prefix, label)).max_rect(field));
+        changed |= add(&mut child).changed();
+        field.right()
+    };
+    let host = controls::id(&format!("{prefix}.host"));
+    slot(
+        ui,
+        (area.left(), top),
+        ("Host", SHORT, CONNECTION_FIELDS_WIDTH - SHORT),
+        &mut |ui| {
+            ui.add_sized(
+                ui.max_rect().size(),
+                TextEdit::singleline(&mut app.settings.rigol_host)
+                    .id(host)
+                    .vertical_align(egui::Align::Center),
+            )
+        },
+    );
+    let port_end = slot(
+        ui,
+        (area.left(), bottom),
+        ("Port", SHORT, 60.0),
+        &mut |ui| {
+            ui.add_sized(
+                ui.max_rect().size(),
+                DragValue::new(&mut app.settings.rigol_port).range(1..=65535),
+            )
+        },
+    );
+    let timeout_x = port_end + 10.0;
+    let timeout_width = area.right() - timeout_x - LONG;
+    slot(
+        ui,
+        (timeout_x, bottom),
+        ("Timeout", LONG, timeout_width),
+        &mut |ui| {
+            ui.add_sized(
+                ui.max_rect().size(),
+                DragValue::new(&mut app.settings.rigol_timeout_ms)
+                    .speed(10)
+                    .range(100..=20_000)
+                    .suffix(" ms"),
+            )
+        },
+    );
+    if changed {
+        app.mark_settings_dirty();
+    }
+}
+
 /// Which edges of a region carry a 1 px separator line.
 #[derive(Clone, Copy, Default)]
 struct Edges {
@@ -101,7 +194,9 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
             region(ui, r.toolbar, "toolbar", p.bg1, bottom, |ui| {
                 toolbar::show(app, ui)
             });
-            region(ui, r.plot, "plot", p.plot_bg, Edges::default(), |_| {});
+            region(ui, r.plot, "plot", p.plot_bg, Edges::default(), |ui| {
+                plot::show(app, ui)
+            });
             if let Some(drawer) = r.drawer {
                 region(ui, drawer, "drawer", p.bg1, top, |_| {});
             }
