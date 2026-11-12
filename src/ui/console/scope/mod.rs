@@ -1,6 +1,7 @@
 //! The oscilloscope page of the new interface.
 
 pub mod channels;
+pub mod drawer;
 pub mod inspector;
 pub mod layout;
 pub mod plot;
@@ -32,6 +33,8 @@ pub enum InspectorTab {
 pub struct ScopeUi {
     pub tab: InspectorTab,
     pub drawer_open: bool,
+    /// The drawer was drawn in the last frame.
+    pub drawer_was_open: bool,
     /// The value being typed, if any.
     pub edit: Option<Edit>,
     /// The view the user dragged the plot to, if any.
@@ -248,8 +251,9 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
                 plot::show(app, ui)
             });
             if let Some(drawer) = r.drawer {
-                region(ui, drawer, "drawer", p.bg1, top, |_| {});
+                region(ui, drawer, "drawer", p.bg1, top, |ui| drawer::show(app, ui));
             }
+            app.console.scope.drawer_was_open = r.drawer.is_some();
             region(ui, r.strip, "strip", p.bg1, top, |ui| {
                 channels::show(app, ui)
             });
