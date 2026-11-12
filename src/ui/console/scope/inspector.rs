@@ -100,8 +100,11 @@ pub fn measurement_rows(app: &HomeControlApp) -> Vec<MeasurementRow> {
         .enumerate()
         .map(|(index, slot)| {
             let reported = results.get(index);
+            // A result measured as another kind or on another channel than the
+            // slot now asks for is not shown.
             let value = reported
                 .and_then(|reported| reported.result.value.as_ref())
+                .filter(|result| result.kind == slot.kind && result.channel == slot.channel)
                 .map_or("--".to_string(), |result| {
                     measurement(result.kind, result.value)
                 });
@@ -885,6 +888,28 @@ mod tests {
         let rows = measurement_rows(&app);
         assert_eq!(rows.len(), 4);
         assert!(rows.iter().all(|row| row.value == "--"));
+    }
+
+    #[test]
+    fn a_result_of_another_slot_setting_shows_dashes() {
+        let mut app = demo(&[]);
+        // Slot 2 measured Vpp on CH1; it now asks for Vmax on CH1, slot 3 for VRMS on CH2.
+        app.settings.rigol_measurement_slots[1].kind = MeasurementKind::Vmax;
+        app.settings.rigol_measurement_slots[2].channel = 2;
+        let rows = measurement_rows(&app);
+        assert_eq!(
+            (rows[1].value.as_str(), rows[1].hover.as_deref()),
+            ("--", Some("Vpp on CH1"))
+        );
+        assert_eq!(
+            (rows[2].value.as_str(), rows[2].hover.as_deref()),
+            ("--", Some("VRMS on CH1"))
+        );
+        // The other slots are unchanged.
+        assert_eq!(
+            (rows[0].value.as_str(), rows[3].value.as_str()),
+            ("1.000 kHz", "50.00 %")
+        );
     }
 
     #[test]
