@@ -21,15 +21,15 @@
 - A changed value is amber until the scope confirms it. A failed read
   shows `--`, with the read error on hover.
 - Stepper buttons repeat while held.
-- When the focus channel is switched off, the focus moves to the next
-  shown channel.
+- When the focus channel is switched off, the focus moves to the
+  lowest-numbered channel that is on and shown.
 - Measurements and cursors show four significant digits.
 - SCPI console as a drawer under the plot; the field keeps the keyboard
   after Enter, Query and Send, and Up and Down recall earlier commands.
 - `HCP_STATE` puts the demo data in states such as `scope-off`, `wide` or
   `drawer` (see README).
 - Demo mode fetches no waveform or screenshot and opens no file dialog.
-- Classic is unchanged.
+- Classic is unchanged apart from the demo-mode rule above.
 
 ## 2026-11-11
 

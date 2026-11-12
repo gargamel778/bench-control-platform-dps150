@@ -169,13 +169,14 @@ the SCPI console opens as a drawer under the plot.
 - A click on a tile makes its channel the focus channel for the wheel, the
   volt labels and the voltage cursors. The chip on a tile shows or hides
   its trace. When the focus channel is switched off, the focus moves to
-  the next shown channel.
+  the lowest-numbered channel that is on and shown.
 - "Screen" draws every channel in its own V/div and offset like the scope;
   "Fit" puts all traces on one volt axis. The dotted trigger level line is
   drawn where the level is on screen; a level outside the screen shows as
   the "T" tag pinned at the top or bottom edge.
-- A click on a value lets you type it, with or without a prefix and unit
-  (`200u`, `1.5 ms`, `500 mV`); Enter sends, Esc cancels. A value is amber
+- A click on the timebase, Pos, trigger level, V/div or offset lets you
+  type the value, with or without a prefix and unit (`200u`, `1.5 ms`,
+  `500 mV`); Enter sends, Esc cancels. A value is amber
   until the scope confirms it. A stepper button repeats while it is held
   with the pointer over it. A failed read shows `--`, with the read error
   on hover.
