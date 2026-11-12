@@ -40,6 +40,7 @@ use crate::ui::fnb58::TrendQuantity;
 use crate::ui::theme;
 
 pub(crate) mod capture;
+pub(crate) mod consoles;
 pub(crate) mod demo;
 
 pub use capture::DevOptions;
@@ -65,7 +66,11 @@ const STEP_READBACK_TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SteppedSetting {
     ChannelScale(u8),
+    #[allow(dead_code)] // until Task 6
+    ChannelOffset(u8),
     TimebaseScale,
+    #[allow(dead_code)] // until Task 6
+    TimebaseOffset,
     TriggerLevel,
 }
 
@@ -1649,7 +1654,16 @@ impl HomeControlApp {
                     .scale_volts
                     .value
             }
+            SteppedSetting::ChannelOffset(channel) => {
+                snapshot
+                    .channels
+                    .iter()
+                    .find(|snapshot| snapshot.channel == channel)?
+                    .offset_volts
+                    .value
+            }
             SteppedSetting::TimebaseScale => snapshot.timebase.scale_seconds.value,
+            SteppedSetting::TimebaseOffset => snapshot.timebase.offset_seconds.value,
             SteppedSetting::TriggerLevel => snapshot.trigger.level_volts.value,
         }
     }
@@ -1755,7 +1769,13 @@ impl HomeControlApp {
                     self.rigol_channel_scale_inputs[index] = input;
                 }
             }
+            SteppedSetting::ChannelOffset(channel) => {
+                if let Some(index) = rigol_channel_index(channel) {
+                    self.rigol_channel_offset_inputs[index] = input;
+                }
+            }
             SteppedSetting::TimebaseScale => self.rigol_timebase_scale_input = input,
+            SteppedSetting::TimebaseOffset => self.rigol_timebase_offset_input = input,
             SteppedSetting::TriggerLevel => self.rigol_trigger_level_input = input,
         }
     }
@@ -1765,7 +1785,11 @@ impl HomeControlApp {
             SteppedSetting::ChannelScale(channel) => {
                 RigolCommand::SetChannelScale { channel, value }
             }
+            SteppedSetting::ChannelOffset(channel) => {
+                RigolCommand::SetChannelOffset { channel, value }
+            }
             SteppedSetting::TimebaseScale => RigolCommand::SetTimebaseScale(value),
+            SteppedSetting::TimebaseOffset => RigolCommand::SetTimebaseOffset(value),
             SteppedSetting::TriggerLevel => RigolCommand::SetTriggerLevel(value),
         };
         self.rigol_runtime.send(command);
