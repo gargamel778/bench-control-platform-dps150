@@ -19,10 +19,20 @@ use eframe::egui::{self, Context};
 use crate::app::HomeControlApp;
 use crate::core::types::AppTab;
 
+/// Frames after a Tab press in which the oscilloscope shortcuts are skipped,
+/// besides the frame of the press. egui hands the focus to the next widget
+/// only while it draws that widget; out of a text field that is the last
+/// stop of the cycle, nothing has the focus in the frame after the Tab, and
+/// a shortcut key there reached the scope.
+pub(crate) const TAB_SETTLE_FRAMES: usize = 1;
+
 /// Session state of the new interface, apart from the Classic input buffers.
 #[derive(Debug, Default)]
 pub struct ConsoleState {
     pub scope: scope::ScopeUi,
+    /// Frames in which the oscilloscope shortcuts are still skipped after a
+    /// Tab press.
+    shortcut_pause: usize,
 }
 
 /// The page the new UI shows for a stored tab. It has no Overview page: the
@@ -41,7 +51,12 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
         app.settings.selected_tab = tab;
         app.mark_settings_dirty();
     }
-    if tab == AppTab::Rigol {
+    if ctx.input(|input| input.key_pressed(egui::Key::Tab)) {
+        app.console.shortcut_pause = TAB_SETTLE_FRAMES + 1;
+    }
+    if app.console.shortcut_pause > 0 {
+        app.console.shortcut_pause -= 1;
+    } else if tab == AppTab::Rigol {
         crate::ui::rigol::handle_shortcuts(app, ctx);
     }
 

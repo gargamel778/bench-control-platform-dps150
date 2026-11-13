@@ -459,21 +459,42 @@ mod tests {
             // With the drawer open the SCPI field is one of the stops.
             assert_eq!(text_inputs > 0, !states.is_empty(), "{states:?}");
 
-            // Tab on to the stop of the cycle where nothing has the focus
-            // (the tab bar and status bar of the shell are stops as well).
-            for _ in 0..20 {
-                if bench.ctx().memory(|memory| memory.focused()).is_none() {
-                    break;
-                }
-                bench.key(Key::Tab);
+            // Frames without input pass before Space. On the default page
+            // nothing takes the focus, so Space is Run/Stop. With the drawer
+            // open the focus settles on the SCPI log or field, where Space
+            // is no shortcut (`space_and_enter_after_tab_act_on_nothing_of_the_shell`).
+            bench.frames(crate::ui::console::TAB_SETTLE_FRAMES + 3);
+            if states.is_empty() {
+                assert_eq!(bench.ctx().memory(|memory| memory.focused()), None);
+                bench.key(Key::Space);
+                assert_eq!(bench.sent(), run_stop);
+            } else {
+                assert!(focused(&bench).is_some(), "{states:?}");
             }
-            assert_eq!(
-                bench.ctx().memory(|memory| memory.focused()),
-                None,
-                "{states:?}"
-            );
+        }
+    }
+
+    #[test]
+    fn space_is_run_stop_again_once_the_focus_has_settled_after_tab() {
+        use eframe::egui::Key;
+        let settle = crate::ui::console::TAB_SETTLE_FRAMES;
+        let mut fresh = Bench::scope([1440.0, 900.0], &[]);
+        fresh.key(Key::Space);
+        let run_stop = fresh.sent();
+        // The default page has no control in the focus order: after Tab
+        // nothing has the focus, and Space waits only for the settle frames.
+        for wait in 0..settle + 3 {
+            let mut bench = Bench::scope([1440.0, 900.0], &[]);
+            bench.key(Key::Tab);
+            bench.frames(wait);
+            assert_eq!(focused(&bench), None);
             bench.key(Key::Space);
-            assert_eq!(bench.sent(), run_stop, "{states:?}");
+            let expected = if wait < settle {
+                vec![]
+            } else {
+                run_stop.clone()
+            };
+            assert_eq!(bench.sent(), expected, "Space in frame +{}", wait + 1);
         }
     }
 
@@ -488,15 +509,19 @@ mod tests {
             &[DemoState::Drawer][..],
             &[DemoState::ScopeOff][..],
         ] {
-            let mut bench = Bench::scope(size, states);
-            bench.frames(SETTLE);
-            let _ = bench.sent();
-            let tab = bench.app.settings.selected_tab;
-            let mode = bench.app.settings.ui_mode;
-            let log = bench.app.logs.to_plain_text();
+            // Each stop on a fresh bench: Enter in a text field drops the
+            // focus, and the next Tab would start the cycle again.
             for stop in 1..=16 {
-                bench.key(Key::Tab);
+                let mut bench = Bench::scope(size, states);
                 bench.frames(SETTLE);
+                let _ = bench.sent();
+                let tab = bench.app.settings.selected_tab;
+                let mode = bench.app.settings.ui_mode;
+                let log = bench.app.logs.to_plain_text();
+                for _ in 0..stop {
+                    bench.key(Key::Tab);
+                    bench.frames(SETTLE);
+                }
                 let Some((id, _)) = focused(&bench) else {
                     continue; // Space here is Run/Stop; tested elsewhere.
                 };
@@ -524,6 +549,24 @@ mod tests {
                     assert_eq!(bench.app.logs.to_plain_text(), log, "{what}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_shortcut_key_right_after_tab_out_of_the_scpi_field_sends_nothing() {
+        use eframe::egui::{Event, Key};
+        for wait in 0..3 {
+            let mut bench = Bench::scope([1440.0, 900.0], &[DemoState::Drawer]);
+            bench.click("scope.drawer.input");
+            bench.frame();
+            bench.step(vec![Event::Text("*IDN".to_string())], 1.0 / 60.0);
+            bench.frame();
+            let _ = bench.sent();
+            bench.key(Key::Tab);
+            bench.frames(wait);
+            // `S` in frame +1, +2 or +3 after the Tab.
+            bench.key(Key::S);
+            assert_eq!(bench.sent(), Vec::new(), "S in frame +{}", wait + 1);
         }
     }
 
