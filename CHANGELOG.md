@@ -1,4 +1,21 @@
 # Changelog
+## 2026-11-13
+
+### New interface, stage 2: fixes
+
+- Measurement values and the dT, 1/dT and dV cells no longer cut values
+  of 9 to 11 characters on a display with scale 2 or 1.5 (Retina).
+- The window minimum is sent again on every zoom change, so the new
+  interface keeps its 1200 x 740 points at any zoom.
+- The tab bar and the status bar are no longer in the keyboard focus
+  order: after Tab, Space or Enter no longer selects a tab, connects,
+  switches all outputs off or switches the interface.
+- The oscilloscope shortcuts wait one frame after each Tab, until the
+  focus has settled: a key right after Tab out of the SCPI field no longer
+  reaches the scope.
+- A plot drag ends when a new time axis arrives while the button is down;
+  no view of the old axis is left.
+
 ## 2026-11-12
 
 ### New interface, stage 2: oscilloscope page
@@ -38,8 +55,7 @@
   when it is zoomed with Cmd and + or -.
 - The focus channel moves only when the scope reports it off, not after a
   failed read.
-- Tab no longer reaches the buttons of the oscilloscope page, so Space
-  stays Run/Stop.
+- Tab no longer reaches the buttons of the oscilloscope page.
 - A plot view moved by dragging goes back to the scope screen when the
   time axis changes or the scope disconnects.
 
