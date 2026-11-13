@@ -16,6 +16,12 @@
 - A plot drag ends when a new time axis arrives while the button is down;
   no view of the old axis is left.
 
+### Classic
+
+- The Fit view of the oscilloscope plot keeps the waveform's time axis
+  while the trigger channel is shown; the "T" label at its left edge
+  pushed the axis out on every frame.
+
 ## 2026-11-12
 
 ### New interface, stage 2: oscilloscope page

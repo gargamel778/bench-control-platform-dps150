@@ -237,6 +237,15 @@ impl Bench {
 
     /// `scope` on a display with `scale` native pixels per point.
     pub fn scope_at(size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
+        Self::open(size, states, scale, UiMode::New)
+    }
+
+    /// The Classic interface on its oscilloscope page, at scale 1.
+    pub fn classic_scope(size: [f32; 2], states: &[DemoState]) -> Self {
+        Self::open(size, states, 1.0, UiMode::Classic)
+    }
+
+    fn open(size: [f32; 2], states: &[DemoState], scale: f32, ui: UiMode) -> Self {
         let ctx = egui::Context::default();
         theme::install_fonts(&ctx);
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -244,7 +253,7 @@ impl Bench {
             &cc,
             DevOptions {
                 demo: Some(DemoVariant::Connected),
-                ui: Some(UiMode::New),
+                ui: Some(ui),
                 tab: Some(AppTab::Rigol),
                 states: states.to_vec(),
                 ..Default::default()

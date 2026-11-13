@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 use eframe::egui::{self, ComboBox, Context, RichText, ScrollArea, TextEdit, Ui};
 use egui_material_icons::icons::*;
 use egui_plot::{
-    HLine, Legend, Line, LineStyle, Plot, PlotBounds, PlotPoint, PlotPoints, Text, VLine,
+    HLine, Legend, Line, LineStyle, Plot, PlotBounds, PlotPoint, PlotPoints, VLine,
     uniform_grid_spacer,
 };
 
@@ -1082,16 +1082,6 @@ pub(crate) fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_i
                             .color(color.gamma_multiply(0.7))
                             .style(LineStyle::dotted_loose()),
                     );
-                    let left = plot_ui.plot_bounds().min()[0];
-                    plot_ui.text(
-                        Text::new(
-                            PlotPoint::new(left, level),
-                            RichText::new("T").size(12.0).strong(),
-                        )
-                        .color(color)
-                        .anchor(egui::Align2::LEFT_BOTTOM)
-                        .allow_hover(false),
-                    );
                 }
                 for trace in &visible_waveforms {
                     if trace.points.is_empty() {
@@ -1124,6 +1114,27 @@ pub(crate) fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_i
 
                 None
             });
+
+            // The "T" label at the left edge is painted over the plot, not
+            // added as a plot item: an item's position counts towards the
+            // automatic bounds, and at the left bound it pushed the time axis
+            // out by the bounds' margin on every frame.
+            if let Some((channel, level)) = trigger_marker {
+                let transform = &plot_response.transform;
+                let frame = *transform.frame();
+                let y = transform.position_from_point(&PlotPoint::new(0.0, level)).y;
+                let galley = egui::WidgetText::from(RichText::new("T").size(12.0).strong())
+                    .into_galley(
+                        ui,
+                        Some(egui::TextWrapMode::Extend),
+                        f32::INFINITY,
+                        egui::TextStyle::Small,
+                    );
+                let rect = egui::Align2::LEFT_BOTTOM
+                    .anchor_size(egui::pos2(frame.left(), y), galley.size());
+                ui.painter_at(frame)
+                    .galley(rect.min, galley, theme::channel_color(channel));
+            }
 
             if let Some((target, x, y)) = plot_response.inner {
                 app.place_rigol_waveform_cursor(target, x, y);
@@ -1976,5 +1987,33 @@ mod tests {
         assert_eq!(compact_time(500e-6), "500 us");
         assert_eq!(compact_time(1.25e-3), "1.25 ms");
         assert_eq!(compact_time(2.0), "2 s");
+    }
+
+    /// The painted texts that read as a time: a number, a space and a unit
+    /// of seconds, as the plot's time axis labels its ticks.
+    fn time_labels(texts: &[String]) -> Vec<String> {
+        texts
+            .iter()
+            .filter(|text| {
+                text.rsplit_once(' ').is_some_and(|(number, unit)| {
+                    number.parse::<f64>().is_ok() && ["s", "ms", "us", "ns"].contains(&unit)
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn the_fit_view_keeps_its_time_axis_with_the_trigger_marker() {
+        use crate::app::capture::DemoState;
+        use crate::ui::console::testing::{Bench, Driver};
+        // Fit view, the trigger channel CH1 shown: the "T" label is drawn.
+        let mut bench = Bench::classic_scope([1440.0, 900.0], &[DemoState::Fit]);
+        bench.frames(18);
+        let early = time_labels(&bench.painted_texts());
+        assert!(!early.is_empty());
+        bench.frames(40);
+        assert_eq!(time_labels(&bench.painted_texts()), early);
+        assert!(bench.painted_texts().iter().any(|text| text == "T"));
     }
 }
