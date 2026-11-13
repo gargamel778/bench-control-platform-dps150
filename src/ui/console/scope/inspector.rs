@@ -27,13 +27,13 @@ const BOTTOM: f32 = 10.0;
 const GAP: f32 = 6.0;
 const MEASUREMENT_ROW: f32 = 28.0;
 /// Width of the slot of a measured value.
-const VALUE_SLOT: f32 = 92.0;
+const VALUE_SLOT: f32 = 96.0;
 const KIND_WIDTH: f32 = 112.0;
 const CURSOR_ROW: f32 = 30.0;
 const CELL_HEIGHT: f32 = 44.0;
 /// Padding inside a cursor button and a result cell.
 const CURSOR_INSET: f32 = 9.0;
-const CELL_INSET: f32 = 8.0;
+const CELL_INSET: f32 = 6.0;
 const FORM_ROW: f32 = 30.0;
 const LABEL_COLUMN: f32 = 58.0;
 /// Space between the label column and the control of a form row.
@@ -823,7 +823,7 @@ mod tests {
     };
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::ui::console::scope::InspectorTab;
-    use crate::ui::console::testing::{Bench, Driver, assert_laid_out};
+    use crate::ui::console::testing::{Bench, Driver, SCALES, assert_laid_out};
 
     const SIZES: [[f32; 2]; 4] = [
         [1200.0, 740.0],
@@ -981,10 +981,13 @@ mod tests {
 
     #[test]
     fn inspector_sections_fit_at_every_size_with_short_and_long_values() {
-        for size in SIZES {
+        for (scale, size) in SCALES
+            .into_iter()
+            .flat_map(|scale| SIZES.map(|size| (scale, size)))
+        {
             for states in [&[][..], &[DemoState::Wide, DemoState::Armed][..]] {
                 let averaging = !states.is_empty();
-                let mut bench = Bench::scope(size, states);
+                let mut bench = Bench::scope_at(size, states, scale);
                 let region = bench.rect("scope.region.inspector");
                 let mut names = CONTROLS.to_vec();
                 if averaging {
@@ -992,7 +995,11 @@ mod tests {
                 }
                 assert_laid_out(&bench, region, &names);
                 assert_eq!(bench.shown("scope.acquire.averages"), averaging);
-                assert_eq!(bench.clipped(), Vec::<String>::new(), "{size:?} {states:?}");
+                assert_eq!(
+                    bench.clipped(),
+                    Vec::<String>::new(),
+                    "{scale} {size:?} {states:?}"
+                );
             }
         }
     }
@@ -1190,12 +1197,15 @@ mod tests {
     #[test]
     fn the_tab_body_scrolls_instead_of_pushing_the_sections() {
         // The smallest window while averaging: about 100 px are left for the tab body.
-        let mut bench = Bench::scope([1200.0, 740.0], &[DemoState::Wide, DemoState::TabDevice]);
-        let region = bench.rect("scope.region.inspector");
-        let tabs = bench.rect("scope.tabs");
-        assert!(region.contains_rect(tabs));
-        assert!(tabs.top() >= bench.rect("scope.acquire.averages").bottom());
-        assert_eq!(bench.clipped(), Vec::<String>::new());
+        for scale in SCALES {
+            let states = [DemoState::Wide, DemoState::TabDevice];
+            let mut bench = Bench::scope_at([1200.0, 740.0], &states, scale);
+            let region = bench.rect("scope.region.inspector");
+            let tabs = bench.rect("scope.tabs");
+            assert!(region.contains_rect(tabs));
+            assert!(tabs.top() >= bench.rect("scope.acquire.averages").bottom());
+            assert_eq!(bench.clipped(), Vec::<String>::new(), "{scale}");
+        }
 
         // At the reference size the whole Device tab is visible.
         let bench = Bench::scope([1440.0, 900.0], &[DemoState::TabDevice]);

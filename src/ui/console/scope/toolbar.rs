@@ -559,7 +559,7 @@ mod tests {
     use crate::devices::rigol::model::{Field, TriggerSlope, TriggerSource, TriggerSweep};
     use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
     use crate::ui::console::scope::{InspectorTab, layout};
-    use crate::ui::console::testing::{Bench, Driver, assert_laid_out};
+    use crate::ui::console::testing::{Bench, Driver, SCALES, assert_laid_out};
     use crate::ui::console::widgets::{Chip, ChipKind};
 
     const CONTROLS: [&str; 17] = [
@@ -717,12 +717,18 @@ mod tests {
 
     #[test]
     fn toolbar_controls_fit_at_every_size_with_short_and_long_values() {
-        for size in SIZES {
-            for states in [&[][..], &[DemoState::Wide][..]] {
-                let mut bench = Bench::scope(size, states);
-                let region = bench.rect("scope.region.toolbar");
-                assert_laid_out(&bench, region, &CONTROLS);
-                assert_eq!(bench.clipped(), Vec::<String>::new(), "{size:?} {states:?}");
+        for scale in SCALES {
+            for size in SIZES {
+                for states in [&[][..], &[DemoState::Wide][..]] {
+                    let mut bench = Bench::scope_at(size, states, scale);
+                    let region = bench.rect("scope.region.toolbar");
+                    assert_laid_out(&bench, region, &CONTROLS);
+                    assert_eq!(
+                        bench.clipped(),
+                        Vec::<String>::new(),
+                        "{scale} {size:?} {states:?}"
+                    );
+                }
             }
         }
     }

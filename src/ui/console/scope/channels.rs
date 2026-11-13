@@ -312,7 +312,7 @@ mod tests {
     use crate::devices::rigol::model::{BandwidthLimit, ChannelCoupling, Field};
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::ui::console::controls;
-    use crate::ui::console::testing::{Bench, Driver, assert_laid_out};
+    use crate::ui::console::testing::{Bench, Driver, SCALES, assert_laid_out};
 
     fn demo(states: &[DemoState]) -> HomeControlApp {
         Bench::scope([1440.0, 900.0], states).app
@@ -392,9 +392,12 @@ mod tests {
             [1440.0, 900.0],
             [1920.0, 1080.0],
         ];
-        for size in sizes {
+        for (scale, size) in SCALES
+            .into_iter()
+            .flat_map(|scale| sizes.map(|size| (scale, size)))
+        {
             for states in [&[][..], &[DemoState::Wide][..]] {
-                let mut bench = Bench::scope(size, states);
+                let mut bench = Bench::scope_at(size, states, scale);
                 let strip = bench.rect("scope.region.strip");
                 for channel in 1..=4u8 {
                     let tile = bench.rect(&format!("scope.ch{channel}"));
@@ -402,7 +405,11 @@ mod tests {
                     assert!(strip.expand(0.5).contains_rect(tile), "{size:?}");
                     assert_laid_out(&bench, tile, &names(channel));
                 }
-                assert_eq!(bench.clipped(), Vec::<String>::new(), "{size:?} {states:?}");
+                assert_eq!(
+                    bench.clipped(),
+                    Vec::<String>::new(),
+                    "{scale} {size:?} {states:?}"
+                );
             }
         }
     }

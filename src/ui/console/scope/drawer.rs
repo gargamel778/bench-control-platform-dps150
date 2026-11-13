@@ -306,7 +306,7 @@ mod tests {
     use crate::app::ConsoleEntry;
     use crate::app::capture::DemoState;
     use crate::devices::rigol::runtime::RigolCommand;
-    use crate::ui::console::testing::{Bench, Driver, assert_laid_out};
+    use crate::ui::console::testing::{Bench, Driver, SCALES, assert_laid_out};
 
     #[test]
     fn the_console_lists_the_oldest_entry_first() {
@@ -379,8 +379,6 @@ mod tests {
 
     #[test]
     fn the_drawer_fits_and_cuts_no_text_in_the_smallest_window() {
-        let mut bench = Bench::scope([1200.0, 740.0], &[DemoState::Wide, DemoState::Drawer]);
-        let region = bench.rect("scope.region.drawer");
         let names = [
             "scope.drawer.clear",
             "scope.drawer.close",
@@ -388,8 +386,14 @@ mod tests {
             "scope.drawer.query",
             "scope.drawer.send",
         ];
-        assert_laid_out(&bench, region, &names);
-        assert_eq!(bench.clipped(), Vec::<String>::new());
+        let states = [DemoState::Wide, DemoState::Drawer];
+        for scale in SCALES {
+            let mut bench = Bench::scope_at([1200.0, 740.0], &states, scale);
+            let region = bench.rect("scope.region.drawer");
+            assert_laid_out(&bench, region, &names);
+            assert_eq!(bench.clipped(), Vec::<String>::new(), "{scale}");
+        }
+        let mut bench = Bench::scope([1200.0, 740.0], &states);
         // The plot keeps 290 px above the open drawer.
         assert_eq!(bench.rect("scope.region.plot").height(), 290.0);
         bench.click("scope.drawer.clear");

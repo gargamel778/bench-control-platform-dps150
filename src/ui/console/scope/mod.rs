@@ -321,7 +321,7 @@ mod tests {
     use crate::app::capture::DemoState;
     use crate::core::types::{AppTab, ConnectionState};
     use crate::ui::console::controls;
-    use crate::ui::console::testing::{Bench, Driver};
+    use crate::ui::console::testing::{Bench, Driver, SCALES};
 
     fn near(a: Rect, b: Rect) -> bool {
         (a.min - b.min).length() < 0.5 && (a.max - b.max).length() < 0.5
@@ -372,15 +372,19 @@ mod tests {
             &[Armed],
             &[Wide, Drawer, TabDevice, Armed, Fit],
         ];
-        for size in [
+        let sizes = [
             [1200.0, 740.0],
             [1280.0, 800.0],
             [1440.0, 900.0],
             [1920.0, 1080.0],
-        ] {
+        ];
+        for (scale, size) in SCALES
+            .into_iter()
+            .flat_map(|scale| sizes.map(|size| (scale, size)))
+        {
             let page = Rect::from_min_max(Pos2::new(0.0, 52.0), Pos2::new(size[0], size[1] - 24.0));
             for states in state_sets {
-                let mut bench = Bench::scope(size, states);
+                let mut bench = Bench::scope_at(size, states, scale);
                 let expected = layout::regions(page, states.contains(&Drawer));
                 assert!(
                     near(bench.rect("scope.region.toolbar"), expected.toolbar),
@@ -402,11 +406,15 @@ mod tests {
                 // No control anywhere on the page had to cut its text, and
                 // every hover text found the control it belongs to.
                 controls::take_untipped();
-                assert_eq!(bench.clipped(), Vec::<String>::new(), "{size:?} {states:?}");
+                assert_eq!(
+                    bench.clipped(),
+                    Vec::<String>::new(),
+                    "{scale} {size:?} {states:?}"
+                );
                 assert_eq!(
                     controls::take_untipped(),
                     Vec::<String>::new(),
-                    "{size:?} {states:?}"
+                    "{scale} {size:?} {states:?}"
                 );
             }
         }

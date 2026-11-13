@@ -188,14 +188,27 @@ fn pointer_button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
     }
 }
 
-fn raw_input(size: Vec2, clock: f64, events: Vec<Event>) -> RawInput {
-    RawInput {
+/// One frame's input for a window of `size` points on a display with
+/// `scale` native pixels per point.
+fn raw_input(size: Vec2, scale: f32, clock: f64, events: Vec<Event>) -> RawInput {
+    let mut input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
         time: Some(clock),
         events,
         ..Default::default()
-    }
+    };
+    input
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .native_pixels_per_point = Some(scale);
+    input
 }
+
+/// The display scales (native pixels per point) the fit tests run at: a
+/// plain display, the scale with the widest text measured, and a Retina
+/// one. Text is wider in points at 1.5 and 2 than at 1.
+pub(crate) const SCALES: [f32; 3] = [1.0, 1.5, 2.0];
 
 /// The whole app, headless: demo mode with all instruments connected, the new
 /// interface, the oscilloscope page, `states` applied, and a Rigol handle
@@ -206,6 +219,8 @@ pub(crate) struct Bench {
     frame: eframe::Frame,
     commands: Receiver<RigolCommand>,
     size: Vec2,
+    /// Native pixels per point of the display.
+    scale: f32,
     clock: f64,
     /// The texts painted in the last frame.
     painted: Vec<String>,
@@ -214,6 +229,11 @@ pub(crate) struct Bench {
 impl Bench {
     /// A bench of `size` points on which two frames have run.
     pub fn scope(size: [f32; 2], states: &[DemoState]) -> Self {
+        Self::scope_at(size, states, 1.0)
+    }
+
+    /// `scope` on a display with `scale` native pixels per point.
+    pub fn scope_at(size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
         let ctx = egui::Context::default();
         theme::install_fonts(&ctx);
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -236,6 +256,7 @@ impl Bench {
             frame: eframe::Frame::_new_kittest(),
             commands,
             size: Vec2::from(size),
+            scale,
             clock: 0.0,
             painted: Vec::new(),
         };
@@ -268,7 +289,7 @@ impl Driver for Bench {
 
     fn step(&mut self, events: Vec<Event>, dt: f64) {
         self.clock += dt;
-        let input = raw_input(self.size, self.clock, events);
+        let input = raw_input(self.size, self.scale, self.clock, events);
         let Self {
             app, ctx, frame, ..
         } = self;
@@ -329,7 +350,7 @@ impl<S> Driver for Stage<S> {
 
     fn step(&mut self, events: Vec<Event>, dt: f64) {
         self.clock += dt;
-        let input = raw_input(STAGE_SIZE, self.clock, events);
+        let input = raw_input(STAGE_SIZE, 1.0, self.clock, events);
         let Self {
             state, ctx, draw, ..
         } = self;
