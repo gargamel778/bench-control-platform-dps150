@@ -503,16 +503,55 @@ mod tests {
     }
 
     #[test]
+    fn where_the_inspector_scrolls_tab_stops_on_it_and_pauses_the_shortcuts() {
+        use eframe::egui::{Event, Key, Modifiers};
+        let mut fresh = Bench::scope([1440.0, 800.0], &[]);
+        fresh.key(Key::Space);
+        let run_stop = fresh.sent();
+        assert_eq!(run_stop.len(), 1);
+        // In a window too low for the inspector's tab body the body scrolls,
+        // and a scroll area of egui is a focus stop that shows no mark.
+        for size in [[1440.0, 800.0], [1200.0, 740.0]] {
+            let mut bench = Bench::scope(size, &[]);
+            let inspector = bench.rect("scope.region.inspector");
+            bench.key(Key::Tab);
+            bench.frames(crate::ui::console::TAB_SETTLE_FRAMES + 3);
+            let (_, rect) = focused(&bench).expect("the scroll area has the focus");
+            assert!(inspector.expand(0.5).contains_rect(rect), "{size:?}");
+            bench.key(Key::Space);
+            assert_eq!(bench.sent(), Vec::new(), "{size:?}");
+            // The key goes up again: egui takes a second press of a key that
+            // is still down for a repeat, and the shortcuts ignore repeats.
+            let release = Event::Key {
+                key: Key::Space,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            bench.step(vec![release], 1.0 / 60.0);
+            // Esc gives the focus up, and Space is Run/Stop again.
+            bench.key(Key::Escape);
+            bench.frames(2);
+            assert_eq!(bench.ctx().memory(|memory| memory.focused()), None);
+            bench.key(Key::Space);
+            assert_eq!(bench.sent(), run_stop, "{size:?}");
+        }
+    }
+
+    #[test]
     fn space_and_enter_after_tab_act_on_nothing_of_the_shell() {
         use eframe::egui::{Key, TextEdit};
         const SETTLE: usize = 2;
-        let size = [1440.0, 900.0];
-        // ScopeOff: the scope's tab shows its Connect button.
-        for states in [
-            &[][..],
-            &[DemoState::Drawer][..],
-            &[DemoState::ScopeOff][..],
-        ] {
+        // ScopeOff: the scope's tab shows its Connect button. In the smallest
+        // window the inspector's tab body scrolls and is a stop as well.
+        let cases = [
+            ([1440.0, 900.0], &[][..]),
+            ([1440.0, 900.0], &[DemoState::Drawer][..]),
+            ([1440.0, 900.0], &[DemoState::ScopeOff][..]),
+            ([1200.0, 740.0], &[][..]),
+        ];
+        for (size, states) in cases {
             // Each stop on a fresh bench: Enter in a text field drops the
             // focus, and the next Tab would start the cycle again.
             for stop in 1..=16 {
@@ -541,12 +580,12 @@ mod tests {
                 });
                 assert!(
                     text_input || (drags && controls::name_of(id).is_none()),
-                    "{states:?}: Tab {stop} focuses {id:?}"
+                    "{size:?} {states:?}: Tab {stop} focuses {id:?}"
                 );
                 for key in [Key::Space, Key::Enter] {
                     bench.key(key);
                     bench.frames(SETTLE);
-                    let what = format!("{states:?}: {key:?} at Tab {stop}");
+                    let what = format!("{size:?} {states:?}: {key:?} at Tab {stop}");
                     assert_eq!(bench.sent(), Vec::new(), "{what}");
                     assert_eq!(bench.app.settings.selected_tab, tab, "{what}");
                     assert_eq!(bench.app.settings.ui_mode, mode, "{what}");

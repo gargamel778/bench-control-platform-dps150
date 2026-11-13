@@ -188,12 +188,12 @@ the SCPI console opens as a drawer under the plot.
   disconnect.
 - Tab never reaches a button of the page, the tab bar or the status bar,
   so Space or Enter cannot press a control that shows no focus. It moves
-  only between the page's text and number fields and its scroll areas
-  (the SCPI log; the inspector's tab body in a small window). Where none
-  of them is shown, as on the default page, Space stays Run/Stop after
-  Tab. The shortcuts wait one frame after each Tab, until the focus has
-  settled. While a scroll area has the focus the shortcuts pause until a
-  click or Esc.
+  only between the page's text and number fields and its scroll areas: the
+  SCPI log, and the inspector's tab body wherever the window is too low to
+  show it whole. A scroll area shows no focus mark; while it has the focus
+  the shortcuts pause until a click or Esc. Where the page shows none of
+  these stops, Space stays Run/Stop after Tab. The shortcuts wait one
+  frame after each Tab, until the focus has settled.
 - The SCPI field keeps the keyboard after Enter and after Query or Send; Up
   and Down recall earlier commands with the caret at the end, Esc leaves
   the field.
