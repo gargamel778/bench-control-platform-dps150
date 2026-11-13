@@ -39,8 +39,9 @@ pub struct ScopeUi {
     pub edit: Option<Edit>,
     /// The view the user dragged the plot to, if any.
     pub moved: Option<Moved>,
-    /// The view when the drag that moves it began.
-    pub drag_from: Option<View>,
+    /// The view when the drag that moves it began, and the time axis (x
+    /// range) of the base view then.
+    pub drag_from: Option<(View, [f64; 2])>,
 }
 
 /// A view the user dragged away from the scope screen or from the fitted data.
@@ -58,11 +59,14 @@ impl Moved {
     /// is the one it was dragged from. Only x counts: the Fit view's y range
     /// follows the data on every refresh.
     pub fn belongs_to(&self, screen: bool, base: View) -> bool {
-        let tolerance = 1e-9 * (base.x[1] - base.x[0]).abs();
-        self.screen == screen
-            && (self.base_x[0] - base.x[0]).abs() <= tolerance
-            && (self.base_x[1] - base.x[1]).abs() <= tolerance
+        self.screen == screen && same_time_axis(self.base_x, base)
     }
+}
+
+/// Whether the x range `x` is the time axis of `base`.
+pub fn same_time_axis(x: [f64; 2], base: View) -> bool {
+    let tolerance = 1e-9 * (base.x[1] - base.x[0]).abs();
+    (x[0] - base.x[0]).abs() <= tolerance && (x[1] - base.x[1]).abs() <= tolerance
 }
 
 /// A scope setting as the page shows it.

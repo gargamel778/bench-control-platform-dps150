@@ -8,7 +8,7 @@ use eframe::egui::{
 use std::sync::Arc;
 
 use super::screen::{PlotState, Vertical, View, grid_lines, nice_step, plot_state};
-use super::{Moved, connection_fields};
+use super::{Moved, connection_fields, same_time_axis};
 use crate::app::{HomeControlApp, SteppedSetting, WaveformCursorTarget, WaveformStatus};
 use crate::core::types::ConnectionState;
 use crate::ui::console::controls::{self, Look};
@@ -513,14 +513,23 @@ fn pointer(app: &mut HomeControlApp, ui: &Ui, rect: Rect, drawn: &Scene) -> Resp
                 app.place_rigol_waveform_cursor(target, time, volts);
             }
         }
-    } else if response.drag_started_by(PointerButton::Primary) {
-        app.console.scope.drag_from = Some(view);
+    } else if response.drag_started_by(PointerButton::Primary)
+        && let Some(base) = drawn.base
+    {
+        app.console.scope.drag_from = Some((view, base.x));
     }
 
     let scope = &mut app.console.scope;
+    // A drag that began on another time axis is over: its view belongs to
+    // that axis.
+    if let Some((_, from_x)) = scope.drag_from
+        && !drawn.base.is_some_and(|base| same_time_axis(from_x, base))
+    {
+        scope.drag_from = None;
+    }
     if response.dragged_by(PointerButton::Primary) {
         let origin = ui.input(|input| input.pointer.press_origin());
-        if let (Some(from), Some(origin), Some(pos), Some(base)) = (
+        if let (Some((from, _)), Some(origin), Some(pos), Some(base)) = (
             scope.drag_from,
             origin,
             response.interact_pointer_pos(),
@@ -1311,6 +1320,38 @@ mod tests {
                 point[0] *= 10.0;
             }
         });
+        assert_eq!(bench.app.console.scope.moved, None);
+        let base = View::screen(bench.app.primary_rigol_waveform().unwrap());
+        assert_eq!(scene(&bench.app, RECT).view, base);
+    }
+
+    #[test]
+    fn a_new_time_axis_during_a_drag_ends_the_drag() {
+        use eframe::egui::Event;
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        let rect = bench.rect("scope.plot");
+        let from = rect.center();
+        let press = |pressed| Event::PointerButton {
+            pos: from,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let step = Vec2::new(rect.width() / 20.0, 0.0);
+        bench.step(vec![Event::PointerMoved(from), press(true)], 1.0 / 60.0);
+        bench.step(vec![Event::PointerMoved(from + step)], 1.0 / 60.0);
+        assert!(bench.app.console.scope.moved.is_some());
+        // The button is still down when a waveform ten times as long arrives.
+        refresh(&mut bench, |waveform| {
+            waveform.x_increment *= 10.0;
+            waveform.x_origin *= 10.0;
+            for point in &mut waveform.points {
+                point[0] *= 10.0;
+            }
+        });
+        bench.step(vec![Event::PointerMoved(from + step * 2.0)], 1.0 / 60.0);
+        bench.step(vec![press(false)], 1.0 / 60.0);
+        bench.frame();
         assert_eq!(bench.app.console.scope.moved, None);
         let base = View::screen(bench.app.primary_rigol_waveform().unwrap());
         assert_eq!(scene(&bench.app, RECT).view, base);
