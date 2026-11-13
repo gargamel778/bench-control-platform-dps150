@@ -478,6 +478,56 @@ mod tests {
     }
 
     #[test]
+    fn space_and_enter_after_tab_act_on_nothing_of_the_shell() {
+        use eframe::egui::{Key, TextEdit};
+        const SETTLE: usize = 2;
+        let size = [1440.0, 900.0];
+        // ScopeOff: the scope's tab shows its Connect button.
+        for states in [
+            &[][..],
+            &[DemoState::Drawer][..],
+            &[DemoState::ScopeOff][..],
+        ] {
+            let mut bench = Bench::scope(size, states);
+            bench.frames(SETTLE);
+            let _ = bench.sent();
+            let tab = bench.app.settings.selected_tab;
+            let mode = bench.app.settings.ui_mode;
+            let log = bench.app.logs.to_plain_text();
+            for stop in 1..=16 {
+                bench.key(Key::Tab);
+                bench.frames(SETTLE);
+                let Some((id, _)) = focused(&bench) else {
+                    continue; // Space here is Run/Stop; tested elsewhere.
+                };
+                // A text input, or a scroll area of egui (it senses drags
+                // and is none of the page's named controls).
+                let text_input = TextEdit::load_state(bench.ctx(), id).is_some();
+                let drags = bench.ctx().viewport(|viewport| {
+                    viewport
+                        .prev_pass
+                        .widgets
+                        .get(id)
+                        .is_some_and(|widget| widget.sense.senses_drag())
+                });
+                assert!(
+                    text_input || (drags && controls::name_of(id).is_none()),
+                    "{states:?}: Tab {stop} focuses {id:?}"
+                );
+                for key in [Key::Space, Key::Enter] {
+                    bench.key(key);
+                    bench.frames(SETTLE);
+                    let what = format!("{states:?}: {key:?} at Tab {stop}");
+                    assert_eq!(bench.sent(), Vec::new(), "{what}");
+                    assert_eq!(bench.app.settings.selected_tab, tab, "{what}");
+                    assert_eq!(bench.app.settings.ui_mode, mode, "{what}");
+                    assert_eq!(bench.app.logs.to_plain_text(), log, "{what}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_window_far_below_the_minimum_panics_nowhere() {
         use eframe::egui::{PointerButton, vec2};
         for states in [&[][..], &[DemoState::Wide, DemoState::Drawer][..]] {

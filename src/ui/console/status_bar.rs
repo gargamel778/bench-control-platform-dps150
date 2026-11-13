@@ -74,7 +74,8 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
                         .font(theme::font(UI_MEDIUM, 11.0))
                         .color(p.text2),
                 )
-                .min_size(Vec2::new(0.0, 18.0));
+                .min_size(Vec2::new(0.0, 18.0))
+                .sense(Sense::CLICK);
                 if ui
                     .add(classic)
                     .on_hover_text("Switch to the interface with movable cards")
@@ -132,7 +133,8 @@ fn log_entry(ui: &mut Ui, entry: Option<&LogEntry>) -> bool {
             ui.add(text(&entry.message, UI, 11.0, p.text2).truncate());
         })
         .response;
-    ui.interact(group.rect, ui.id().with("status_log"), Sense::click())
+    // Clicks only, like every control of the shell: not a keyboard focus stop.
+    ui.interact(group.rect, ui.id().with("status_log"), Sense::CLICK)
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text("Open the log")
         .clicked()

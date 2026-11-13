@@ -355,8 +355,10 @@ fn tab(ui: &mut Ui, rect: Rect, summary: &TabSummary, selected: bool) -> Option<
     let mut click = None;
 
     // The whole tab selects its page. It is added before its content so that
-    // a button inside the tab gets its own clicks.
-    let response = ui.interact(rect, ui.id().with(("tab", summary.name)), Sense::click());
+    // a button inside the tab gets its own clicks. Like every control of the
+    // shell it is not in the keyboard focus order: an unseen focus would turn
+    // Space or Enter into a click and switch the page's shortcuts off.
+    let response = ui.interact(rect, ui.id().with(("tab", summary.name)), Sense::CLICK);
     if response.clicked() {
         click = Some(Click::Select(summary.tab));
     }
@@ -442,7 +444,8 @@ fn second_line(ui: &mut Ui, summary: &TabSummary) -> Option<TabAction> {
         ui.spacing_mut().button_padding = Vec2::new(8.0, 1.0);
         ui.add(
             egui::Button::new(RichText::new(label).font(theme::font(UI_MEDIUM, 11.0)))
-                .min_size(Vec2::new(BUTTON_WIDTH, 18.0)),
+                .min_size(Vec2::new(BUTTON_WIDTH, 18.0))
+                .sense(Sense::CLICK),
         )
         .clicked()
         .then_some(action)
@@ -549,7 +552,8 @@ fn tools(ui: &mut Ui, rect: Rect, app: &mut HomeControlApp) -> Option<Click> {
         let logs = egui::Button::new(
             RichText::new(format!("{ICON_RECEIPT_LONG} Logs")).font(font.clone()),
         )
-        .selected(app.settings.selected_tab == AppTab::Logs);
+        .selected(app.settings.selected_tab == AppTab::Logs)
+        .sense(Sense::CLICK);
         if ui.add(logs).on_hover_text("Activity log").clicked() {
             click = Some(Click::Select(AppTab::Logs));
         }
@@ -560,7 +564,8 @@ fn tools(ui: &mut Ui, rect: Rect, app: &mut HomeControlApp) -> Option<Click> {
                 .color(p.bad),
         )
         .fill(p.bad_bg)
-        .stroke(Stroke::new(1.0, p.bad_line));
+        .stroke(Stroke::new(1.0, p.bad_line))
+        .sense(Sense::CLICK);
         if ui
             .add_enabled(app.any_output_live(), all_off)
             .on_hover_text("Switch off the output of every connected supply")
