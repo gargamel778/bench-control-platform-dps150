@@ -224,6 +224,9 @@ pub(crate) struct Bench {
     clock: f64,
     /// The texts painted in the last frame.
     painted: Vec<String>,
+    /// The commands the frames sent to the root viewport since the last
+    /// `viewport_commands`.
+    viewport_commands: Vec<egui::ViewportCommand>,
 }
 
 impl Bench {
@@ -259,6 +262,7 @@ impl Bench {
             scale,
             clock: 0.0,
             painted: Vec::new(),
+            viewport_commands: Vec::new(),
         };
         bench.frames(2);
         bench
@@ -267,6 +271,12 @@ impl Bench {
     /// The commands sent to the Rigol worker since the last call.
     pub fn sent(&mut self) -> Vec<RigolCommand> {
         self.commands.try_iter().collect()
+    }
+
+    /// The commands the frames sent to the window since the last call, as
+    /// `FullOutput::viewport_output` of the root viewport carries them.
+    pub fn viewport_commands(&mut self) -> Vec<egui::ViewportCommand> {
+        std::mem::take(&mut self.viewport_commands)
     }
 
     /// The texts painted in the last frame, tooltips included.
@@ -299,6 +309,9 @@ impl Driver for Bench {
             .iter()
             .flat_map(|clipped| texts_of(&clipped.shape))
             .collect();
+        if let Some(root) = output.viewport_output.get(&egui::ViewportId::ROOT) {
+            self.viewport_commands.extend(root.commands.iter().cloned());
+        }
     }
 }
 

@@ -153,8 +153,9 @@ pub struct HomeControlApp {
     console_style: Arc<egui::Style>,
     /// Interface whose style egui has at the moment.
     styled_for: Option<UiMode>,
-    /// Smallest window size last sent to the window, in egui points.
-    pub(crate) min_size_sent: Option<egui::Vec2>,
+    /// Smallest window size last sent to the window, in egui points, with
+    /// the zoom it was sent at (the window turns it into pixels with that zoom).
+    pub(crate) min_size_sent: Option<(egui::Vec2, f32)>,
     pub(crate) status: String,
     pub(crate) logs: LogStore,
     // Rigol
@@ -436,12 +437,13 @@ impl HomeControlApp {
     }
 
     /// Keep the window's minimum size right for the interface that is shown
-    /// at the current zoom; sent only when it changes.
+    /// at the current zoom; sent again when the size or the zoom changes.
     fn sync_min_size(&mut self, ctx: &Context) {
-        let size = consoles::min_window_size(self.settings.ui_mode, ctx.zoom_factor());
-        if self.min_size_sent != Some(size) {
+        let zoom = ctx.zoom_factor();
+        let size = consoles::min_window_size(self.settings.ui_mode, zoom);
+        if self.min_size_sent != Some((size, zoom)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(size));
-            self.min_size_sent = Some(size);
+            self.min_size_sent = Some((size, zoom));
         }
     }
 

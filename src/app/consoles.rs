@@ -113,7 +113,7 @@ pub(crate) fn focus_after(focus: u8, on: [bool; 4], shown: [bool; 4]) -> u8 {
 mod tests {
     use std::time::Duration;
 
-    use eframe::egui::Vec2;
+    use eframe::egui::{Vec2, ViewportCommand};
 
     use super::{focus_after, min_window_size};
     use crate::app::SteppedSetting;
@@ -312,16 +312,44 @@ mod tests {
         }
     }
 
+    /// The minimum sizes the frames since the last call sent to the window.
+    fn min_sizes_sent(bench: &mut Bench) -> Vec<Vec2> {
+        bench
+            .viewport_commands()
+            .into_iter()
+            .filter_map(|command| match command {
+                ViewportCommand::MinInnerSize(size) => Some(size),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn the_app_sends_the_minimum_when_zoom_or_interface_change() {
+        // The window gets the minimum in egui points at the zoom of the frame
+        // and turns it into pixels with that zoom: every zoom change needs
+        // the command again, even when the points stay the same.
         let mut bench = bench();
-        assert_eq!(bench.app.min_size_sent, Some(Vec2::new(1200.0, 740.0)));
-        bench.ctx().set_zoom_factor(1.5);
+        let start = vec![Vec2::new(1200.0, 740.0)];
+        assert_eq!(min_sizes_sent(&mut bench), start);
         bench.frames(2);
-        assert_eq!(bench.app.min_size_sent, Some(Vec2::new(1200.0, 740.0)));
+        assert_eq!(min_sizes_sent(&mut bench), Vec::<Vec2>::new());
+        for zoom in [1.1, 1.5, 2.0, 1.0] {
+            bench.ctx().set_zoom_factor(zoom);
+            bench.frames(2);
+            assert_eq!(min_sizes_sent(&mut bench), start, "zoom {zoom}");
+        }
+
+        // Classic keeps the pixels of zoom 1.
+        bench.ctx().set_zoom_factor(2.0);
+        bench.frames(2);
+        let _ = min_sizes_sent(&mut bench);
         bench.app.set_ui_mode(UiMode::Classic);
         bench.frames(2);
-        assert_eq!(bench.app.min_size_sent, Some(Vec2::new(800.0, 740.0 / 1.5)));
+        assert_eq!(min_sizes_sent(&mut bench), vec![Vec2::new(600.0, 370.0)]);
+        bench.ctx().set_zoom_factor(1.25);
+        bench.frames(2);
+        assert_eq!(min_sizes_sent(&mut bench), vec![Vec2::new(960.0, 592.0)]);
     }
 
     #[test]
