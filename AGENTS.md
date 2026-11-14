@@ -5,7 +5,6 @@ instruments: a Rigol DHO924S oscilloscope, the power supplies Hanmatek HM310T an
 and the FNIRSI FNB58 USB meter, each on a fixed page. The binary is `bench-control-platform`.
 
 ## Commands
-
 ```bash
 cargo build --locked
 cargo test --locked parses_dev_options   # only the tests whose name contains the text
@@ -20,6 +19,7 @@ Demo mode fills the app with fixed sample data and reaches no instrument; `BCP_D
 disconnected, a failed and a missing instrument. Add `BCP_CAPTURE`, so that the app quits by itself:
 
 ```bash
+BCP_DEMO=1 cargo run                          # demo mode; it runs until you close the window
 mkdir -p target/captures
 BCP_DEMO=1 BCP_TAB=fnirsi BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/fnirsi.png cargo run
 scripts/screenshots.sh                        # remakes the four images in docs/images/
@@ -33,7 +33,7 @@ scripts/screenshots.sh --verify docs/images   # only checks their pixel size
   demo states (`DemoState::ALL` in `src/app/capture.rs`), for example `BCP_STATE=supply-trip`.
   Without `BCP_DEMO` these variables end the start with exit code 2.
 - The pixel size follows the scale of the display the window opens on: `BCP_WINDOW=1440x900` gives a
-  1440 x 900 PNG at scale 1 and 2880 x 1800 at scale 2. Check it (`file x.png`) before you compare.
+  1440 x 900 PNG at scale 1, 2880 x 1800 at scale 2. Check `file target/captures/fnirsi.png` first.
 - `scripts/screenshots.sh` needs an active display with scale 1 and at least 1440 x 900 points; it
   checks all four captures before it copies any of them.
 
@@ -52,7 +52,6 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 | `src/core/` | `settings.rs` (`settings.toml`), `logging.rs` (`LogStore`), `types.rs` (`AppTab`, `ConnectionState`) |
 
 ## Hard rules
-
 - The UI thread never talks to an instrument. All instrument I/O runs on the instrument's worker
   thread (`runtime.rs`); the app sends it commands over a channel and drains its events every frame
   with `try_recv`. The UI thread does local file work itself (it copies, loads and saves
@@ -63,11 +62,14 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   commands (`RigolCommand`, `HanmatekCommand`, `FnirsiCommand`, `Fnb58Command`). The SCPI console
   sends the text the user typed.
 - Pages draw from the app's state, which `drain_runtime_events` fills from the workers' events, and
-  act through the app's methods (`connect_fnirsi`, `supply_act`). No page holds a worker handle.
-- Colours come from `theme::palette()` and `theme::channel_color`, fonts from `theme::font` with the
-  families of `theme.rs`; no `Color32::from_rgb` outside `theme.rs`. Controls come from
-  `controls.rs` (fixed size, named: `controls::id(name)`), shared pieces from `widgets.rs`. A page's
-  regions and breakpoints are in its `layout.rs`.
+  write fields of it directly (settings, inputs, view flags). Only the app sends to a worker
+  (`connect_fnirsi`, `supply_act` and the like); no page holds a worker handle.
+- Colours and fonts come from `theme.rs` (`palette()`, `channel_color`, `font`, the egui style);
+  outside it the code draws one colour of its own, the white knob of `controls::switch`. New
+  controls come from `controls.rs` (fixed size, named: `controls::id(name)`) and `widgets.rs`;
+  egui's own widgets remain in the tab bar (Connect or Scan, Logs, All outputs off), on the Logs
+  page (Clear, Copy All), in the connection fields of the scope and supply pages and in the SCPI
+  input. The scope, supply and meter pages keep their regions and breakpoints in their `layout.rs`.
 - Demo mode never reaches a device: `BenchControlApp::new` gives every instrument an idle handle
   (`RigolRuntimeHandle::idle()` and the like: no worker thread). It neither reads nor writes the
   settings and opens no file dialog.
@@ -84,7 +86,6 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   a setting changes, and starts the four workers.
 
 ## Reuse before you write
-
 - Transports: `Transport` (`src/transport/serial.rs`) with `FakeTransport`
   (`src/protocol/modbus.rs`, test builds); `open_port` for a raw serial port; `ReportPort`
   (`src/transport/hid.rs`); `TcpConnection` (`src/transport/tcp.rs`). The IPS3608 and FNB58 driver
@@ -104,8 +105,8 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 ## You want to add a device
 
 Today that means changes in central files, not only a folder of its own. A guide and a simpler way
-are planned. For a supply, the IPS3608 shows where; its own files are `src/protocol/fnirsi.rs` and
-`src/devices/fnirsi/`, and this command lists the others:
+are planned. For a supply, the IPS3608 shows where. Besides its own `src/protocol/fnirsi.rs` and
+`src/devices/fnirsi/`, this command lists other files that name it; the table adds two module lines:
 
 ```bash
 rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src | rg -v '^src/(devices/fnirsi/|protocol/fnirsi\.rs)' | sort
@@ -119,7 +120,7 @@ rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src |
 | `src/app/supplies.rs` | `SupplyKind::Fnirsi`: name, limits from the driver, `SupplyData::from_fnirsi`, a `FnirsiCommand` per `SupplyAction` |
 | `src/app/capture.rs` | `BCP_TAB=fnirsi` |
 | `src/app/demo.rs` | its demo data and states |
-| `src/devices/mod.rs` | its entry in `supported_devices()`, which no code calls |
+| `src/devices/mod.rs`, `src/protocol/mod.rs` | `pub mod fnirsi;`; in devices also `TransportKind::SerialFnirsi` and its entry in `supported_devices()`, which no code calls |
 | `src/ui/console/mod.rs` | its page: `supply::show(app, ctx, SupplyKind::Fnirsi)` |
 | `src/ui/console/tab_bar.rs` | its tab: `fnirsi_summary` and Connect |
 | `src/ui/console/supply/readouts.rs` | the CV and CC lamps, energy and charge |
@@ -135,7 +136,6 @@ A device of another kind also needs a page of its own: `src/ui/console/mod.rs` p
 `CHANGELOG.md`. The rules for devices are in [CONTRIBUTING.md](CONTRIBUTING.md#devices).
 
 ## Definition of done
-
 - The four checks pass.
 - A capture of every page the change touches, in the demo states it changes, looked at.
 - `README.md`, `docs/manual/`, `docs/devices/` and `CHANGELOG.md` are true for the change.
