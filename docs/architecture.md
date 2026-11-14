@@ -117,14 +117,14 @@ Keys the app does not know are ignored and dropped at the next save;
 
 ## How a supply reaches the screen: the IPS3608
 
-The IPS3608's own files are `src/protocol/fnirsi.rs` and
-`src/devices/fnirsi/`. The worker polls the `0xFF` state dump and sends
-`FnirsiEvent::SnapshotUpdated`; `drain_runtime_events` keeps it in
-`fnirsi_snapshot`; the supply page reads it as `SupplyData` through
-`SupplyKind::Fnirsi`, and its IPS3608-only rows read `fnirsi_snapshot`
-directly. A click goes back through `supply_act`, which calls
-`connect_fnirsi`, `set_fnirsi_output` and the like or sends a setpoint
-itself; each ends in a `FnirsiCommand`. The other files that name it:
+Its own files are `src/protocol/fnirsi.rs` and `src/devices/fnirsi/`. The
+worker polls the `0xFF` state dump and sends `FnirsiEvent::SnapshotUpdated`;
+`drain_runtime_events` keeps it in `fnirsi_snapshot`; the supply page reads it
+as `SupplyData` through `SupplyKind::Fnirsi`, and its IPS3608-only rows read
+`fnirsi_snapshot` directly. A click goes back through `supply_act`, which
+calls `connect_fnirsi`, `set_fnirsi_output` and the like or sends a setpoint
+itself; each ends in a `FnirsiCommand`. This command lists other files that
+name it; the table adds two module lines:
 
 ```bash
 rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src | rg -v '^src/(devices/fnirsi/|protocol/fnirsi\.rs)' | sort
@@ -138,7 +138,7 @@ rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src |
 | `src/app/supplies.rs` | `SupplyKind::Fnirsi`: name, limits from the driver, `SupplyData::from_fnirsi`, a `FnirsiCommand` per `SupplyAction` |
 | `src/app/capture.rs` | `BCP_TAB=fnirsi` |
 | `src/app/demo.rs` | its demo data and states |
-| `src/devices/mod.rs` | its entry in `supported_devices()` |
+| `src/devices/mod.rs`, `src/protocol/mod.rs` | `pub mod fnirsi;`; in devices also `TransportKind::SerialFnirsi` and its entry in `supported_devices()`, which no code calls |
 | `src/ui/console/mod.rs` | its page: `supply::show(app, ctx, SupplyKind::Fnirsi)` |
 | `src/ui/console/tab_bar.rs` | its tab: `fnirsi_summary` and Connect |
 | `src/ui/console/supply/readouts.rs` | the CV and CC lamps, energy and charge |

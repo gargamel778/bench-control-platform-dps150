@@ -99,7 +99,7 @@ The tab bar with mixed states: a disconnected, a failed and a missing instrument
 Adding an instrument today means changes in several central files, not only
 a folder of its own. [CONTRIBUTING.md](CONTRIBUTING.md) says what a device
 needs, and [docs/architecture.md](docs/architecture.md#how-a-supply-reaches-the-screen-the-ips3608)
-follows one supply through every file that names it. Please send your
+follows one supply through the files that name it. Please send your
 instrument back as a merge request, also when it is not finished: it is
 welcome as `experimental`, and nobody has to integrate it a second time.
 
