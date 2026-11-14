@@ -42,6 +42,7 @@ mistyped name is ignored without a message, so a mistyped `BCP_DEMO` starts
 a normal run.
 
 ```bash
+mkdir -p target/captures
 BCP_DEMO=1 BCP_TAB=fnirsi BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/fnirsi.png cargo run
 ```
 

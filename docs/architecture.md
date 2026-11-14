@@ -60,11 +60,11 @@ that remain:
   `try_recv`, draws the pages (`ui::console::show`), saves the settings if
   one changed, and steps a pending capture.
 - The UI thread never talks to an instrument. It blocks in the native save
-  dialog (`pick_save_file`, `rfd`). It also does small local file work
-  itself: it reads `settings.toml` (and copies it once) at the start, writes
-  it when a setting changed, decodes the scope's screenshot, and writes an
-  already fetched screenshot to a file. The workers write the screenshot
-  capture, the waveform CSV and the FNB58 recording.
+  dialog (`pick_save_file`, `rfd`) and does small file work itself: it reads
+  `settings.toml` (and copies it once) at the start, writes it when a
+  setting changed, writes the fetched screenshot (Save PNG) and, in demo
+  mode, the `BCP_CAPTURE` PNG. The workers write the screenshot for "Save
+  screenshot to file", the waveform CSV and the FNB58 recording.
 - How the workers wait:
   - Rigol: for the next command, while connected at most 1 s, then it
     reads a status snapshot. Every status query opens its own TCP
