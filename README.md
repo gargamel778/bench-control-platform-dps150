@@ -112,7 +112,7 @@ included, reaches a device:
 | `HCP_TAB` | `overview`, `rigol`, `hanmatek`, `fnirsi`, `fnb58`, `logs` | page to start on |
 | `HCP_WINDOW` | `<width>x<height>`, e.g. `1200x740` | window size in points |
 | `HCP_CAPTURE` | path of a `.png` file | save the window once, then quit |
-| `HCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed`, `supply-wide`, `supply-off`, `supply-trip`, `supply-pending`, `supply-armed`, `supply-power` | states of the demo data |
+| `HCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed`, `supply-wide`, `supply-off`, `supply-trip`, `supply-pending`, `supply-armed`, `supply-power`, `meter-off`, `meter-idle`, `meter-wide`, `meter-cleared`, `meter-armed` | states of the demo data |
 
 The last five only work together with `HCP_DEMO`. In demo mode nothing is
 fetched from an instrument and no file dialog opens.
@@ -156,9 +156,8 @@ The app has two interfaces that work on the same running state:
   shows the connection, state and key values of all four instruments on
   every page, offers Connect for an instrument that is not connected, and
   has "All outputs off" for the supplies. The status bar shows the latest
-  log entry, and there is a Logs page. The oscilloscope and the two
-  supplies have their own pages; the FNB58 page still shows the existing
-  cards pinned in place.
+  log entry, and there is a Logs page. All four instruments have their
+  own pages.
 - **Classic**: the movable cards described under "Card Layouts".
 
 Oscilloscope page: a toolbar (run control, timebase, trigger, view, live,
@@ -256,6 +255,43 @@ column with Protection, Connection and Device.
   and Timeout on the HM310T; Path and Timeout on the IPS3608), and the
   Port list while it is open. Space and Enter there send nothing.
 - From 1440 px page width the readouts use their large digits.
+
+FNB58 page: a header with the connection, the REC chip, Record or Stop
+recording and Connect or Disconnect; readouts of voltage, current and power
+with D+, D- and the temperature; a trend of three strips; and a column with
+Session totals, Recording and Device.
+
+- Voltage and current show four decimals, power three; D+ and D- three,
+  the temperature one. From 1360 px page width the readouts use their
+  large digits.
+- Voltage, current and power are three strips over one time axis, the
+  meter's own sample time, ending at the newest reading. Each strip has
+  its own value axis with three rows: voltage around its data, at least
+  0.1 V high; current and power from zero to above the largest value. The
+  window is 30 s, 1 min, 5 min or 10 min, the same setting as Classic's
+  trend. With fewer than two readings the strips show "No readings yet".
+- A click or the wheel on the strips does nothing, and they show no values
+  under the pointer, unlike Classic's trend.
+- One click on Clear empties the trend, in both interfaces, and leaves the
+  totals and the recording alone.
+- Reset in Session totals needs two clicks. The first arms it ("Click
+  again") for 3 s; a second click at least 0.5 s and at most 3 s after the
+  previous click on it resets the totals. A click less than 0.5 s after the
+  previous one does not reset and arms it anew, so a burst of clicks never
+  resets. Leaving the page or losing the connection disarms it.
+- A click on Connect or Disconnect, or on Record or Stop recording, less
+  than 0.5 s after the previous click on the same button does nothing,
+  also when that click did nothing itself. A double click on Disconnect
+  does not connect again, and one on Stop recording opens no save dialog.
+- When the meter goes away during a recording (Disconnect or an error),
+  the page shows its last readings and totals, dimmed. Once the recording
+  has ended, the header has no REC chip, Record is off until the meter is
+  connected again, and the Recording section shows "Stopped" with the
+  file, the elapsed time and the rows of the ended recording, dimmed.
+- Connect is off while connecting; Record and Reset need a connection.
+  While the meter is not connected and no recording runs, only Connect,
+  Scan, Clear and the window work.
+- Tab reaches nothing on the page; Space and Enter after Tab send nothing.
 
 "Classic UI" in the status bar switches to the Classic interface, "New UI"
 in its sidebar switches back. Instruments stay connected. The choice is

@@ -1,6 +1,47 @@
 # Changelog
 ## 2026-11-14
 
+### New interface, stage 4: FNB58 page
+
+- The FNB58 has its own page in the new interface, in place of the pinned
+  cards: a header with the connection, the REC chip, Record or Stop
+  recording and Connect or Disconnect; readouts of voltage, current and
+  power with D+, D- and the temperature; a trend of three strips; and a
+  column with Session totals, Recording and Device. All regions sit in
+  fixed places.
+- The stand-in pages are gone: all four instruments have their own pages.
+- Voltage and current show four decimals, power three. From 1360 px page
+  width the readouts use their large digits.
+- Voltage, current and power are three strips over one time axis, the
+  meter's own sample time, each with its own value axis of three rows:
+  voltage around its data, at least 0.1 V high; current and power from
+  zero. The window (30 s, 1 min, 5 min, 10 min) is the same setting as
+  Classic's trend.
+- The strips show no values under the pointer, unlike Classic's trend; a
+  click or the wheel on them does nothing.
+- One click on Clear empties the trend of both interfaces and leaves the
+  totals and the recording alone.
+- Reset needs two clicks, where Classic resets on one: the first arms it
+  ("Click again") for 3 s, and a second click at least 0.5 s and at most
+  3 s after the previous click on it resets the totals; a click less than
+  0.5 s after it arms it anew, so a burst of clicks never resets. Leaving
+  the page or losing the connection disarms it.
+- A click on Connect or Disconnect, or on Record or Stop recording, less
+  than 0.5 s after the previous click on the same button does nothing. A
+  double click on Disconnect does not connect again, and one on Stop
+  recording opens no save dialog.
+- "Connect" is off while connecting, where Classic leaves it on; Record
+  and Reset need a connection. While the meter is not connected and no
+  recording runs, only Connect, Scan, Clear and the window work.
+- When the meter goes away during a recording, its last readings and
+  totals stay, dimmed. Once the recording has ended, the header has no
+  REC chip, Record is off until the meter is connected again, and the
+  Recording section keeps the ended recording's file, elapsed time and
+  rows, marked "Stopped" and dimmed.
+- Tab reaches nothing on the page; Space and Enter after Tab send nothing.
+- `HCP_STATE` has five meter states: `meter-off`, `meter-idle`,
+  `meter-wide`, `meter-cleared`, `meter-armed`.
+
 ### New interface, stage 3: supply pages
 
 - The HM310T and the IPS3608 have their own pages in the new interface,
