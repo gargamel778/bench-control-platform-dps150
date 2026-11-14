@@ -64,8 +64,8 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 - Pages draw from the app's state, which `drain_runtime_events` fills from the workers' events, and
   write fields of it directly (settings, inputs, view flags). Only the app sends to a worker
   (`connect_fnirsi`, `supply_act` and the like); no page holds a worker handle.
-- Colours and fonts come from `theme.rs` (`palette()`, `channel_color`, `font`, the egui style);
-  outside it the code draws one colour of its own, the white knob of `controls::switch`. New
+- Colours and fonts come from `theme.rs` (`palette()`, `channel_color`, `font`, the egui style); add
+  no colour literal outside it (the one drawn today: the white knob of `controls::switch`). New
   controls come from `controls.rs` (fixed size, named: `controls::id(name)`) and `widgets.rs`;
   egui's own widgets remain in the tab bar (Connect or Scan, Logs, All outputs off), on the Logs
   page (Clear, Copy All), in the connection fields of the scope and supply pages and in the SCPI
@@ -82,7 +82,7 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 - Tests reach neither the real settings nor the save dialog: test builds keep `settings.toml` under
   the temporary directory; a test answers the dialog with `save_file_answer`, and a test build that
   would open it panics.
-- Start the app only in demo mode. A normal start loads the owner's `settings.toml`, saves it when
+- Start the app only in demo mode. A normal start loads the user's `settings.toml`, saves it when
   a setting changes, and starts the four workers.
 
 ## Reuse before you write
