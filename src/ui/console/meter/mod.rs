@@ -2,6 +2,7 @@
 
 pub mod header;
 pub mod layout;
+pub mod readouts;
 
 use eframe::egui::{self, Context, Frame};
 
@@ -52,6 +53,8 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
         .show(ctx, |ui| {
             ui.style_mut().interaction.selectable_labels = false;
             let r = layout::regions(ui.max_rect());
+            // The size step `regions` used for the readouts' height, for their digits too.
+            let size = layout::size(ui.max_rect().width());
             let bottom = Edges {
                 bottom: true,
                 ..Edges::default()
@@ -70,7 +73,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
                 "meter.region.readouts",
                 p.bg1,
                 bottom,
-                |_| {},
+                |ui| readouts::show(app, ui, size),
             );
             region(ui, r.trend, "meter.region.trend", p.bg1, none, |_| {});
             region(ui, r.side, "meter.region.side", p.bg1, left, |_| {});
