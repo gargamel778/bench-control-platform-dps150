@@ -1,4 +1,48 @@
 # Changelog
+## 2026-11-14
+
+### New interface, stage 3: supply pages
+
+- The HM310T and the IPS3608 have their own pages in the new interface,
+  in place of the pinned cards: a header, readouts of voltage, current and
+  power with the output switch and the Set and Limit rows, six memory
+  tiles, a trend, and a column with Protection, Connection and Device. All
+  regions sit in fixed places.
+- Each readout has a headroom bar against OVP, OCP or OPP. The limits of
+  the IPS3608 are what it reports, at most its driver's 36 V and 8.2 A.
+- A click on - or + steps a value (Shift ten steps, Alt one resolution
+  step). A stepped value is amber with apply and discard; nothing is sent
+  until apply or Enter. Discard or Esc drops it.
+- A typed value is sent on Enter at once.
+- A typed value outside 0 and the field's limit, or text that is no
+  value, is refused, not clamped; nothing is sent.
+- The new page rounds a typed value to 0.01 V and 0.001 A as its fields
+  show it, while Classic sends an IPS3608 value as typed, so a finer value
+  can only be set in Classic.
+- A sent value stays amber until the supply reports it; after 3 s without
+  that, the field falls back and the log gets one warning.
+- Enter applies only the field stepped or opened last, and not after a
+  press outside its row, or while a text or number field or the Port list
+  has the keyboard. Leaving the page drops what was not sent.
+- The output switch ignores a click less than 0.5 s after the previous
+  click on it, so a double click counts once.
+- With the output on, a memory tile needs two clicks to recall: the first
+  arms it for 3 s. A click less than 0.5 s after the previous click on
+  that tile does not recall and arms it anew. For 2 s after the page
+  switched the output on, it counts as on.
+- The store button writes the setpoints the supply reports, with one
+  click.
+- Until a supply is connected and has reported since, only the Connection
+  section and the trend controls work. While it is not connected its last
+  values are dimmed.
+- "Connect" is disabled while connecting, "Refresh" unless connected.
+- The trend shows voltage and current, or power, over the last 1, 5 or 15
+  minutes, and draws no line across more than 5 s without a sample.
+- Tab reaches only the page's text and number fields, and the Port list
+  while it is open.
+- `HCP_STATE` has six supply states: `supply-wide`, `supply-off`,
+  `supply-trip`, `supply-pending`, `supply-armed`, `supply-power`.
+
 ## 2026-11-13
 
 ### New interface, stage 2: fixes

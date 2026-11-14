@@ -8,7 +8,6 @@ pub mod logs;
 pub mod scope;
 pub mod standin;
 pub mod status_bar;
-#[allow(dead_code)] // until Task 12
 pub mod supply;
 pub mod tab_bar;
 #[cfg(test)]

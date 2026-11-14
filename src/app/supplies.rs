@@ -8,7 +8,7 @@ use eframe::egui::Context;
 
 use super::HomeControlApp;
 use crate::core::logging::LogLevel;
-use crate::core::types::{AppTab, ConnectionState};
+use crate::core::types::ConnectionState;
 use crate::devices::fnirsi::driver as fnirsi_driver;
 use crate::devices::fnirsi::model::{FnirsiSnapshot, RegulationMode};
 use crate::devices::fnirsi::runtime::FnirsiCommand;
@@ -56,7 +56,10 @@ impl SupplyKind {
         }
     }
 
-    pub(crate) fn tab(self) -> AppTab {
+    /// The tab of the supply's page. Only tests switch tabs by supply.
+    #[cfg(test)]
+    pub(crate) fn tab(self) -> crate::core::types::AppTab {
+        use crate::core::types::AppTab;
         match self {
             Self::Hanmatek => AppTab::Hanmatek,
             Self::Fnirsi => AppTab::Fnirsi,

@@ -42,7 +42,6 @@ use crate::ui::theme;
 pub(crate) mod capture;
 pub(crate) mod consoles;
 pub(crate) mod demo;
-#[allow(dead_code)] // until Task 12
 pub(crate) mod supplies;
 
 pub use capture::DevOptions;

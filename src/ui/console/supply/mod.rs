@@ -289,8 +289,9 @@ mod tests {
     use crate::app::supplies::{SupplyField, SupplyKind};
     use crate::core::logging::LogLevel;
     use crate::core::types::{AppTab, ConnectionState, UiMode};
-    use crate::ui::console::testing::{Bench, Driver, supply_benches};
-    use eframe::egui::{Pos2, Rect};
+    use crate::ui::console::controls;
+    use crate::ui::console::testing::{Bench, Driver, SIZES, supply_benches};
+    use eframe::egui::{Id, Modifiers, Pos2, Rect, TextEdit};
 
     /// The demo setpoint of `kind`, the text and the command after one step up of the voltage.
     pub(super) fn up(kind: SupplyKind) -> (f64, &'static str, &'static str) {
@@ -513,16 +514,22 @@ mod tests {
         (a.min - b.min).length() < 0.5 && (a.max - b.max).length() < 0.5
     }
 
+    /// The five regions as `layout::regions` puts them on the page the tab bar and the status
+    /// bar leave, in the order of `REGIONS`.
+    fn expected_regions(bench: &Bench) -> [Rect; 5] {
+        let screen = bench.ctx().screen_rect();
+        let page = Rect::from_min_max(
+            Pos2::new(0.0, 52.0),
+            Pos2::new(screen.width(), screen.height() - 24.0),
+        );
+        let r = layout::regions(page);
+        [r.header, r.readouts, r.memory, r.trend, r.side]
+    }
+
     #[test]
     fn the_page_draws_its_regions_where_the_layout_puts_them() {
         for (label, _, bench) in supply_benches(&[]) {
-            let screen = bench.ctx().screen_rect();
-            let page = Rect::from_min_max(
-                Pos2::new(0.0, 52.0),
-                Pos2::new(screen.width(), screen.height() - 24.0),
-            );
-            let r = layout::regions(page);
-            let expected = [r.header, r.readouts, r.memory, r.trend, r.side];
+            let expected = expected_regions(&bench);
             for (name, expected) in REGIONS.into_iter().zip(expected) {
                 let drawn = bench.rect(name);
                 assert!(
@@ -632,6 +639,528 @@ mod tests {
         for kind in SupplyKind::ALL {
             let mut bench = Bench::supply(kind, [308.0, 200.0], &[DemoState::SupplyWide]);
             bench.frames(3);
+        }
+    }
+
+    // The whole page.
+
+    const DT: f64 = 1.0 / 60.0;
+
+    const STEPPERS: [&str; 5] = [
+        "supply.set.voltage",
+        "supply.set.current",
+        "supply.set.ovp",
+        "supply.set.ocp",
+        "supply.set.opp",
+    ];
+
+    fn other(kind: SupplyKind) -> SupplyKind {
+        match kind {
+            SupplyKind::Hanmatek => SupplyKind::Fnirsi,
+            SupplyKind::Fnirsi => SupplyKind::Hanmatek,
+        }
+    }
+
+    /// The named controls of the page by region, as the fit tests of Tasks 6 to 11 name them: the
+    /// apply and discard buttons of every `Edited` field, the store buttons of the tiles, the chips
+    /// the header model has and the buzzer where the HM310T exposes it.
+    fn page_controls(bench: &Bench, kind: SupplyKind) -> Vec<(&'static str, Vec<String>)> {
+        let edited =
+            |field: SupplyField| matches!(pending(bench, kind, field), Some(Pending::Edited(_)));
+        let with_buttons = |names: &mut Vec<String>, field: SupplyField, name: &str| {
+            names.push(name.to_string());
+            if edited(field) {
+                names.push(format!("{name}.apply"));
+                names.push(format!("{name}.discard"));
+            }
+        };
+        let strings = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| name.to_string())
+                .collect::<Vec<_>>()
+        };
+
+        let mut header_names = strings(&["supply.refresh", "supply.connect", "supply.header.box"]);
+        let model = header::model(&bench.app, kind);
+        if model.mode.is_some() {
+            header_names.push("supply.header.mode".to_string());
+        }
+        if model.protection.is_some() {
+            header_names.push("supply.header.protection".to_string());
+        }
+
+        let mut readout_names = strings(&[
+            "supply.readout.voltage",
+            "supply.readout.current",
+            "supply.readout.power",
+            "supply.bar.voltage",
+            "supply.bar.current",
+            "supply.bar.power",
+            "supply.output",
+        ]);
+        with_buttons(
+            &mut readout_names,
+            SupplyField::Voltage,
+            "supply.set.voltage",
+        );
+        with_buttons(
+            &mut readout_names,
+            SupplyField::Current,
+            "supply.set.current",
+        );
+
+        let mut memory_names = Vec::new();
+        for n in 1..=6 {
+            memory_names.push(format!("supply.memory.{n}"));
+            memory_names.push(format!("supply.memory.{n}.store"));
+        }
+
+        let trend_names = strings(&[
+            "supply.trend.mode",
+            "supply.trend.window",
+            "supply.trend.plot",
+        ]);
+
+        let mut side_names = Vec::new();
+        with_buttons(&mut side_names, SupplyField::Ovp, "supply.set.ovp");
+        with_buttons(&mut side_names, SupplyField::Ocp, "supply.set.ocp");
+        with_buttons(&mut side_names, SupplyField::Opp, "supply.set.opp");
+        side_names.extend(strings(&[
+            "supply.port",
+            "supply.path",
+            "supply.timeout",
+            "supply.scan",
+            "supply.side.connect",
+        ]));
+        if kind == SupplyKind::Hanmatek {
+            side_names.extend(strings(&["supply.baud", "supply.slave"]));
+            if side::buzzer(&bench.app).is_some() {
+                side_names.push("supply.buzzer".to_string());
+            }
+        }
+
+        let names = [
+            header_names,
+            readout_names,
+            memory_names,
+            trend_names,
+            side_names,
+        ];
+        REGIONS.into_iter().zip(names).collect()
+    }
+
+    /// Every named control of the page, region by region.
+    fn all_controls(bench: &Bench, kind: SupplyKind) -> Vec<String> {
+        let controls = page_controls(bench, kind).into_iter();
+        controls.flat_map(|(_, names)| names).collect()
+    }
+
+    /// The regions are where the layout puts them, every named control lies inside its own region
+    /// and reaches into no other, no two controls of a region overlap (a store button lies inside
+    /// its tile), no text is cut and every hover text found its control.
+    fn assert_page_fits(bench: &mut Bench, kind: SupplyKind, what: &str) {
+        let regions: Vec<(&str, Rect)> = REGIONS.into_iter().zip(expected_regions(bench)).collect();
+        for (name, expected) in &regions {
+            let drawn = bench.rect(name);
+            assert!(
+                near(drawn, *expected),
+                "{what}: {name} at {drawn:?}, expected {expected:?}"
+            );
+        }
+        for (region, names) in page_controls(bench, kind) {
+            let own = bench.rect(region);
+            let mut rects = Vec::new();
+            for name in &names {
+                assert!(bench.shown(name), "{what}: {name} was not drawn");
+                let rect = bench.rect(name);
+                assert!(
+                    own.contains_rect(rect),
+                    "{what}: {name} at {rect:?} leaves {region} at {own:?}"
+                );
+                for (other, other_rect) in &regions {
+                    if *other == region {
+                        continue;
+                    }
+                    let overlap = rect.intersect(*other_rect);
+                    assert!(
+                        overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                        "{what}: {name} at {rect:?} reaches into {other} at {other_rect:?}"
+                    );
+                }
+                rects.push((name.as_str(), rect));
+            }
+            for (index, (name, rect)) in rects.iter().enumerate() {
+                for (other, other_rect) in &rects[index + 1..] {
+                    if *other == format!("{name}.store") {
+                        assert!(
+                            rect.contains_rect(*other_rect),
+                            "{what}: {other} leaves {name}"
+                        );
+                        continue;
+                    }
+                    let overlap = rect.intersect(*other_rect);
+                    assert!(
+                        overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                        "{what}: {name} at {rect:?} overlaps {other} at {other_rect:?}"
+                    );
+                }
+            }
+        }
+        controls::take_untipped();
+        assert_eq!(bench.clipped(), Vec::<String>::new(), "{what}: cut texts");
+        assert_eq!(
+            controls::take_untipped(),
+            Vec::<String>::new(),
+            "{what}: hover texts without their control"
+        );
+    }
+
+    /// With `SupplyPending` every field but the OCP shows its apply and discard buttons, each in
+    /// the row of its stepper and right of it.
+    fn assert_buttons_beside_their_steppers(bench: &Bench, kind: SupplyKind, what: &str) {
+        let names = all_controls(bench, kind);
+        for stepper in [
+            "supply.set.voltage",
+            "supply.set.current",
+            "supply.set.ovp",
+            "supply.set.opp",
+        ] {
+            let row = bench.rect(stepper);
+            let mut left = row.right();
+            for suffix in [".apply", ".discard"] {
+                let name = format!("{stepper}{suffix}");
+                assert!(names.contains(&name), "{what}: {name} is not named");
+                let rect = bench.rect(&name);
+                assert!(
+                    rect.left() >= left,
+                    "{what}: {name} at {rect:?} is not right of {left}"
+                );
+                assert!(
+                    (rect.center().y - row.center().y).abs() < 0.5,
+                    "{what}: {name} at {rect:?} is not in the row of {stepper} at {row:?}"
+                );
+                left = rect.right();
+            }
+        }
+        assert!(
+            !names.iter().any(|name| name.starts_with("supply.set.ocp.")),
+            "{what}: the sent OCP shows buttons"
+        );
+    }
+
+    #[test]
+    fn the_whole_page_fits_in_every_state_at_every_size() {
+        use DemoState::*;
+        let state_sets: [&[DemoState]; 8] = [
+            &[],
+            &[SupplyWide],
+            &[SupplyTrip],
+            &[SupplyOff],
+            &[SupplyPending],
+            &[SupplyArmed],
+            &[SupplyPower],
+            &[SupplyWide, SupplyPending, SupplyArmed, SupplyPower],
+        ];
+        for states in state_sets {
+            for (label, kind, mut bench) in supply_benches(states) {
+                let what = format!("{label} {states:?}");
+                assert_page_fits(&mut bench, kind, &what);
+                if states.contains(&SupplyPending) {
+                    assert_buttons_beside_their_steppers(&bench, kind, &what);
+                }
+            }
+        }
+        for kind in SupplyKind::ALL {
+            for size in SIZES {
+                let mut bench = Bench::supply_mixed(kind, size);
+                let what = format!("{} mixed at {}x{}", kind.name(), size[0], size[1]);
+                assert_page_fits(&mut bench, kind, &what);
+            }
+        }
+    }
+
+    fn key_event(key: Key, pressed: bool) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    /// One press of Tab, its release and two frames: 4 frames of bench time.
+    fn tab(bench: &mut Bench) {
+        bench.step(vec![key_event(Key::Tab, true)], DT);
+        bench.step(vec![key_event(Key::Tab, false)], DT);
+        bench.frames(2);
+    }
+
+    fn focused(bench: &Bench) -> Option<Id> {
+        bench.ctx().memory(|memory| memory.focused())
+    }
+
+    /// The number of distinct Tab stops of the page of `kind`.
+    fn stops(kind: SupplyKind) -> usize {
+        match kind {
+            SupplyKind::Hanmatek => 4, // Path, Baud, Slave, Timeout
+            SupplyKind::Fnirsi => 2,   // Path, Timeout
+        }
+    }
+
+    #[test]
+    fn tab_reaches_only_the_text_and_number_fields_of_the_page() {
+        for kind in SupplyKind::ALL {
+            for size in [[1440.0, 900.0], [1200.0, 740.0]] {
+                for states in [&[][..], &[DemoState::SupplyPending][..]] {
+                    let what = format!("{} at {}x{} {states:?}", kind.name(), size[0], size[1]);
+                    let mut bench = Bench::supply(kind, size, states);
+                    let tab_before = bench.app.settings.selected_tab;
+                    let mode_before = bench.app.settings.ui_mode;
+                    let start = bench.ctx().input(|input| input.time);
+                    let mut seen: Vec<Id> = Vec::new();
+                    for press in 0..24 {
+                        tab(&mut bench);
+                        let Some(id) = focused(&bench) else {
+                            continue;
+                        };
+                        assert!(
+                            TextEdit::load_state(bench.ctx(), id).is_some(),
+                            "{what}, press {press}: the focus is on {id:?}, no text input"
+                        );
+                        let name = controls::name_of(id);
+                        assert!(
+                            name.is_none() || name.as_deref() == Some("supply.path"),
+                            "{what}, press {press}: the focus is on {name:?}"
+                        );
+                        if !seen.contains(&id) {
+                            seen.push(id);
+                        }
+                    }
+                    let elapsed = bench.ctx().input(|input| input.time) - start;
+                    assert!(elapsed < 2.0, "{what}: {elapsed} s of bench time");
+                    assert_eq!(seen.len(), stops(kind), "{what}: stops {seen:?}");
+                    assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{what}");
+                    assert_eq!(bench.sent_to(other(kind)), Vec::<String>::new(), "{what}");
+                    assert_eq!(bench.app.settings.selected_tab, tab_before, "{what}");
+                    assert_eq!(bench.app.settings.ui_mode, mode_before, "{what}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn space_and_enter_at_every_stop_send_nothing() {
+        for kind in SupplyKind::ALL {
+            for stop in 1..=stops(kind) {
+                let what = format!("{} at stop {stop}", kind.name());
+                let mut bench = Bench::supply(kind, [1440.0, 900.0], &[DemoState::SupplyPending]);
+                let logged = bench.app.logs.entries().len();
+                for _ in 0..stop {
+                    tab(&mut bench);
+                }
+                bench.frames(2);
+                assert!(focused(&bench).is_some(), "{what}: nothing has the focus");
+                bench.key(Key::Space);
+                bench.frames(2);
+                bench.key(Key::Enter);
+                bench.frames(2);
+                assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{what}");
+                assert_eq!(bench.sent_to(other(kind)), Vec::<String>::new(), "{what}");
+                assert!(
+                    matches!(
+                        pending(&bench, kind, SupplyField::Voltage),
+                        Some(Pending::Edited(_))
+                    ),
+                    "{what}"
+                );
+                assert_eq!(bench.app.logs.entries().len(), logged, "{what}");
+            }
+        }
+    }
+
+    /// Where a test clicks: the centre of a named control, or a part of a stepper.
+    #[derive(Debug, Clone)]
+    enum Target {
+        Centre(String),
+        Part(String, &'static str),
+    }
+
+    impl Target {
+        fn name(&self) -> &str {
+            match self {
+                Target::Centre(name) | Target::Part(name, _) => name,
+            }
+        }
+
+        fn click(&self, bench: &mut Bench) {
+            match self {
+                Target::Centre(name) => bench.click(name),
+                Target::Part(name, part) => bench.click_part(name, part),
+            }
+        }
+    }
+
+    /// The centre of every named control and the three parts of every stepper.
+    fn targets(bench: &Bench, kind: SupplyKind) -> Vec<Target> {
+        let mut targets = Vec::new();
+        for name in all_controls(bench, kind) {
+            if STEPPERS.contains(&name.as_str()) {
+                for part in ["minus", "plus"] {
+                    targets.push(Target::Part(name.clone(), part));
+                }
+            }
+            targets.push(Target::Centre(name));
+        }
+        targets
+    }
+
+    /// The controls of the Connection section and the trend, which work without a connection.
+    const WORK_DISCONNECTED: [&str; 10] = [
+        "supply.port",
+        "supply.path",
+        "supply.baud",
+        "supply.slave",
+        "supply.timeout",
+        "supply.scan",
+        "supply.connect",
+        "supply.side.connect",
+        "supply.trend.mode",
+        "supply.trend.window",
+    ];
+
+    #[test]
+    fn nothing_but_the_connection_section_works_while_disconnected() {
+        let size = [1440.0, 900.0];
+        for kind in SupplyKind::ALL {
+            let open: [(&str, fn(SupplyKind, [f32; 2]) -> Bench); 2] = [
+                ("SupplyOff", |kind, size| {
+                    Bench::supply(kind, size, &[DemoState::SupplyOff])
+                }),
+                ("mixed", Bench::supply_mixed),
+            ];
+            for (variant, open) in open {
+                let bench = open(kind, size);
+                let all = targets(&bench, kind);
+                let targets = all
+                    .into_iter()
+                    .filter(|target| !WORK_DISCONNECTED.contains(&target.name()));
+                for target in targets {
+                    let what = format!("{} {variant}: {target:?}", kind.name());
+                    let mut bench = open(kind, size);
+                    target.click(&mut bench);
+                    bench.frames(2);
+                    assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{what}");
+                    assert_eq!(bench.sent_to(other(kind)), Vec::<String>::new(), "{what}");
+                    let ui = &bench.app.console.supplies[kind.index()];
+                    assert!(
+                        ui.pending.iter().all(Option::is_none),
+                        "{what}: {:?}",
+                        ui.pending
+                    );
+                    assert_eq!(ui.armed, None, "{what}");
+                }
+            }
+        }
+    }
+
+    /// What a click on `name` sends to the supply with the demo data (output on, buzzer on), as
+    /// "What each control does" says; a store sends `SavePreset(n - 1, ..)`, given as its start.
+    fn table_row(name: &str) -> Vec<String> {
+        let sent = match name {
+            "supply.output" => "SetOutput(false)",
+            "supply.refresh" => "RefreshNow",
+            "supply.scan" => "RefreshPorts",
+            "supply.connect" | "supply.side.connect" => "Disconnect",
+            "supply.buzzer" => "SetBuzzer(false)",
+            _ => match name
+                .strip_prefix("supply.memory.")
+                .and_then(|rest| rest.strip_suffix(".store"))
+            {
+                Some(n) => {
+                    let n: u8 = n.parse().unwrap();
+                    return vec![format!("SavePreset({}, ", n - 1)];
+                }
+                None => return Vec::new(),
+            },
+        };
+        vec![sent.to_string()]
+    }
+
+    /// `sent` is what `table_row(name)` says: the same texts, a store by its start.
+    fn assert_table_row(sent: &[String], name: &str, what: &str) {
+        let expected = table_row(name);
+        let matches = sent.len() == expected.len()
+            && sent.iter().zip(&expected).all(|(sent, expected)| {
+                if expected.ends_with(", ") {
+                    sent.starts_with(expected.as_str())
+                } else {
+                    sent == expected
+                }
+            });
+        assert!(
+            matches,
+            "{what}: sent {sent:?}, the table says {expected:?}"
+        );
+    }
+
+    #[test]
+    fn a_click_on_every_control_sends_only_what_its_table_row_says() {
+        for kind in SupplyKind::ALL {
+            let size = [1440.0, 900.0];
+            let bench = Bench::supply(kind, size, &[]);
+            let all = targets(&bench, kind);
+            for target in all {
+                let what = format!("{}: {target:?}", kind.name());
+                let mut bench = Bench::supply(kind, size, &[]);
+                target.click(&mut bench);
+                bench.frames(2);
+                assert_table_row(&bench.sent_to(kind), target.name(), &what);
+                assert_eq!(bench.sent_to(other(kind)), Vec::<String>::new(), "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn enter_after_a_click_anywhere_else_sends_only_what_the_click_sent() {
+        for kind in SupplyKind::ALL {
+            let size = [1440.0, 900.0];
+            let bench = Bench::supply(kind, size, &[]);
+            let names = all_controls(&bench, kind);
+            let others = names
+                .into_iter()
+                .filter(|name| !name.starts_with("supply.set.voltage"));
+            for name in others {
+                let what = format!("{}: {name}", kind.name());
+                let mut bench = Bench::supply(kind, size, &[]);
+                bench.click_part("supply.set.voltage", "plus");
+                assert!(
+                    matches!(
+                        pending(&bench, kind, SupplyField::Voltage),
+                        Some(Pending::Edited(_))
+                    ),
+                    "{what}: the step"
+                );
+                bench.wait(1.0);
+                bench.click(&name);
+                bench.key(Key::Enter);
+                bench.frames(2);
+                let sent = bench.sent_to(kind);
+                assert!(
+                    !sent.iter().any(|sent| sent.starts_with("SetVoltage")),
+                    "{what}: {sent:?}"
+                );
+                assert_table_row(&sent, &name, &what);
+                assert_eq!(bench.sent_to(other(kind)), Vec::<String>::new(), "{what}");
+                assert!(
+                    matches!(
+                        pending(&bench, kind, SupplyField::Voltage),
+                        Some(Pending::Edited(_))
+                    ),
+                    "{what}: the voltage is no longer Edited"
+                );
+            }
         }
     }
 }

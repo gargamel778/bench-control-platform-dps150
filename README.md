@@ -112,7 +112,7 @@ included, reaches a device:
 | `HCP_TAB` | `overview`, `rigol`, `hanmatek`, `fnirsi`, `fnb58`, `logs` | page to start on |
 | `HCP_WINDOW` | `<width>x<height>`, e.g. `1200x740` | window size in points |
 | `HCP_CAPTURE` | path of a `.png` file | save the window once, then quit |
-| `HCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed` | states of the demo data |
+| `HCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed`, `supply-wide`, `supply-off`, `supply-trip`, `supply-pending`, `supply-armed`, `supply-power` | states of the demo data |
 
 The last five only work together with `HCP_DEMO`. In demo mode nothing is
 fetched from an instrument and no file dialog opens.
@@ -156,9 +156,9 @@ The app has two interfaces that work on the same running state:
   shows the connection, state and key values of all four instruments on
   every page, offers Connect for an instrument that is not connected, and
   has "All outputs off" for the supplies. The status bar shows the latest
-  log entry, and there is a Logs page. The oscilloscope has its own page;
-  the supply and FNB58 pages still show the existing cards pinned in
-  place.
+  log entry, and there is a Logs page. The oscilloscope and the two
+  supplies have their own pages; the FNB58 page still shows the existing
+  cards pinned in place.
 - **Classic**: the movable cards described under "Card Layouts".
 
 Oscilloscope page: a toolbar (run control, timebase, trigger, view, live,
@@ -200,6 +200,51 @@ the SCPI console opens as a drawer under the plot.
 - The toolbar has one row from 1409 px window width. A channel tile labels
   its offset "Offset" from 268 px tile width and "Off" below; tiles
   narrower than 258 px (window below 1312 px) show V/div without "/div".
+
+Supply pages (HM310T and IPS3608): a header with the connection, Refresh
+and Connect or Disconnect; readouts of voltage, current and power with the
+output switch and the Set and Limit rows; six memory tiles; a trend; and a
+column with Protection, Connection and Device.
+
+- Each readout has a headroom bar: voltage against OVP, current against
+  OCP, power against OPP. The limits of the HM310T are its driver's 30 V,
+  10 A and 300 W; those of the IPS3608 are what it reports, at most its
+  driver's 36 V and 8.2 A.
+- A click on - or + steps a value: Shift steps ten times as far, Alt one
+  resolution step. A stepped value is amber with an apply and a discard
+  button; nothing is sent until apply or Enter. Discard or Esc drops it.
+- A click on a value lets you type it. Enter sends it at once, rounded to
+  the field's resolution. A value outside 0 and the field's limit, or text
+  that is no value, is refused: nothing is sent, the field stays open and
+  is marked. Esc drops the typed text.
+- A sent value stays amber until the supply reports it. If it does not
+  within 3 s, the field shows what the supply reports and the log gets one
+  warning, such as `HM310T did not confirm the voltage setpoint 12.10 V
+  within 3 s`.
+- Enter and Esc act only on the field stepped or opened last. A press
+  anywhere outside its row, a text or number field or the Port list taking
+  the keyboard ends that: the value stays amber with its buttons, and
+  Enter does nothing until the field is stepped or opened again. Leaving
+  the page drops what was not sent.
+- A click on the output switch sends the opposite of what the supply
+  reports. A click less than 0.5 s after the previous click on the switch
+  is ignored, so a double click counts once.
+- With the output off, a click on a memory tile recalls it. With the output
+  on, and for 2 s after the page switched it on, the first click arms the
+  tile ("Click again") for 3 s and a second click recalls. A click less
+  than 0.5 s after the previous click on that tile does not recall and
+  arms the tile anew.
+- The store button of a tile writes the setpoints the supply reports into
+  that slot, with one click.
+- The trend shows voltage and current, or power, over the last 1, 5 or 15
+  minutes. It draws no line across more than 5 s without a sample.
+- While a supply is not connected its last values are dimmed. Until it is
+  connected and has reported since, only the Connection section and the
+  trend controls work.
+- Tab reaches only the page's text and number fields (Path, Baud, Slave
+  and Timeout on the HM310T; Path and Timeout on the IPS3608), and the
+  Port list while it is open. Space and Enter there send nothing.
+- From 1440 px page width the readouts use their large digits.
 
 "Classic UI" in the status bar switches to the Classic interface, "New UI"
 in its sidebar switches back. Instruments stay connected. The choice is
