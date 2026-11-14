@@ -10,7 +10,6 @@ use eframe::egui::{
 };
 use egui_material_icons::icons::ICON_SAVE;
 
-use super::pending::Pending;
 use super::setpoint::NOT_CONNECTED;
 use super::ui_of;
 use crate::app::HomeControlApp;
@@ -234,7 +233,8 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind) {
 }
 
 /// A click on tile `slot` of a live supply: arms it or recalls it (`recall_click`). A recall
-/// drops what is not sent of Set and Limit (deviation 5).
+/// drops the pending Set and Limit, `Edited` or `Sent`, without a warning, closes their text field
+/// and ends them as the active field (deviations 5 and 37); OVP, OCP and OPP stay.
 fn click_tile(app: &mut HomeControlApp, kind: SupplyKind, slot: usize, now: f64) {
     let Some(data) = app.supply_data(kind) else {
         return;
@@ -247,10 +247,7 @@ fn click_tile(app: &mut HomeControlApp, kind: SupplyKind, slot: usize, now: f64)
         return;
     }
     for field in [SupplyField::Voltage, SupplyField::Current] {
-        let pending = &mut state.pending[field.index()];
-        if matches!(pending, Some(Pending::Edited(_))) {
-            *pending = None;
-        }
+        state.pending[field.index()] = None;
         let name = format!("supply.set.{}", field.key());
         if state.edit.as_ref().is_some_and(|edit| edit.name == name) {
             state.edit = None;
@@ -377,7 +374,10 @@ mod tests {
     use super::*;
     use crate::app::capture::DemoState;
     use crate::core::types::{AppTab, ConnectionState};
-    use crate::ui::console::supply::tests::pending;
+    use crate::ui::console::supply::pending::Pending;
+    use crate::ui::console::supply::send_typed;
+    use crate::ui::console::supply::setpoint::row_model;
+    use crate::ui::console::supply::tests::{pending, warnings};
     use crate::ui::console::testing::{Bench, Driver, assert_region_fits, supply_benches};
 
     const HM: SupplyKind = SupplyKind::Hanmatek;
@@ -681,6 +681,45 @@ mod tests {
                 ),
                 "{kind:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_recall_drops_sent_set_and_limit_without_a_warning() {
+        for kind in SupplyKind::ALL {
+            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            bench.report_output(kind, false);
+            bench.frame();
+            let at = now(&bench);
+            send_typed(&mut bench.app, kind, SupplyField::Voltage, 3.3, at);
+            send_typed(&mut bench.app, kind, SupplyField::Current, 0.5, at);
+            send_typed(&mut bench.app, kind, SupplyField::Ovp, 13.3, at);
+            assert_eq!(
+                bench.sent_to(kind),
+                ["SetVoltage(3.3)", "SetCurrent(0.5)", "SetOvp(13.3)"],
+                "{kind:?}"
+            );
+            bench.click("supply.memory.1");
+            assert_eq!(bench.sent_to(kind), ["RecallPreset(0)"], "{kind:?}");
+            for field in [SupplyField::Voltage, SupplyField::Current] {
+                assert_eq!(pending(&bench, kind, field), None, "{kind:?} {field:?}");
+                let row = row_model(&bench.app, kind, field);
+                assert!(!row.amber, "{kind:?} {field:?}");
+            }
+            assert!(
+                matches!(
+                    pending(&bench, kind, SupplyField::Ovp),
+                    Some(Pending::Sent { .. })
+                ),
+                "{kind:?}"
+            );
+            bench.wait(3.1);
+            bench.frame();
+            let logged = warnings(&bench);
+            assert_eq!(logged.len(), 1, "{kind:?} {logged:?}");
+            assert!(logged[0].contains("did not confirm the OVP "), "{logged:?}");
+            assert_eq!(pending(&bench, kind, SupplyField::Ovp), None, "{kind:?}");
+            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
         }
     }
 

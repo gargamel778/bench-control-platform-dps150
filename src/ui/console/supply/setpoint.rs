@@ -225,7 +225,7 @@ pub fn row(
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::{Event, Key, Modifiers, pos2, vec2};
+    use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 
     use super::*;
     use crate::app::capture::DemoState;
@@ -519,6 +519,109 @@ mod tests {
             assert!(row_model(&bench.app, kind, SupplyField::Voltage).active);
             bench.key(Key::Enter);
             assert_eq!(bench.sent_to(kind), [command], "{kind:?} label");
+        }
+    }
+
+    fn press(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    /// A fresh bench of `kind`, the voltage stepped up once and the active field, and 1 s later
+    /// the pointer moved to where `at` says.
+    fn stepped_with_the_pointer_at(kind: SupplyKind, at: fn(&Bench) -> Pos2) -> (Bench, Pos2) {
+        let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+        bench.click_part("supply.set.voltage", "plus");
+        bench.wait(1.0);
+        let pos = at(&bench);
+        bench.step(vec![Event::PointerMoved(pos)], DT);
+        assert!(row_model(&bench.app, kind, SupplyField::Voltage).active);
+        (bench, pos)
+    }
+
+    fn active(bench: &Bench, kind: SupplyKind) -> Option<SupplyField> {
+        bench.app.console.supplies[kind.index()].active
+    }
+
+    #[test]
+    fn enter_and_escape_do_nothing_in_a_frame_with_a_pointer_press() {
+        for kind in SupplyKind::ALL {
+            let (_, _, command) = up(kind);
+            // A press outside the row and Enter in one frame, in both orders: the press ends the
+            // active field and Enter applies nothing (deviation 38).
+            for enter_first in [false, true] {
+                let what = format!("{kind:?} outside, Enter first: {enter_first}");
+                let (mut bench, pos) = stepped_with_the_pointer_at(kind, background);
+                let mut events = vec![press(pos, true), key_event(Key::Enter, true, false)];
+                if enter_first {
+                    events.reverse();
+                }
+                bench.step(events, DT);
+                assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{what}");
+                assert!(edited(&bench, kind, SupplyField::Voltage), "{what}");
+                assert_eq!(active(&bench, kind), None, "{what}");
+                bench.step(vec![press(pos, false)], DT);
+                bench.frames(2);
+                assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{what}");
+            }
+
+            // A press on the row's own plus and Enter in one frame: Enter applies nothing. After
+            // the release of both (the click steps once more) Enter applies the field once.
+            let what = format!("{kind:?} own stepper");
+            let plus = |bench: &Bench| bench.part("supply.set.voltage", "plus").center();
+            let (mut bench, pos) = stepped_with_the_pointer_at(kind, plus);
+            bench.step(
+                vec![press(pos, true), key_event(Key::Enter, true, false)],
+                DT,
+            );
+            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{what}");
+            assert_eq!(active(&bench, kind), Some(SupplyField::Voltage), "{what}");
+            bench.step(
+                vec![press(pos, false), key_event(Key::Enter, false, false)],
+                DT,
+            );
+            bench.frame();
+            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{what}");
+            assert_eq!(active(&bench, kind), Some(SupplyField::Voltage), "{what}");
+            bench.key(Key::Enter);
+            assert_eq!(bench.sent_to(kind), [two_up(kind)], "{what}");
+
+            // Esc in a frame with a press on the row's label: the value stays. Enter in a later
+            // frame without a press applies it, exactly one command.
+            let what = format!("{kind:?} Esc");
+            let label =
+                |bench: &Bench| bench.rect("supply.set.voltage").left_center() - vec2(20.0, 0.0);
+            let (mut bench, pos) = stepped_with_the_pointer_at(kind, label);
+            bench.step(
+                vec![press(pos, true), key_event(Key::Escape, true, false)],
+                DT,
+            );
+            assert!(edited(&bench, kind, SupplyField::Voltage), "{what}");
+            assert_eq!(active(&bench, kind), Some(SupplyField::Voltage), "{what}");
+            bench.step(
+                vec![press(pos, false), key_event(Key::Escape, false, false)],
+                DT,
+            );
+            bench.frame();
+            assert!(edited(&bench, kind, SupplyField::Voltage), "{what}");
+            bench.key(Key::Enter);
+            assert_eq!(bench.sent_to(kind), [command], "{what}");
+            assert_eq!(
+                bench.sent_to(other_kind(kind)),
+                Vec::<String>::new(),
+                "{what}"
+            );
+        }
+    }
+
+    fn other_kind(kind: SupplyKind) -> SupplyKind {
+        match kind {
+            HM => IPS,
+            IPS => HM,
         }
     }
 

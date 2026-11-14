@@ -134,17 +134,20 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
 /// An open list, or the keyboard with anything but a text field of the page's steppers, ends the
 /// active field (deviation 28). The keys do nothing while a list is open, in the frame of a Tab
 /// press and the frame after it (deviation 30), while anything has the keyboard or a text field
-/// of the page is open, and for repeats and presses with a modifier.
+/// of the page is open, in a frame in which a pointer button is pressed (deviation 38: this runs
+/// before the rows see the press, which may end the active field), and for repeats and presses
+/// with a modifier.
 fn keys(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
     let list_open = ctx.memory(|memory| memory.any_popup_open());
     let focused = ctx.memory(|memory| memory.focused()).is_some();
+    let pointer_pressed = ctx.input(|input| input.pointer.any_pressed());
     let paused = app.console.keys_paused;
     let state = ui_of(app, kind);
     let typing = state.edit.is_some();
     if list_open || (focused && !typing) {
         state.active = None;
     }
-    if list_open || paused || focused || typing {
+    if list_open || paused || focused || typing || pointer_pressed {
         return;
     }
     let Some(field) = state.active else {
