@@ -159,7 +159,7 @@ mod tests {
     use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::ui::console::controls;
-    use crate::ui::console::testing::{Bench, Driver, SIZES, meter_benches};
+    use crate::ui::console::testing::{Bench, Driver, SIZES, TempDir, meter_benches};
     use eframe::egui::{Event, Id, Key, Modifiers, Pos2, Rect, vec2};
 
     /// The regions of the page, in the order of `expected_regions`.
@@ -672,5 +672,67 @@ mod tests {
             bench.frame();
             assert_eq!(texts(&bench), without, "{strip}");
         }
+    }
+
+    #[test]
+    fn a_click_that_did_nothing_still_restarts_the_hold() {
+        // A click is three frames of 1/60 s, so each `wait(0.3)` and click put the next click
+        // 0.35 s after the one before. The third click comes 0.7 s after the first, which acted,
+        // and 0.35 s after the second, which did nothing: it does nothing either (deviation 1).
+        let none = Vec::<Fnb58Command>::new();
+
+        // The probe has no worker: the meter stays disconnected and the button reads "Connect".
+        let mut bench = Bench::meter([1440.0, 900.0], &[DemoState::MeterOff]);
+        bench.click("meter.connect");
+        assert_eq!(bench.meter_sent(), [Fnb58Command::Connect], "first");
+        bench.wait(0.3);
+        bench.click("meter.connect");
+        assert_eq!(bench.meter_sent(), none, "0.35 s after the first");
+        bench.wait(0.3);
+        bench.click("meter.connect");
+        assert_eq!(
+            bench.meter_sent(),
+            none,
+            "0.35 s after the one that did nothing"
+        );
+        bench.wait(0.5);
+        bench.click("meter.connect");
+        assert_eq!(bench.meter_sent(), [Fnb58Command::Connect], "0.55 s later");
+
+        // Connected and not recording: every click finds a dialog answer; one that acts takes it.
+        let dir = TempDir::new("m4-hold");
+        let path = dir.path().join("hold.csv");
+        let answer = Some(Some(path.clone()));
+        let start = [Fnb58Command::StartRecording { path: path.clone() }];
+        let mut bench = Bench::meter([1440.0, 900.0], &[DemoState::MeterIdle]);
+        let click_record = |bench: &mut Bench, wait: f64| {
+            bench.wait(wait);
+            bench.app.save_file_answer = answer.clone();
+            bench.click("meter.record");
+            bench.meter_sent()
+        };
+        assert_eq!(click_record(&mut bench, 0.0), start, "first");
+        assert_eq!(
+            bench.app.save_file_answer, None,
+            "first: the answer was taken"
+        );
+        assert_eq!(
+            click_record(&mut bench, 0.3),
+            none,
+            "0.35 s after the first"
+        );
+        assert_eq!(bench.app.save_file_answer, answer, "second: no dialog");
+        let third = click_record(&mut bench, 0.3);
+        assert_eq!(third, none, "0.35 s after the one that did nothing");
+        assert_eq!(bench.app.save_file_answer, answer, "third: no dialog");
+        assert_eq!(click_record(&mut bench, 0.5), start, "0.55 s later");
+        assert_eq!(
+            bench.app.save_file_answer, None,
+            "fourth: the answer was taken"
+        );
+        assert!(
+            dir.is_empty(),
+            "nothing wrote a file: the probe has no worker"
+        );
     }
 }
