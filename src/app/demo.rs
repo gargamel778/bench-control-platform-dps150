@@ -25,6 +25,7 @@ use crate::transport::hid::HidDeviceSummary;
 use crate::ui::console::scope::InspectorTab;
 use crate::ui::console::supply::pending::Pending;
 use crate::ui::console::supply::spec_of;
+use crate::ui::console::supply::trend::{TrendMode, TrendWindow};
 use crate::ui::console::supply::values::{StepSize, stepped};
 
 const HANMATEK_PORT_WIDE: &str = "/dev/cu.usbserial-A50285BI";
@@ -621,6 +622,13 @@ pub(crate) fn apply_states(app: &mut HomeControlApp, states: &[DemoState]) {
             DemoState::SupplyArmed => {
                 for kind in SupplyKind::ALL {
                     app.console.supplies[kind.index()].armed = Some((2, 0.0));
+                }
+            }
+            DemoState::SupplyPower => {
+                for kind in SupplyKind::ALL {
+                    let state = &mut app.console.supplies[kind.index()];
+                    state.trend = TrendMode::Power;
+                    state.window = TrendWindow::Min15;
                 }
             }
         }

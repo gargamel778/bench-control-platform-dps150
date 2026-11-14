@@ -7,6 +7,7 @@ pub mod pending;
 pub mod readouts;
 pub mod setpoint;
 pub mod side;
+pub mod trend;
 pub mod values;
 
 use eframe::egui::{self, Context, Event, Frame, Key};
@@ -36,6 +37,10 @@ pub struct SupplyUi {
     pub switched_on: Option<f64>,
     /// The memory tile (0 to 5) armed by a first click, and the egui time of that click.
     pub armed: Option<(usize, f64)>,
+    /// What the trend shows: V + I or power. Kept by `leave` and `reset`.
+    pub trend: trend::TrendMode,
+    /// How far back the trend reaches. Kept by `leave` and `reset`.
+    pub window: trend::TrendWindow,
 }
 
 impl SupplyUi {
@@ -66,7 +71,7 @@ impl SupplyUi {
     }
 
     /// The connection ended: drop the text, every pending value, the active field, the times of
-    /// the output switch and the armed tile. `shown_in` and, later, the trend selection stay.
+    /// the output switch and the armed tile. `shown_in` and the trend's mode and window stay.
     pub fn reset(&mut self) {
         self.armed = None;
         self.edit = None;
@@ -116,7 +121,9 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
             region(ui, r.memory, memory, p.bg1, top_and_bottom, |ui| {
                 memory::show(app, ui, kind)
             });
-            region(ui, r.trend, "supply.region.trend", p.bg1, none, |_| {});
+            region(ui, r.trend, "supply.region.trend", p.bg1, none, |ui| {
+                trend::show(app, ui, kind)
+            });
             region(ui, r.side, "supply.region.side", p.bg1, left, |ui| {
                 side::show(app, ui, kind)
             });
