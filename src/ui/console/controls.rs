@@ -218,6 +218,17 @@ fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
         .ceil()
 }
 
+/// The distance from the top of `galley` to the baseline of its first row.
+pub fn ascent(galley: &Galley) -> f32 {
+    galley.rows.first().map_or(galley.size().y, |row| {
+        row.rect.top()
+            + row
+                .glyphs
+                .first()
+                .map_or(row.rect.height(), |g| g.font_ascent)
+    })
+}
+
 /// Steps a held stepper button owes after `held_seconds`.
 pub fn repeats_due(held_seconds: f64) -> u32 {
     if held_seconds < REPEAT_DELAY {

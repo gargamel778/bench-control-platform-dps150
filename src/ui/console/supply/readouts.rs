@@ -15,7 +15,8 @@ use super::values::{self, field_spec};
 use super::{NOT_CONNECTED, ui_of};
 use crate::app::HomeControlApp;
 use crate::app::supplies::{Regulation, SupplyAction, SupplyData, SupplyField, SupplyKind};
-use crate::ui::console::controls::{self, tip};
+use crate::ui::console::arming;
+use crate::ui::console::controls::{self, ascent, tip};
 use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_SEMIBOLD, palette};
 
 /// Space left and right inside a readout column.
@@ -223,15 +224,14 @@ fn scale(kind: SupplyKind, data: &SupplyData, field: SupplyField) -> String {
     )
 }
 
-pub const CLICK_HOLD: f64 = 0.5;
-
 /// What a click on the switch at `now` sends (deviation 27): `None` if `last_click`, the previous
-/// click on the switch (sent or not), was less than `CLICK_HOLD` ago; otherwise the opposite of
-/// what the supply reports.
+/// click on the switch (sent or not), was less than `arming::CLICK_HOLD` ago (`arming::too_soon`);
+/// otherwise the opposite of what the supply reports.
 pub fn output_click(reported_on: bool, last_click: Option<f64>, now: f64) -> Option<bool> {
-    match last_click {
-        Some(last) if now - last < CLICK_HOLD => None,
-        _ => Some(!reported_on),
+    if arming::too_soon(last_click, now) {
+        None
+    } else {
+        Some(!reported_on)
     }
 }
 
@@ -296,17 +296,6 @@ fn state_size(size: Size) -> f32 {
         Size::Large => 44.0,
         Size::Small => 36.0,
     }
-}
-
-/// The distance from the top of `galley` to the baseline of its first row.
-fn ascent(galley: &Galley) -> f32 {
-    galley.rows.first().map_or(galley.size().y, |row| {
-        row.rect.top()
-            + row
-                .glyphs
-                .first()
-                .map_or(row.rect.height(), |g| g.font_ascent)
-    })
 }
 
 /// The readouts in `ui.max_rect()`: Voltage, Current and Power columns and the output switch, at

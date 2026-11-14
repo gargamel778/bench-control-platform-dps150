@@ -13,14 +13,14 @@ use egui_material_icons::icons::ICON_SAVE;
 use super::{NOT_CONNECTED, ui_of};
 use crate::app::HomeControlApp;
 use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind};
+use crate::ui::console::arming;
+/// A tile stays armed for `ARM_SECS` after the first click; a click on the armed tile less than
+/// `arming::ARM_MIN_GAP` after the previous click on that tile does not recall and counts as the
+/// previous click (deviations 6 and 36): a burst of clicks never recalls.
+pub use crate::ui::console::arming::ARM_SECS;
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_SEMIBOLD, palette};
 
-/// How long a tile stays armed after the first click.
-pub const ARM_SECS: f64 = 3.0;
-/// A click on the armed tile less than this after the previous click on that tile does not recall
-/// and counts as the previous click (deviations 6 and 36): a burst of clicks never recalls.
-pub const ARM_MIN_GAP: f64 = 0.5;
 /// For this long after the page sent `SetOutput(true)` the output counts as on (deviation 29).
 pub const ON_SETTLE: f64 = 2.0;
 
@@ -52,14 +52,15 @@ const LINE_GAP: f32 = 4.0;
 const NO_DATA: &str = "--";
 const ARMED_LINES: [&str; 2] = ["Click again", "to recall"];
 
-/// `armed` unless its 3 s are over.
+/// `armed` unless its 3 s are over (`arming::still_armed`).
 pub fn still_armed(armed: Option<(usize, f64)>, now: f64) -> Option<(usize, f64)> {
-    armed.filter(|&(_, at)| now - at <= ARM_SECS)
+    armed.filter(|&(_, at)| arming::still_armed(Some(at), now).is_some())
 }
 
 /// What a click on tile `slot` (0 to 5) at `now` does: the new armed tile, and whether to recall.
-/// A click less than 0.5 s after the previous click on that tile does not recall (deviations 6
-/// and 36); it re-arms the tile at `now`, so the 3 s count from it.
+/// While the output is on the tile follows `arming::arm_click`, and the arming of another tile
+/// counts as none: a click less than 0.5 s after the previous click on that tile does not recall
+/// (deviations 6 and 36); it re-arms the tile at `now`, so the 3 s count from it.
 pub fn recall_click(
     armed: Option<(usize, f64)>,
     slot: usize,
@@ -69,16 +70,9 @@ pub fn recall_click(
     if !output_on {
         return (None, true);
     }
-    match still_armed(armed, now) {
-        Some((armed_slot, at)) if armed_slot == slot => {
-            if now - at >= ARM_MIN_GAP {
-                (None, true)
-            } else {
-                (Some((armed_slot, now)), false)
-            }
-        }
-        _ => (Some((slot, now)), false),
-    }
+    let at = armed.and_then(|(armed_slot, at)| (armed_slot == slot).then_some(at));
+    let (armed, recall) = arming::arm_click(at, now);
+    (armed.map(|at| (slot, at)), recall)
 }
 
 /// Equal at 0.01 V and 0.001 A.

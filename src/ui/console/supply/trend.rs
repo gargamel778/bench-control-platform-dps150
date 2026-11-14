@@ -12,6 +12,11 @@ use eframe::egui::{
 use super::ui_of;
 use crate::app::HomeControlApp;
 use crate::app::supplies::{SupplyField, SupplyKind, SupplySample};
+use crate::ui::console::axis;
+pub use crate::ui::console::axis::Axis;
+/// Only the tests of this file use it.
+#[cfg(test)]
+pub use crate::ui::console::axis::label_decimals;
 use crate::ui::console::controls::{self, Seg};
 use crate::ui::console::theme::{self, MONO, UI, palette};
 
@@ -54,112 +59,20 @@ impl TrendWindow {
 /// Rows of the value grid.
 pub const ROWS: usize = 6;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Axis {
-    pub low: f64,
-    pub step: f64,
-}
-
-impl Axis {
-    pub fn high(&self) -> f64 {
-        self.low + self.step * ROWS as f64
-    }
-
-    /// `value` as a y between `bottom` (the low end) and `bottom - height` (the high end).
-    fn y(&self, value: f64, bottom: f32, height: f32) -> f32 {
-        let share = (value - self.low) / (self.high() - self.low);
-        bottom - (share * f64::from(height)) as f32
-    }
-
-    /// The ROWS + 1 labels from the bottom up: "11.7 V".
-    fn labels(&self, unit: &str) -> Vec<String> {
-        let decimals = label_decimals(self.step);
-        (0..=ROWS)
-            .map(|row| {
-                let value = self.low + self.step * row as f64;
-                // No "-0.0" where a row lies at zero up to rounding.
-                let value = if value.abs() < self.step * 1e-6 {
-                    0.0
-                } else {
-                    value
-                };
-                format!("{value:.decimals$} {unit}")
-            })
-            .collect()
-    }
-}
-
-/// `mantissa` times ten to the `exponent`, as close as an `f64` gets (0.002, not 0.0020000000000000005).
-fn scaled(mantissa: f64, exponent: i32) -> f64 {
-    if exponent < 0 {
-        mantissa / 10f64.powi(-exponent)
-    } else {
-        mantissa * 10f64.powi(exponent)
-    }
-}
-
-/// The smallest of 1, 2, 2.5 and 5 times a power of ten with `step * ROWS >= span`. A span that
-/// is not a positive finite number gives 1.
+/// `axis::nice_step` with `ROWS`. Only the tests of this file use it.
+#[cfg(test)]
 pub fn nice_step(span: f64) -> f64 {
-    if !(span.is_finite() && span > 0.0) {
-        return 1.0;
-    }
-    let rows = ROWS as f64;
-    let exponent = (span / rows).log10().floor() as i32;
-    for power in exponent - 1..=exponent + 1 {
-        for mantissa in [1.0, 2.0, 2.5, 5.0] {
-            let step = scaled(mantissa, power);
-            if step * rows >= span * (1.0 - 1e-9) {
-                return step;
-            }
-        }
-    }
-    scaled(1.0, exponent + 2)
+    axis::nice_step(span, ROWS)
 }
 
-/// From 0 to above `max`: the step is `nice_step(max * 1.1)`, for a `max` of at least 0.01.
+/// `axis::axis_from_zero` with `ROWS`.
 pub fn axis_from_zero(max: f64) -> Axis {
-    let max = if max.is_finite() { max.max(0.01) } else { 0.01 };
-    Axis {
-        low: 0.0,
-        step: nice_step(max * 1.1),
-    }
+    axis::axis_from_zero(max, ROWS)
 }
 
-/// Around `min..=max` with at least `min_span`: the middle of the data minus three steps, on a
-/// multiple of the step, never below zero for data that is not; the step grows until the six rows
-/// hold the data. Bounds that are not finite or not ordered count as 0, 0.
+/// `axis::axis_around` with `ROWS`: the middle of the data minus three steps.
 pub fn axis_around(min: f64, max: f64, min_span: f64) -> Axis {
-    let (min, max) = if min.is_finite() && max.is_finite() && min <= max {
-        (min, max)
-    } else {
-        (0.0, 0.0)
-    };
-    let mut step = nice_step((max - min).max(min_span));
-    // The step grows by at least 2x per round; 64 rounds end any finite span.
-    for _ in 0..64 {
-        let middle = (min + max) / 2.0;
-        let mut low = ((middle - 3.0 * step) / step).round() * step;
-        if (low < 0.0 && min >= 0.0) || low == 0.0 {
-            low = 0.0;
-        }
-        let axis = Axis { low, step };
-        if low <= min + 1e-9 && axis.high() >= max - 1e-9 {
-            return axis;
-        }
-        step = nice_step(step * ROWS as f64 * 1.01);
-    }
-    Axis { low: min, step }
-}
-
-/// Decimals of an axis label: the fewest of 0 to 3 that print the step exactly (2.5: 1; 0.25: 2).
-pub fn label_decimals(step: f64) -> usize {
-    (0..3)
-        .find(|&decimals| {
-            let shifted = step * 10f64.powi(decimals as i32);
-            (shifted - shifted.round()).abs() < 1e-6
-        })
-        .unwrap_or(3)
+    axis::axis_around(min, max, min_span, ROWS)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

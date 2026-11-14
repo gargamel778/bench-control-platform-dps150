@@ -2,6 +2,8 @@
 //! shows the live values of all instruments. It works on the same
 //! `HomeControlApp` state as the Classic card UI.
 
+pub mod arming;
+pub mod axis;
 pub mod controls;
 pub mod format;
 pub mod logs;
