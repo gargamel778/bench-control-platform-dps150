@@ -123,6 +123,17 @@
 - `HCP_STATE` has six supply states: `supply-wide`, `supply-off`,
   `supply-trip`, `supply-pending`, `supply-armed`, `supply-power`.
 
+### Linux
+
+- The app builds and passes its checks on Linux, tried in the Docker image
+  `rust:1.94.1` (Debian 13.4, aarch64): `cargo fmt --check`, `cargo build
+  --locked`, `cargo clippy --locked --all-targets -- -D warnings` without a
+  warning, and `cargo test --locked` with 401 passed, 0 failed, 3 ignored
+  (the hardware tests). The build needs `pkg-config` and `libudev-dev`. No
+  change under `src/` was needed. The app was not started on Linux.
+- `docs/platforms.md` describes macOS, Linux and Windows; every statement
+  says whether it was tried.
+
 ## 2026-11-13
 
 ### New interface, stage 2: fixes

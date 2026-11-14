@@ -88,7 +88,9 @@ followed by back-to-back requests froze the firmware until a power cycle.
 
 ## Build and Run
 
-Stable Rust is enough for local development.
+Stable Rust is enough for local development. On Linux the build also needs
+`pkg-config` and `libudev-dev` (Debian package names); see
+[docs/platforms.md](docs/platforms.md).
 
 ```bash
 cargo run
@@ -348,7 +350,10 @@ the worker performs blocking I/O, and the UI consumes events on the next frame.
 
 ## Current Limitations
 
-- macOS is the only platform tested so far
+- macOS is where the app is used with the instruments. On Linux it builds
+  and passes its tests (in an aarch64 container), but it was neither started
+  nor tried with instruments. Windows is not supported. See
+  [docs/platforms.md](docs/platforms.md)
 - Rigol discovery is manual host/IP entry only
 - Hanmatek support assumes the current HM310T register map
 - OPP and protection bit decoding are still provisional
