@@ -15,6 +15,10 @@ use crate::ui::console::theme::{self, UI, palette};
 
 /// Width of the value part of the stepper.
 const VALUE_SLOT: f32 = 84.0;
+/// Width of the minus and the plus part of the stepper.
+const STEPPER_SIDE: f32 = 22.0;
+/// Width of the apply and of the discard button.
+const BUTTON: f32 = 22.0;
 /// Between the label slot and the stepper.
 const LABEL_GAP: f32 = 8.0;
 /// Between the stepper and the apply button.
@@ -98,7 +102,9 @@ fn plain(value: f64) -> String {
 
 /// One row in `rect`: a label in `label_slot`, the stepper named `supply.set.<key>` with a value
 /// slot of 84, then the slots of `supply.set.<key>.apply` and `.discard`. Disabled unless the
-/// supply is live.
+/// supply is live. A press outside the row's controls ends the active field (deviation 28): the
+/// row is the span from the left edge of the label slot to the right edge of the discard slot,
+/// at the height of `rect`, also while the buttons are not drawn; the rest of `rect` is outside.
 pub fn row(
     app: &mut HomeControlApp,
     ui: &mut Ui,
@@ -118,13 +124,22 @@ pub fn row(
 
     // (1) Whether this field's text field is open.
     let was_open = is_open(app);
-    // (2) A press outside the row ends the active field (deviation 28).
+    // (2) A press outside the row's controls ends the active field (deviation 28).
+    let width = label_slot
+        + LABEL_GAP
+        + 2.0 * STEPPER_SIDE
+        + VALUE_SLOT
+        + APPLY_GAP
+        + BUTTON
+        + DISCARD_GAP
+        + BUTTON;
+    let controls = Rect::from_min_size(rect.min, vec2(width, rect.height()));
     let (pressed_outside, now, modifiers) = ui.input(|input| {
         let pressed = input.pointer.any_pressed();
         let outside = input
             .pointer
             .interact_pos()
-            .is_some_and(|pos| !rect.contains(pos));
+            .is_some_and(|pos| !controls.contains(pos));
         (pressed && outside, input.time, input.modifiers)
     });
     let state = ui_of(app, kind);
@@ -210,7 +225,7 @@ pub fn row(
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::{Event, Key, Modifiers, vec2};
+    use eframe::egui::{Event, Key, Modifiers, pos2, vec2};
 
     use super::*;
     use crate::app::capture::DemoState;
@@ -504,6 +519,33 @@ mod tests {
             assert!(row_model(&bench.app, kind, SupplyField::Voltage).active);
             bench.key(Key::Enter);
             assert_eq!(bench.sent_to(kind), [command], "{kind:?} label");
+        }
+    }
+
+    #[test]
+    fn a_press_right_of_the_discard_button_ends_what_enter_applies() {
+        for kind in SupplyKind::ALL {
+            let mut bench = Bench::supply(kind, [1920.0, 1080.0], &[]);
+            bench.click_part("supply.set.voltage", "plus");
+            bench.wait(1.0);
+            let discard = bench.rect("supply.set.voltage.discard");
+            let pos = pos2(
+                discard.right() + 30.0,
+                bench.rect("supply.set.voltage").center().y,
+            );
+            // The row's empty strip: inside the Voltage column, left of the Limit label.
+            let region = bench.rect("supply.region.readouts");
+            let page_width = bench.ctx().screen_rect().width();
+            let columns = layout::columns(region, layout::size(page_width));
+            assert!(columns.voltage.contains(pos), "{kind:?} {pos:?}");
+            let limit_label = bench.rect("supply.set.current").left() - 8.0 - 34.0;
+            assert!(pos.x < limit_label, "{kind:?} {pos:?}");
+
+            bench.click_at(pos);
+            bench.key(Key::Enter);
+            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
+            assert!(edited(&bench, kind, SupplyField::Voltage), "{kind:?}");
+            assert!(!row_model(&bench.app, kind, SupplyField::Voltage).active);
         }
     }
 
