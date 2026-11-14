@@ -36,6 +36,9 @@ const FNIRSI_PORT: &str = "/dev/cu.usbmodem14201";
 const FNIRSI_ERROR: &str =
     "Failed to open /dev/cu.usbmodem14201: No such file or directory (os error 2)";
 const RECORDING_FILE: &str = "fnb58-20261111-193855.csv";
+/// A file name of 46 characters in a deep folder.
+const RECORDING_PATH_WIDE: &str =
+    "/Users/bench/measurements/fnb58-long-bench-run-with-a-long-name-0001.csv";
 const RIGOL_CONNECT_ERROR: &str =
     "Failed to connect to 192.168.1.50:5555: Connection refused (os error 61)";
 const RIGOL_WAVEFORM_ERROR: &str =
@@ -631,8 +634,76 @@ pub(crate) fn apply_states(app: &mut HomeControlApp, states: &[DemoState]) {
                     state.window = TrendWindow::Min15;
                 }
             }
+            DemoState::MeterOff => {
+                // What the worker reports after Disconnect: the state, then the end of the
+                // recording and its notice.
+                app.fnb58_connection = ConnectionState::Disconnected;
+                app.record("fnb58", LogLevel::Info, "Disconnected");
+                if let Some(status) = app.fnb58_recording.take() {
+                    let message = format!(
+                        "Recorded {} samples to {}",
+                        status.rows,
+                        status.path.display()
+                    );
+                    app.record("fnb58", LogLevel::Info, message);
+                    app.fnb58_last_recording = Some(status);
+                }
+            }
+            DemoState::MeterIdle => {
+                app.fnb58_recording = None;
+                app.fnb58_last_recording = None;
+            }
+            DemoState::MeterWide => apply_meter_wide(app),
+            DemoState::MeterCleared => app.fnb58_history.clear(),
         }
     }
+}
+
+/// The meter at values as long as they get: 48 V and 10 A, totals of more than five days, a
+/// recording of 123:45:59 with a long file name, two meters found.
+fn apply_meter_wide(app: &mut HomeControlApp) {
+    let history: Vec<Fnb58Reading> = fnb58_readings()
+        .into_iter()
+        .map(|reading| {
+            let voltage = reading.voltage + 42.9188;
+            let current = reading.current * 10.0 / 0.4213;
+            Fnb58Reading {
+                voltage,
+                current,
+                power: voltage * current,
+                ..reading
+            }
+        })
+        .collect();
+    let t = history.last().map_or(0.0, |reading| reading.t);
+    app.fnb58_reading = Some(Fnb58Reading {
+        t,
+        voltage: 48.0,
+        current: 10.0,
+        power: 480.0,
+        dp: 3.3,
+        dn: 3.3,
+        temperature: 100.0,
+        totals: Totals {
+            energy_wh: 1234.56789,
+            capacity_ah: 123.45678,
+            elapsed_s: 445_559.0,
+            peak_current: 10.0,
+            peak_power: 480.0,
+        },
+    });
+    app.fnb58_history = history.into();
+    app.fnb58_recording = Some(RecordingStatus {
+        path: PathBuf::from(RECORDING_PATH_WIDE),
+        rows: 44_555_900,
+    });
+    app.fnb58_devices = ["FN58A2301147", "FN58A2301148"]
+        .into_iter()
+        .map(|serial| HidDeviceSummary {
+            product: "FNB58".to_string(),
+            serial: serial.to_string(),
+        })
+        .collect();
 }
 
 /// Both supplies at values as long as they get: everything at its limit.
@@ -780,6 +851,54 @@ mod tests {
     /// The app in demo mode with all instruments connected and `states` applied.
     fn app(states: &[DemoState]) -> HomeControlApp {
         Bench::supply(SupplyKind::Hanmatek, [1440.0, 900.0], states).app
+    }
+
+    /// The app in demo mode on the meter's page, all instruments connected, `states` applied.
+    fn meter_app(states: &[DemoState]) -> HomeControlApp {
+        Bench::meter([1440.0, 900.0], states).app
+    }
+
+    #[test]
+    fn meter_states_put_the_demo_in_rare_views() {
+        let off = meter_app(&[DemoState::MeterOff]);
+        assert_eq!(off.fnb58_connection, ConnectionState::Disconnected);
+        assert_eq!(off.fnb58_recording, None);
+        assert_eq!(off.fnb58_last_recording, Some(fnb58_recording()));
+        assert!(off.fnb58_reading.is_some() && off.fnb58_history.len() == 600);
+        assert!(
+            off.logs
+                .entries()
+                .iter()
+                .any(|e| e.message == "Recorded 19200 samples to fnb58-20261111-193855.csv")
+        );
+
+        let idle = meter_app(&[DemoState::MeterIdle]);
+        assert_eq!(
+            (
+                idle.fnb58_recording.clone(),
+                idle.fnb58_last_recording.clone()
+            ),
+            (None, None)
+        );
+        assert_eq!(idle.fnb58_connection, ConnectionState::Connected);
+
+        let wide = meter_app(&[DemoState::MeterWide]);
+        let reading = wide.fnb58_reading.unwrap();
+        assert_eq!(
+            (reading.voltage, reading.current, reading.power),
+            (48.0, 10.0, 480.0)
+        );
+        assert_eq!(wide.fnb58_recording.as_ref().unwrap().rows, 44_555_900);
+        assert_eq!(wide.fnb58_devices.len(), 2);
+        let last = wide.fnb58_history.back().unwrap();
+        assert!((last.voltage - 48.0).abs() < 1e-9 && (last.current - 10.0).abs() < 1e-9);
+        assert_eq!(wide.fnb58_history.len(), 600);
+
+        assert!(
+            meter_app(&[DemoState::MeterCleared])
+                .fnb58_history
+                .is_empty()
+        );
     }
 
     #[test]

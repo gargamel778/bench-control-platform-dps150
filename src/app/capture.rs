@@ -60,11 +60,19 @@ pub enum DemoState {
     SupplyArmed,
     /// Both trends show power over 15 minutes.
     SupplyPower,
+    /// The meter is disconnected; its last data stays and a running recording has ended.
+    MeterOff,
+    /// The meter is connected and has never recorded.
+    MeterIdle,
+    /// The meter reports values that are as long as they get; two meters are found.
+    MeterWide,
+    /// The meter's trend is empty.
+    MeterCleared,
 }
 
 impl DemoState {
     /// The `HCP_STATE` token of every state.
-    pub const ALL: [(&'static str, DemoState); 17] = [
+    pub const ALL: [(&'static str, DemoState); 21] = [
         ("scope-off", DemoState::ScopeOff),
         ("scope-failed", DemoState::ScopeFailed),
         ("no-channel", DemoState::NoChannel),
@@ -82,6 +90,10 @@ impl DemoState {
         ("supply-pending", DemoState::SupplyPending),
         ("supply-armed", DemoState::SupplyArmed),
         ("supply-power", DemoState::SupplyPower),
+        ("meter-off", DemoState::MeterOff),
+        ("meter-idle", DemoState::MeterIdle),
+        ("meter-wide", DemoState::MeterWide),
+        ("meter-cleared", DemoState::MeterCleared),
     ];
 }
 
