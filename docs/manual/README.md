@@ -54,9 +54,10 @@ directory.
 - macOS: `~/Library/Application Support/benchControlPlatform/settings.toml`
 - Linux: typically `~/.config/benchControlPlatform/settings.toml`
 
-The first start outside demo mode copies `settings.toml` from the folder
-`homeControlPlatform` when the new folder has none, and leaves the old file as
-it is.
+Every start outside demo mode that finds no `settings.toml` in the new folder
+copies the one from the folder `homeControlPlatform`, if there is one, and
+leaves the old file as it is. So removing the new file brings the old values
+back on the next start: to reset to the defaults, move the old file away too.
 
 Persisted values include the selected tab, Rigol connection defaults, Hanmatek
 and IPS3608 serial defaults, measurement slot configuration, waveform polling rate, and the

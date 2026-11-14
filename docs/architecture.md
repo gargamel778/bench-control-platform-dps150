@@ -61,10 +61,10 @@ that remain:
   one changed, and steps a pending capture.
 - The UI thread never talks to an instrument. It blocks in the native save
   dialog (`pick_save_file`, `rfd`) and does small file work itself: it reads
-  `settings.toml` (and copies it once) at the start, writes it when a
-  setting changed, writes the fetched screenshot (Save PNG) and, in demo
-  mode, the `BCP_CAPTURE` PNG. The workers write the screenshot for "Save
-  screenshot to file", the waveform CSV and the FNB58 recording.
+  `settings.toml` at the start (copying the old one first if it is missing),
+  writes it when a setting changed, writes the fetched screenshot (Save PNG)
+  and, in demo mode, the `BCP_CAPTURE` PNG. The workers write the screenshot
+  for "Save screenshot to file", the waveform CSV and the FNB58 recording.
 - How the workers wait:
   - Rigol: for the next command, while connected at most 1 s, then it
     reads a status snapshot. Every status query opens its own TCP
@@ -96,12 +96,12 @@ that remain:
 
 One TOML file, `settings.toml`, in `dirs::config_dir()` plus
 `benchControlPlatform`; test builds use a folder of their own under the
-temporary directory. Outside demo mode the start copies the file of the old
-folder once (see the [manual](manual/README.md#settings-and-local-state)),
-then loads it. No file gives the defaults; a file that does not load gives
-the defaults and the warning `Using default settings: ...` on the Logs page.
-A changed setting is saved at the end of the frame, through
-`settings.toml.tmp` and a rename.
+temporary directory. Outside demo mode every start that finds no file there
+copies the file of the old folder `homeControlPlatform`, if it has one (see
+the [manual](manual/README.md#settings-and-local-state)), then loads it. No
+file gives the defaults; a file that does not load gives the defaults and the
+warning `Using default settings: ...` on the Logs page. A changed setting is
+saved at the end of the frame, through `settings.toml.tmp` and a rename.
 
 | Keys | Defaults | When the file lacks one |
 |---|---|---|

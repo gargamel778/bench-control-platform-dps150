@@ -74,7 +74,8 @@ impl AppSettings {
 const FOLDER: &str = "benchControlPlatform";
 
 /// The settings folder of the project's old name, homeControlPlatform. Its
-/// `settings.toml` is copied once into [`FOLDER`] and never written.
+/// `settings.toml` is never written; every start outside demo mode that finds
+/// no `settings.toml` in [`FOLDER`] copies it there.
 const OLD_FOLDER: &str = "homeControlPlatform";
 
 #[cfg(not(test))]
@@ -82,7 +83,8 @@ pub fn settings_path() -> Result<PathBuf, String> {
     Ok(config_dir()?.join(FOLDER).join(SETTINGS_FILE_NAME))
 }
 
-/// The settings file of [`OLD_FOLDER`], which the first start copies.
+/// The settings file of [`OLD_FOLDER`], which a start outside demo mode
+/// copies when [`FOLDER`] has none.
 #[cfg(not(test))]
 pub fn old_settings_path() -> Result<PathBuf, String> {
     Ok(config_dir()?.join(OLD_FOLDER).join(SETTINGS_FILE_NAME))
