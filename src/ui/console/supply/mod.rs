@@ -3,6 +3,7 @@
 pub mod header;
 pub mod layout;
 pub mod pending;
+pub mod readouts;
 pub mod values;
 
 use eframe::egui::{self, Context, Frame};
@@ -26,10 +27,15 @@ pub struct SupplyUi {
     pub active: Option<SupplyField>,
     /// The pass in which the page was drawn last (`Context::cumulative_pass_nr`).
     pub shown_in: Option<u64>,
+    /// The egui time of the last click on the output switch, also of one that sent nothing.
+    pub output_clicked: Option<f64>,
+    /// The egui time at which the page last sent `SetOutput(true)`.
+    pub switched_on: Option<f64>,
 }
 
 impl SupplyUi {
     /// The page was not shown: drop what is not sent (text, `Edited` values, the active field).
+    /// The times of the output switch stay: they are no pending input.
     pub fn leave(&mut self) {
         self.edit = None;
         for pending in &mut self.pending {
@@ -53,12 +59,14 @@ impl SupplyUi {
         self.shown_in = Some(pass);
     }
 
-    /// The connection ended: drop the text, every pending value and the active field.
-    /// `shown_in` and, later, the trend selection stay.
+    /// The connection ended: drop the text, every pending value, the active field and the times
+    /// of the output switch. `shown_in` and, later, the trend selection stay.
     pub fn reset(&mut self) {
         self.edit = None;
         self.pending = [None; 5];
         self.active = None;
+        self.output_clicked = None;
+        self.switched_on = None;
     }
 }
 
@@ -94,7 +102,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
                 "supply.region.readouts",
                 p.bg1,
                 none,
-                |_| {},
+                |ui| readouts::show(app, ui, kind),
             );
             let memory = "supply.region.memory";
             region(ui, r.memory, memory, p.bg1, top_and_bottom, |_| {});

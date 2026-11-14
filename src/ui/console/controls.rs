@@ -195,7 +195,12 @@ fn layout(ui: &Ui, text: &str, format: TextFormat, width: f32) -> Arc<Galley> {
 /// it is wider. A cut is recorded in tests: a fixed slot must be wide enough
 /// for every realistic value.
 pub fn fitted(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> Arc<Galley> {
-    let galley = layout(ui, text, TextFormat::simple(font, color), width);
+    fitted_format(ui, text, TextFormat::simple(font, color), width)
+}
+
+/// As `fitted`, with a whole `TextFormat` (letter spacing). A cut is recorded in tests.
+pub fn fitted_format(ui: &Ui, text: &str, format: TextFormat, width: f32) -> Arc<Galley> {
+    let galley = layout(ui, text, format, width);
     record_cut(text, &galley);
     galley
 }
