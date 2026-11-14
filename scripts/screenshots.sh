@@ -13,6 +13,11 @@
 # the active one: the window opens there, and its PNG has one pixel per point.
 set -eu
 
+# The app reads five BCP_ variables. The loop below sets BCP_DEMO, BCP_TAB,
+# BCP_WINDOW and BCP_CAPTURE for every capture but BCP_STATE only for rows
+# with states, so a BCP_STATE the caller exported would reach the others.
+unset BCP_STATE
+
 cd "$(dirname "$0")/.."
 
 # name tab window demo states ("-": no BCP_STATE)
