@@ -20,22 +20,12 @@ and expanding beyond the currently tested macOS setup.
 The features of each instrument and how its page works are described in
 the [manual](docs/manual/README.md).
 
-### FNIRSI IPS3608
-
-The IPS3608 shares FNIRSI's DPS-150 frame format (`F1`/`F0` header, float32
-little-endian values, 8-bit additive checksum). The app polls the `0xFF`
-full-state dump every 500 ms and closes the PC session on disconnect so the
-front panel is released.
-
-### FNIRSI FNB58
-
-The FNB58 is a composite USB device (mass storage, CDC, HID); only the
-64-byte HID reports carry measurements. The app sends a single `0x82` start
-request and a `0x83` keepalive every second. Every write comes at least
-100 ms after the previous one, also when that one went to an earlier
-connection (before a disconnect, a reconnect or a failed connect). It never
-sends the `0x81` probe that other tools use: on the tested meter, `0x81`
-followed by back-to-back requests froze the firmware until a power cycle.
+The protocol, the transport, the timing and the limits of each instrument,
+and where that knowledge comes from, are on its page in `docs/devices/`:
+[Rigol DHO924S](docs/devices/rigol-dho924s.md),
+[Hanmatek HM310T](docs/devices/hanmatek-hm310t.md),
+[FNIRSI IPS3608](docs/devices/fnirsi-ips3608.md),
+[FNIRSI FNB58](docs/devices/fnirsi-fnb58.md).
 
 ## Build and Run
 
@@ -79,14 +69,9 @@ the worker performs blocking I/O, and the UI consumes events on the next frame.
   and passes its tests (in an aarch64 container), but it was neither started
   nor tried with instruments. Windows is not supported. See
   [docs/platforms.md](docs/platforms.md)
-- Rigol discovery is manual host/IP entry only
-- Hanmatek support assumes the current HM310T register map
-- OPP and protection bit decoding are still provisional
-- IPS3608 CC/CV and protection codes follow the DPS-150 mapping; only the
-  idle (CV, no trip) values have been observed on hardware
-- Rigol status refresh is read-heavy and reconnects per operation by design
-- FNB58: only the first attached meter is used; tested on one meter (firmware
-  version not read). The protocol stays unverified for the FNB48/FNB48S/C1,
-  so they are not detected. Totals live in the app, not on the meter, and
-  restart on every connect
+- What each instrument does not support or has not confirmed is listed on
+  its page: [Rigol DHO924S](docs/devices/rigol-dho924s.md),
+  [Hanmatek HM310T](docs/devices/hanmatek-hm310t.md),
+  [FNIRSI IPS3608](docs/devices/fnirsi-ips3608.md),
+  [FNIRSI FNB58](docs/devices/fnirsi-fnb58.md)
 - Packaging and installers are not implemented yet

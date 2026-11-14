@@ -1,0 +1,134 @@
+# Rigol DHO924S
+
+[README](../../README.md)
+
+Oscilloscope over LAN with SCPI. The driver is `Dho900` in
+`src/devices/rigol/driver.rs`, named after the DHO900 series; it uses the
+SCPI client `src/protocol/scpi.rs` on the TCP transport
+`src/transport/tcp.rs`. How the page works is in the
+[manual](../manual/oscilloscope.md).
+
+## Status
+
+`verified`: the project's owner runs this instrument with the app.
+
+## What was tested
+
+| Item | Value |
+|---|---|
+| Hardware revision | not recorded |
+| Firmware | 00.01.02: the comment in `src/devices/rigol/runtime.rs:9` says "tested on DHO924S, FW 00.01.02"; commit `bf28945` wrote it on 2026-04-03 |
+| Operating system | macOS, version 26.7.3 at the time of writing (2026-11-14); earlier runs may have used an earlier version |
+| Hardware tests | none in the code |
+
+The hardware revision is not recorded yet, and the firmware only through
+that comment; the owner adds both later.
+
+## Transport parameters
+
+| Parameter | Value | In the code |
+|---|---|---|
+| Link | TCP over LAN; host or IP address entered by hand on the page | `src/app/mod.rs` (`connect_rigol`) |
+| Port | 5555 by default, changeable on the page | `src/core/settings.rs` |
+| Timeout | 3000 ms by default (100 to 20000 ms on the page), for connect, read and write | `src/core/settings.rs`, `src/transport/tcp.rs` |
+| Longer timeouts | 20 s for a screenshot, 10 s for waveform data | `src/devices/rigol/driver.rs` |
+| Framing | each command ends with a newline (added when missing); a reply is one line, or an IEEE 488.2 binary block `#<digits><length><data>` | `src/transport/tcp.rs`, `src/protocol/scpi.rs` |
+| Connections | one connection per status query, 5 ms between them; one connection for a waveform fetch of all its channels; one per command | `src/devices/rigol/runtime.rs` |
+| Status polling | a full status read every 1 s while connected | `src/devices/rigol/runtime.rs` |
+| Live waveforms | 2, 4, 8, 12 or 20 fetches per second (4 by default; another value in the settings file becomes 4), only while the oscilloscope page is shown with its Live switch on, never two at once | `src/app/mod.rs`, `src/core/settings.rs` |
+
+## Protocol
+
+Commands the driver sends (`src/devices/rigol/driver.rs`):
+
+- Identity: `*IDN?` on connect; the reply gives maker, model, serial
+  number and firmware.
+- Acquisition: `:RUN`, `:STOP`, `:SINGle`, `:TFORce`, `:AUToset`;
+  `:TRIGger:STATus?` for the run state; `:ACQuire:TYPE`, `:ACQuire:MDEPth`
+  and `:ACQuire:AVERages` (query and set); `:ACQuire:SRATe?`.
+- Timebase: `:TIMebase:MAIN:SCALe`, `:TIMebase:MAIN:OFFSet` (query and set).
+- Channels 1 to 4: `:CHANnel<n>:DISPlay`, `:SCALe`, `:OFFSet`, `:COUPling`,
+  `:BWLimit`, `:INVert` (query and set), `:PROBe?` (query only).
+- Edge trigger: `:TRIGger:EDGe:SOURce`, `:TRIGger:EDGe:LEVel`,
+  `:TRIGger:EDGe:SLOPe`, `:TRIGger:SWEep` (query and set).
+- Measurements: `:MEASure:ITEM? <item>,CHANnel<n>` for 30 items, from
+  `FREQuency` to `MPARea` (`MeasurementKind::scpi_name` in
+  `src/devices/rigol/model.rs`).
+- Screenshot: `:DISPlay:DATA? PNG`, a binary block.
+- Waveform: `:WAVeform:SOURce CHANnel<n>` and `:WAVeform:PREamble?` (ten
+  comma-separated fields: format, type, points, count, x increment, x
+  origin, x reference, y increment, y origin, y reference); then
+  `:WAVeform:SOURce CHANnel<n>`, `:WAVeform:MODE NORMal`,
+  `:WAVeform:FORMat BYTE`, `:WAVeform:STARt 1`, `:WAVeform:STOP 1000` and
+  `:WAVeform:DATA?`, a binary block with one byte per point. Point `i`
+  is at time `x_origin + i * x_increment` and voltage
+  `(byte - y_origin - y_reference) * y_increment`.
+- The SCPI console of the page sends a command or a query as typed.
+
+Values the driver sends: numbers in exponent notation with 12 decimals;
+coupling `DC`, `AC`, `GND`; sweep `AUTO`, `NORMal`, `SINGle`; slope
+`POSitive`, `NEGative`, `RFALl`; bandwidth limit `OFF`, `20M`; memory depth
+`AUTO`, `1000`, `10000`, `100000`, `1000000`, `10000000`, `25000000`,
+`50000000`; acquire type `NORMal`, `AVERages`, `PEAK`, `ULTRa`. Replies
+are read in the short and the long form (`NORM` and `NORMAL`).
+
+## Quirks and timing
+
+- One query per connection: on the DHO924S with firmware 00.01.02, a
+  second query on the same TCP connection gets no answer. Commands without
+  a reply between two queries do work (comment in
+  `src/devices/rigol/runtime.rs`). So each field of the status is read on a
+  connection of its own, and a waveform fetch, whose setup commands sit
+  between its queries, shares one connection.
+- 5 ms before each of these connections (`INTER_QUERY_DELAY`): the pause
+  keeps the firmware from leaking replies across the quickly opened and
+  closed connections ("response scrambling").
+- A channel that `:CHANnel<n>:DISPlay?` reports off skips its six other
+  queries, which roughly halves the status read with two channels on.
+- Every set command opens its own connection and, while the scope is
+  connected, is followed by a full status read.
+- After a read timeout the client reads and discards whatever still
+  arrives for 100 ms.
+- `:WAVeform:POINts?` only echoes `STOP - STARt + 1`, so the driver does
+  not size the read with it and always asks for the 1000 points of the
+  screen record; the scope rejects a larger `STOP` in `NORMal` mode.
+- The waveform CSV export sends `:STOP`, reads the waveform, writes the
+  file and sends `:RUN` again, also when the export failed.
+- The memory depth comes back in exponent notation, for example
+  `1.000E+6`.
+- The run state replies `RUN`, `WAIT` and `TD` all count as running.
+
+## Limits
+
+| Limit | Value | In the code |
+|---|---|---|
+| V/div | 500 uV/div to 10 V/div at a 1x probe, both ends times the probe ratio; the page steps 1-2-5 within it | `MIN_VOLTS_PER_DIV`, `MAX_VOLTS_PER_DIV` in `src/devices/rigol/model.rs` |
+| s/div | 1 ns/div to 1000 s/div; a step outside the scope's real range is rejected by the scope, and the readback keeps the old value | `MIN_SECONDS_PER_DIV`, `MAX_SECONDS_PER_DIV` in `src/devices/rigol/model.rs` |
+| Channels | 1 to 4 | `validate_channel` in `src/devices/rigol/driver.rs` |
+| Averages | a power of two from 2 to 65536 | `set_averages` in `src/devices/rigol/driver.rs` |
+| Memory depth | Auto, 1k, 10k, 100k, 1M, 10M, 25M, 50M | `memory_depth_to_scpi` in `src/devices/rigol/driver.rs` |
+| Waveform | 1000 points per channel, the screen record | `SCREEN_WAVEFORM_POINTS` in `src/devices/rigol/driver.rs` |
+
+## Not supported or not confirmed
+
+- No discovery: the host or IP address is entered by hand.
+- LAN only: the SCPI client works over TCP only; there is no USB
+  (USBTMC) path.
+- The status refresh is read-heavy and reconnects for each operation, by
+  design (see the quirks above).
+- Trigger: only the edge trigger.
+- Acquire type: high resolution is read when the scope reports it, but
+  cannot be set.
+- Bandwidth limit: only off and 20 MHz; another reply is read as unknown.
+- Waveforms: the screen record only (`NORMal`, 1000 points), not the
+  acquisition memory.
+
+## Sources and licenses
+
+- DHO800/DHO900 programming guide (Rigol): the SCPI commands; comments in
+  `src/devices/rigol/model.rs` cite it as "the PDF" for the `VAVG` item
+  name and the waveform voltage formula. License: not determined.
+- DHO900 datasheet (Rigol): the V/div range (comment at
+  `MIN_VOLTS_PER_DIV`). License: not determined.
+- Runs on the DHO924S with firmware 00.01.02: the one-query-per-connection
+  rule and the 5 ms pause (comments in `src/devices/rigol/runtime.rs`).
