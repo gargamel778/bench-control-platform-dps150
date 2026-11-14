@@ -39,9 +39,11 @@ The app switches real power supplies, and it comes without any warranty
 | [FNIRSI IPS3608](docs/devices/fnirsi-ips3608.md) | power supply | USB CDC serial, FNIRSI binary protocol | `verified` | macOS 26.7.3; revision and firmware not recorded |
 | [FNIRSI FNB58](docs/devices/fnirsi-fnb58.md) | USB power meter | USB HID | `verified` | macOS 26.7.3; revision and firmware not recorded |
 
-`verified` means that the project's owner runs the instrument with the app.
-Each device page lists the protocol, the timing, the limits and what is not
-supported or not confirmed.
+All four are `verified`: the project's owner runs each of them with the app.
+In general a device is `verified` when its merge request has everything the
+`Device` template asks for, as [CONTRIBUTING.md](CONTRIBUTING.md#devices)
+says. Each device page lists the protocol, the timing, the limits and what
+is not supported or not confirmed.
 
 ## Try it without hardware
 
@@ -127,7 +129,8 @@ Contributions are licensed the same way, as
 ## Credits
 
 - Fonts: Inter and JetBrains Mono, both under the SIL Open Font License
-  1.1; versions, sources and license texts in
-  [assets/fonts/README.md](assets/fonts/README.md).
+  1.1; versions and sources in
+  [assets/fonts/README.md](assets/fonts/README.md), the license texts next
+  to the fonts.
 - Protocols: the sources of each instrument's protocol, and their licenses,
   are on its page in [docs/devices/](docs/devices/).
