@@ -9,8 +9,10 @@ crate's source or documentation and has not been run.
 - The platform the app is used with the instruments and tested on. Tried.
 - Settings: `~/Library/Application Support/benchControlPlatform/settings.toml`
   (`dirs::config_dir()` plus the folder name, `src/core/settings.rs`). Tried
-  with the folder of the old name, `homeControlPlatform`; the copy of that
-  file into the new folder is covered by tests only.
+  with the folder of the old name, `homeControlPlatform`, and on 2026-11-14
+  with the copy of that file into the new folder: a start outside demo mode
+  made the copy, the new file held every value of the old one, and the old
+  file was left unchanged.
 - Serial ports: macOS lists every USB serial device twice, as `/dev/cu.*`
   and `/dev/tty.*`. The IPS3608 auto-detection by USB ID (`2E3C:5740`)
   prefers the `/dev/cu.*` port (`src/devices/fnirsi/runtime.rs`). Tried.
@@ -112,6 +114,7 @@ cargo deny check licenses
 `cargo deny` is a tool of its own (`cargo install cargo-deny --locked`).
 The pipeline (`.gitlab-ci.yml`) runs the same four in the image
 `rust:1.94.1`. `cargo test` skips the hardware tests; they are marked
-ignored and need the instrument (see the README). On macOS all four pass at
+ignored and need the instrument (see the
+[manual](manual/README.md#hardware-tests)). On macOS all four pass at
 this commit. In the Linux container the first three passed; `cargo deny`
 was not run there.
