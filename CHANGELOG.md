@@ -1,6 +1,20 @@
 # Changelog
 ## 2026-11-14
 
+### FNB58: write gap across connections
+
+- Every write to the meter comes at least 100 ms after the previous one,
+  also when that one went to an earlier connection: before a Disconnect, a
+  Connect that replaces the running connection, a stream error, or a
+  connect that sent its start and failed. Before, the gap held within one
+  connection only, so Classic and the tab bar could send a start right
+  after the last keepalive or a failed start. A connect waits for the gap
+  before it drops the reports left from the earlier connection, so a quick
+  reconnect takes up to 100 ms longer; Connecting, Connected and errors are
+  reported as before.
+- The two hardware tests wait 200 ms before their first write: each starts
+  without knowing the last write of the test run before it.
+
 ### New interface, stage 4: FNB58 page
 
 - The FNB58 has its own page in the new interface, in place of the pinned

@@ -4,12 +4,14 @@
 //! 100 samples/s stream continuously, integrates every sample into the
 //! running totals, and emits one averaged reading per batch. A recording
 //! writes every raw sample to CSV here as well, so the UI thread does no
-//! file I/O; it ends with the session.
+//! file I/O; it ends with the session. The time of the last write to the
+//! meter outlives the sessions, so that a new start keeps the write gap to
+//! the last write of the session before.
 
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError, unbounded};
 use egui::Context;
@@ -19,7 +21,7 @@ use crate::devices::fnb58::driver::{DeviceError, Fnb58, USB_PID, USB_VID};
 use crate::devices::fnb58::model::{Fnb58Reading, Totals};
 use crate::devices::fnb58::recorder::{Recorder, RecordingStatus};
 use crate::protocol::fnb58::{SAMPLE_INTERVAL_S, Sample};
-use crate::transport::hid::{HidDeviceSummary, HidPort, find_devices};
+use crate::transport::hid::{HidDeviceSummary, HidPort, ReportPort, find_devices};
 
 /// One reading per batch, i.e. 10 readings/s for the UI.
 const BATCH_WINDOW: Duration = Duration::from_millis(100);
@@ -58,7 +60,8 @@ impl Fnb58RuntimeHandle {
     pub fn spawn(repaint_ctx: Context) -> Self {
         let (command_tx, command_rx) = unbounded();
         let (event_tx, event_rx) = unbounded();
-        let join = thread::spawn(move || worker_loop(command_rx, event_tx, repaint_ctx));
+        let open = || HidPort::open(USB_VID, USB_PID);
+        let join = thread::spawn(move || worker_loop(command_rx, event_tx, repaint_ctx, open));
 
         Self {
             sender: command_tx,
@@ -113,14 +116,14 @@ impl Drop for Fnb58RuntimeHandle {
     }
 }
 
-struct Session {
-    device: Fnb58<HidPort>,
+struct Session<P: ReportPort> {
+    device: Fnb58<P>,
     totals: Totals,
     /// Samples since connect; the reading time base.
     samples: u64,
 }
 
-impl Session {
+impl<P: ReportPort> Session<P> {
     fn reading(&mut self, samples: &[Sample]) -> Option<Fnb58Reading> {
         for sample in samples {
             self.totals.add(sample);
@@ -134,9 +137,17 @@ impl Session {
     }
 }
 
-fn worker_loop(receiver: Receiver<Fnb58Command>, sender: Sender<Fnb58Event>, repaint_ctx: Context) {
-    let mut session: Option<Session> = None;
+/// `open` opens the meter for every Connect.
+fn worker_loop<P: ReportPort>(
+    receiver: Receiver<Fnb58Command>,
+    sender: Sender<Fnb58Event>,
+    repaint_ctx: Context,
+    mut open: impl FnMut() -> io::Result<P>,
+) {
+    let mut session: Option<Session<P>> = None;
     let mut recorder: Option<Recorder> = None;
+    // Lent to every driver call that may write, in every session.
+    let mut last_write: Option<Instant> = None;
     loop {
         // While connected, reading the stream paces the loop.
         let command = if session.is_some() {
@@ -154,14 +165,20 @@ fn worker_loop(receiver: Receiver<Fnb58Command>, sender: Sender<Fnb58Event>, rep
 
         match command {
             Some(Fnb58Command::Shutdown) => break,
-            Some(command) => {
-                handle_command(command, &mut session, &mut recorder, &sender, &repaint_ctx)
-            }
+            Some(command) => handle_command(
+                command,
+                &mut session,
+                &mut recorder,
+                &mut last_write,
+                &mut open,
+                &sender,
+                &repaint_ctx,
+            ),
             None => {
                 let Some(active) = session.as_mut() else {
                     continue;
                 };
-                match active.device.read_samples(BATCH_WINDOW) {
+                match active.device.read_samples(BATCH_WINDOW, &mut last_write) {
                     Ok(samples) => {
                         record(&mut recorder, &samples, &sender, &repaint_ctx);
                         if let Some(reading) = active.reading(&samples) {
@@ -192,10 +209,12 @@ fn emit(sender: &Sender<Fnb58Event>, repaint_ctx: &Context, event: Fnb58Event) {
     repaint_ctx.request_repaint();
 }
 
-fn handle_command(
+fn handle_command<P: ReportPort>(
     command: Fnb58Command,
-    session: &mut Option<Session>,
+    session: &mut Option<Session<P>>,
     recorder: &mut Option<Recorder>,
+    last_write: &mut Option<Instant>,
+    open: &mut impl FnMut() -> io::Result<P>,
     sender: &Sender<Fnb58Event>,
     repaint_ctx: &Context,
 ) {
@@ -217,7 +236,7 @@ fn handle_command(
                 repaint_ctx,
                 Fnb58Event::ConnectionStateChanged(ConnectionState::Connecting),
             );
-            match connect() {
+            match connect(open, last_write) {
                 Ok((mut connected, samples)) => {
                     let reading = connected.reading(&samples);
                     *session = Some(connected);
@@ -357,9 +376,15 @@ fn end_recording<W: Write>(
     emit(sender, repaint_ctx, Fnb58Event::Notice(message));
 }
 
-fn connect() -> Result<(Session, Vec<Sample>), DeviceError> {
-    let mut device = Fnb58::connect(STALL_TIMEOUT)?;
-    let samples = device.wait_for_stream(BATCH_WINDOW)?;
+/// Opens the meter and waits for its stream. `last_write` is the worker's
+/// time of the last write to a meter; a failed connect updates it too.
+fn connect<P: ReportPort>(
+    open: impl FnOnce() -> io::Result<P>,
+    last_write: &mut Option<Instant>,
+) -> Result<(Session<P>, Vec<Sample>), DeviceError> {
+    let mut device = Fnb58::new(open()?, STALL_TIMEOUT);
+    device.start(last_write)?;
+    let samples = device.wait_for_stream(BATCH_WINDOW, last_write)?;
     let session = Session {
         device,
         totals: Totals::default(),
@@ -374,16 +399,21 @@ mod tests {
     use std::io::{self, BufWriter, Write};
     use std::path::PathBuf;
     use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
+    use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
 
-    use crossbeam_channel::{Receiver, unbounded};
+    use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 
     use super::{
         Fnb58Command, Fnb58Event, Fnb58RuntimeHandle, record, start_recording, stop_recording,
+        worker_loop,
     };
     use crate::core::types::ConnectionState;
+    use crate::devices::fnb58::driver::WRITE_GAP;
     use crate::devices::fnb58::recorder::{CSV_HEADER, Recorder};
-    use crate::protocol::fnb58::Sample;
+    use crate::protocol::fnb58::{CMD_KEEPALIVE, CMD_START, Sample, data_report};
+    use crate::transport::hid::ReportPort;
     use egui::Context;
 
     /// Appends to a buffer the test keeps; fails once `room` bytes are used.
@@ -562,6 +592,262 @@ mod tests {
         }
     }
 
+    /// Every write attempt to any meter, with the time it was made.
+    type WriteLog = Arc<Mutex<Vec<(Instant, u8)>>>;
+
+    /// Commands a port queues for the worker once, when something happens.
+    type Hook = Option<(Sender<Fnb58Command>, Vec<Fnb58Command>)>;
+
+    fn fire(hook: &mut Hook) {
+        if let Some((commands, queued)) = hook.take() {
+            for command in queued {
+                commands.send(command).unwrap();
+            }
+        }
+    }
+
+    /// One meter as the worker sees it. Nothing is queued before the first
+    /// write; after it, `data` data reports, then silence for the read's
+    /// timeout, or an error once `fail_reads_after` writes have been seen.
+    /// Silence makes the keepalive go out at the end of a read window, so
+    /// the worker turns at once to the commands `on_keepalive` queues then.
+    struct ScriptedPort {
+        data: usize,
+        fail_reads_after: usize,
+        refuse_writes: bool,
+        on_keepalive: Hook,
+        on_read_error: Hook,
+        writes: usize,
+        log: WriteLog,
+    }
+
+    impl ReportPort for ScriptedPort {
+        fn write_report(&mut self, report: &[u8]) -> io::Result<()> {
+            self.log.lock().unwrap().push((Instant::now(), report[1]));
+            self.writes += 1;
+            if report[1] == CMD_KEEPALIVE {
+                fire(&mut self.on_keepalive);
+            }
+            if self.refuse_writes {
+                return Err(io::Error::other("write refused"));
+            }
+            Ok(())
+        }
+
+        fn read_report(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
+            if self.writes > 0 && self.data > 0 {
+                self.data -= 1;
+                let report = data_report(&[(500_000, 10_000, 600, 0, 250); 4]);
+                buf[..report.len()].copy_from_slice(&report);
+                return Ok(report.len());
+            }
+            if self.writes >= self.fail_reads_after {
+                fire(&mut self.on_read_error);
+                return Err(io::Error::other("meter gone"));
+            }
+            thread::sleep(timeout);
+            Ok(0)
+        }
+    }
+
+    /// A meter that streams one report after the start, then stays silent.
+    fn meter(log: &WriteLog) -> ScriptedPort {
+        ScriptedPort {
+            data: 1,
+            fail_reads_after: usize::MAX,
+            refuse_writes: false,
+            on_keepalive: None,
+            on_read_error: None,
+            writes: 0,
+            log: Arc::clone(log),
+        }
+    }
+
+    /// Runs the worker on its own thread, opening `ports` one per Connect.
+    /// Commands queued before the call wait for it, so no read slips in
+    /// between them.
+    fn spawn_worker(
+        ports: Vec<ScriptedPort>,
+        commands: Receiver<Fnb58Command>,
+    ) -> (Receiver<Fnb58Event>, JoinHandle<()>) {
+        let (event_tx, event_rx) = unbounded();
+        let mut ports = ports.into_iter();
+        let open = move || Ok(ports.next().expect("one port per Connect"));
+        let join = thread::spawn(move || {
+            worker_loop(commands, event_tx, Context::default(), open);
+        });
+        (event_rx, join)
+    }
+
+    /// Events up to the worker's end; fails after 5 s without an event.
+    fn events_to_end(events: &Receiver<Fnb58Event>) -> Vec<Fnb58Event> {
+        let mut seen = Vec::new();
+        loop {
+            match events.recv_timeout(Duration::from_secs(5)) {
+                Ok(event) => seen.push(event),
+                Err(RecvTimeoutError::Disconnected) => return seen,
+                Err(RecvTimeoutError::Timeout) => panic!("no event for 5 s after {seen:?}"),
+            }
+        }
+    }
+
+    fn states(events: &[Fnb58Event]) -> Vec<ConnectionState> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                Fnb58Event::ConnectionStateChanged(state) => Some(state.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The commands written, after checking that each came at least
+    /// `WRITE_GAP` after the one before, whichever meter it went to.
+    fn spaced_writes(log: &WriteLog) -> Vec<u8> {
+        let log = log.lock().unwrap();
+        for pair in log.windows(2) {
+            let gap = pair[1].0.duration_since(pair[0].0);
+            assert!(
+                gap >= WRITE_GAP,
+                "{:#04x} only {gap:?} after {:#04x}: {log:?}",
+                pair[1].1,
+                pair[0].1
+            );
+        }
+        log.iter().map(|(_, kind)| *kind).collect()
+    }
+
+    #[test]
+    fn a_connect_after_a_disconnect_keeps_the_write_gap_to_the_last_keepalive() {
+        use ConnectionState::{Connected, Connecting, Disconnected};
+        use Fnb58Command::{Connect, Disconnect, Shutdown};
+
+        let log = WriteLog::default();
+        let (commands, queue) = unbounded();
+        let ports = vec![
+            ScriptedPort {
+                on_keepalive: Some((commands.clone(), vec![Disconnect, Connect, Shutdown])),
+                ..meter(&log)
+            },
+            meter(&log),
+        ];
+        commands.send(Connect).unwrap();
+        let (events, join) = spawn_worker(ports, queue);
+        let events = events_to_end(&events);
+        join.join().unwrap();
+
+        assert_eq!(
+            states(&events),
+            [
+                Connecting,
+                Connected,
+                Disconnected,
+                Connecting,
+                Connected
+            ]
+        );
+        assert_eq!(spaced_writes(&log), [CMD_START, CMD_KEEPALIVE, CMD_START]);
+    }
+
+    #[test]
+    fn a_connect_that_replaces_a_session_keeps_the_write_gap_to_its_last_keepalive() {
+        use ConnectionState::{Connected, Connecting};
+        use Fnb58Command::{Connect, Shutdown};
+
+        let log = WriteLog::default();
+        let (commands, queue) = unbounded();
+        let ports = vec![
+            ScriptedPort {
+                on_keepalive: Some((commands.clone(), vec![Connect, Shutdown])),
+                ..meter(&log)
+            },
+            meter(&log),
+        ];
+        commands.send(Connect).unwrap();
+        let (events, join) = spawn_worker(ports, queue);
+        let events = events_to_end(&events);
+        join.join().unwrap();
+
+        assert_eq!(states(&events), [Connecting, Connected, Connecting, Connected]);
+        assert_eq!(spaced_writes(&log), [CMD_START, CMD_KEEPALIVE, CMD_START]);
+    }
+
+    #[test]
+    fn a_failed_connect_counts_for_the_write_gap() {
+        use ConnectionState::{Connected, Connecting, Error};
+        use Fnb58Command::{Connect, Shutdown};
+
+        let log = WriteLog::default();
+        let ports = vec![
+            ScriptedPort {
+                refuse_writes: true,
+                ..meter(&log)
+            },
+            // The start goes out, then the meter is gone.
+            ScriptedPort {
+                data: 0,
+                fail_reads_after: 1,
+                ..meter(&log)
+            },
+            meter(&log),
+        ];
+        let (commands, queue) = unbounded();
+        for command in [Connect, Connect, Connect, Shutdown] {
+            commands.send(command).unwrap();
+        }
+        let (events, join) = spawn_worker(ports, queue);
+        let events = events_to_end(&events);
+        join.join().unwrap();
+
+        assert_eq!(
+            states(&events),
+            [
+                Connecting,
+                Error("USB HID I/O failed: write refused".to_string()),
+                Connecting,
+                Error("USB HID I/O failed: meter gone".to_string()),
+                Connecting,
+                Connected
+            ]
+        );
+        assert_eq!(spaced_writes(&log), [CMD_START, CMD_START, CMD_START]);
+    }
+
+    #[test]
+    fn a_connect_after_a_stream_error_keeps_the_write_gap_to_the_last_keepalive() {
+        use ConnectionState::{Connected, Connecting, Error};
+        use Fnb58Command::{Connect, Shutdown};
+
+        let log = WriteLog::default();
+        let (commands, queue) = unbounded();
+        // Streams one report, stays silent until the keepalive (1 s after
+        // the start), then is gone.
+        let ports = vec![
+            ScriptedPort {
+                fail_reads_after: 2,
+                on_read_error: Some((commands.clone(), vec![Connect, Shutdown])),
+                ..meter(&log)
+            },
+            meter(&log),
+        ];
+        commands.send(Connect).unwrap();
+        let (events, join) = spawn_worker(ports, queue);
+        let events = events_to_end(&events);
+        join.join().unwrap();
+
+        assert_eq!(
+            states(&events),
+            [
+                Connecting,
+                Connected,
+                Error("USB HID I/O failed: meter gone".to_string()),
+                Connecting,
+                Connected
+            ]
+        );
+        assert_eq!(spaced_writes(&log), [CMD_START, CMD_KEEPALIVE, CMD_START]);
+    }
+
     /// Readings and connection states over `duration`.
     fn collect(runtime: &Fnb58RuntimeHandle, duration: Duration) -> Vec<Fnb58Event> {
         let deadline = Instant::now() + duration;
@@ -581,6 +867,9 @@ mod tests {
     #[test]
     #[ignore = "needs an FNB58 on USB"]
     fn fnb58_runtime_session() {
+        // A new worker does not know the last write of a test run just
+        // before (the README runs them back to back), so keep the gap to it.
+        thread::sleep(2 * WRITE_GAP);
         let runtime = Fnb58RuntimeHandle::spawn(Context::default());
         runtime.send(Fnb58Command::RefreshDevices);
         match runtime.receiver().recv().unwrap() {

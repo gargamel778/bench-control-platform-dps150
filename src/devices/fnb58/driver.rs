@@ -8,7 +8,9 @@
 //! The firmware freezes (display included, until a power cycle) when output
 //! reports arrive back to back, and the `0x81` request is reported to reboot
 //! or freeze some firmware versions. The driver therefore never sends `0x81`
-//! and spaces every write by at least `WRITE_GAP`. There is no stop request;
+//! and spaces every write by at least `WRITE_GAP` from the previous one. The
+//! caller keeps the time of that write and lends it to every call that may
+//! write, so the gap holds across connections too. There is no stop request;
 //! the meter stops streaming on its own once keepalives stop.
 
 use std::thread;
@@ -17,7 +19,7 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 use crate::protocol::fnb58::{self, CMD_KEEPALIVE, CMD_START, REPORT_LEN, Sample};
-use crate::transport::hid::{HidPort, ReportPort};
+use crate::transport::hid::ReportPort;
 
 pub const USB_VID: u16 = 0x2E3C;
 pub const USB_PID: u16 = 0x5558;
@@ -25,7 +27,7 @@ pub const USB_PID: u16 = 0x5558;
 /// Keepalive period; firmware tested here streams without gaps at 1 s.
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(1);
 /// Minimum spacing between output reports (other FNB58 tools use 50-100 ms).
-const WRITE_GAP: Duration = Duration::from_millis(100);
+pub(crate) const WRITE_GAP: Duration = Duration::from_millis(100);
 /// Upper bound for draining reports left over from an earlier session.
 const DRAIN_LIMIT: usize = 256;
 
@@ -40,18 +42,7 @@ pub enum DeviceError {
 pub struct Fnb58<P: ReportPort> {
     port: P,
     stall_timeout: Duration,
-    last_write: Option<Instant>,
     last_data: Instant,
-}
-
-impl Fnb58<HidPort> {
-    /// Opens the first FNB58 and requests the sample stream.
-    pub fn connect(stall_timeout: Duration) -> Result<Self, DeviceError> {
-        let port = HidPort::open(USB_VID, USB_PID)?;
-        let mut device = Self::new(port, stall_timeout);
-        device.start()?;
-        Ok(device)
-    }
 }
 
 impl<P: ReportPort> Fnb58<P> {
@@ -59,29 +50,36 @@ impl<P: ReportPort> Fnb58<P> {
         Self {
             port,
             stall_timeout,
-            last_write: None,
             last_data: Instant::now(),
         }
     }
 
     /// Drops reports still queued from an earlier session (the meter keeps
     /// streaming for a while after a disconnect), then requests the stream.
-    pub fn start(&mut self) -> Result<(), DeviceError> {
+    /// `last_write` is the time of the previous write to a meter, by this
+    /// device or an earlier one; every write here updates it.
+    pub fn start(&mut self, last_write: &mut Option<Instant>) -> Result<(), DeviceError> {
+        // Wait before draining, so that the start follows the drain at once.
+        wait_for_write_gap(*last_write);
         let mut report = [0; REPORT_LEN];
         for _ in 0..DRAIN_LIMIT {
             if self.port.read_report(&mut report, Duration::ZERO)? == 0 {
                 break;
             }
         }
-        self.send(CMD_START)?;
+        self.send(CMD_START, last_write)?;
         self.last_data = Instant::now();
         Ok(())
     }
 
     /// Waits until samples arrive after `start`, or the stall timeout.
-    pub fn wait_for_stream(&mut self, window: Duration) -> Result<Vec<Sample>, DeviceError> {
+    pub fn wait_for_stream(
+        &mut self,
+        window: Duration,
+        last_write: &mut Option<Instant>,
+    ) -> Result<Vec<Sample>, DeviceError> {
         loop {
-            let samples = self.read_samples(window)?;
+            let samples = self.read_samples(window, last_write)?;
             if !samples.is_empty() {
                 return Ok(samples);
             }
@@ -90,16 +88,17 @@ impl<P: ReportPort> Fnb58<P> {
 
     /// Collects the samples that arrive within `window`, sending the
     /// keepalive when it is due. Non-data and corrupt reports are skipped.
-    pub fn read_samples(&mut self, window: Duration) -> Result<Vec<Sample>, DeviceError> {
+    pub fn read_samples(
+        &mut self,
+        window: Duration,
+        last_write: &mut Option<Instant>,
+    ) -> Result<Vec<Sample>, DeviceError> {
         let deadline = Instant::now() + window;
         let mut samples = Vec::new();
         let mut report = [0; REPORT_LEN];
         loop {
-            if self
-                .last_write
-                .is_none_or(|sent| sent.elapsed() >= KEEPALIVE_INTERVAL)
-            {
-                self.send(CMD_KEEPALIVE)?;
+            if last_write.is_none_or(|sent| sent.elapsed() >= KEEPALIVE_INTERVAL) {
+                self.send(CMD_KEEPALIVE, last_write)?;
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -117,18 +116,23 @@ impl<P: ReportPort> Fnb58<P> {
         Ok(samples)
     }
 
-    fn send(&mut self, kind: u8) -> Result<(), DeviceError> {
-        if let Some(sent) = self.last_write {
-            let since = sent.elapsed();
-            if since < WRITE_GAP {
-                thread::sleep(WRITE_GAP - since);
-            }
-        }
+    fn send(&mut self, kind: u8, last_write: &mut Option<Instant>) -> Result<(), DeviceError> {
+        wait_for_write_gap(*last_write);
         tracing::debug!(kind, "FNB58 TX");
         let result = self.port.write_report(&fnb58::command(kind));
         // A failed write still counts for pacing.
-        self.last_write = Some(Instant::now());
+        *last_write = Some(Instant::now());
         result.map_err(DeviceError::from)
+    }
+}
+
+/// Sleeps until `WRITE_GAP` after `last_write` is over.
+fn wait_for_write_gap(last_write: Option<Instant>) {
+    if let Some(sent) = last_write {
+        let since = sent.elapsed();
+        if since < WRITE_GAP {
+            thread::sleep(WRITE_GAP - since);
+        }
     }
 }
 
@@ -138,16 +142,19 @@ mod tests {
     use std::collections::VecDeque;
     use std::io;
     use std::rc::Rc;
+    use std::thread;
     use std::time::{Duration, Instant};
 
-    use super::{DeviceError, Fnb58, KEEPALIVE_INTERVAL, WRITE_GAP};
+    use super::{DeviceError, Fnb58, KEEPALIVE_INTERVAL, USB_PID, USB_VID, WRITE_GAP};
     use crate::protocol::fnb58::{CMD_KEEPALIVE, CMD_START, command, data_report};
-    use crate::transport::hid::ReportPort;
+    use crate::transport::hid::{HidPort, ReportPort};
 
-    /// Serves queued reports and records every report written.
+    /// Serves queued reports, records every report written and when it was
+    /// first read.
     struct FakePort {
         incoming: VecDeque<Vec<u8>>,
         written: Rc<RefCell<Vec<u8>>>,
+        first_read: Option<Instant>,
     }
 
     impl ReportPort for FakePort {
@@ -158,6 +165,7 @@ mod tests {
         }
 
         fn read_report(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
+            self.first_read.get_or_insert_with(Instant::now);
             match self.incoming.pop_front() {
                 Some(report) => {
                     buf[..report.len()].copy_from_slice(&report);
@@ -176,6 +184,7 @@ mod tests {
         let port = FakePort {
             incoming: incoming.into(),
             written: Rc::clone(&written),
+            first_read: None,
         };
         (Fnb58::new(port, Duration::from_millis(30)), written)
     }
@@ -187,9 +196,30 @@ mod tests {
     #[test]
     fn start_drains_old_reports_and_sends_only_the_start_request() {
         let (mut device, written) = fake_device(vec![data(500_000), data(500_000)]);
-        device.start().unwrap();
+        device.start(&mut None).unwrap();
         assert_eq!(*written.borrow(), vec![CMD_START]);
         assert!(device.port.incoming.is_empty());
+    }
+
+    #[test]
+    fn start_keeps_the_write_gap_to_a_write_of_an_earlier_device() {
+        let (mut device, written) = fake_device(Vec::new());
+        let earlier = Instant::now();
+        let mut last_write = Some(earlier);
+        device.start(&mut last_write).unwrap();
+        assert_eq!(*written.borrow(), vec![CMD_START]);
+        // The start waited for the gap and is now the last write.
+        assert!(last_write.unwrap().duration_since(earlier) >= WRITE_GAP);
+    }
+
+    #[test]
+    fn start_waits_for_the_gap_before_it_drains() {
+        let (mut device, _) = fake_device(vec![data(500_000)]);
+        let earlier = Instant::now();
+        device.start(&mut Some(earlier)).unwrap();
+        // Reports that arrive during the wait are drained, not read later.
+        let first_read = device.port.first_read.unwrap();
+        assert!(first_read.duration_since(earlier) >= WRITE_GAP);
     }
 
     #[test]
@@ -198,9 +228,11 @@ mod tests {
         corrupt[63] ^= 1;
         let info = command(0x03).to_vec();
         let (mut device, written) = fake_device(vec![data(500_000), info, corrupt, data(512_000)]);
-        device.last_write = Some(Instant::now());
+        let mut last_write = Some(Instant::now());
 
-        let samples = device.read_samples(Duration::from_millis(20)).unwrap();
+        let samples = device
+            .read_samples(Duration::from_millis(20), &mut last_write)
+            .unwrap();
         assert_eq!(samples.len(), 8);
         assert!((samples[0].voltage - 5.0).abs() < 1e-9);
         assert!((samples[7].voltage - 5.12).abs() < 1e-9);
@@ -212,20 +244,24 @@ mod tests {
     fn sends_paced_keepalive_when_due() {
         let (mut device, written) = fake_device(vec![data(500_000)]);
         let sent = Instant::now();
-        device.last_write = sent.checked_sub(KEEPALIVE_INTERVAL);
-        device.read_samples(Duration::from_millis(5)).unwrap();
+        let mut last_write = sent.checked_sub(KEEPALIVE_INTERVAL);
+        device
+            .read_samples(Duration::from_millis(5), &mut last_write)
+            .unwrap();
         assert_eq!(*written.borrow(), vec![CMD_KEEPALIVE]);
 
         // A second write right away waits for the write gap.
-        device.send(CMD_KEEPALIVE).unwrap();
+        device.send(CMD_KEEPALIVE, &mut last_write).unwrap();
         assert!(sent.elapsed() >= WRITE_GAP);
     }
 
     #[test]
     fn silence_beyond_the_stall_timeout_is_an_error() {
         let (mut device, _) = fake_device(Vec::new());
-        device.last_write = Some(Instant::now());
-        let err = device.read_samples(Duration::from_millis(40)).unwrap_err();
+        let mut last_write = Some(Instant::now());
+        let err = device
+            .read_samples(Duration::from_millis(40), &mut last_write)
+            .unwrap_err();
         assert!(matches!(err, DeviceError::Stalled(_)));
     }
 
@@ -234,11 +270,23 @@ mod tests {
     #[test]
     #[ignore = "needs an FNB58 on USB"]
     fn fnb58_hardware_stream() {
-        let mut device = Fnb58::connect(Duration::from_secs(2)).unwrap();
-        let mut samples = device.wait_for_stream(Duration::from_millis(100)).unwrap();
+        // This test does not know the last write of a test run just before
+        // it (the README runs both back to back), so keep the gap to it.
+        thread::sleep(2 * WRITE_GAP);
+        let port = HidPort::open(USB_VID, USB_PID).unwrap();
+        let mut device = Fnb58::new(port, Duration::from_secs(2));
+        let mut last_write = None;
+        device.start(&mut last_write).unwrap();
+        let mut samples = device
+            .wait_for_stream(Duration::from_millis(100), &mut last_write)
+            .unwrap();
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(2) {
-            samples.extend(device.read_samples(Duration::from_millis(100)).unwrap());
+            samples.extend(
+                device
+                    .read_samples(Duration::from_millis(100), &mut last_write)
+                    .unwrap(),
+            );
         }
         // 100 samples/s.
         assert!(samples.len() >= 180, "only {} samples", samples.len());

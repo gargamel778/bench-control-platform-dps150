@@ -80,7 +80,9 @@ front panel is released.
 
 The FNB58 is a composite USB device (mass storage, CDC, HID); only the
 64-byte HID reports carry measurements. The app sends a single `0x82` start
-request and a `0x83` keepalive every second, at least 100 ms apart. It never
+request and a `0x83` keepalive every second. Every write comes at least
+100 ms after the previous one, also when that one went to an earlier
+connection (before a disconnect, a reconnect or a failed connect). It never
 sends the `0x81` probe that other tools use: on the tested meter, `0x81`
 followed by back-to-back requests froze the firmware until a power cycle.
 
