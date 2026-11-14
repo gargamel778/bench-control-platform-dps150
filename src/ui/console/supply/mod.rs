@@ -1,5 +1,6 @@
 //! The supply pages of the new interface: the HM310T and the IPS3608.
 
+pub mod header;
 pub mod layout;
 pub mod pending;
 pub mod values;
@@ -84,7 +85,9 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
                 ..Edges::default()
             };
             let none = Edges::default();
-            region(ui, r.header, "supply.region.header", p.bg1, bottom, |_| {});
+            region(ui, r.header, "supply.region.header", p.bg1, bottom, |ui| {
+                header::show(app, ui, kind)
+            });
             region(
                 ui,
                 r.readouts,
@@ -229,7 +232,7 @@ mod tests {
     }
 
     /// The messages of the log entries at `LogLevel::Warn`.
-    fn warnings(bench: &Bench) -> Vec<String> {
+    pub(super) fn warnings(bench: &Bench) -> Vec<String> {
         let entries = bench.app.logs.entries().iter();
         let warned = entries.filter(|entry| entry.level == LogLevel::Warn);
         warned.map(|entry| entry.message.clone()).collect()
