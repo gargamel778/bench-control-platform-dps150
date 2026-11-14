@@ -111,6 +111,21 @@ pub fn measurement(kind: MeasurementKind, value: f64) -> String {
     }
 }
 
+/// Hours, minutes and whole seconds: `00:03:12`, `123:45:59`; the hours do not wrap. `--` if not
+/// finite; below zero as zero.
+pub fn hms(seconds: f64) -> String {
+    if !seconds.is_finite() {
+        return "--".to_string();
+    }
+    let total = seconds.max(0.0) as u64;
+    format!(
+        "{:02}:{:02}:{:02}",
+        total / 3600,
+        total / 60 % 60,
+        total % 60
+    )
+}
+
 /// A typed value in `unit`. `None` if the text is not a finite number in that unit.
 pub fn parse_value(text: &str, unit: &str) -> Option<f64> {
     let text = text.trim();
@@ -217,6 +232,17 @@ mod tests {
         // Below the smallest prefix the text stays readable.
         assert_eq!(si_short(-1e-15, "V"), "-0.001 pV");
         assert_eq!(si_short(f64::NAN, "V"), "--");
+    }
+
+    #[test]
+    fn hms_formats_hours_minutes_and_seconds() {
+        assert_eq!(hms(0.0), "00:00:00");
+        assert_eq!(hms(192.9), "00:03:12");
+        assert_eq!(hms(3725.9), "01:02:05");
+        assert_eq!(hms(445_559.0), "123:45:59");
+        assert_eq!(hms(-1.0), "00:00:00");
+        assert_eq!(hms(f64::NAN), "--");
+        assert_eq!(hms(f64::INFINITY), "--");
     }
 
     #[test]

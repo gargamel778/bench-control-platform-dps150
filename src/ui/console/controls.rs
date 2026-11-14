@@ -86,6 +86,8 @@ pub struct Edit {
 pub enum Look {
     Plain,
     Selected,
+    /// Red: a button that ends something ("Stop recording").
+    Danger,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,6 +291,7 @@ fn paint_button(ui: &Ui, rect: Rect, response: &Response, look: Look, radius: u8
         Look::Plain if response.hovered() => (p.bg3, p.line, p.text),
         Look::Plain => (p.bg2, p.line, p.text),
         Look::Selected => (p.sel_bg, p.sel_line, p.sel_text),
+        Look::Danger => (p.bad_bg, p.bad_line, p.bad),
     };
     ui.painter().rect(
         rect,

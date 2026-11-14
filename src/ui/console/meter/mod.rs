@@ -1,10 +1,13 @@
 //! The FNB58 page of the new interface: the USB meter's console.
 
+pub mod header;
 pub mod layout;
 
 use eframe::egui::{self, Context, Frame};
 
 use crate::app::HomeControlApp;
+use crate::core::types::ConnectionState;
+use crate::ui::console::arming;
 use crate::ui::console::theme::palette;
 use crate::ui::console::widgets::{Edges, region};
 
@@ -58,7 +61,9 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
                 ..Edges::default()
             };
             let none = Edges::default();
-            region(ui, r.header, "meter.region.header", p.bg1, bottom, |_| {});
+            region(ui, r.header, "meter.region.header", p.bg1, bottom, |ui| {
+                header::show(app, ui)
+            });
             region(
                 ui,
                 r.readouts,
@@ -70,6 +75,36 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
             region(ui, r.trend, "meter.region.trend", p.bg1, none, |_| {});
             region(ui, r.side, "meter.region.side", p.bg1, left, |_| {});
         });
+}
+
+/// A click on Connect / Disconnect at `now`: nothing if `arming::too_soon(connect_clicked, now)`;
+/// else `disconnect_fnb58()` while connected, nothing while connecting, else `connect_fnb58()`.
+/// `connect_clicked = Some(now)` in every case.
+pub(crate) fn connect_click(app: &mut HomeControlApp, now: f64) {
+    let last = app.console.meter.connect_clicked.replace(now);
+    if arming::too_soon(last, now) {
+        return;
+    }
+    match app.fnb58_connection {
+        ConnectionState::Connected => app.disconnect_fnb58(),
+        ConnectionState::Connecting => {}
+        ConnectionState::Disconnected | ConnectionState::Error(_) => app.connect_fnb58(),
+    }
+}
+
+/// A click on Record / Stop recording at `now`: nothing if too soon; else `stop_fnb58_recording()`
+/// while the worker reports a recording, `start_fnb58_recording()` while connected, else nothing.
+/// `record_clicked = Some(now)` in every case.
+pub(crate) fn record_click(app: &mut HomeControlApp, now: f64) {
+    let last = app.console.meter.record_clicked.replace(now);
+    if arming::too_soon(last, now) {
+        return;
+    }
+    if app.fnb58_recording.is_some() {
+        app.stop_fnb58_recording();
+    } else if app.fnb58_connection == ConnectionState::Connected {
+        app.start_fnb58_recording();
+    }
 }
 
 #[cfg(test)]
