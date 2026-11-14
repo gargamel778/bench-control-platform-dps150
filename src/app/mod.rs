@@ -224,6 +224,8 @@ pub struct HomeControlApp {
     pub(crate) fnirsi_opp_input: String,
     /// By `SupplyKind::index`: a snapshot arrived since this supply last connected.
     pub(crate) supply_fresh: [bool; 2],
+    /// By `SupplyKind::index`: the last 15 minutes of readings, oldest first, for the trend.
+    pub(crate) supply_history: [VecDeque<supplies::SupplySample>; 2],
     // FNIRSI FNB58
     pub(crate) fnb58_runtime: Fnb58RuntimeHandle,
     pub(crate) fnb58_connection: ConnectionState,
@@ -349,6 +351,7 @@ impl HomeControlApp {
             fnirsi_ocp_input: String::new(),
             fnirsi_opp_input: String::new(),
             supply_fresh: [false; 2],
+            supply_history: [VecDeque::new(), VecDeque::new()],
             fnb58_runtime,
             fnb58_connection: ConnectionState::Disconnected,
             fnb58_devices: Vec::new(),
@@ -1437,6 +1440,8 @@ impl HomeControlApp {
             }
         }
 
+        // Several snapshots of one supply in one frame give one history entry, the newest.
+        let mut hanmatek_sampled = false;
         while let Ok(event) = self.hanmatek_runtime.receiver().try_recv() {
             match event {
                 HanmatekEvent::ConnectionStateChanged(state) => {
@@ -1447,6 +1452,8 @@ impl HomeControlApp {
                         }
                         ConnectionState::Connected => {
                             self.supply_fresh[supplies::SupplyKind::Hanmatek.index()] = false;
+                            self.supply_history[supplies::SupplyKind::Hanmatek.index()].clear();
+                            hanmatek_sampled = false;
                             self.record("hanmatek", LogLevel::Info, "Connected");
                         }
                         ConnectionState::Disconnected => {
@@ -1468,6 +1475,7 @@ impl HomeControlApp {
                     }
                     self.hanmatek_snapshot = Some(snapshot);
                     self.supply_fresh[supplies::SupplyKind::Hanmatek.index()] = true;
+                    hanmatek_sampled = true;
                     self.status = "Hanmatek status updated.".to_string();
                 }
                 HanmatekEvent::Notice(message) => {
@@ -1476,7 +1484,12 @@ impl HomeControlApp {
                 }
             }
         }
+        if hanmatek_sampled {
+            let now = ctx.input(|input| input.time);
+            self.record_supply_sample(supplies::SupplyKind::Hanmatek, now);
+        }
 
+        let mut fnirsi_sampled = false;
         while let Ok(event) = self.fnirsi_runtime.receiver().try_recv() {
             match event {
                 FnirsiEvent::ConnectionStateChanged(state) => {
@@ -1487,6 +1500,8 @@ impl HomeControlApp {
                         }
                         ConnectionState::Connected => {
                             self.supply_fresh[supplies::SupplyKind::Fnirsi.index()] = false;
+                            self.supply_history[supplies::SupplyKind::Fnirsi.index()].clear();
+                            fnirsi_sampled = false;
                             self.record("fnirsi", LogLevel::Info, "Connected");
                         }
                         ConnectionState::Disconnected => {
@@ -1519,6 +1534,7 @@ impl HomeControlApp {
                     }
                     self.fnirsi_snapshot = Some(snapshot);
                     self.supply_fresh[supplies::SupplyKind::Fnirsi.index()] = true;
+                    fnirsi_sampled = true;
                     self.status = "IPS3608 status updated.".to_string();
                 }
                 FnirsiEvent::Notice(message) => {
@@ -1526,6 +1542,10 @@ impl HomeControlApp {
                     self.record("fnirsi", LogLevel::Info, message);
                 }
             }
+        }
+        if fnirsi_sampled {
+            let now = ctx.input(|input| input.time);
+            self.record_supply_sample(supplies::SupplyKind::Fnirsi, now);
         }
 
         while let Ok(event) = self.fnb58_runtime.receiver().try_recv() {

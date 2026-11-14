@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
 
 use super::capture::{DemoState, DemoVariant};
-use super::supplies::SupplyKind;
+use super::supplies::{SupplyKind, SupplySample};
 use super::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
 use crate::core::logging::LogLevel;
 use crate::core::types::ConnectionState;
@@ -24,6 +24,8 @@ use crate::devices::rigol::model::{
 use crate::transport::hid::HidDeviceSummary;
 use crate::ui::console::scope::InspectorTab;
 
+const HANMATEK_PORT_WIDE: &str = "/dev/cu.usbserial-A50285BI";
+const FNIRSI_PORT_WIDE: &str = "/dev/cu.usbmodem1420112345";
 const RIGOL_HOST: &str = "192.168.1.50";
 const HANMATEK_PORT: &str = "/dev/cu.usbserial-1420";
 const FNIRSI_PORT: &str = "/dev/cu.usbmodem14201";
@@ -49,6 +51,11 @@ const WAVE_STEP_S: f64 = 2e-6;
 const METER_READINGS: usize = 600;
 const METER_VOLTAGE: f64 = 5.0812;
 const METER_CURRENT: f64 = 0.4213;
+
+/// Supply history: the last 15 minutes, two entries per second, ending now.
+const SUPPLY_SAMPLES: usize = 1800;
+const SUPPLY_FIRST_T: f64 = -899.5;
+const SUPPLY_STEP_S: f64 = 0.5;
 
 pub(crate) fn rigol_snapshot() -> RigolSnapshot {
     let on = |channel: u8, offset: f64, limit: BandwidthLimit| ChannelSnapshot {
@@ -412,6 +419,57 @@ fn meter_current(s: f64) -> f64 {
     }
 }
 
+/// 15 minutes of readings of `kind` that end at its demo snapshot. The load
+/// follows the mockup (`psuData`); a fixed ripple stands in for its noise.
+pub(crate) fn supply_history(kind: SupplyKind) -> Vec<SupplySample> {
+    (0..SUPPLY_SAMPLES)
+        .map(|index| {
+            let n = index as f64;
+            let share = n / (SUPPLY_SAMPLES - 1) as f64;
+            let (voltage, current) = match kind {
+                SupplyKind::Hanmatek => {
+                    let load = if share < 0.4 { 0.300 } else { 0.482 };
+                    (
+                        12.0 + 0.002 * (n * 1.3).sin(),
+                        load + 0.003 * (n * 0.7).sin(),
+                    )
+                }
+                SupplyKind::Fnirsi => ips_reading(share, n),
+            };
+            SupplySample {
+                t: SUPPLY_FIRST_T + SUPPLY_STEP_S * n,
+                voltage,
+                current,
+                power: voltage * current,
+            }
+        })
+        .collect()
+}
+
+/// IPS3608 at `share` of the 15 minutes: the load asks for more and more
+/// current until the 1.2 A limit holds it and the voltage drops.
+fn ips_reading(share: f64, n: f64) -> (f64, f64) {
+    const LIMIT: f64 = 1.2;
+    let demand = if share < 0.22 {
+        0.35
+    } else if share < 0.5 {
+        0.8
+    } else if share < 0.62 {
+        0.8 + (share - 0.5) / 0.12 * 0.55
+    } else {
+        1.35
+    };
+    if demand > LIMIT {
+        let voltage = 5.0 - (demand - LIMIT) * 0.92 + 0.002 * (n * 1.3).sin();
+        (voltage, LIMIT + 0.001 * (n * 0.7).sin())
+    } else {
+        (
+            5.0 + 0.0015 * (n * 1.3).sin(),
+            demand + 0.004 * (n * 0.7).sin(),
+        )
+    }
+}
+
 pub(crate) fn fnb58_recording() -> RecordingStatus {
     RecordingStatus {
         path: PathBuf::from(RECORDING_FILE),
@@ -467,6 +525,10 @@ pub(crate) fn apply(app: &mut HomeControlApp, variant: DemoVariant) {
         app.fnirsi_connection = ConnectionState::Connected;
         app.supply_fresh[SupplyKind::Fnirsi.index()] = true;
         app.record("fnirsi", LogLevel::Info, "Connected");
+
+        for kind in SupplyKind::ALL {
+            app.supply_history[kind.index()] = supply_history(kind).into();
+        }
 
         let readings = fnb58_readings();
         app.fnb58_devices = vec![HidDeviceSummary {
@@ -544,7 +606,83 @@ pub(crate) fn apply_states(app: &mut HomeControlApp, states: &[DemoState]) {
                 app.reset_rigol_waveform_cursors();
                 app.rigol_waveform_cursor_target = Some(WaveformCursorTarget::TimeB);
             }
+            DemoState::SupplyWide => apply_supply_wide(app),
+            DemoState::SupplyOff => {
+                app.hanmatek_connection = ConnectionState::Disconnected;
+                app.record("hanmatek", LogLevel::Info, "Disconnected");
+                app.fnirsi_connection = ConnectionState::Disconnected;
+                app.record("fnirsi", LogLevel::Info, "Disconnected");
+            }
+            DemoState::SupplyTrip => apply_supply_trip(app),
         }
+    }
+}
+
+/// Both supplies at values as long as they get: everything at its limit.
+fn apply_supply_wide(app: &mut HomeControlApp) {
+    if let Some(hm) = app.hanmatek_snapshot.as_mut() {
+        let preset = hanmatek::MemoryPreset {
+            voltage: 30.0,
+            current: 10.0,
+        };
+        hm.output_enabled = true;
+        hm.voltage_display = 30.0;
+        hm.current_display = 10.0;
+        hm.power_display = 300.0;
+        hm.voltage_setpoint = 30.0;
+        hm.current_setpoint = 10.0;
+        hm.ovp = 30.0;
+        hm.ocp = 10.0;
+        hm.opp = 300.0;
+        hm.presets = [preset; 6];
+    }
+    app.settings.hanmatek_port = HANMATEK_PORT_WIDE.to_string();
+    app.hanmatek_ports = vec![HANMATEK_PORT_WIDE.to_string()];
+
+    if let Some(ips) = app.fnirsi_snapshot.as_mut() {
+        let preset = fnirsi::MemoryPreset {
+            voltage: 36.0,
+            current: 8.2,
+        };
+        ips.regulation_mode = RegulationMode::ConstantVoltage;
+        ips.output_enabled = true;
+        ips.voltage_output = 36.0;
+        ips.current_output = 8.2;
+        ips.power_output = 295.2;
+        ips.voltage_setpoint = 36.0;
+        ips.current_setpoint = 8.2;
+        ips.ovp = 36.0;
+        ips.ocp = 8.2;
+        ips.opp = 295.2;
+        ips.otp = 100.0;
+        ips.lvp = 48.0;
+        ips.energy_wh = 1234.5678;
+        ips.capacity_ah = 1234.5678;
+        ips.temperature = 85.5;
+        ips.max_voltage = 36.0;
+        ips.max_current = 8.2;
+        ips.presets = [preset; 6];
+    }
+    app.settings.fnirsi_port = FNIRSI_PORT_WIDE.to_string();
+    app.fnirsi_ports = vec![FNIRSI_PORT_WIDE.to_string()];
+}
+
+/// Both supplies tripped: every protection bit of the HM310T, OCP on the
+/// IPS3608, outputs off.
+fn apply_supply_trip(app: &mut HomeControlApp) {
+    if let Some(hm) = app.hanmatek_snapshot.as_mut() {
+        hm.protection_status = hanmatek::ProtectionStatus::new(0b1_1111);
+        hm.output_enabled = false;
+        hm.voltage_display = 0.0;
+        hm.current_display = 0.0;
+        hm.power_display = 0.0;
+    }
+    if let Some(ips) = app.fnirsi_snapshot.as_mut() {
+        ips.protection = fnirsi::ProtectionState::new(2);
+        ips.output_enabled = false;
+        ips.voltage_output = 0.0;
+        ips.current_output = 0.0;
+        ips.power_output = 0.0;
     }
 }
 
@@ -586,8 +724,63 @@ fn apply_wide(app: &mut HomeControlApp) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::supplies::Regulation;
     use crate::devices::fnirsi::model::RegulationMode;
     use crate::devices::rigol::model::RunState;
+    use crate::ui::console::testing::Bench;
+
+    /// The app in demo mode with all instruments connected and `states` applied.
+    fn app(states: &[DemoState]) -> HomeControlApp {
+        Bench::supply(SupplyKind::Hanmatek, [1440.0, 900.0], states).app
+    }
+
+    #[test]
+    fn the_supply_histories_end_at_the_demo_snapshots() {
+        for kind in SupplyKind::ALL {
+            let history = supply_history(kind);
+            assert_eq!(history.len(), 1800);
+            assert_eq!((history[0].t, history[1799].t), (-899.5, 0.0));
+            let data = app(&[]).supply_data(kind).unwrap();
+            let last = history[1799];
+            assert!((last.voltage - data.voltage).abs() < 0.01, "{kind:?}");
+            assert!((last.current - data.current).abs() < 0.01, "{kind:?}");
+            assert!(
+                history
+                    .iter()
+                    .all(|s| (s.power - s.voltage * s.current).abs() < 1e-9)
+            );
+        }
+        // The IPS3608 goes into current limit: 5 V first, 1.2 A at the end.
+        let ips = supply_history(SupplyKind::Fnirsi);
+        assert!((ips[0].voltage - 5.0).abs() < 0.01 && (ips[0].current - 0.35).abs() < 0.02);
+        assert!(ips.iter().all(|s| s.current <= 1.21));
+    }
+
+    #[test]
+    fn supply_states_put_the_demo_in_rare_views() {
+        let wide = app(&[DemoState::SupplyWide]);
+        let hm = wide.supply_data(SupplyKind::Hanmatek).unwrap();
+        assert_eq!((hm.voltage, hm.current, hm.power), (30.0, 10.0, 300.0));
+        let ips = wide.supply_data(SupplyKind::Fnirsi).unwrap();
+        assert_eq!(ips.regulation, Some(Regulation::Cv));
+        assert_eq!(
+            (ips.voltage as f32, ips.current as f32, ips.power as f32),
+            (36.0, 8.2, 295.2)
+        );
+
+        let off = app(&[DemoState::SupplyOff]);
+        let trip = app(&[DemoState::SupplyTrip]);
+        for kind in SupplyKind::ALL {
+            assert!(!off.supply_live(kind) && off.supply_data(kind).is_some());
+            assert_eq!(off.supply_history(kind).len(), 1800);
+            let data = trip.supply_data(kind).unwrap();
+            assert!(!data.output_on && !data.trips.is_empty());
+        }
+        assert_eq!(
+            trip.supply_data(SupplyKind::Hanmatek).unwrap().trips.len(),
+            5
+        );
+    }
 
     #[test]
     fn demo_data_matches_the_mockup() {

@@ -1,5 +1,7 @@
 //! What the supply console needs from the app: both supplies' snapshots in
-//! one shape, their limits, and one way to send to either.
+//! one shape, their limits, one way to send to either, and their history.
+
+use std::collections::VecDeque;
 
 use super::HomeControlApp;
 use crate::core::types::{AppTab, ConnectionState};
@@ -221,6 +223,31 @@ impl SupplyData {
     }
 }
 
+/// One entry of a supply's history.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SupplySample {
+    pub t: f64,
+    pub voltage: f64,
+    pub current: f64,
+    pub power: f64,
+}
+
+/// How far back a supply's history reaches, in seconds.
+pub(crate) const SUPPLY_HISTORY_SECS: f64 = 900.0;
+/// The most entries a supply's history keeps (deviation 20).
+pub(crate) const MAX_SUPPLY_HISTORY: usize = 3_600;
+
+/// Appends `sample`, then drops from the front what is older than 900 s before it or beyond the cap.
+pub(crate) fn push_sample(history: &mut VecDeque<SupplySample>, sample: SupplySample) {
+    history.push_back(sample);
+    let oldest = sample.t - SUPPLY_HISTORY_SECS;
+    while history.len() > MAX_SUPPLY_HISTORY
+        || history.front().is_some_and(|first| first.t < oldest)
+    {
+        history.pop_front();
+    }
+}
+
 /// Deviation 16. `reported` is the IPS3608's (`max_voltage`, `max_current`); ignored for the HM310T.
 pub(crate) fn supply_limits(kind: SupplyKind, reported: Option<(f32, f32)>) -> Limits {
     match kind {
@@ -272,6 +299,24 @@ impl HomeControlApp {
     pub(crate) fn supply_live(&self, kind: SupplyKind) -> bool {
         *self.supply_connection(kind) == ConnectionState::Connected
             && self.supply_fresh[kind.index()]
+    }
+
+    pub(crate) fn supply_history(&self, kind: SupplyKind) -> &VecDeque<SupplySample> {
+        &self.supply_history[kind.index()]
+    }
+
+    /// The readings of the snapshot of `kind` as one entry at `now` (egui time).
+    pub(crate) fn record_supply_sample(&mut self, kind: SupplyKind, now: f64) {
+        let Some(data) = self.supply_data(kind) else {
+            return;
+        };
+        let sample = SupplySample {
+            t: now,
+            voltage: data.voltage,
+            current: data.current,
+            power: data.power,
+        };
+        push_sample(&mut self.supply_history[kind.index()], sample);
     }
 
     pub(crate) fn supply_act(&mut self, kind: SupplyKind, action: SupplyAction) {
@@ -445,6 +490,82 @@ mod tests {
             .unwrap();
         bench.frame();
         assert!(bench.app.supply_live(SupplyKind::Fnirsi));
+    }
+
+    #[test]
+    fn the_history_keeps_15_minutes_and_at_most_3600_entries() {
+        let sample = |t: f64| SupplySample {
+            t,
+            voltage: 12.0,
+            current: 0.5,
+            power: 6.0,
+        };
+        let mut history = VecDeque::new();
+        for step in 0..=4000 {
+            push_sample(&mut history, sample(f64::from(step) * 0.5)); // 0 to 2000 s
+        }
+        assert_eq!(history.len(), 1801);
+        assert_eq!(
+            (history.front().unwrap().t, history.back().unwrap().t),
+            (1100.0, 2000.0)
+        );
+
+        let mut fast = VecDeque::new();
+        for step in 0..5000 {
+            push_sample(&mut fast, sample(f64::from(step) * 0.125)); // 625 s, eight a second
+        }
+        assert_eq!(fast.len(), MAX_SUPPLY_HISTORY);
+        assert_eq!(
+            (fast.front().unwrap().t, fast.back().unwrap().t),
+            (175.0, 624.875)
+        );
+    }
+
+    #[test]
+    fn a_snapshot_adds_one_entry_and_connecting_starts_the_history_again() {
+        let mut bench = Bench::supply(SupplyKind::Hanmatek, [1440.0, 900.0], &[]);
+        let kind = SupplyKind::Hanmatek;
+        assert_eq!(bench.app.supply_history(kind).len(), 1800);
+        let mut snapshot = bench.app.hanmatek_snapshot.clone().unwrap();
+        // Two snapshots read in one frame (a readback right after a poll): one entry, the newest.
+        snapshot.voltage_display = 8.0;
+        bench
+            .hanmatek_events
+            .send(HanmatekEvent::SnapshotUpdated(snapshot.clone()))
+            .unwrap();
+        snapshot.voltage_display = 9.0;
+        bench
+            .hanmatek_events
+            .send(HanmatekEvent::SnapshotUpdated(snapshot.clone()))
+            .unwrap();
+        bench.frame();
+        let now = bench.ctx().input(|input| input.time);
+        let last = *bench.app.supply_history(kind).back().unwrap();
+        assert_eq!((last.t, last.voltage), (now, 9.0));
+        assert_eq!(bench.app.supply_history(kind).len(), 1801);
+        // A frame without a snapshot adds nothing.
+        bench.frame();
+        assert_eq!(bench.app.supply_history(kind).len(), 1801);
+        // The other supply's history is its own.
+        assert_eq!(bench.app.supply_history(SupplyKind::Fnirsi).len(), 1800);
+
+        let connected = HanmatekEvent::ConnectionStateChanged(ConnectionState::Connected);
+        bench.hanmatek_events.send(connected).unwrap();
+        bench
+            .hanmatek_events
+            .send(HanmatekEvent::SnapshotUpdated(snapshot))
+            .unwrap();
+        bench.frame();
+        assert_eq!(bench.app.supply_history(kind).len(), 1);
+
+        // The same path for the IPS3608.
+        let snapshot = bench.app.fnirsi_snapshot.clone().unwrap();
+        bench
+            .fnirsi_events
+            .send(FnirsiEvent::SnapshotUpdated(snapshot))
+            .unwrap();
+        bench.frame();
+        assert_eq!(bench.app.supply_history(SupplyKind::Fnirsi).len(), 1801);
     }
 
     #[test]

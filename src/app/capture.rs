@@ -48,11 +48,17 @@ pub enum DemoState {
     Fit,
     /// All four cursors are placed and T2 is armed.
     Armed,
+    /// Both supplies report values that are as long as they get.
+    SupplyWide,
+    /// Both supplies are disconnected; their last data stays.
+    SupplyOff,
+    /// Both supplies report a protection trip with the output off.
+    SupplyTrip,
 }
 
 impl DemoState {
     /// The `HCP_STATE` token of every state.
-    pub const ALL: [(&'static str, DemoState); 11] = [
+    pub const ALL: [(&'static str, DemoState); 14] = [
         ("scope-off", DemoState::ScopeOff),
         ("scope-failed", DemoState::ScopeFailed),
         ("no-channel", DemoState::NoChannel),
@@ -64,6 +70,9 @@ impl DemoState {
         ("tab-device", DemoState::TabDevice),
         ("fit", DemoState::Fit),
         ("armed", DemoState::Armed),
+        ("supply-wide", DemoState::SupplyWide),
+        ("supply-off", DemoState::SupplyOff),
+        ("supply-trip", DemoState::SupplyTrip),
     ];
 }
 
