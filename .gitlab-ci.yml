@@ -1,0 +1,34 @@
+# Pipeline of benchControlPlatform.
+# licenses: binding. linux-build-test: reports only, until the Linux build is
+# known to work.
+
+stages:
+  - check
+
+variables:
+  CARGO_HOME: $CI_PROJECT_DIR/.cargo-home
+
+default:
+  image: rust:1.94.1
+  cache:
+    key: cargo-home
+    paths:
+      - .cargo-home/bin/
+      - .cargo-home/registry/index/
+      - .cargo-home/registry/cache/
+
+licenses:
+  stage: check
+  script:
+    - test -x "$CARGO_HOME/bin/cargo-deny" || cargo install cargo-deny --locked --version 0.20.2
+    - cargo deny check licenses
+
+linux-build-test:
+  stage: check
+  allow_failure: true
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends pkg-config libudev-dev
+  script:
+    - cargo build --locked
+    - cargo test --locked
