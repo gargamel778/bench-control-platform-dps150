@@ -26,7 +26,7 @@ const BATCH_WINDOW: Duration = Duration::from_millis(100);
 const STALL_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Commands sent from the UI thread to the FNB58 worker.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Fnb58Command {
     RefreshDevices,
     Connect,
@@ -78,6 +78,21 @@ impl Fnb58RuntimeHandle {
             receiver: event_rx,
             join: None,
         }
+    }
+
+    /// No worker either, but the commands can be read and events delivered
+    /// the way a worker does. For tests.
+    #[cfg(test)]
+    pub fn probe() -> (Self, Receiver<Fnb58Command>, Sender<Fnb58Event>) {
+        let (command_tx, command_rx) = unbounded();
+        let (event_tx, event_rx) = unbounded();
+
+        let handle = Self {
+            sender: command_tx,
+            receiver: event_rx,
+            join: None,
+        };
+        (handle, command_rx, event_tx)
     }
 
     pub fn send(&self, command: Fnb58Command) {

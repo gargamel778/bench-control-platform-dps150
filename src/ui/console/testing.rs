@@ -1,9 +1,11 @@
 #![allow(dead_code)]
 //! Test only: the new interface without a window. `Bench` runs the whole app
-//! on the oscilloscope page or a supply page, `Stage` a single control or
-//! two; both are
+//! on the oscilloscope page, a supply page or the meter page, `Stage` a single
+//! control or two; both are
 //! driven through `Driver`. A tool box: not every helper is used by every
 //! test.
+
+use std::path::{Path, PathBuf};
 
 use crossbeam_channel::{Receiver, Sender};
 use eframe::App as _;
@@ -15,6 +17,7 @@ use crate::app::capture::{DemoState, DemoVariant};
 use crate::app::supplies::{SupplyField, SupplyKind};
 use crate::app::{DevOptions, HomeControlApp};
 use crate::core::types::{AppTab, UiMode};
+use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::fnirsi::runtime::{FnirsiCommand, FnirsiEvent, FnirsiRuntimeHandle};
 use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
 use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
@@ -231,8 +234,8 @@ pub(crate) const SIZES: [[f32; 2]; 4] = [
 ];
 
 /// The whole app, headless: demo mode, the new interface (or Classic) on one
-/// page, `states` applied, and handles for the scope and both supplies that
-/// record commands and have no worker. Every frame runs
+/// page, `states` applied, and handles for the scope, both supplies and the
+/// meter that record commands and have no worker. Every frame runs
 /// `HomeControlApp::update`.
 pub(crate) struct Bench {
     pub app: HomeControlApp,
@@ -240,11 +243,14 @@ pub(crate) struct Bench {
     pub hanmatek_events: Sender<HanmatekEvent>,
     /// Events delivered here reach the app as if the IPS3608's worker sent them.
     pub fnirsi_events: Sender<FnirsiEvent>,
+    /// Events delivered here reach the app as if the FNB58's worker sent them.
+    pub meter_events: Sender<Fnb58Event>,
     ctx: egui::Context,
     frame: eframe::Frame,
     commands: Receiver<RigolCommand>,
     hanmatek_commands: Receiver<HanmatekCommand>,
     fnirsi_commands: Receiver<FnirsiCommand>,
+    meter_commands: Receiver<Fnb58Command>,
     size: Vec2,
     /// Native pixels per point of the display.
     scale: f32,
@@ -293,6 +299,23 @@ impl Bench {
         Self::open(size, &[], 1.0, UiMode::New, kind.tab(), mixed)
     }
 
+    /// The new interface on the FNB58 page, all instruments connected, at scale 1.
+    pub fn meter(size: [f32; 2], states: &[DemoState]) -> Self {
+        Self::meter_at(size, states, 1.0)
+    }
+
+    /// `meter` on a display with `scale` native pixels per point.
+    pub fn meter_at(size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
+        let connected = DemoVariant::Connected;
+        Self::open(size, states, scale, UiMode::New, AppTab::Fnb58, connected)
+    }
+
+    /// `DemoVariant::Mixed`: no meter found, not connected, no reading.
+    pub fn meter_mixed(size: [f32; 2]) -> Self {
+        let mixed = DemoVariant::Mixed;
+        Self::open(size, &[], 1.0, UiMode::New, AppTab::Fnb58, mixed)
+    }
+
     fn open(
         size: [f32; 2],
         states: &[DemoState],
@@ -320,16 +343,20 @@ impl Bench {
         app.hanmatek_runtime = handle;
         let (handle, fnirsi_commands, fnirsi_events) = FnirsiRuntimeHandle::probe();
         app.fnirsi_runtime = handle;
+        let (handle, meter_commands, meter_events) = Fnb58RuntimeHandle::probe();
+        app.fnb58_runtime = handle;
 
         let mut bench = Self {
             app,
             hanmatek_events,
             fnirsi_events,
+            meter_events,
             ctx,
             frame: eframe::Frame::_new_kittest(),
             commands,
             hanmatek_commands,
             fnirsi_commands,
+            meter_commands,
             size: Vec2::from(size),
             scale,
             modifiers: Modifiers::NONE,
@@ -354,6 +381,11 @@ impl Bench {
     /// The commands sent to the IPS3608's worker since the last call.
     pub fn fnirsi_sent(&mut self) -> Vec<FnirsiCommand> {
         self.fnirsi_commands.try_iter().collect()
+    }
+
+    /// The commands sent to the FNB58 worker since the last call.
+    pub fn meter_sent(&mut self) -> Vec<Fnb58Command> {
+        self.meter_commands.try_iter().collect()
     }
 
     /// The commands sent to `kind` since the last call, each as its `Debug` text: "SetVoltage(12.1)".
@@ -478,6 +510,54 @@ pub(crate) fn supply_benches(states: &[DemoState]) -> Vec<(String, SupplyKind, B
         }
     }
     benches
+}
+
+/// A meter bench at every size of `SIZES` and scale of `SCALES`, with a text saying which.
+pub(crate) fn meter_benches(states: &[DemoState]) -> Vec<(String, Bench)> {
+    let mut benches = Vec::new();
+    for size in SIZES {
+        for scale in SCALES {
+            let label = format!("FNB58 at {}x{}, scale {scale}", size[0], size[1]);
+            benches.push((label, Bench::meter_at(size, states, scale)));
+        }
+    }
+    benches
+}
+
+/// A directory `<system temp>/hcp-test-<process id>-<name>`, created empty (removed first if a
+/// crashed run left it), removed with its content on drop; errors on removal are ignored.
+pub(crate) struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    pub fn new(name: &str) -> Self {
+        let name = format!("hcp-test-{}-{name}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&path);
+        if let Err(error) = std::fs::create_dir(&path) {
+            panic!("{} could not be created: {error}", path.display());
+        }
+        Self { path }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Nothing was written into it.
+    pub fn is_empty(&self) -> bool {
+        match std::fs::read_dir(&self.path) {
+            Ok(mut entries) => entries.next().is_none(),
+            Err(error) => panic!("{} could not be read: {error}", self.path.display()),
+        }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
 }
 
 fn debug_texts<T: std::fmt::Debug>(items: Vec<T>) -> Vec<String> {
@@ -608,9 +688,11 @@ mod tests {
 
     use eframe::egui::Modifiers;
 
-    use super::{Bench, Driver, SCALES, SIZES, Stage, id, supply_benches};
+    use super::{Bench, Driver, SCALES, SIZES, Stage, TempDir, id, meter_benches, supply_benches};
     use crate::app::WaveformStatus;
     use crate::app::supplies::{SupplyField, SupplyKind};
+    use crate::core::types::AppTab;
+    use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
     use crate::devices::rigol::runtime::RigolCommand;
 
     #[test]
@@ -634,6 +716,45 @@ mod tests {
             assert!((bench.ctx().input(|input| input.time) - before - 3.0).abs() < 1e-9);
         }
         assert_eq!(supply_benches(&[]).len(), 2 * SIZES.len() * SCALES.len());
+    }
+
+    #[test]
+    fn the_meter_bench_opens_on_its_page_and_reads_what_goes_out() {
+        let mut bench = Bench::meter([1200.0, 740.0], &[]);
+        assert_eq!(bench.app.settings.selected_tab, AppTab::Fnb58);
+        assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
+        bench.app.disconnect_fnb58();
+        bench.app.refresh_fnb58_devices();
+        assert_eq!(
+            bench.meter_sent(),
+            [Fnb58Command::Disconnect, Fnb58Command::RefreshDevices]
+        );
+        // An event reaches the app as if the worker sent it.
+        let mut reading = bench.app.fnb58_reading.unwrap();
+        reading.voltage = 9.0;
+        bench
+            .meter_events
+            .send(Fnb58Event::Reading(reading))
+            .unwrap();
+        bench.frame();
+        assert_eq!(bench.app.fnb58_reading.unwrap().voltage, 9.0);
+        assert_eq!(bench.app.fnb58_history.len(), 601);
+        assert_eq!(meter_benches(&[]).len(), SIZES.len() * SCALES.len());
+        let mixed = Bench::meter_mixed([1200.0, 740.0]);
+        assert!(mixed.app.fnb58_reading.is_none() && mixed.app.fnb58_devices.is_empty());
+    }
+
+    #[test]
+    fn a_temp_dir_is_made_empty_and_removed() {
+        let path = {
+            let dir = TempDir::new("bench-self-test");
+            assert!(dir.path().is_dir() && dir.is_empty());
+            assert!(dir.path().starts_with(std::env::temp_dir()));
+            std::fs::write(dir.path().join("a.csv"), "x").unwrap();
+            assert!(!dir.is_empty());
+            dir.path().to_path_buf()
+        };
+        assert!(!path.exists());
     }
 
     #[test]

@@ -148,6 +148,10 @@ pub struct HomeControlApp {
     demo: Option<capture::DemoVariant>,
     /// Pending one-shot capture of the window (`HCP_CAPTURE`).
     capture: Option<capture::Capture>,
+    /// Test builds only: what the next `pick_save_file` returns instead of asking; `Some(None)` is
+    /// Cancel. Taken by that call.
+    #[cfg(test)]
+    pub(crate) save_file_answer: Option<Option<PathBuf>>,
     /// Style of the Classic interface, as `ui::theme::apply_theme` set it.
     classic_style: Arc<egui::Style>,
     /// Style of the new interface.
@@ -235,6 +239,9 @@ pub struct HomeControlApp {
     pub(crate) fnb58_trend_quantity: TrendQuantity,
     pub(crate) fnb58_trend_window_s: f64,
     pub(crate) fnb58_recording: Option<RecordingStatus>,
+    /// The last recording the worker ended, kept for the Recording section when `fnb58_recording`
+    /// becomes `None`; replaced when the next one ends. Classic does not read it.
+    pub(crate) fnb58_last_recording: Option<RecordingStatus>,
     // New interface
     pub(crate) console: ui::console::ConsoleState,
 }
@@ -289,6 +296,8 @@ impl HomeControlApp {
             classic_since: None,
             demo: dev.demo,
             capture: dev.capture.map(capture::Capture::new),
+            #[cfg(test)]
+            save_file_answer: None,
             classic_style,
             console_style: Arc::new(ui::console::theme::console_style(&egui::Style::default())),
             styled_for: None,
@@ -359,6 +368,7 @@ impl HomeControlApp {
             fnb58_trend_quantity: TrendQuantity::Current,
             fnb58_trend_window_s: 60.0,
             fnb58_recording: None,
+            fnb58_last_recording: None,
             console: Default::default(),
         };
 
@@ -1299,6 +1309,11 @@ impl HomeControlApp {
     }
 
     fn pick_save_file(&mut self, suggested_name: &str) -> Option<PathBuf> {
+        // A test answers for the dialog; `Some(None)` is Cancel.
+        #[cfg(test)]
+        if let Some(answer) = self.save_file_answer.take() {
+            return answer.map(|path| self.remember_export_dir(path));
+        }
         // Demo mode has no worker that would write the file.
         if self.is_demo() {
             self.record(
@@ -1308,16 +1323,25 @@ impl HomeControlApp {
             );
             return None;
         }
+        // A test build never opens the dialog, also when a test left demo mode.
+        if cfg!(test) {
+            panic!("a test reached the native file dialog");
+        }
         let mut dialog = FileDialog::new().set_file_name(suggested_name);
         if let Some(dir) = &self.settings.export_dir {
             dialog = dialog.set_directory(dir);
         }
         let path = dialog.save_file()?;
+        Some(self.remember_export_dir(path))
+    }
+
+    /// The folder of `path` is where the next save dialog opens; saved with the settings.
+    fn remember_export_dir(&mut self, path: PathBuf) -> PathBuf {
         if let Some(parent) = path.parent() {
             self.settings.export_dir = Some(parent.to_path_buf());
             self.mark_settings_dirty();
         }
-        Some(path)
+        path
     }
 
     fn drain_runtime_events(&mut self, ctx: &Context) {
@@ -1586,7 +1610,13 @@ impl HomeControlApp {
                     self.fnb58_history.push_back(reading);
                     self.fnb58_reading = Some(reading);
                 }
-                Fnb58Event::Recording(status) => self.fnb58_recording = status,
+                Fnb58Event::Recording(status) => {
+                    // The recording that just ended stays visible until the next one ends.
+                    if status.is_none() && self.fnb58_recording.is_some() {
+                        self.fnb58_last_recording = self.fnb58_recording.take();
+                    }
+                    self.fnb58_recording = status;
+                }
                 Fnb58Event::Notice(message) => {
                     self.status = message.clone();
                     self.record("fnb58", LogLevel::Info, message);
@@ -2318,6 +2348,90 @@ mod tests {
         app.start_fnb58_recording();
         assert_eq!(app.logs.entries().len(), logged + 3);
         assert!(app.logs.entries().back().unwrap().message.starts_with("Demo mode: fnb58-"));
+    }
+
+    #[test]
+    fn a_save_answer_stands_in_for_the_dialog_in_tests() {
+        use crate::devices::fnb58::runtime::Fnb58Command;
+        use crate::ui::console::testing::{Bench, TempDir};
+        let dir = TempDir::new("save-answer");
+        let mut bench = Bench::meter([1440.0, 900.0], &[]);
+        let logged = bench.app.logs.entries().len();
+
+        bench.app.save_file_answer = Some(None); // Cancel
+        bench.app.start_fnb58_recording();
+        assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
+        assert_eq!(bench.app.save_file_answer, None, "the answer is taken once");
+
+        let path = dir.path().join("bench.csv");
+        bench.app.save_file_answer = Some(Some(path.clone()));
+        bench.app.start_fnb58_recording();
+        assert_eq!(bench.meter_sent(), [Fnb58Command::StartRecording { path }]);
+        assert_eq!(bench.app.settings.export_dir.as_deref(), Some(dir.path()));
+        assert_eq!(
+            bench.app.logs.entries().len(),
+            logged,
+            "no demo line: the answer came first"
+        );
+        assert!(
+            dir.is_empty(),
+            "the probe has no worker; nothing wrote a file"
+        );
+
+        // Without an answer, demo mode answers as before.
+        bench.app.start_fnb58_recording();
+        assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
+        let last = &bench.app.logs.entries().back().unwrap().message;
+        assert!(
+            last.starts_with("Demo mode: fnb58-") && last.ends_with(".csv is not saved"),
+            "{last}"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a test reached the native file dialog")]
+    fn a_test_build_never_opens_the_file_dialog() {
+        use super::{DevOptions, HomeControlApp, capture::DemoVariant};
+        // Built in demo mode (handles without a worker), then taken out of it.
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let dev = DevOptions {
+            demo: Some(DemoVariant::Mixed),
+            ..Default::default()
+        };
+        let mut app = HomeControlApp::new(&cc, dev);
+        app.demo = None;
+        app.start_fnb58_recording();
+    }
+
+    #[test]
+    fn the_last_recording_is_kept_when_it_ends() {
+        use crate::devices::fnb58::runtime::Fnb58Event;
+        use crate::ui::console::testing::{Bench, Driver};
+        let mut bench = Bench::meter([1440.0, 900.0], &[]);
+        let running = bench.app.fnb58_recording.clone().unwrap();
+        assert_eq!(bench.app.fnb58_last_recording, None);
+        bench
+            .meter_events
+            .send(Fnb58Event::Recording(None))
+            .unwrap();
+        bench.frame();
+        assert_eq!(bench.app.fnb58_recording, None);
+        assert_eq!(bench.app.fnb58_last_recording, Some(running.clone()));
+        // A new recording leaves the last one alone until it ends itself.
+        let mut next = running.clone();
+        next.rows = 5;
+        bench
+            .meter_events
+            .send(Fnb58Event::Recording(Some(next.clone())))
+            .unwrap();
+        bench.frame();
+        assert_eq!(bench.app.fnb58_last_recording, Some(running));
+        bench
+            .meter_events
+            .send(Fnb58Event::Recording(None))
+            .unwrap();
+        bench.frame();
+        assert_eq!(bench.app.fnb58_last_recording, Some(next));
     }
 
     #[test]
