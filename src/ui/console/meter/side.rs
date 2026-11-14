@@ -51,6 +51,7 @@ const NO_DATA: &str = "--";
 const TOTALS_HINT: &str = "Integrated from every 10 ms sample; restarts on connect.";
 const RECORDING_HINT: &str = "Every raw 10 ms sample to CSV; stops on disconnect.";
 const NONE_FOUND: &str = "No FNB58 found. Plug it in, then Scan.";
+const NEVER_SCANNED: &str = "Scan to read product and serial.";
 /// Classic's note, word for word (`src/ui/fnb58.rs:118`).
 const MORE_THAN_ONE: &str = "More than one FNB58 found; the first one is used.";
 
@@ -94,7 +95,8 @@ pub struct DeviceModel {
     /// ("Product", ..), ("Serial", ..) of the first scanned meter or "--"; ("USB ID", "2E3C:5558 (HID)");
     /// ("Trend points", history length).
     pub rows: [(&'static str, String); 4],
-    /// None found: "No FNB58 found. Plug it in, then Scan."; more than one: Classic's
+    /// None found: "Scan to read product and serial." while connected (Connect without a scan),
+    /// else "No FNB58 found. Plug it in, then Scan."; more than one: Classic's
     /// "More than one FNB58 found; the first one is used." (`src/ui/fnb58.rs:118`).
     pub hint: Option<&'static str>,
 }
@@ -179,6 +181,7 @@ pub fn device(app: &HomeControlApp) -> DeviceModel {
             ("Trend points", app.fnb58_history.len().to_string()),
         ],
         hint: match app.fnb58_devices.len() {
+            0 if app.fnb58_connection == ConnectionState::Connected => Some(NEVER_SCANNED),
             0 => Some(NONE_FOUND),
             1 => None,
             _ => Some(MORE_THAN_ONE),
@@ -671,6 +674,66 @@ mod tests {
             bench.click("meter.scan");
             assert_eq!(bench.meter_sent(), [Fnb58Command::RefreshDevices], "{what}");
         }
+    }
+
+    #[test]
+    fn the_device_hint_follows_the_connection() {
+        // Connected without a scan (Connect in the header with an empty scan list).
+        let mut bench = Bench::meter([1440.0, 900.0], &[]);
+        bench.app.fnb58_devices.clear();
+        bench.frame();
+        assert_eq!(
+            device(&bench.app).hint,
+            Some("Scan to read product and serial.")
+        );
+        assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
+        for state in [
+            ConnectionState::Disconnected,
+            ConnectionState::Connecting,
+            ConnectionState::Error("x".into()),
+        ] {
+            let what = format!("{state:?}");
+            bench.app.fnb58_connection = state;
+            bench.frame();
+            assert_eq!(
+                device(&bench.app).hint,
+                Some("No FNB58 found. Plug it in, then Scan."),
+                "{what}"
+            );
+            assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new(), "{what}");
+        }
+
+        let mut mixed = Bench::meter_mixed([1200.0, 740.0]);
+        assert_eq!(
+            device(&mixed.app).hint,
+            Some("No FNB58 found. Plug it in, then Scan.")
+        );
+        assert_eq!(mixed.meter_sent(), Vec::<Fnb58Command>::new());
+
+        let mut wide = Bench::meter([1440.0, 900.0], &[DemoState::MeterWide]);
+        assert_eq!(wide.app.fnb58_connection, ConnectionState::Connected);
+        assert_eq!(
+            device(&wide.app).hint,
+            Some("More than one FNB58 found; the first one is used.")
+        );
+        assert_eq!(wide.meter_sent(), Vec::<Fnb58Command>::new());
+    }
+
+    #[test]
+    fn the_scan_hint_fits_at_the_smallest_size() {
+        let mut bench = Bench::meter_at([1200.0, 740.0], &[], 2.0);
+        bench.app.fnb58_devices.clear();
+        bench.frame();
+        assert_column_fits(&mut bench, "connected, never scanned, 1200x740 at scale 2");
+        assert!(
+            bench
+                .painted_texts()
+                .iter()
+                .any(|text| text == "Scan to read product and serial."),
+            "{:?}",
+            bench.painted_texts()
+        );
+        assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
     }
 
     /// The fit check of the column: its controls, and the Recording chip where the model has one.
