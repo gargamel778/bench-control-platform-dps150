@@ -2,8 +2,6 @@
 //! click on a tile recalls it, two separate clicks while the output is on (deviations 6 and 29);
 //! the store button of a tile writes the reported setpoints into it (deviation 7).
 
-use std::time::Duration;
-
 use eframe::egui::{
     Align, CornerRadius, CursorIcon, Layout, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2,
     vec2,
@@ -14,10 +12,6 @@ use super::{NOT_CONNECTED, ui_of};
 use crate::app::HomeControlApp;
 use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind};
 use crate::ui::console::arming;
-/// A tile stays armed for `ARM_SECS` after the first click; a click on the armed tile less than
-/// `arming::ARM_MIN_GAP` after the previous click on that tile does not recall and counts as the
-/// previous click (deviations 6 and 36): a burst of clicks never recalls.
-pub use crate::ui::console::arming::ARM_SECS;
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_SEMIBOLD, palette};
 
@@ -179,10 +173,8 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind) {
     let state = ui_of(app, kind);
     state.armed = still_armed(state.armed, now);
     if let Some((_, at)) = state.armed {
-        // Just past the end, so that the frame sees the arming over.
-        let left = (at + ARM_SECS - now).max(0.0) + 0.01;
         ui.ctx()
-            .request_repaint_after(Duration::from_secs_f64(left));
+            .request_repaint_after(arming::repaint_after_end(at, now));
     }
     let live = app.supply_live(kind);
 

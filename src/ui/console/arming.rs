@@ -1,6 +1,8 @@
 //! The click rules of the new interface (pure): the hold after a click on a button that changes
 //! its meaning, and the two-click arming of a control whose action cannot be undone.
 
+use std::time::Duration;
+
 /// A click on a button that changes its meaning less than this after the previous click on it does nothing.
 pub const CLICK_HOLD: f64 = 0.5;
 /// How long a first click arms.
@@ -16,6 +18,12 @@ pub fn too_soon(last: Option<f64>, now: f64) -> bool {
 /// `armed` unless its `ARM_SECS` are over (`now - at <= ARM_SECS` keeps it).
 pub fn still_armed(armed: Option<f64>, now: f64) -> Option<f64> {
     armed.filter(|&at| now - at <= ARM_SECS)
+}
+
+/// How long after `now` to repaint for a control armed at `at`: just past the end of its
+/// `ARM_SECS`, so that the frame sees the arming over; just after `now` if it is over already.
+pub fn repaint_after_end(at: f64, now: f64) -> Duration {
+    Duration::from_secs_f64((at + ARM_SECS - now).max(0.0) + 0.01)
 }
 
 /// A click at `now` on a control armed at `armed`: the new arming and whether to act. An arming
@@ -75,5 +83,15 @@ mod tests {
         assert_eq!(acted(&[0.0, 0.3, 0.6]), [0.0]);
         assert_eq!(acted(&[0.0, 0.5]), [0.0, 0.5]);
         assert_eq!(acted(&[0.0, 0.6, 0.9, 1.5]), [0.0, 0.6, 1.5]);
+    }
+
+    #[test]
+    fn the_repaint_comes_just_after_the_arming_ends() {
+        let after = |at: f64, now: f64| repaint_after_end(at, now).as_secs_f64();
+        assert!((after(0.0, 1.0) - 2.01).abs() < 1e-9);
+        assert!((after(1.0, 1.0) - 3.01).abs() < 1e-9);
+        assert!((after(0.0, 3.0) - 0.01).abs() < 1e-9);
+        // Already over: still a frame just after now, never a negative wait.
+        assert!((after(0.0, 5.0) - 0.01).abs() < 1e-9);
     }
 }

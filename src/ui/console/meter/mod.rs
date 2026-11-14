@@ -5,13 +5,11 @@ pub mod layout;
 pub mod readouts;
 pub mod side;
 
-use std::time::Duration;
-
 use eframe::egui::{self, Context, Frame};
 
 use crate::app::HomeControlApp;
 use crate::core::types::ConnectionState;
-use crate::ui::console::arming::{self, ARM_SECS};
+use crate::ui::console::arming;
 use crate::ui::console::theme::palette;
 use crate::ui::console::widgets::{Edges, region};
 
@@ -59,9 +57,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     }
     meter.reset_armed = arming::still_armed(meter.reset_armed, now);
     if let Some(at) = meter.reset_armed {
-        // Just past the end, so that the frame sees the arming over.
-        let left = (at + ARM_SECS - now).max(0.0) + 0.01;
-        ctx.request_repaint_after(Duration::from_secs_f64(left));
+        ctx.request_repaint_after(arming::repaint_after_end(at, now));
     }
     let p = palette();
     egui::CentralPanel::default()
