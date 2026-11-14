@@ -25,7 +25,8 @@
   that, the field falls back and the log gets one warning.
 - Enter applies only the field stepped or opened last, and not after a
   press outside its row, or while a text or number field or the Port list
-  has the keyboard.
+  has the keyboard. On a stepped value Enter and Esc do nothing in the
+  frame in which a mouse button is pressed.
 - Leaving the page drops what was not sent; a sent value keeps its 3 s
   check. The end of the connection drops every pending value, a sent one
   too, without a warning. A recall drops the Set and Limit values that
@@ -36,7 +37,8 @@
   page switched it on less than 2 s ago. Then the first click arms the
   tile for 3 s, and a second click recalls if it comes at least 0.5 s and
   at most 3 s after the previous click on that tile; a click less than
-  0.5 s after it does not recall and arms it anew.
+  0.5 s after it does not recall and arms it anew. A click on another
+  tile arms that tile instead.
 - The store button writes the setpoints the supply reports, with one
   click.
 - Until a supply is connected and has reported since, only these controls

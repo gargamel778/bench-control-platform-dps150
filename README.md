@@ -227,7 +227,9 @@ column with Protection, Connection and Device.
 - Enter and Esc act only on the field stepped or opened last. A press
   anywhere outside its row, a text or number field or the Port list taking
   the keyboard ends that: the value stays amber with its buttons, and
-  Enter does nothing until the field is stepped or opened again.
+  Enter does nothing until the field is stepped or opened again. On a
+  stepped value Enter and Esc also do nothing in the frame in which a
+  mouse button is pressed.
 - Leaving the page drops what was not sent; a sent value keeps its 3 s
   check. The end of the connection drops every pending value, a sent one
   too, without a warning. A recall drops the Set and Limit values that
@@ -240,6 +242,7 @@ column with Protection, Connection and Device.
   tile ("Click again") for 3 s, and a second click recalls if it comes at
   least 0.5 s and at most 3 s after the previous click on that tile. A
   click less than 0.5 s after it does not recall and arms the tile anew.
+  A click on another tile arms that tile instead.
 - The store button of a tile writes the setpoints the supply reports into
   that slot, with one click.
 - The trend shows voltage and current, or power, over the last 1, 5 or 15
