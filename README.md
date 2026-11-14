@@ -119,10 +119,12 @@ included, reaches a device:
 The last five only work together with `BCP_DEMO`. In demo mode nothing is
 fetched from an instrument and no file dialog opens.
 
-A variable whose name starts with `HCP_`, the prefix of the project's old
-name, ends the start with exit code 2 and a line that names its new name.
-Other names that start with `BCP_` are not read: a mistyped name is ignored
-without a message, so a mistyped `BCP_DEMO` starts a normal run.
+The six variables of the project's old name (`HCP_DEMO`, `HCP_UI`,
+`HCP_TAB`, `HCP_WINDOW`, `HCP_CAPTURE`, `HCP_STATE`) end the start with exit
+code 2 and a line that names the new variable; other names that start with
+`HCP_` are left alone. Other names that start with `BCP_` are not read: a
+mistyped name is ignored without a message, so a mistyped `BCP_DEMO` starts
+a normal run.
 
 ```bash
 BCP_DEMO=1 BCP_UI=new BCP_TAB=fnirsi BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/fnirsi.png cargo run

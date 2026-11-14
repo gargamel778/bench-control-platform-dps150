@@ -100,7 +100,7 @@ impl DemoState {
     ];
 }
 
-/// Options from the `BCP_*` environment variables. A variable with the prefix
+/// Options from the `BCP_*` environment variables. One of the six variables
 /// of the project's old name ends the start (see `refuse_old_variables`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DevOptions {
@@ -199,14 +199,27 @@ impl DevOptions {
     }
 }
 
-/// The variables of the project's old name, `HCP_*`, are not read any more.
-/// Each of them, whatever its value (empty included), is refused with one line
-/// that names it and its new name, so that an old command such as
-/// `HCP_DEMO=1` cannot start a normal run that reaches the instruments.
+/// The six variables the app read under the project's old name.
+const OLD_VARIABLES: [&str; 6] = [
+    "HCP_DEMO",
+    "HCP_UI",
+    "HCP_TAB",
+    "HCP_WINDOW",
+    "HCP_CAPTURE",
+    "HCP_STATE",
+];
+
+/// The six variables of the project's old name in `OLD_VARIABLES` are not
+/// read any more. Each of them, whatever its value (empty included), is
+/// refused with one line that names it and its new name, so that an old
+/// command such as `HCP_DEMO=1` cannot start a normal run that reaches the
+/// instruments. Only these six are refused, because the app read only these;
+/// other programs use the `HCP_` prefix too (for example HashiCorp Cloud
+/// Platform), and their variables are left alone.
 fn refuse_old_variables(names: impl IntoIterator<Item = String>) -> Result<(), String> {
     let mut old: Vec<String> = names
         .into_iter()
-        .filter(|name| name.starts_with("HCP_"))
+        .filter(|name| OLD_VARIABLES.contains(&name.as_str()))
         .collect();
     if old.is_empty() {
         return Ok(());
@@ -332,11 +345,43 @@ mod tests {
     }
 
     #[test]
+    fn each_of_the_six_old_variables_is_refused() {
+        for name in [
+            "HCP_DEMO",
+            "HCP_UI",
+            "HCP_TAB",
+            "HCP_WINDOW",
+            "HCP_CAPTURE",
+            "HCP_STATE",
+        ] {
+            let error = refuse_old_variables([name.to_string()]).unwrap_err();
+            let new = format!("BCP_{}", &name["HCP_".len()..]);
+            assert!(error.contains(name) && error.contains(&new), "{error}");
+        }
+    }
+
+    #[test]
+    fn other_hcp_variables_are_not_refused() {
+        let names = [
+            "HCP_CLIENT_ID",
+            "HCP_CLIENT_SECRET",
+            "HCP_PROJECT_ID",
+            "HCP_FOO",
+            "PATH",
+        ]
+        .map(String::from);
+        assert_eq!(refuse_old_variables(names), Ok(()));
+    }
+
+    #[test]
     fn every_old_variable_is_named() {
-        let names = ["HCP_TAB", "HCP_FOO", "BCP_DEMO"].map(String::from);
+        let names = ["HCP_TAB", "HCP_STATE", "HCP_CLIENT_ID", "BCP_DEMO"].map(String::from);
         let error = refuse_old_variables(names).unwrap_err();
-        for name in ["HCP_TAB", "BCP_TAB", "HCP_FOO", "BCP_FOO"] {
+        for name in ["HCP_TAB", "BCP_TAB", "HCP_STATE", "BCP_STATE"] {
             assert!(error.contains(name), "{error}");
+        }
+        for name in ["HCP_CLIENT_ID", "BCP_CLIENT_ID"] {
+            assert!(!error.contains(name), "{error}");
         }
     }
 

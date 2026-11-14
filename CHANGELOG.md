@@ -10,8 +10,9 @@
   The first start outside demo mode copies `settings.toml` from the old
   folder once, when the new folder has none; the old file stays as it is.
 - The environment variables are `BCP_DEMO`, `BCP_UI`, `BCP_TAB`,
-  `BCP_WINDOW`, `BCP_CAPTURE` and `BCP_STATE`, were `HCP_...`. A variable
-  whose name starts with `HCP_` ends the start with exit code 2.
+  `BCP_WINDOW`, `BCP_CAPTURE` and `BCP_STATE`, were `HCP_...`. Each of the
+  six old variables ends the start with exit code 2 and a line that names
+  the new one; other names that start with `HCP_` are left alone.
 
 ### FNB58: write gap across connections
 
