@@ -10,10 +10,13 @@ pub mod side;
 pub mod trend;
 pub mod values;
 
-use eframe::egui::{self, Context, Event, Frame, Key};
+use std::sync::Arc;
+
+use eframe::egui::{self, Context, Event, Frame, Galley, Key, Rect, Ui, pos2};
 
 use crate::app::HomeControlApp;
 use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind, supply_limits};
+use crate::core::types::ConnectionState;
 use crate::ui::console::controls::Edit;
 use crate::ui::console::theme::palette;
 use crate::ui::console::widgets::{Edges, region};
@@ -92,6 +95,8 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
         .show(ctx, |ui| {
             ui.style_mut().interaction.selectable_labels = false;
             let r = layout::regions(ui.max_rect());
+            // The size step `regions` used for the readouts' height, for their digits too.
+            let size = layout::size(ui.max_rect().width());
             let bottom = Edges {
                 bottom: true,
                 ..Edges::default()
@@ -115,7 +120,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
                 "supply.region.readouts",
                 p.bg1,
                 none,
-                |ui| readouts::show(app, ui, kind),
+                |ui| readouts::show(app, ui, kind, size),
             );
             let memory = "supply.region.memory";
             region(ui, r.memory, memory, p.bg1, top_and_bottom, |ui| {
@@ -189,6 +194,26 @@ pub(crate) fn spec_of(app: &HomeControlApp, kind: SupplyKind, field: SupplyField
 
 fn ui_of(app: &mut HomeControlApp, kind: SupplyKind) -> &mut SupplyUi {
     &mut app.console.supplies[kind.index()]
+}
+
+/// Hover text of every control that is off because the supply is not live.
+pub const NOT_CONNECTED: &str = "Not connected";
+
+/// `galley` vertically centred in `rect`, from its left edge.
+pub(crate) fn paint_from(ui: &Ui, rect: Rect, galley: Arc<Galley>) {
+    let pos = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(pos, galley, palette().text);
+}
+
+/// A click on Connect / Disconnect, in the header or in the Connection section ("What each
+/// control does"): `Disconnect` while connected, nothing while connecting, else `Connect`.
+pub(crate) fn connect_or_disconnect(app: &mut HomeControlApp, kind: SupplyKind) {
+    let action = match app.supply_connection(kind) {
+        ConnectionState::Connecting => return,
+        ConnectionState::Connected => SupplyAction::Disconnect,
+        ConnectionState::Disconnected | ConnectionState::Error(_) => SupplyAction::Connect,
+    };
+    app.supply_act(kind, action);
 }
 
 /// `value` as it may go out: finite, not below zero and at most half a resolution step above the
@@ -894,6 +919,17 @@ mod tests {
                 }
             }
         }
+        // The names that only carry a hover text lie inside the side column where they are drawn.
+        let side = bench.rect("supply.region.side");
+        for name in HOVER_ONLY_SIDE {
+            if bench.shown(name) {
+                let rect = bench.rect(name);
+                assert!(
+                    side.contains_rect(rect),
+                    "{what}: {name} at {rect:?} leaves the side column at {side:?}"
+                );
+            }
+        }
         controls::take_untipped();
         assert_eq!(bench.clipped(), Vec::<String>::new(), "{what}: cut texts");
         assert_eq!(
@@ -902,6 +938,14 @@ mod tests {
             "{what}: hover texts without their control"
         );
     }
+
+    /// Names in the side column that only carry a hover text; each is drawn in some states only.
+    const HOVER_ONLY_SIDE: [&str; 4] = [
+        "supply.side.protection",
+        "supply.side.connection",
+        "supply.side.opp",
+        "supply.side.model",
+    ];
 
     /// With `SupplyPending` every field but the OCP shows its apply and discard buttons, each in
     /// the row of its stepper and right of it.
@@ -1103,7 +1147,9 @@ mod tests {
         targets
     }
 
-    /// The controls of the Connection section and the trend, which work without a connection.
+    /// The controls that work while the supply is not live (disconnected, failed, connecting, or
+    /// connected and not reported yet): the Connection section, Connect / Disconnect in the header
+    /// and the trend's mode and window. Refresh works once the supply is connected.
     const WORK_DISCONNECTED: [&str; 10] = [
         "supply.port",
         "supply.path",
@@ -1118,7 +1164,7 @@ mod tests {
     ];
 
     #[test]
-    fn nothing_but_the_connection_section_works_while_disconnected() {
+    fn before_the_supply_reports_only_the_connection_controls_and_the_trend_work() {
         let size = [1440.0, 900.0];
         for kind in SupplyKind::ALL {
             let open: [(&str, fn(SupplyKind, [f32; 2]) -> Bench); 4] = [
@@ -1168,6 +1214,17 @@ mod tests {
                 let mut bench = announced(kind, size, ConnectionState::Connected);
                 bench.click(name);
                 assert_eq!(bench.sent_to(kind), [sent], "{} {name}", kind.name());
+            }
+            // Scan ports works while connecting and while connected, not reported yet.
+            for state in [ConnectionState::Connecting, ConnectionState::Connected] {
+                let mut bench = announced(kind, size, state.clone());
+                bench.click("supply.scan");
+                assert_eq!(
+                    bench.sent_to(kind),
+                    ["RefreshPorts"],
+                    "{} {state:?}",
+                    kind.name()
+                );
             }
             // Connecting: Connect is off in the header and in the column.
             for name in ["supply.connect", "supply.side.connect"] {
@@ -1255,6 +1312,12 @@ mod tests {
                 bench.frames(2);
                 assert_table_row(&bench.sent_to(kind), target.name(), &what);
                 assert_eq!(bench.sent_to(other(kind)), Vec::<String>::new(), "{what}");
+                // With the demo output on, a click on a tile arms it.
+                let tile = target.name().strip_prefix("supply.memory.");
+                if let Some(n) = tile.and_then(|n| n.parse::<usize>().ok()) {
+                    let armed = bench.app.console.supplies[kind.index()].armed;
+                    assert_eq!(armed.map(|(slot, _)| slot), Some(n - 1), "{what}");
+                }
             }
         }
     }

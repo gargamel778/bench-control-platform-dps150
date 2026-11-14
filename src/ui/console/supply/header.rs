@@ -5,6 +5,8 @@ use eframe::egui::{
     Align, CornerRadius, Layout, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
 
+use super::values::plain;
+use super::{NOT_CONNECTED, connect_or_disconnect, paint_from};
 use crate::app::HomeControlApp;
 use crate::app::supplies::{Regulation, SupplyAction, SupplyKind, supply_limits};
 use crate::core::types::ConnectionState;
@@ -28,7 +30,8 @@ const CONNECT_WIDTH: f32 = 92.0;
 const BUTTON_GAP: f32 = 8.0;
 
 const PROVISIONAL: &str = "HM310T: OPP and protection decoding are provisional";
-const NOT_CONNECTED: &str = "Not connected";
+/// The connection state's text while disconnected.
+const STATE_DISCONNECTED: &str = "Not connected";
 
 /// Everything the header shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,15 +68,15 @@ pub fn model(app: &HomeControlApp, kind: SupplyKind) -> HeaderModel {
             format!(
                 "{}, {} V / {} A",
                 kind.maker(),
-                limit_text(limits.voltage),
-                limit_text(limits.current)
+                plain(limits.voltage, 2),
+                plain(limits.current, 2)
             )
         }
     };
     let (dot, state, detail) = match connection {
         ConnectionState::Connected => (Dot::Ok, "Connected", saved_port(app, kind)),
         ConnectionState::Connecting => (Dot::Busy, "Connecting...", String::new()),
-        ConnectionState::Disconnected => (Dot::Off, NOT_CONNECTED, String::new()),
+        ConnectionState::Disconnected => (Dot::Off, STATE_DISCONNECTED, String::new()),
         ConnectionState::Error(error) => (Dot::Error, "Error", error.clone()),
     };
     // The chips only for data of this connection (deviation 31).
@@ -113,12 +116,6 @@ fn chip(text: &str, kind: ChipKind) -> Chip {
         text: text.to_string(),
         kind,
     }
-}
-
-/// A limit rounded to two decimals, without trailing zeros: `30`, `8.2`.
-fn limit_text(value: f64) -> String {
-    let text = format!("{value:.2}");
-    text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 fn saved_port(app: &HomeControlApp, kind: SupplyKind) -> String {
@@ -220,13 +217,8 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind) {
             let label = model.connect_label;
             let clicked =
                 controls::button(ui, "supply.connect", label, CONNECT_WIDTH, Look::Plain).clicked();
-            if clicked && model.connect_enabled {
-                let action = if *app.supply_connection(kind) == ConnectionState::Connected {
-                    SupplyAction::Disconnect
-                } else {
-                    SupplyAction::Connect
-                };
-                app.supply_act(kind, action);
+            if clicked {
+                connect_or_disconnect(app, kind);
             }
         },
     );
@@ -271,12 +263,6 @@ fn connection_box(ui: &mut Ui, rect: Rect, model: &HeaderModel) {
 fn place(ui: &mut Ui, galley: std::sync::Arc<eframe::egui::Galley>) {
     let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
     ui.painter().galley(rect.min, galley, palette().text);
-}
-
-/// `galley` vertically centred in `rect`, from its left edge.
-fn paint_from(ui: &Ui, rect: Rect, galley: std::sync::Arc<eframe::egui::Galley>) {
-    let pos = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
-    ui.painter().galley(pos, galley, palette().text);
 }
 
 #[cfg(test)]

@@ -11,8 +11,8 @@ use eframe::egui::{
 
 use super::layout::{self, Size};
 use super::setpoint;
-use super::ui_of;
 use super::values::{self, field_spec};
+use super::{NOT_CONNECTED, ui_of};
 use crate::app::HomeControlApp;
 use crate::app::supplies::{Regulation, SupplyAction, SupplyData, SupplyField, SupplyKind};
 use crate::ui::console::controls::{self, tip};
@@ -45,8 +45,6 @@ const STAT_GAP: f32 = 12.0;
 const OUTPUT_INSET: f32 = 12.0;
 /// Between the label, the state and the caption of the switch.
 const OUTPUT_GAP: f32 = 9.0;
-
-const NOT_CONNECTED: &str = "Not connected";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Readout {
@@ -311,11 +309,11 @@ fn ascent(galley: &Galley) -> f32 {
     })
 }
 
-/// The readouts in `ui.max_rect()`: Voltage, Current and Power columns and the output switch.
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind) {
+/// The readouts in `ui.max_rect()`: Voltage, Current and Power columns and the output switch, at
+/// the size step `size` of the page (`layout::size` of the page width, from `supply::show`).
+pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind, size: Size) {
     let model = model(app, kind);
     let p = palette();
-    let size = layout::size(ui.ctx().available_rect().width());
     let columns = layout::columns(ui.max_rect(), size);
 
     // The digits of all three columns sit on the baseline of the voltage digits: a line of the
@@ -418,9 +416,22 @@ fn digits(ui: &Ui, row: Rect, slot: &Slot, baseline: f32, name: &str, readout: &
     ui.painter().galley(pos, unit, p.text3);
 }
 
+/// The colors of the fill and of the setpoint tick of a headroom bar. A supply that is not live
+/// shows its last values dimmed (spec 8.8): the tick as the digits (`text` to `text3`), the fill
+/// one step below it.
+pub fn bar_colors(readout: &Readout) -> (Color32, Color32) {
+    let p = palette();
+    match (readout.dim, readout.amber) {
+        (true, _) => (p.bg4, p.text3),
+        (false, true) => (p.warn, p.text),
+        (false, false) => (p.text2, p.text),
+    }
+}
+
 /// The headroom bar, its fill and the setpoint tick; registered as `supply.bar.<name>`.
 fn bar(ui: &Ui, rect: Rect, name: &str, readout: &Readout) {
     let p = palette();
+    let (fill_color, tick_color) = bar_colors(readout);
     ui.interact(
         rect,
         controls::id(&format!("supply.bar.{name}")),
@@ -431,8 +442,7 @@ fn bar(ui: &Ui, rect: Rect, name: &str, readout: &Readout) {
     painter.rect_filled(rect, radius, p.bg3);
     if readout.fill > 0.0 {
         let fill = Rect::from_min_size(rect.min, vec2(rect.width() * readout.fill, rect.height()));
-        let color = if readout.amber { p.warn } else { p.text2 };
-        painter.rect_filled(fill, radius, color);
+        painter.rect_filled(fill, radius, fill_color);
     }
     if let Some(tick) = readout.tick {
         // Inside the bar; `max` last, so a bar narrower than the tick panics nowhere.
@@ -443,7 +453,7 @@ fn bar(ui: &Ui, rect: Rect, name: &str, readout: &Readout) {
             pos2(x - 1.0, rect.top() - TICK_OVERHANG),
             pos2(x + 1.0, rect.bottom() + TICK_OVERHANG),
         );
-        painter.rect_filled(tick, CornerRadius::same(1), p.text);
+        painter.rect_filled(tick, CornerRadius::same(1), tick_color);
     }
 }
 
@@ -610,6 +620,8 @@ mod tests {
 
         let ips = model_of(IPS, &[]);
         assert_eq!(digits(&ips), ["4.862", "1.200", "5.834"]);
+        let p = palette();
+        assert_eq!(bar_colors(&ips.current), (p.warn, p.text));
         assert_eq!(ips.voltage.lamp, Some(("CV", false)));
         assert_eq!(ips.current.lamp, Some(("CC", true)));
         assert!(ips.current.amber);
@@ -635,6 +647,12 @@ mod tests {
                 off.voltage.dim && off.current.dim && off.power.dim,
                 "{kind:?}"
             );
+            // The bars are dimmed with the digits: the tick as the digits, the fill below it.
+            let p = palette();
+            for readout in [&off.voltage, &off.current, &off.power] {
+                assert_eq!(bar_colors(readout), (p.bg4, p.text3), "{kind:?}");
+            }
+            assert_eq!(bar_colors(&demo.voltage), (p.text2, p.text), "{kind:?}");
             assert_eq!(off.output, "ON", "{kind:?}");
             assert!(!off.output_lit, "{kind:?}");
             assert_eq!(off.caption, "not connected", "{kind:?}");

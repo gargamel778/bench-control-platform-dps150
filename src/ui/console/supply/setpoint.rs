@@ -6,8 +6,8 @@ use eframe::egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use egui_material_icons::icons::{ICON_CHECK, ICON_CLOSE};
 
 use super::pending::{self, Pending};
-use super::values::{self, step_size};
-use super::{apply_field, discard_field, send_typed, spec_of, step_field, ui_of};
+use super::values::{self, plain, step_size};
+use super::{NOT_CONNECTED, apply_field, discard_field, send_typed, spec_of, step_field, ui_of};
 use crate::app::HomeControlApp;
 use crate::app::supplies::{SupplyField, SupplyKind};
 use crate::ui::console::controls::{self, Look, Stepped, ValueSpec, tip};
@@ -47,9 +47,6 @@ pub struct RowModel {
     pub discard_tip: String,
 }
 
-/// Hover text of every control that is off because the supply is not live.
-pub const NOT_CONNECTED: &str = "Not connected";
-
 pub fn row_model(app: &HomeControlApp, kind: SupplyKind, field: SupplyField) -> RowModel {
     let spec = spec_of(app, kind, field);
     let state = &app.console.supplies[kind.index()];
@@ -66,9 +63,9 @@ pub fn row_model(app: &HomeControlApp, kind: SupplyKind, field: SupplyField) -> 
         let unit = spec.unit;
         format!(
             "Click {} {unit}, Shift {} {unit}, Alt {} {unit}",
-            plain(spec.step),
-            plain(10.0 * spec.step),
-            plain(spec.resolution)
+            plain(spec.step, 6),
+            plain(10.0 * spec.step, 6),
+            plain(spec.resolution, 6)
         )
     } else {
         NOT_CONNECTED.to_string()
@@ -92,12 +89,6 @@ pub fn row_model(app: &HomeControlApp, kind: SupplyKind, field: SupplyField) -> 
         apply_tip,
         discard_tip,
     }
-}
-
-/// `value` without trailing zeros: "0.1", "1", "0.001".
-fn plain(value: f64) -> String {
-    let text = format!("{value:.6}");
-    text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 /// One row in `rect`: a label in `label_slot`, the stepper named `supply.set.<key>` with a value
@@ -425,6 +416,7 @@ mod tests {
             let (_, _, command) = up(kind);
             let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
             bench.click_part("supply.set.voltage", "plus");
+            bench.wait(1.0); // not a double click
             bench.click_part("supply.set.voltage", "value");
             bench.frame();
             bench.key(Key::Enter);

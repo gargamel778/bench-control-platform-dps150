@@ -89,6 +89,13 @@ pub fn text(value: f64, spec: &FieldSpec) -> String {
     }
 }
 
+/// `value` with `decimals` decimals, without trailing zeros: `plain(30.0, 2)` is "30",
+/// `plain(0.001, 6)` is "0.001".
+pub fn plain(value: f64, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 /// "12.00": what a text field starts with.
 pub fn number(value: f64, spec: &FieldSpec) -> String {
     reading(value, spec.decimals)
@@ -139,18 +146,21 @@ pub fn digit_size(base: f32, slot_chars: usize, chars: usize) -> f32 {
 }
 
 /// Energy or charge: four decimals below 100, three below 1000, two below 10000, one below 100000,
-/// else none (deviation 12).
+/// else none, judged by the value rounded to those decimals, so at most six significant digits
+/// (deviation 12): 99.99996 is "100.000".
 pub fn metered(value: f64, unit: &str) -> String {
     if !value.is_finite() {
         return "--".to_string();
     }
-    let decimals = match value.abs() {
-        v if v < 100.0 => 4,
-        v if v < 1000.0 => 3,
-        v if v < 10000.0 => 2,
-        v if v < 100000.0 => 1,
-        _ => 0,
+    let rounded_below = |decimals: usize, below: f64| {
+        format!("{:.decimals$}", value.abs())
+            .parse::<f64>()
+            .is_ok_and(|rounded| rounded < below)
     };
+    let decimals = [(4, 100.0), (3, 1000.0), (2, 10000.0), (1, 100000.0)]
+        .into_iter()
+        .find(|&(decimals, below)| rounded_below(decimals, below))
+        .map_or(0, |(decimals, _)| decimals);
     format!("{} {unit}", reading(value, decimals))
 }
 
@@ -357,10 +367,17 @@ mod tests {
             (1234.5678, "1234.57 Wh"),
             (12345.678, "12345.7 Wh"),
             (123456.78, "123457 Wh"),
+            // The decimals come from the rounded value: six significant digits, not seven.
+            // (99.99995 as an f64 lies just below the half and gives "99.9999 Wh".)
+            (99.99996, "100.000 Wh"),
+            (f64::from(99.99996_f32), "100.000 Wh"),
+            (99.99994, "99.9999 Wh"),
+            (999.9996, "1000.00 Wh"),
         ] {
             assert_eq!(metered(value, "Wh"), expected);
         }
         assert_eq!(metered(0.4213, "Ah"), "0.4213 Ah");
+        assert_eq!(metered(-99.99996, "Wh"), "-100.000 Wh");
         assert_eq!(metered(f64::NAN, "Wh"), "--");
     }
 }

@@ -251,8 +251,8 @@ pub(crate) struct Bench {
     /// Modifier keys held in every frame.
     modifiers: Modifiers,
     clock: f64,
-    /// The texts painted in the last frame.
-    painted: Vec<String>,
+    /// The texts painted in the last frame, each with the rect of its galley.
+    painted: Vec<(String, Rect)>,
     /// The commands the frames sent to the root viewport since the last
     /// `viewport_commands`.
     viewport_commands: Vec<egui::ViewportCommand>,
@@ -427,6 +427,11 @@ impl Bench {
 
     /// The texts painted in the last frame, tooltips included.
     pub fn painted_texts(&self) -> Vec<String> {
+        self.painted.iter().map(|(text, _)| text.clone()).collect()
+    }
+
+    /// The texts painted in the last frame with the rect of each galley on the screen.
+    pub fn painted_rects(&self) -> Vec<(String, Rect)> {
         self.painted.clone()
     }
 
@@ -479,10 +484,13 @@ fn debug_texts<T: std::fmt::Debug>(items: Vec<T>) -> Vec<String> {
     items.iter().map(|item| format!("{item:?}")).collect()
 }
 
-/// The texts a shape paints.
-fn texts_of(shape: &egui::Shape) -> Vec<String> {
+/// The texts a shape paints, each with the rect of its galley on the screen.
+fn texts_of(shape: &egui::Shape) -> Vec<(String, Rect)> {
     match shape {
-        egui::Shape::Text(text) => vec![text.galley.text().to_owned()],
+        egui::Shape::Text(text) => {
+            let rect = text.galley.rect.translate(text.pos.to_vec2());
+            vec![(text.galley.text().to_owned(), rect)]
+        }
         egui::Shape::Vec(shapes) => shapes.iter().flat_map(texts_of).collect(),
         _ => Vec::new(),
     }

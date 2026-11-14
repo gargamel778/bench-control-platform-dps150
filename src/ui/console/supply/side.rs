@@ -6,11 +6,10 @@ use eframe::egui::{
 };
 use std::sync::Arc;
 
-use super::header;
-use super::setpoint::{self, NOT_CONNECTED};
+use super::setpoint;
+use super::{NOT_CONNECTED, connect_or_disconnect, header, paint_from};
 use crate::app::HomeControlApp;
 use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind};
-use crate::core::types::ConnectionState;
 use crate::devices::fnirsi::model::FnirsiSnapshot;
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, MONO, UI, UI_SEMIBOLD, palette};
@@ -73,26 +72,45 @@ pub fn protection_rows(app: &HomeControlApp, kind: SupplyKind) -> Vec<(&'static 
     }
 }
 
-/// The rows of the Device section, as label and value, in Classic's formats.
-pub fn device_rows(app: &HomeControlApp, kind: SupplyKind) -> Vec<(&'static str, String)> {
+/// A row of the Device section.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeviceRow {
+    pub label: &'static str,
+    pub value: String,
+    /// The value is a text the supply reports (the IPS3608's model): it may be cut and shows in
+    /// full on hover.
+    pub cut: bool,
+}
+
+/// The rows of the Device section, in Classic's formats.
+pub fn device_rows(app: &HomeControlApp, kind: SupplyKind) -> Vec<DeviceRow> {
+    let row = |label, value, cut| DeviceRow { label, value, cut };
     match kind {
         SupplyKind::Hanmatek => {
             let snapshot = app.hanmatek_snapshot.as_ref();
             vec![
-                ("Model", or_dashes(snapshot.map(|s| s.model_id.to_string()))),
-                (
+                row(
+                    "Model",
+                    or_dashes(snapshot.map(|s| s.model_id.to_string())),
+                    false,
+                ),
+                row(
                     "Comm address",
                     or_dashes(snapshot.map(|s| s.communication_address.to_string())),
+                    false,
                 ),
             ]
         }
         SupplyKind::Fnirsi => {
             let snapshot = app.fnirsi_snapshot.as_ref();
+            let reported = |label, value: fn(&FnirsiSnapshot) -> String| {
+                row(label, or_dashes(snapshot.map(value)), true)
+            };
             let row = |label, value: fn(&FnirsiSnapshot) -> String| {
-                (label, or_dashes(snapshot.map(value)))
+                row(label, or_dashes(snapshot.map(value)), false)
             };
             vec![
-                row("Model", |s| s.model.clone()),
+                reported("Model", |s| s.model.clone()),
                 row("Limits", |s| {
                     format!("{:.1} V / {:.2} A", s.max_voltage, s.max_current)
                 }),
@@ -328,13 +346,8 @@ fn connection(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mu
             let clicked =
                 controls::button(ui, "supply.side.connect", label, BUTTON_WIDTH, Look::Plain)
                     .clicked();
-            if clicked && model.connect_enabled {
-                let action = if *app.supply_connection(kind) == ConnectionState::Connected {
-                    SupplyAction::Disconnect
-                } else {
-                    SupplyAction::Connect
-                };
-                app.supply_act(kind, action);
+            if clicked {
+                connect_or_disconnect(app, kind);
             }
         },
     );
@@ -391,12 +404,12 @@ fn device(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Ro
     let live = app.supply_live(kind);
     let color = value_color(live);
     section_header(ui, rows.next(HEADER_ROW), "Device", None);
-    for (label, value) in device_rows(app, kind) {
+    for row in device_rows(app, kind) {
         let rect = rows.next(KV_ROW);
-        if kind == SupplyKind::Fnirsi && label == "Model" {
-            model_row(ui, rect, &value, color);
+        if row.cut {
+            cut_row(ui, rect, &row, color);
         } else {
-            kv_row(ui, rect, label, &value, mono(), color);
+            kv_row(ui, rect, row.label, &row.value, mono(), color);
         }
     }
     if kind == SupplyKind::Hanmatek {
@@ -405,10 +418,12 @@ fn device(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Ro
     rows.next(SECTION_END);
 }
 
-/// The model the IPS3608 reports: it may be cut and shows in full on hover.
-fn model_row(ui: &mut Ui, rect: Rect, value: &str, color: Color32) {
+/// A row whose value the supply reports as text (the IPS3608's model): the value may be cut and
+/// shows in full on hover, as `supply.side.model`.
+fn cut_row(ui: &mut Ui, rect: Rect, row: &DeviceRow, color: Color32) {
     let p = palette();
-    let galley = controls::fitted(ui, "Model", theme::font(UI, 12.0), p.text3, KV_LABEL);
+    let value = row.value.as_str();
+    let galley = controls::fitted(ui, row.label, theme::font(UI, 12.0), p.text3, KV_LABEL);
     paint_from(ui, rect, galley);
     let value_rect = Rect::from_x_y_ranges(
         rect.left() + KV_LABEL + KV_GAP..=rect.right(),
@@ -487,12 +502,6 @@ fn value_color(live: bool) -> Color32 {
     if live { p.text } else { p.text3 }
 }
 
-/// `galley` vertically centred in `rect`, from its left edge.
-fn paint_from(ui: &Ui, rect: Rect, galley: Arc<Galley>) {
-    let pos = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
-    ui.painter().galley(pos, galley, palette().text);
-}
-
 /// `galley` vertically centred in `rect`, ending at its right edge.
 fn paint_to(ui: &Ui, rect: Rect, galley: Arc<Galley>) {
     let pos = pos2(
@@ -523,6 +532,18 @@ mod tests {
         pairs
             .iter()
             .map(|(label, value)| (*label, value.to_string()))
+            .collect()
+    }
+
+    fn pairs(rows: Vec<DeviceRow>) -> Vec<(&'static str, String)> {
+        rows.into_iter().map(|row| (row.label, row.value)).collect()
+    }
+
+    /// The labels of the rows that may be cut.
+    fn cut_labels(rows: Vec<DeviceRow>) -> Vec<&'static str> {
+        rows.into_iter()
+            .filter(|row| row.cut)
+            .map(|row| row.label)
             .collect()
     }
 
@@ -576,9 +597,10 @@ mod tests {
     fn the_column_lists_what_the_classic_cards_listed() {
         let hm = Bench::supply(HM, [1440.0, 900.0], &[]);
         assert_eq!(
-            device_rows(&hm.app, HM),
+            pairs(device_rows(&hm.app, HM)),
             rows(&[("Model", "3010"), ("Comm address", "1")])
         );
+        assert_eq!(cut_labels(device_rows(&hm.app, HM)), Vec::<&str>::new());
         assert_eq!(buzzer(&hm.app), Some(true));
         assert_eq!(protection_rows(&hm.app, HM), Vec::new());
 
@@ -587,8 +609,9 @@ mod tests {
             protection_rows(&ips.app, IPS),
             rows(&[("OTP", "80 \u{00B0}C"), ("LVP", "10.0 V")])
         );
+        assert_eq!(cut_labels(device_rows(&ips.app, IPS)), ["Model"]);
         assert_eq!(
-            device_rows(&ips.app, IPS),
+            pairs(device_rows(&ips.app, IPS)),
             rows(&[
                 ("Model", "IPS3608"),
                 ("Limits", "36.0 V / 8.00 A"),
@@ -604,7 +627,7 @@ mod tests {
             let mixed = Bench::supply_mixed(kind, [1440.0, 900.0]);
             let all = [
                 protection_rows(&mixed.app, kind),
-                device_rows(&mixed.app, kind),
+                pairs(device_rows(&mixed.app, kind)),
             ]
             .concat();
             assert!(!device_rows(&mixed.app, kind).is_empty(), "{kind:?}");

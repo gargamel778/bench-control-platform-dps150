@@ -10,8 +10,7 @@ use eframe::egui::{
 };
 use egui_material_icons::icons::ICON_SAVE;
 
-use super::setpoint::NOT_CONNECTED;
-use super::ui_of;
+use super::{NOT_CONNECTED, ui_of};
 use crate::app::HomeControlApp;
 use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind};
 use crate::ui::console::controls::{self, Look, tip};
@@ -101,7 +100,7 @@ pub struct Tile {
     pub outlined: bool,
     pub armed: bool,
     /// "Recall M3: 9.00 V, 1.000 A", with " (output is on: click twice)" while the output counts
-    /// as on; `setpoint::NOT_CONNECTED` if the supply is not live.
+    /// as on; `NOT_CONNECTED` if the supply is not live.
     pub tip: String,
     /// "Store 12.00 V, 2.000 A in M3" with the reported setpoints; `NOT_CONNECTED` if not live.
     pub store_tip: String,
