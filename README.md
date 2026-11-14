@@ -207,16 +207,19 @@ output switch and the Set and Limit rows; six memory tiles; a trend; and a
 column with Protection, Connection and Device.
 
 - Each readout has a headroom bar: voltage against OVP, current against
-  OCP, power against OPP. The limits of the HM310T are its driver's 30 V,
-  10 A and 300 W; those of the IPS3608 are what it reports, at most its
-  driver's 36 V and 8.2 A.
+  OCP, power against OPP.
 - A click on - or + steps a value: Shift steps ten times as far, Alt one
   resolution step. A stepped value is amber with an apply and a discard
   button; nothing is sent until apply or Enter. Discard or Esc drops it.
+  Set, Limit and the protection values go up to the HM310T driver's 30 V,
+  10 A and 300 W; on the IPS3608 up to what it reports, at most its
+  driver's 36 V and 8.2 A (OPP 295.2 W). The same limits hold for typed
+  values.
 - A click on a value lets you type it. Enter sends it at once, rounded to
   the field's resolution. A value outside 0 and the field's limit, or text
   that is no value, is refused: nothing is sent, the field stays open and
-  is marked. Esc drops the typed text.
+  is marked. Enter on unchanged text closes the field and sends nothing;
+  a stepped value stays. Esc drops the typed text.
 - A sent value stays amber until the supply reports it. If it does not
   within 3 s, the field shows what the supply reports and the log gets one
   warning, such as `HM310T did not confirm the voltage setpoint 12.10 V
@@ -224,16 +227,19 @@ column with Protection, Connection and Device.
 - Enter and Esc act only on the field stepped or opened last. A press
   anywhere outside its row, a text or number field or the Port list taking
   the keyboard ends that: the value stays amber with its buttons, and
-  Enter does nothing until the field is stepped or opened again. Leaving
-  the page drops what was not sent.
+  Enter does nothing until the field is stepped or opened again.
+- Leaving the page drops what was not sent; a sent value keeps its 3 s
+  check. The end of the connection drops every pending value, a sent one
+  too, without a warning. A recall drops the Set and Limit values that
+  were stepped or not yet confirmed, and leaves OVP, OCP and OPP alone.
 - A click on the output switch sends the opposite of what the supply
   reports. A click less than 0.5 s after the previous click on the switch
   is ignored, so a double click counts once.
-- With the output off, a click on a memory tile recalls it. With the output
-  on, and for 2 s after the page switched it on, the first click arms the
-  tile ("Click again") for 3 s and a second click recalls. A click less
-  than 0.5 s after the previous click on that tile does not recall and
-  arms the tile anew.
+- One click on a memory tile recalls it, unless the output is on or the
+  page switched it on less than 2 s ago. Then the first click arms the
+  tile ("Click again") for 3 s, and a second click recalls if it comes at
+  least 0.5 s and at most 3 s after the previous click on that tile. A
+  click less than 0.5 s after it does not recall and arms the tile anew.
 - The store button of a tile writes the setpoints the supply reports into
   that slot, with one click.
 - The trend shows voltage and current, or power, over the last 1, 5 or 15

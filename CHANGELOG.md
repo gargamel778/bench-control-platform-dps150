@@ -8,8 +8,10 @@
   power with the output switch and the Set and Limit rows, six memory
   tiles, a trend, and a column with Protection, Connection and Device. All
   regions sit in fixed places.
-- Each readout has a headroom bar against OVP, OCP or OPP. The limits of
-  the IPS3608 are what it reports, at most its driver's 36 V and 8.2 A.
+- Each readout has a headroom bar against OVP, OCP or OPP.
+- Set, Limit and the protection values go up to the HM310T driver's 30 V,
+  10 A and 300 W, and on the IPS3608 to what it reports, at most its
+  driver's 36 V and 8.2 A.
 - A click on - or + steps a value (Shift ten steps, Alt one resolution
   step). A stepped value is amber with apply and discard; nothing is sent
   until apply or Enter. Discard or Esc drops it.
@@ -23,13 +25,18 @@
   that, the field falls back and the log gets one warning.
 - Enter applies only the field stepped or opened last, and not after a
   press outside its row, or while a text or number field or the Port list
-  has the keyboard. Leaving the page drops what was not sent.
+  has the keyboard.
+- Leaving the page drops what was not sent; a sent value keeps its 3 s
+  check. The end of the connection drops every pending value, a sent one
+  too, without a warning. A recall drops the Set and Limit values that
+  were stepped or not yet confirmed, and leaves OVP, OCP and OPP alone.
 - The output switch ignores a click less than 0.5 s after the previous
   click on it, so a double click counts once.
-- With the output on, a memory tile needs two clicks to recall: the first
-  arms it for 3 s. A click less than 0.5 s after the previous click on
-  that tile does not recall and arms it anew. For 2 s after the page
-  switched the output on, it counts as on.
+- One click on a memory tile recalls it, unless the output is on or the
+  page switched it on less than 2 s ago. Then the first click arms the
+  tile for 3 s, and a second click recalls if it comes at least 0.5 s and
+  at most 3 s after the previous click on that tile; a click less than
+  0.5 s after it does not recall and arms it anew.
 - The store button writes the setpoints the supply reports, with one
   click.
 - Until a supply is connected and has reported since, only these controls
@@ -42,6 +49,7 @@
   minutes, and draws no line across more than 5 s without a sample.
 - Tab reaches only the page's text and number fields, and the Port list
   while it is open.
+- From 1440 px page width the readouts use their large digits.
 - `HCP_STATE` has six supply states: `supply-wide`, `supply-off`,
   `supply-trip`, `supply-pending`, `supply-armed`, `supply-power`.
 
