@@ -14,8 +14,7 @@ use crate::devices::rigol::model::{
 };
 use crate::ui::console::controls::{self, ChipLook, Look, Seg, segment_ids, tip};
 use crate::ui::console::format::{measurement, si};
-use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, palette};
-use crate::ui::theme::channel_color;
+use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, channel_color, palette};
 
 /// Space at the left and right of a section.
 const PADDING: f32 = 12.0;

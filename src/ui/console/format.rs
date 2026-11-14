@@ -1,6 +1,6 @@
 //! Number formats of the new interface and the parser for typed values.
 
-use crate::devices::rigol::model::{MeasurementKind, is_invalid_measurement_value};
+use crate::devices::rigol::model::{MeasurementKind, format_time, is_invalid_measurement_value};
 
 /// SI prefixes from the largest to the smallest.
 const PREFIXES: [(&str, f64); 8] = [
@@ -124,6 +124,20 @@ pub fn hms(seconds: f64) -> String {
         total / 60 % 60,
         total % 60
     )
+}
+
+/// `format_time` without trailing zeros: "500.000 us" becomes "500 us".
+pub(crate) fn compact_time(seconds: f64) -> String {
+    let text = format_time(seconds);
+    match text.split_once(' ') {
+        Some((number, unit)) if number.contains('.') => {
+            format!(
+                "{} {unit}",
+                number.trim_end_matches('0').trim_end_matches('.')
+            )
+        }
+        _ => text,
+    }
 }
 
 /// A reading with fixed decimals; "--" if not finite; never "-0.000" (M3-11).
@@ -323,5 +337,12 @@ mod tests {
         ] {
             assert_eq!(parse_value(text, "V"), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn compact_time_drops_trailing_zeros() {
+        assert_eq!(compact_time(500e-6), "500 us");
+        assert_eq!(compact_time(1.25e-3), "1.25 ms");
+        assert_eq!(compact_time(2.0), "2 s");
     }
 }

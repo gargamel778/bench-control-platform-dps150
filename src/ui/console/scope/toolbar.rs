@@ -10,16 +10,14 @@ use egui_material_icons::icons::{ICON_DOWNLOAD, ICON_PHOTO_CAMERA, ICON_REFRESH,
 use super::layout::{TOOLBAR_ROW, toolbar_rows};
 use super::{InspectorTab, Setting, setting, slot, value_spec};
 use crate::app::{BenchControlApp, ScreenshotStatus, SteppedSetting, WaveformStatus};
-use crate::devices::rigol::model::{TriggerSlope, TriggerSource, TriggerSweep};
+use crate::devices::rigol::model::{RunState, TriggerSlope, TriggerSource, TriggerSweep};
 use crate::ui::console::controls::{
     self, ChipLook, Look, Seg, Stepped, segment_ids, stepper_parts, tip,
 };
 use crate::ui::console::format::parse_value;
 use crate::ui::console::tab_bar::run_chip;
-use crate::ui::console::theme::{self, UI_SEMIBOLD, palette};
+use crate::ui::console::theme::{self, UI_SEMIBOLD, channel_color, palette};
 use crate::ui::console::widgets::{Chip, ChipKind};
-use crate::ui::rigol::{current_run_state, run_toggle_stops, toggle_run_stop};
-use crate::ui::theme::channel_color;
 
 /// Space at both ends of a row.
 const PADDING: f32 = 12.0;
@@ -53,6 +51,28 @@ const SLOPE_ICONS: [&[(f32, f32)]; 3] = [
 ];
 
 const NOT_CONNECTED: &str = "Not connected";
+
+/// The Run/Stop toggle stops an acquiring scope and starts a stopped one.
+pub(crate) fn run_toggle_stops(state: Option<&RunState>) -> bool {
+    matches!(
+        state,
+        Some(RunState::Run | RunState::Auto | RunState::Single)
+    )
+}
+
+pub(crate) fn current_run_state(app: &BenchControlApp) -> Option<&RunState> {
+    app.rigol_snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.run_state.value.as_ref())
+}
+
+pub(crate) fn toggle_run_stop(app: &mut BenchControlApp) {
+    if run_toggle_stops(current_run_state(app)) {
+        app.rigol_stop();
+    } else {
+        app.rigol_run();
+    }
+}
 
 /// Everything the toolbar shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -928,5 +948,15 @@ mod tests {
         assert_eq!(bench.app.rigol_waveform_status, WaveformStatus::Ready);
         assert_eq!(bench.app.screenshot_status, ScreenshotStatus::Idle);
         assert!(bench.app.rigol_waveform_live);
+    }
+
+    #[test]
+    fn run_toggle_stops_only_an_acquiring_scope() {
+        assert!(run_toggle_stops(Some(&RunState::Run)));
+        assert!(run_toggle_stops(Some(&RunState::Auto)));
+        assert!(run_toggle_stops(Some(&RunState::Single)));
+        assert!(!run_toggle_stops(Some(&RunState::Stop)));
+        assert!(!run_toggle_stops(Some(&RunState::Unknown("X".to_string()))));
+        assert!(!run_toggle_stops(None));
     }
 }

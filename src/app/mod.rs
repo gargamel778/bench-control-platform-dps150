@@ -2190,7 +2190,7 @@ impl eframe::App for BenchControlApp {
         // Added after the preset is built for the full card area; presets
         // reserve the bar height on the oscilloscope page themselves.
         if self.settings.selected_tab == AppTab::Rigol {
-            ui::rigol::handle_shortcuts(self, ctx);
+            ui::console::scope::shortcuts::handle_shortcuts(self, ctx);
             ui::rigol::show_control_bar(self, ctx);
         }
 

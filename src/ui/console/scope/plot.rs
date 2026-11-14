@@ -2,7 +2,7 @@
 //! for the current app state, the painting, and the empty states.
 
 use eframe::egui::{
-    Align, Color32, CornerRadius, Galley, Layout, PointerButton, Pos2, Rect, Response, Sense,
+    self, Align, Color32, CornerRadius, Galley, Layout, PointerButton, Pos2, Rect, Response, Sense,
     Shape, Stroke, Ui, UiBuilder, pos2, vec2,
 };
 use std::sync::Arc;
@@ -11,12 +11,13 @@ use super::screen::{PlotState, Vertical, View, grid_lines, nice_step, plot_state
 use super::{Moved, connection_fields, same_time_axis};
 use crate::app::{BenchControlApp, SteppedSetting, WaveformCursorTarget, WaveformStatus};
 use crate::core::types::ConnectionState;
+use crate::devices::rigol::model::format_time;
 use crate::ui::console::controls::{self, Look};
 use crate::ui::console::format::{si, si_short};
-use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_SEMIBOLD, palette};
+use crate::ui::console::theme::{
+    self, MONO, MONO_SEMIBOLD, UI, UI_SEMIBOLD, channel_color, palette,
+};
 use crate::ui::console::widgets::Dot;
-use crate::ui::rigol::{scroll_plot_scales, waveform_meta_text};
-use crate::ui::theme::channel_color;
 
 /// A marker outside the view sits this far inside the top or bottom edge.
 const CLAMP_INSET: f32 = 8.0;
@@ -28,6 +29,11 @@ const STATUS_TEXT_MAX: f32 = 420.0;
 const BUTTON_HEIGHT: f32 = 26.0;
 /// Space between the parts of an empty state.
 const EMPTY_GAP: f32 = 10.0;
+
+/// Scroll distance over the plot for one V/div or timebase step (a mouse
+/// wheel notch is several times this on macOS; trackpads deliver many small
+/// deltas).
+const SCROLL_PER_SCALE_STEP: f32 = 40.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Trace {
@@ -152,6 +158,43 @@ fn divisions(origin: f64, step: f64, range: [f64; 2]) -> Vec<(i64, f64)> {
     (first..=last.min(first.saturating_add(200)))
         .map(|index| (index, origin + index as f64 * step))
         .collect()
+}
+
+/// Acquisition details of the focused waveform, shown on hover over the
+/// waveform status.
+pub(crate) fn waveform_meta_text(app: &BenchControlApp) -> Option<String> {
+    let waveform = app.primary_rigol_waveform()?;
+    let channels = app
+        .visible_rigol_waveforms()
+        .iter()
+        .map(|trace| format!("CH{}", trace.channel))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut lines = vec![
+        format!("Visible: {channels}"),
+        format!("Samples: {}", waveform.sample_count),
+        format!(
+            "dt: {}   dv: {:.4} V",
+            format_time(waveform.x_increment),
+            waveform.y_increment
+        ),
+        format!(
+            "Origin: {}, {:.3} V",
+            format_time(waveform.x_origin),
+            waveform.y_origin
+        ),
+    ];
+    if let Some((start, end)) = waveform.time_range() {
+        lines.push(format!(
+            "Range: {} to {}",
+            format_time(start),
+            format_time(end)
+        ));
+    }
+    if let Some((min, max)) = waveform.voltage_range() {
+        lines.push(format!("Voltage: {min:.3} V to {max:.3} V"));
+    }
+    Some(lines.join("\n"))
 }
 
 fn status(app: &BenchControlApp) -> Status {
@@ -476,6 +519,30 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
             status_box(ui, rect, &drawn.status);
         }
         _ => empty(app, ui, drawn.state),
+    }
+}
+
+/// Turn scroll over the plot into steps: vertical scroll steps the focused
+/// channel's V/div, horizontal scroll (or Shift+wheel) the timebase.
+/// Scrolling up or left zooms in (smaller V/div or s/div).
+pub(crate) fn scroll_plot_scales(app: &mut BenchControlApp, ui: &Ui, hovered: bool) {
+    if !hovered {
+        app.rigol_plot_scroll = egui::Vec2::ZERO;
+        return;
+    }
+    let scroll = ui.input(|input| input.raw_scroll_delta);
+    if scroll == egui::Vec2::ZERO {
+        return;
+    }
+    app.rigol_plot_scroll += scroll;
+    let steps = app.rigol_plot_scroll / SCROLL_PER_SCALE_STEP;
+    let steps = egui::vec2(steps.x.trunc(), steps.y.trunc());
+    app.rigol_plot_scroll -= steps * SCROLL_PER_SCALE_STEP;
+    if steps.y != 0.0 {
+        app.step_rigol_channel_scale(app.rigol_waveform_channel, -(steps.y as i32));
+    }
+    if steps.x != 0.0 {
+        app.step_rigol_timebase_scale(-(steps.x as i32));
     }
 }
 

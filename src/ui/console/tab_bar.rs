@@ -19,7 +19,7 @@ use crate::devices::hanmatek::model::HanmatekSnapshot;
 use crate::devices::rigol::model::{
     MeasurementKind, RigolSnapshot, RunState, format_measurement_value, format_sample_rate,
 };
-use crate::ui::rigol::compact_time;
+use crate::ui::console::format::compact_time;
 
 pub const TAB_BAR_HEIGHT: f32 = 52.0;
 

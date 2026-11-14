@@ -18,6 +18,10 @@ use crate::devices::rigol::model::{
     format_measurement_value, format_sample_rate, format_time,
 };
 use crate::ui::card_layout::{CardState, SCOPE_BAR_HEIGHT, snapping_card};
+use crate::ui::console::format::compact_time;
+use crate::ui::console::scope::plot::{scroll_plot_scales, waveform_meta_text};
+use crate::ui::console::scope::toolbar::{current_run_state, run_toggle_stops, toggle_run_stop};
+use crate::ui::console::theme::channel_color;
 use crate::ui::theme;
 
 /// The waveform plot stops shrinking with its card below this height.
@@ -36,108 +40,9 @@ const SCALE_LABEL_WIDTH: f32 = 84.0;
 const TIMEBASE_LABEL_WIDTH: f32 = 72.0;
 const TRIGGER_LABEL_WIDTH: f32 = 84.0;
 
-/// Scroll distance over the plot for one V/div or timebase step (a mouse
-/// wheel notch is several times this on macOS; trackpads deliver many small
-/// deltas).
-const SCROLL_PER_SCALE_STEP: f32 = 40.0;
-
 /// The scope screen is 10 divisions wide and 8 divisions high.
 const SCREEN_DIVISIONS_X: f64 = 10.0;
 const SCREEN_DIVISIONS_Y: f64 = 8.0;
-
-/// Keyboard shortcuts of the oscilloscope page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shortcut {
-    RunStop,
-    Single,
-    ForceTrigger,
-    RefreshWaveform,
-    ToggleChannel(u8),
-    DisarmCursor,
-}
-
-const SHORTCUTS: [(egui::Key, Shortcut); 9] = [
-    (egui::Key::Space, Shortcut::RunStop),
-    (egui::Key::S, Shortcut::Single),
-    (egui::Key::F, Shortcut::ForceTrigger),
-    (egui::Key::R, Shortcut::RefreshWaveform),
-    (egui::Key::Num1, Shortcut::ToggleChannel(1)),
-    (egui::Key::Num2, Shortcut::ToggleChannel(2)),
-    (egui::Key::Num3, Shortcut::ToggleChannel(3)),
-    (egui::Key::Num4, Shortcut::ToggleChannel(4)),
-    (egui::Key::Escape, Shortcut::DisarmCursor),
-];
-
-/// Shortcuts pressed this frame. Nothing fires while a widget has keyboard
-/// focus: a focused text field takes the keys as text, and a button focused
-/// with Tab would also click on Space.
-fn pressed_shortcuts(ctx: &Context) -> Vec<Shortcut> {
-    if ctx.wants_keyboard_input() {
-        return Vec::new();
-    }
-    ctx.input(|input| {
-        input
-            .events
-            .iter()
-            .filter_map(|event| match event {
-                // Repeats are ignored so holding Space doesn't toggle Run/Stop.
-                egui::Event::Key {
-                    key,
-                    pressed: true,
-                    repeat: false,
-                    modifiers,
-                    ..
-                } if modifiers.is_none() => SHORTCUTS
-                    .iter()
-                    .find(|(shortcut_key, _)| shortcut_key == key)
-                    .map(|(_, shortcut)| *shortcut),
-                _ => None,
-            })
-            .collect()
-    })
-}
-
-/// Run the scope page shortcuts. Scope commands only fire while connected,
-/// like their buttons.
-pub fn handle_shortcuts(app: &mut BenchControlApp, ctx: &Context) {
-    let connected = app.rigol_connection.is_connected();
-    for shortcut in pressed_shortcuts(ctx) {
-        match shortcut {
-            Shortcut::RunStop if connected => toggle_run_stop(app),
-            Shortcut::Single if connected => app.rigol_single(),
-            Shortcut::ForceTrigger if connected => app.rigol_force_trigger(),
-            Shortcut::RefreshWaveform if connected => app.refresh_rigol_waveform(),
-            Shortcut::ToggleChannel(channel) => {
-                let visible = app.is_rigol_waveform_channel_visible(channel);
-                app.set_rigol_waveform_channel_visible(channel, !visible);
-            }
-            Shortcut::DisarmCursor => app.set_rigol_waveform_cursor_target(None),
-            _ => {}
-        }
-    }
-}
-
-/// The Run/Stop toggle stops an acquiring scope and starts a stopped one.
-pub(crate) fn run_toggle_stops(state: Option<&RunState>) -> bool {
-    matches!(
-        state,
-        Some(RunState::Run | RunState::Auto | RunState::Single)
-    )
-}
-
-pub(crate) fn current_run_state(app: &BenchControlApp) -> Option<&RunState> {
-    app.rigol_snapshot
-        .as_ref()
-        .and_then(|snapshot| snapshot.run_state.value.as_ref())
-}
-
-pub(crate) fn toggle_run_stop(app: &mut BenchControlApp) {
-    if run_toggle_stops(current_run_state(app)) {
-        app.rigol_stop();
-    } else {
-        app.rigol_run();
-    }
-}
 
 /// Slim bar above the oscilloscope cards: connection, run controls and a
 /// summary of the acquisition settings. Must be shown before the central
@@ -319,7 +224,7 @@ fn control_bar_summary(app: &mut BenchControlApp, ui: &mut Ui) {
         Some(TriggerSlope::Either) => ICON_SWAP_VERT,
         Some(TriggerSlope::Unknown) | None => "",
     };
-    let source_color = trigger_channel.map_or(theme::TEXT, theme::channel_color);
+    let source_color = trigger_channel.map_or(theme::TEXT, channel_color);
     let steps = stepper(
         ui,
         &format!("Trig {}", field_text(&snapshot.trigger.source)),
@@ -373,20 +278,6 @@ fn stepper(
         steps = 1;
     }
     steps
-}
-
-/// `format_time` without trailing zeros: "500.000 us" becomes "500 us".
-pub(crate) fn compact_time(seconds: f64) -> String {
-    let text = format_time(seconds);
-    match text.split_once(' ') {
-        Some((number, unit)) if number.contains('.') => {
-            format!(
-                "{} {unit}",
-                number.trim_end_matches('0').trim_end_matches('.')
-            )
-        }
-        _ => text,
-    }
 }
 
 pub fn show(app: &mut BenchControlApp, ctx: &Context) {
@@ -913,7 +804,7 @@ pub(crate) fn render_waveform_toolbar(app: &mut BenchControlApp, ui: &mut Ui) {
         for channel in 1..=4 {
             let visible = app.is_rigol_waveform_channel_visible(channel);
             let enabled = app.is_rigol_channel_enabled(channel);
-            let color = theme::channel_color(channel);
+            let color = channel_color(channel);
             let label = if enabled {
                 RichText::new(format!("CH{channel}")).color(color)
             } else {
@@ -1069,7 +960,7 @@ fn vertical_scale_stepper(app: &mut BenchControlApp, ui: &mut Ui) {
         "",
         scale.map(|volts| format!("{}/div", format_volts(volts))),
         SCALE_LABEL_WIDTH,
-        theme::channel_color(channel),
+        channel_color(channel),
         app.rigol_connection.is_connected() && scale.is_some(),
         &format!(
             "V/div of CH{channel} (Focus), 1-2-5 steps. Scrolling over the plot steps it too."
@@ -1107,30 +998,6 @@ fn scope_screen(app: &BenchControlApp, waveform: &RigolWaveform) -> Option<(Plot
     let bounds =
         PlotBounds::from_min_max([start, center - half_height], [end, center + half_height]);
     Some((bounds, seconds_per_div, volts_per_div))
-}
-
-/// Turn scroll over the plot into steps: vertical scroll steps the focused
-/// channel's V/div, horizontal scroll (or Shift+wheel) the timebase.
-/// Scrolling up or left zooms in (smaller V/div or s/div).
-pub(crate) fn scroll_plot_scales(app: &mut BenchControlApp, ui: &Ui, hovered: bool) {
-    if !hovered {
-        app.rigol_plot_scroll = egui::Vec2::ZERO;
-        return;
-    }
-    let scroll = ui.input(|input| input.raw_scroll_delta);
-    if scroll == egui::Vec2::ZERO {
-        return;
-    }
-    app.rigol_plot_scroll += scroll;
-    let steps = app.rigol_plot_scroll / SCROLL_PER_SCALE_STEP;
-    let steps = egui::vec2(steps.x.trunc(), steps.y.trunc());
-    app.rigol_plot_scroll -= steps * SCROLL_PER_SCALE_STEP;
-    if steps.y != 0.0 {
-        app.step_rigol_channel_scale(app.rigol_waveform_channel, -(steps.y as i32));
-    }
-    if steps.x != 0.0 {
-        app.step_rigol_timebase_scale(-(steps.x as i32));
-    }
 }
 
 pub(crate) fn render_waveform_plot(
@@ -1207,7 +1074,7 @@ pub(crate) fn render_waveform_plot(
                     plot_ui.set_plot_bounds(bounds);
                 }
                 if let Some((channel, level)) = trigger_marker {
-                    let color = theme::channel_color(channel);
+                    let color = channel_color(channel);
                     plot_ui.hline(
                         HLine::new(level)
                             .allow_hover(false)
@@ -1224,7 +1091,7 @@ pub(crate) fn render_waveform_plot(
                     plot_ui.line(
                         Line::new(points)
                             .name(format!("CH{}", trace.channel))
-                            .color(theme::channel_color(trace.channel))
+                            .color(channel_color(trace.channel))
                             .width(if trace.channel == app.rigol_waveform_channel {
                                 2.2
                             } else {
@@ -1266,7 +1133,7 @@ pub(crate) fn render_waveform_plot(
                 let rect = egui::Align2::LEFT_BOTTOM
                     .anchor_size(egui::pos2(frame.left(), y), galley.size());
                 ui.painter_at(frame)
-                    .galley(rect.min, galley, theme::channel_color(channel));
+                    .galley(rect.min, galley, channel_color(channel));
             }
 
             if let Some((target, x, y)) = plot_response.inner {
@@ -1417,43 +1284,6 @@ fn toolbar_note(ui: &mut Ui, text: &str, color: egui::Color32) -> egui::Response
         egui::Label::new(RichText::new(text).size(11.0).color(color))
             .wrap_mode(egui::TextWrapMode::Extend),
     )
-}
-
-/// Acquisition details of the focused waveform, shown on hover over the
-/// waveform status.
-pub(crate) fn waveform_meta_text(app: &BenchControlApp) -> Option<String> {
-    let waveform = app.primary_rigol_waveform()?;
-    let channels = app
-        .visible_rigol_waveforms()
-        .iter()
-        .map(|trace| format!("CH{}", trace.channel))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut lines = vec![
-        format!("Visible: {channels}"),
-        format!("Samples: {}", waveform.sample_count),
-        format!(
-            "dt: {}   dv: {:.4} V",
-            format_time(waveform.x_increment),
-            waveform.y_increment
-        ),
-        format!(
-            "Origin: {}, {:.3} V",
-            format_time(waveform.x_origin),
-            waveform.y_origin
-        ),
-    ];
-    if let Some((start, end)) = waveform.time_range() {
-        lines.push(format!(
-            "Range: {} to {}",
-            format_time(start),
-            format_time(end)
-        ));
-    }
-    if let Some((min, max)) = waveform.voltage_range() {
-        lines.push(format!("Voltage: {min:.3} V to {max:.3} V"));
-    }
-    Some(lines.join("\n"))
 }
 
 pub(crate) fn render_timebase_content(app: &mut BenchControlApp, ui: &mut Ui) {
@@ -1842,7 +1672,7 @@ fn render_channel_card(
     channel: &crate::devices::rigol::model::ChannelSnapshot,
 ) {
     let index = usize::from(channel.channel.saturating_sub(1));
-    let ch_color = theme::channel_color(channel.channel);
+    let ch_color = channel_color(channel.channel);
     egui::Frame::group(ui.style())
         .fill(theme::SURFACE_RAISED)
         .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
@@ -2001,7 +1831,7 @@ fn render_measurement_row(
         .width(64.0)
         .selected_text(
             RichText::new(format!("CH{}", slot_config.channel))
-                .color(theme::channel_color(slot_config.channel)),
+                .color(channel_color(slot_config.channel)),
         )
         .show_ui(ui, |ui| {
             for channel in 1..=4 {
@@ -2059,87 +1889,6 @@ fn field_text_with<T>(field: &Field<T>, formatter: impl FnOnce(&T) -> String) ->
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    fn key_press(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
-        egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers,
-        }
-    }
-
-    /// Shortcuts seen in the last of these frames of input events.
-    /// `with_text_field` shows a text field that holds keyboard focus.
-    fn shortcuts_for(frames: Vec<Vec<egui::Event>>, with_text_field: bool) -> Vec<Shortcut> {
-        let ctx = Context::default();
-        let mut text = String::new();
-        let mut frame = |events: Vec<egui::Event>| {
-            let mut found = Vec::new();
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let _ = ctx.run(input, |ctx| {
-                found = pressed_shortcuts(ctx);
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    if with_text_field {
-                        ui.add(TextEdit::singleline(&mut text)).request_focus();
-                    }
-                });
-            });
-            found
-        };
-        // Focus requested in the first frame applies from the next one.
-        let mut found = frame(Vec::new());
-        for events in frames {
-            found = frame(events);
-        }
-        found
-    }
-
-    #[test]
-    fn keys_map_to_shortcuts() {
-        let none = egui::Modifiers::NONE;
-        let events = SHORTCUTS
-            .iter()
-            .map(|(key, _)| key_press(*key, none))
-            .collect();
-        let expected: Vec<_> = SHORTCUTS.iter().map(|(_, shortcut)| *shortcut).collect();
-        assert_eq!(shortcuts_for(vec![events], false), expected);
-    }
-
-    #[test]
-    fn shortcuts_ignore_text_fields_modifiers_and_repeats() {
-        let none = egui::Modifiers::NONE;
-        let s = key_press(egui::Key::S, none);
-        assert!(shortcuts_for(vec![vec![s.clone()]], true).is_empty());
-        let command_s = key_press(egui::Key::S, egui::Modifiers::COMMAND);
-        assert!(shortcuts_for(vec![vec![command_s]], false).is_empty());
-        // A second press without release is a key repeat.
-        let space = key_press(egui::Key::Space, none);
-        assert!(shortcuts_for(vec![vec![space.clone()], vec![space]], false).is_empty());
-    }
-
-    #[test]
-    fn run_toggle_stops_only_an_acquiring_scope() {
-        assert!(run_toggle_stops(Some(&RunState::Run)));
-        assert!(run_toggle_stops(Some(&RunState::Auto)));
-        assert!(run_toggle_stops(Some(&RunState::Single)));
-        assert!(!run_toggle_stops(Some(&RunState::Stop)));
-        assert!(!run_toggle_stops(Some(&RunState::Unknown("X".to_string()))));
-        assert!(!run_toggle_stops(None));
-    }
-
-    #[test]
-    fn compact_time_drops_trailing_zeros() {
-        assert_eq!(compact_time(500e-6), "500 us");
-        assert_eq!(compact_time(1.25e-3), "1.25 ms");
-        assert_eq!(compact_time(2.0), "2 s");
-    }
-
     /// The painted texts that read as a time: a number, a space and a unit
     /// of seconds, as the plot's time axis labels its ticks.
     fn time_labels(texts: &[String]) -> Vec<String> {

@@ -8,8 +8,7 @@ use crate::app::{BenchControlApp, SteppedSetting};
 use crate::devices::rigol::model::{BandwidthLimit, ChannelCoupling, format_compact_number};
 use crate::ui::console::controls::{self, ChipLook, Seg, Stepped, stepper_parts, tip};
 use crate::ui::console::format::parse_value;
-use crate::ui::console::theme::{self, MONO, UI, UI_SEMIBOLD, palette};
-use crate::ui::theme::channel_color;
+use crate::ui::console::theme::{self, MONO, UI, UI_SEMIBOLD, channel_color, palette};
 
 /// Narrower tiles show V/div without "/div".
 pub const COMPACT_BELOW: f32 = 258.0;

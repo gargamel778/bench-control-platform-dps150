@@ -13,7 +13,7 @@ use crate::core::types::{AppTab, UiMode};
 
 pub const STATUS_BAR_HEIGHT: f32 = 24.0;
 
-/// Shortcuts of the oscilloscope page, as `ui::rigol::handle_shortcuts`
+/// Shortcuts of the oscilloscope page, as `scope::shortcuts::handle_shortcuts`
 /// handles them.
 const SHORTCUTS: [(&str, &str); 6] = [
     ("Space", "Run/Stop"),

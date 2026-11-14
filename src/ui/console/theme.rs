@@ -102,6 +102,18 @@ pub fn palette() -> &'static Palette {
     &GRAPHITE
 }
 
+/// Oscilloscope channel colors as on the Rigol front panel: CH1 yellow,
+/// CH2 cyan, CH3 magenta, CH4 blue. Used for traces and channel controls.
+pub fn channel_color(channel: u8) -> Color32 {
+    match channel {
+        1 => Color32::from_rgb(255, 220, 50),
+        2 => Color32::from_rgb(80, 220, 255),
+        3 => Color32::from_rgb(220, 100, 255),
+        4 => Color32::from_rgb(80, 140, 255),
+        _ => Color32::from_rgb(200, 208, 218),
+    }
+}
+
 // Font families of the new interface. egui has no font weights, so each
 // weight is a family of its own.
 pub const UI: &str = "ui";

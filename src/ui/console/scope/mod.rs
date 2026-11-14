@@ -6,6 +6,7 @@ pub mod inspector;
 pub mod layout;
 pub mod plot;
 pub mod screen;
+pub mod shortcuts;
 pub mod toolbar;
 
 use eframe::egui::{

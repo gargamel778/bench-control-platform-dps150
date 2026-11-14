@@ -68,7 +68,7 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     if app.console.shortcut_pause > 0 {
         app.console.shortcut_pause -= 1;
     } else if tab == AppTab::Rigol {
-        crate::ui::rigol::handle_shortcuts(app, ctx);
+        scope::shortcuts::handle_shortcuts(app, ctx);
     }
 
     tab_bar::show(app, ctx);
