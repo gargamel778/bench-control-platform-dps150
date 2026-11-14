@@ -1,7 +1,13 @@
 [package]
 name = "bench-control-platform"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
+description = "Desktop app that controls bench instruments: an oscilloscope, power supplies and a USB power meter"
+license = "MIT OR Apache-2.0"
+repository = "https://gitlab.com/commanderk33n/bench-control-platform"
+keywords = ["oscilloscope", "power-supply", "scpi", "modbus", "instrument"]
+categories = ["hardware-support", "gui", "science"]
+publish = false
 
 [dependencies]
 anyhow = "1"

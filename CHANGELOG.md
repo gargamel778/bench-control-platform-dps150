@@ -1,6 +1,12 @@
 # Changelog
 ## 2026-11-14
 
+### Version 0.6.0
+
+- The version is 0.6.0, was 0.5.0. `Cargo.toml` has the package metadata:
+  description, license (`MIT OR Apache-2.0`), repository, keywords and
+  categories, and `publish = false`.
+
 ### Classic interface removed
 
 - The Classic interface is gone: its movable cards, the layout presets and
