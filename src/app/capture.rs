@@ -56,11 +56,13 @@ pub enum DemoState {
     SupplyTrip,
     /// Both supplies have four values stepped and not sent and the OCP sent, not confirmed.
     SupplyPending,
+    /// Memory tile 3 of both supplies is armed at time 0.
+    SupplyArmed,
 }
 
 impl DemoState {
     /// The `HCP_STATE` token of every state.
-    pub const ALL: [(&'static str, DemoState); 15] = [
+    pub const ALL: [(&'static str, DemoState); 16] = [
         ("scope-off", DemoState::ScopeOff),
         ("scope-failed", DemoState::ScopeFailed),
         ("no-channel", DemoState::NoChannel),
@@ -76,6 +78,7 @@ impl DemoState {
         ("supply-off", DemoState::SupplyOff),
         ("supply-trip", DemoState::SupplyTrip),
         ("supply-pending", DemoState::SupplyPending),
+        ("supply-armed", DemoState::SupplyArmed),
     ];
 }
 

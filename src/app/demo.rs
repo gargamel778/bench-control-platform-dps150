@@ -618,6 +618,11 @@ pub(crate) fn apply_states(app: &mut HomeControlApp, states: &[DemoState]) {
             }
             DemoState::SupplyTrip => apply_supply_trip(app),
             DemoState::SupplyPending => apply_supply_pending(app),
+            DemoState::SupplyArmed => {
+                for kind in SupplyKind::ALL {
+                    app.console.supplies[kind.index()].armed = Some((2, 0.0));
+                }
+            }
         }
     }
 }

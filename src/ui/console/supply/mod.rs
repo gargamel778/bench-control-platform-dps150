@@ -2,6 +2,7 @@
 
 pub mod header;
 pub mod layout;
+pub mod memory;
 pub mod pending;
 pub mod readouts;
 pub mod setpoint;
@@ -33,13 +34,16 @@ pub struct SupplyUi {
     pub output_clicked: Option<f64>,
     /// The egui time at which the page last sent `SetOutput(true)`.
     pub switched_on: Option<f64>,
+    /// The memory tile (0 to 5) armed by a first click, and the egui time of that click.
+    pub armed: Option<(usize, f64)>,
 }
 
 impl SupplyUi {
-    /// The page was not shown: drop what is not sent (text, `Edited` values, the active field).
-    /// The times of the output switch stay: they are no pending input.
+    /// The page was not shown: drop what is not sent (text, `Edited` values, the active field) and
+    /// disarm the memory tile. The times of the output switch stay: they are no pending input.
     pub fn leave(&mut self) {
         self.edit = None;
+        self.armed = None;
         for pending in &mut self.pending {
             if matches!(pending, Some(Pending::Edited(_))) {
                 *pending = None;
@@ -61,9 +65,10 @@ impl SupplyUi {
         self.shown_in = Some(pass);
     }
 
-    /// The connection ended: drop the text, every pending value, the active field and the times
-    /// of the output switch. `shown_in` and, later, the trend selection stay.
+    /// The connection ended: drop the text, every pending value, the active field, the times of
+    /// the output switch and the armed tile. `shown_in` and, later, the trend selection stay.
     pub fn reset(&mut self) {
+        self.armed = None;
         self.edit = None;
         self.pending = [None; 5];
         self.active = None;
@@ -108,7 +113,9 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
                 |ui| readouts::show(app, ui, kind),
             );
             let memory = "supply.region.memory";
-            region(ui, r.memory, memory, p.bg1, top_and_bottom, |_| {});
+            region(ui, r.memory, memory, p.bg1, top_and_bottom, |ui| {
+                memory::show(app, ui, kind)
+            });
             region(ui, r.trend, "supply.region.trend", p.bg1, none, |_| {});
             region(ui, r.side, "supply.region.side", p.bg1, left, |ui| {
                 side::show(app, ui, kind)
