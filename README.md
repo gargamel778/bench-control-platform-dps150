@@ -105,6 +105,8 @@ cargo test
 cargo deny check licenses
 ```
 
+`cargo deny` is a tool of its own (`cargo install cargo-deny --locked`).
+
 The UI can be looked at without instruments. Demo mode fills the app with
 fixed sample data and neither reads nor writes `settings.toml`. It runs
 without the instrument workers, so nothing in it, Connect and Scan
