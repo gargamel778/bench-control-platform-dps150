@@ -54,8 +54,12 @@ pub fn step_size(modifiers: egui::Modifiers) -> StepSize {
     }
 }
 
-/// Rounded to the resolution, then kept in 0..=max. A zero is `+0.0`.
+/// Rounded to the resolution, then kept in 0..=max. A zero is `+0.0`. A value that is not finite
+/// (NaN, +inf, -inf) settles at `0.0`, never at the field's limit.
 pub fn settle(value: f64, spec: &FieldSpec) -> f64 {
+    if !value.is_finite() {
+        return 0.0;
+    }
     let rounded = (value / spec.resolution).round() * spec.resolution;
     let kept = rounded.min(spec.max).max(0.0);
     // Both drivers reject -0.0, and `max(0.0)` may keep it.
@@ -208,6 +212,13 @@ mod tests {
         assert!(stepped(0.004, -1, Fine, &v).is_sign_positive());
         assert!(settle(-0.0, &v).is_sign_positive());
         assert!(settle(-0.004, &v).is_sign_positive());
+        // A value that is not a number never settles at the limit.
+        for garbage in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(settle(garbage, &v), 0.0, "{garbage}");
+            assert!(settle(garbage, &v).is_sign_positive());
+            assert_eq!(stepped(garbage, 1, Normal, &v), 0.0, "{garbage}");
+            assert_eq!(stepped(garbage, -1, Coarse, &v), 0.0, "{garbage}");
+        }
 
         let a = spec(SupplyKind::Hanmatek, SupplyField::Current);
         assert_eq!(stepped(2.0, 1, Normal, &a) as f32, 2.01_f32);
