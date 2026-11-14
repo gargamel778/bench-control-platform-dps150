@@ -65,8 +65,11 @@ read in the code and the crates, not tried.
 - Desktop: the app draws with wgpu (`src/main.rs`), and eframe is built with
   its `x11` and `wayland` features. It needs a desktop with X11 or Wayland
   and a GPU driver that wgpu can use. Not tried.
-- Save dialogs go through the XDG desktop portal, so a portal service must
-  be running. Not tried.
+- Save dialogs go through the XDG desktop portal (rfd loads `libdbus-1` at
+  run time). When `libdbus-1`, the session bus or the portal is missing, or
+  the portal call fails, rfd falls back to `zenity`. Without the portal and
+  without `zenity`, the dialog does not open and nothing is saved. Not
+  tried.
 - Settings: `$XDG_CONFIG_HOME/benchControlPlatform/settings.toml`, by
   default `~/.config/benchControlPlatform/settings.toml` (`dirs` 6.0.0).
   Not tried. The tests in the container used a folder of their own under the
