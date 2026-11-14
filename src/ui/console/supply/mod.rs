@@ -5,6 +5,7 @@ pub mod layout;
 pub mod pending;
 pub mod readouts;
 pub mod setpoint;
+pub mod side;
 pub mod values;
 
 use eframe::egui::{self, Context, Event, Frame, Key};
@@ -109,7 +110,9 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
             let memory = "supply.region.memory";
             region(ui, r.memory, memory, p.bg1, top_and_bottom, |_| {});
             region(ui, r.trend, "supply.region.trend", p.bg1, none, |_| {});
-            region(ui, r.side, "supply.region.side", p.bg1, left, |_| {});
+            region(ui, r.side, "supply.region.side", p.bg1, left, |ui| {
+                side::show(app, ui, kind)
+            });
         });
 }
 
