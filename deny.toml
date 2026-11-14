@@ -1,0 +1,34 @@
+# License check of the dependencies. The pipeline job `licenses` runs
+#   cargo deny check licenses
+# and fails when a dependency has a license that is not listed here.
+
+[graph]
+# The platforms the app is built for.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+]
+
+[licenses]
+# Permissive licenses any dependency may have.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.8
+# Licenses allowed for one crate only.
+exceptions = [
+    # File-level copyleft; the crates are used unchanged.
+    { allow = ["MPL-2.0"], crate = "serialport" },
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+    # The fonts that egui ships.
+    { allow = ["OFL-1.1", "Ubuntu-font-1.0"], crate = "epaint_default_fonts" },
+]
