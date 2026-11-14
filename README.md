@@ -239,8 +239,10 @@ column with Protection, Connection and Device.
 - The trend shows voltage and current, or power, over the last 1, 5 or 15
   minutes. It draws no line across more than 5 s without a sample.
 - While a supply is not connected its last values are dimmed. Until it is
-  connected and has reported since, only the Connection section and the
-  trend controls work.
+  connected and has reported since, only these controls work: Connect or
+  Disconnect in the header and in the Connection section (Connect is off
+  while connecting), the Connection section's fields and Scan ports, the
+  trend controls, and Refresh once the supply is connected.
 - Tab reaches only the page's text and number fields (Path, Baud, Slave
   and Timeout on the HM310T; Path and Timeout on the IPS3608), and the
   Port list while it is open. Space and Enter there send nothing.

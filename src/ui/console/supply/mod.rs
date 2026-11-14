@@ -289,6 +289,8 @@ mod tests {
     use crate::app::supplies::{SupplyField, SupplyKind};
     use crate::core::logging::LogLevel;
     use crate::core::types::{AppTab, ConnectionState, UiMode};
+    use crate::devices::fnirsi::runtime::FnirsiEvent;
+    use crate::devices::hanmatek::runtime::HanmatekEvent;
     use crate::ui::console::controls;
     use crate::ui::console::testing::{Bench, Driver, SIZES, supply_benches};
     use eframe::egui::{Id, Modifiers, Pos2, Rect, TextEdit};
@@ -1034,18 +1036,28 @@ mod tests {
     fn nothing_but_the_connection_section_works_while_disconnected() {
         let size = [1440.0, 900.0];
         for kind in SupplyKind::ALL {
-            let open: [(&str, fn(SupplyKind, [f32; 2]) -> Bench); 2] = [
+            let open: [(&str, fn(SupplyKind, [f32; 2]) -> Bench); 4] = [
                 ("SupplyOff", |kind, size| {
                     Bench::supply(kind, size, &[DemoState::SupplyOff])
                 }),
                 ("mixed", Bench::supply_mixed),
+                ("connecting", |kind, size| {
+                    announced(kind, size, ConnectionState::Connecting)
+                }),
+                ("connected, not reported", |kind, size| {
+                    announced(kind, size, ConnectionState::Connected)
+                }),
             ];
             for (variant, open) in open {
                 let bench = open(kind, size);
+                assert!(!bench.app.supply_live(kind), "{variant}");
+                // Refresh works once the supply is connected, before it reported.
+                let works = |name: &str| {
+                    WORK_DISCONNECTED.contains(&name)
+                        || (variant == "connected, not reported" && name == "supply.refresh")
+                };
                 let all = targets(&bench, kind);
-                let targets = all
-                    .into_iter()
-                    .filter(|target| !WORK_DISCONNECTED.contains(&target.name()));
+                let targets = all.into_iter().filter(|target| !works(target.name()));
                 for target in targets {
                     let what = format!("{} {variant}: {target:?}", kind.name());
                     let mut bench = open(kind, size);
@@ -1062,7 +1074,47 @@ mod tests {
                     assert_eq!(ui.armed, None, "{what}");
                 }
             }
+            // Connected, not reported yet: Refresh and Disconnect send.
+            for (name, sent) in [
+                ("supply.refresh", "RefreshNow"),
+                ("supply.connect", "Disconnect"),
+                ("supply.side.connect", "Disconnect"),
+            ] {
+                let mut bench = announced(kind, size, ConnectionState::Connected);
+                bench.click(name);
+                assert_eq!(bench.sent_to(kind), [sent], "{} {name}", kind.name());
+            }
+            // Connecting: Connect is off in the header and in the column.
+            for name in ["supply.connect", "supply.side.connect"] {
+                let mut bench = announced(kind, size, ConnectionState::Connecting);
+                bench.click(name);
+                assert_eq!(
+                    bench.sent_to(kind),
+                    Vec::<String>::new(),
+                    "{} {name}",
+                    kind.name()
+                );
+            }
         }
+    }
+
+    /// The demo page of `kind` after its worker announced `state` and no snapshot followed; what
+    /// was sent before is dropped.
+    fn announced(kind: SupplyKind, size: [f32; 2], state: ConnectionState) -> Bench {
+        let mut bench = Bench::supply(kind, size, &[]);
+        match kind {
+            SupplyKind::Hanmatek => bench
+                .hanmatek_events
+                .send(HanmatekEvent::ConnectionStateChanged(state))
+                .unwrap(),
+            SupplyKind::Fnirsi => bench
+                .fnirsi_events
+                .send(FnirsiEvent::ConnectionStateChanged(state))
+                .unwrap(),
+        }
+        bench.frames(2);
+        let _ = bench.sent_to(kind);
+        bench
     }
 
     /// What a click on `name` sends to the supply with the demo data (output on, buzzer on), as

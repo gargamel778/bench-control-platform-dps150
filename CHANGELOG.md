@@ -32,9 +32,11 @@
   switched the output on, it counts as on.
 - The store button writes the setpoints the supply reports, with one
   click.
-- Until a supply is connected and has reported since, only the Connection
-  section and the trend controls work. While it is not connected its last
-  values are dimmed.
+- Until a supply is connected and has reported since, only these controls
+  work: Connect or Disconnect in the header and in the Connection section
+  (Connect is off while connecting), the Connection section's fields and
+  Scan ports, the trend controls, and Refresh once the supply is
+  connected. While it is not connected its last values are dimmed.
 - "Connect" is disabled while connecting, "Refresh" unless connected.
 - The trend shows voltage and current, or power, over the last 1, 5 or 15
   minutes, and draws no line across more than 5 s without a sample.
