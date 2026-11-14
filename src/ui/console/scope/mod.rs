@@ -16,7 +16,7 @@ use super::controls::{self, Edit, ValueSpec};
 use super::format::si_short;
 use super::theme::{self as console_theme, UI, palette};
 use super::widgets::{Edges, region};
-use crate::app::{HomeControlApp, SteppedSetting};
+use crate::app::{BenchControlApp, SteppedSetting};
 use screen::View;
 
 pub(super) use crate::ui::console::widgets::slot;
@@ -85,7 +85,7 @@ pub struct Setting {
 
 /// `which` as the page shows it, in `unit`. Without a connection nothing is known.
 pub(super) fn setting(
-    app: &HomeControlApp,
+    app: &BenchControlApp,
     which: SteppedSetting,
     unit: &str,
     per_div: bool,
@@ -132,7 +132,7 @@ pub(super) const CONNECTION_FIELDS_HEIGHT: f32 = 26.0 + 6.0 + 26.0;
 
 /// Host, port and timeout, with the field types of the Classic Connection card.
 /// The host field has the id `controls::id("<prefix>.host")`.
-pub(super) fn connection_fields(app: &mut HomeControlApp, ui: &mut Ui, prefix: &str) {
+pub(super) fn connection_fields(app: &mut BenchControlApp, ui: &mut Ui, prefix: &str) {
     // Label widths: "Host" and "Port", and "Timeout".
     const SHORT: f32 = 40.0;
     const LONG: f32 = 54.0;
@@ -214,7 +214,7 @@ pub(super) fn connection_fields(app: &mut HomeControlApp, ui: &mut Ui, prefix: &
 }
 
 /// The oscilloscope page: fixed regions, each in its own child `Ui`.
-pub fn show(app: &mut HomeControlApp, ctx: &Context) {
+pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     app.follow_rigol_focus();
     let p = palette();
     egui::CentralPanel::default()

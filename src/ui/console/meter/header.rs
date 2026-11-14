@@ -4,7 +4,7 @@
 use eframe::egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use super::{connect_click, record_click};
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::core::types::ConnectionState;
 use crate::devices::fnb58::driver::{USB_PID, USB_VID};
 use crate::ui::console::controls::{self, Look, tip};
@@ -59,7 +59,7 @@ pub struct HeaderModel {
     pub connect_enabled: bool,
 }
 
-pub fn model(app: &HomeControlApp) -> HeaderModel {
+pub fn model(app: &BenchControlApp) -> HeaderModel {
     let connection = &app.fnb58_connection;
     let connected = *connection == ConnectionState::Connected;
     let (dot, state, detail) = match connection {
@@ -93,7 +93,7 @@ pub fn model(app: &HomeControlApp) -> HeaderModel {
 
 /// "2E3C:5558, <serial>" with the serial of the first meter the last scan found (deviation 19);
 /// the USB ID alone if the scan found none or the meter reports no serial (the scan gives "").
-fn usb_id_and_serial(app: &HomeControlApp) -> String {
+fn usb_id_and_serial(app: &BenchControlApp) -> String {
     let usb_id = format!("{USB_VID:04X}:{USB_PID:04X}");
     match app.fnb58_devices.first() {
         Some(device) if !device.serial.is_empty() => format!("{usb_id}, {}", device.serial),
@@ -114,7 +114,7 @@ fn record_tip(model: &HeaderModel) -> &'static str {
 
 /// The header in `ui.max_rect()`: from the left name, maker, the connection box and the note; at
 /// the right the REC chip, Record / Stop recording and Connect / Disconnect.
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
+pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
     let model = model(app);
     let p = palette();
     let area = ui.max_rect();

@@ -1,6 +1,6 @@
-//! Developer options read from the environment: a demo mode with fixed
-//! sample data and a one-shot capture of the window to a PNG file. Both
-//! exist so the UI can be checked without instruments.
+//! Developer options read from the `BCP_` environment variables: a demo mode
+//! with fixed sample data and a one-shot capture of the window to a PNG file.
+//! Both exist so the UI can be checked without instruments.
 
 use std::path::PathBuf;
 
@@ -22,7 +22,7 @@ pub enum DemoVariant {
     Mixed,
 }
 
-/// A state the demo data is put in after it was applied (`HCP_STATE`), so
+/// A state the demo data is put in after it was applied (`BCP_STATE`), so
 /// that rare views can be looked at and tested without instruments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DemoState {
@@ -73,7 +73,7 @@ pub enum DemoState {
 }
 
 impl DemoState {
-    /// The `HCP_STATE` token of every state.
+    /// The `BCP_STATE` token of every state.
     pub const ALL: [(&'static str, DemoState); 22] = [
         ("scope-off", DemoState::ScopeOff),
         ("scope-failed", DemoState::ScopeFailed),
@@ -100,7 +100,8 @@ impl DemoState {
     ];
 }
 
-/// Options from the `HCP_*` environment variables.
+/// Options from the `BCP_*` environment variables. A variable with the prefix
+/// of the project's old name ends the start (see `refuse_old_variables`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DevOptions {
     pub demo: Option<DemoVariant>,
@@ -114,34 +115,37 @@ pub struct DevOptions {
 
 impl DevOptions {
     pub fn from_env() -> Result<Self, String> {
+        refuse_old_variables(
+            std::env::vars_os().map(|(name, _)| name.to_string_lossy().into_owned()),
+        )?;
         Self::parse(|key| std::env::var(key).ok())
     }
 
     /// `get` returns the value of an environment variable; an empty value
-    /// counts as unset. Everything but `HCP_DEMO` is only accepted in demo
+    /// counts as unset. Everything but `BCP_DEMO` is only accepted in demo
     /// mode, so a stray variable can never redirect or close a normal run.
     pub fn parse(get: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
         let get = |key: &str| get(key).filter(|value| !value.trim().is_empty());
 
-        let demo = match get("HCP_DEMO").as_deref() {
+        let demo = match get("BCP_DEMO").as_deref() {
             None => None,
             Some("1" | "connected") => Some(DemoVariant::Connected),
             Some("mixed") => Some(DemoVariant::Mixed),
             Some(other) => {
                 return Err(format!(
-                    "HCP_DEMO must be 1, connected or mixed, not \"{other}\""
+                    "BCP_DEMO must be 1, connected or mixed, not \"{other}\""
                 ));
             }
         };
-        let ui = match get("HCP_UI").as_deref() {
+        let ui = match get("BCP_UI").as_deref() {
             None => None,
             Some("classic") => Some(UiMode::Classic),
             Some("new") => Some(UiMode::New),
             Some(other) => {
-                return Err(format!("HCP_UI must be classic or new, not \"{other}\""));
+                return Err(format!("BCP_UI must be classic or new, not \"{other}\""));
             }
         };
-        let tab = match get("HCP_TAB").as_deref() {
+        let tab = match get("BCP_TAB").as_deref() {
             None => None,
             Some("overview") => Some(AppTab::Overview),
             Some("rigol") => Some(AppTab::Rigol),
@@ -151,35 +155,35 @@ impl DevOptions {
             Some("logs") => Some(AppTab::Logs),
             Some(other) => {
                 return Err(format!(
-                    "HCP_TAB must be overview, rigol, hanmatek, fnirsi, fnb58 or logs, \
+                    "BCP_TAB must be overview, rigol, hanmatek, fnirsi, fnb58 or logs, \
                      not \"{other}\""
                 ));
             }
         };
-        let window = match get("HCP_WINDOW") {
+        let window = match get("BCP_WINDOW") {
             None => None,
             Some(text) => Some(
                 parse_window(&text)
-                    .ok_or_else(|| format!("HCP_WINDOW must look like 1440x900, not \"{text}\""))?,
+                    .ok_or_else(|| format!("BCP_WINDOW must look like 1440x900, not \"{text}\""))?,
             ),
         };
-        let capture = get("HCP_CAPTURE").map(PathBuf::from);
-        let states = match get("HCP_STATE") {
+        let capture = get("BCP_CAPTURE").map(PathBuf::from);
+        let states = match get("BCP_STATE") {
             None => Vec::new(),
             Some(text) => parse_states(&text)?,
         };
 
         if demo.is_none() {
             let set = [
-                ("HCP_UI", ui.is_some()),
-                ("HCP_TAB", tab.is_some()),
-                ("HCP_WINDOW", window.is_some()),
-                ("HCP_CAPTURE", capture.is_some()),
-                ("HCP_STATE", !states.is_empty()),
+                ("BCP_UI", ui.is_some()),
+                ("BCP_TAB", tab.is_some()),
+                ("BCP_WINDOW", window.is_some()),
+                ("BCP_CAPTURE", capture.is_some()),
+                ("BCP_STATE", !states.is_empty()),
             ];
             if let Some((name, _)) = set.iter().find(|(_, is_set)| *is_set) {
                 return Err(format!(
-                    "{name} only works in demo mode: set HCP_DEMO=1 as well"
+                    "{name} only works in demo mode: set BCP_DEMO=1 as well"
                 ));
             }
         }
@@ -193,6 +197,31 @@ impl DevOptions {
             states,
         })
     }
+}
+
+/// The variables of the project's old name, `HCP_*`, are not read any more.
+/// Each of them, whatever its value (empty included), is refused with one line
+/// that names it and its new name, so that an old command such as
+/// `HCP_DEMO=1` cannot start a normal run that reaches the instruments.
+fn refuse_old_variables(names: impl IntoIterator<Item = String>) -> Result<(), String> {
+    let mut old: Vec<String> = names
+        .into_iter()
+        .filter(|name| name.starts_with("HCP_"))
+        .collect();
+    if old.is_empty() {
+        return Ok(());
+    }
+    old.sort();
+    let new: Vec<String> = old
+        .iter()
+        .map(|name| format!("BCP_{}", &name["HCP_".len()..]))
+        .collect();
+    let verb = if old.len() == 1 { "is" } else { "are" };
+    Err(format!(
+        "{} {verb} not read any more: use {}",
+        old.join(", "),
+        new.join(", ")
+    ))
 }
 
 /// A comma-separated list of `DemoState` tokens; blanks around a token are
@@ -209,7 +238,7 @@ fn parse_states(text: &str) -> Result<Vec<DemoState>, String> {
                 .ok_or_else(|| {
                     let names: Vec<&str> = DemoState::ALL.iter().map(|(name, _)| *name).collect();
                     format!(
-                        "HCP_STATE: unknown state \"{token}\"; known states: {}",
+                        "BCP_STATE: unknown state \"{token}\"; known states: {}",
                         names.join(", ")
                     )
                 })
@@ -261,7 +290,7 @@ impl Capture {
                 image::ExtendedColorType::Rgba8,
             );
             if let Err(error) = saved {
-                eprintln!("HCP_CAPTURE: cannot write {}: {error}", self.path.display());
+                eprintln!("BCP_CAPTURE: cannot write {}: {error}", self.path.display());
                 std::process::exit(1);
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -280,7 +309,7 @@ mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
 
-    use super::{DemoVariant, DevOptions};
+    use super::{DemoVariant, DevOptions, refuse_old_variables};
     use crate::core::types::{AppTab, UiMode};
 
     fn parse(pairs: &[(&str, &str)]) -> Result<DevOptions, String> {
@@ -292,13 +321,39 @@ mod tests {
     }
 
     #[test]
+    fn an_old_variable_ends_the_start_and_names_the_new_one() {
+        let names = ["PATH", "HCP_DEMO"].map(String::from);
+        let error = refuse_old_variables(names).unwrap_err();
+        assert!(
+            error.contains("HCP_DEMO") && error.contains("BCP_DEMO"),
+            "{error}"
+        );
+        assert!(!error.contains('\n'));
+    }
+
+    #[test]
+    fn every_old_variable_is_named() {
+        let names = ["HCP_TAB", "HCP_FOO", "BCP_DEMO"].map(String::from);
+        let error = refuse_old_variables(names).unwrap_err();
+        for name in ["HCP_TAB", "BCP_TAB", "HCP_FOO", "BCP_FOO"] {
+            assert!(error.contains(name), "{error}");
+        }
+    }
+
+    #[test]
+    fn variables_that_only_look_old_are_not_refused() {
+        let names = ["PATH", "BCP_DEMO", "HCPX", "XHCP_DEMO", "hcp_demo"].map(String::from);
+        assert_eq!(refuse_old_variables(names), Ok(()));
+    }
+
+    #[test]
     fn parses_dev_options() {
         let options = parse(&[
-            ("HCP_DEMO", "1"),
-            ("HCP_UI", "new"),
-            ("HCP_TAB", "fnirsi"),
-            ("HCP_WINDOW", "1200x740"),
-            ("HCP_CAPTURE", "/tmp/x.png"),
+            ("BCP_DEMO", "1"),
+            ("BCP_UI", "new"),
+            ("BCP_TAB", "fnirsi"),
+            ("BCP_WINDOW", "1200x740"),
+            ("BCP_CAPTURE", "/tmp/x.png"),
         ])
         .unwrap();
         assert_eq!(options.demo, Some(DemoVariant::Connected));
@@ -307,7 +362,7 @@ mod tests {
         assert_eq!(options.window, Some([1200.0, 740.0]));
         assert_eq!(options.capture, Some(PathBuf::from("/tmp/x.png")));
         assert_eq!(
-            parse(&[("HCP_DEMO", "mixed")]).unwrap().demo,
+            parse(&[("BCP_DEMO", "mixed")]).unwrap().demo,
             Some(DemoVariant::Mixed)
         );
     }
@@ -315,33 +370,33 @@ mod tests {
     #[test]
     fn dev_options_need_demo_mode_and_valid_values() {
         assert_eq!(parse(&[]).unwrap(), DevOptions::default());
-        assert!(parse(&[("HCP_CAPTURE", "/tmp/x.png")]).is_err());
-        assert!(parse(&[("HCP_UI", "new")]).is_err());
-        assert!(parse(&[("HCP_DEMO", "1"), ("HCP_WINDOW", "wide")]).is_err());
-        assert!(parse(&[("HCP_DEMO", "1"), ("HCP_TAB", "settings")]).is_err());
-        assert!(parse(&[("HCP_DEMO", "yes")]).is_err());
+        assert!(parse(&[("BCP_CAPTURE", "/tmp/x.png")]).is_err());
+        assert!(parse(&[("BCP_UI", "new")]).is_err());
+        assert!(parse(&[("BCP_DEMO", "1"), ("BCP_WINDOW", "wide")]).is_err());
+        assert!(parse(&[("BCP_DEMO", "1"), ("BCP_TAB", "settings")]).is_err());
+        assert!(parse(&[("BCP_DEMO", "yes")]).is_err());
     }
 
     #[test]
     fn parses_state_tokens() {
         use super::DemoState;
         let options =
-            parse(&[("HCP_DEMO", "1"), ("HCP_STATE", "wide, drawer,tab-device")]).unwrap();
+            parse(&[("BCP_DEMO", "1"), ("BCP_STATE", "wide, drawer,tab-device")]).unwrap();
         assert_eq!(
             options.states,
             vec![DemoState::Wide, DemoState::Drawer, DemoState::TabDevice]
         );
-        assert!(parse(&[("HCP_DEMO", "1")]).unwrap().states.is_empty());
+        assert!(parse(&[("BCP_DEMO", "1")]).unwrap().states.is_empty());
         for (token, state) in DemoState::ALL {
-            let options = parse(&[("HCP_DEMO", "1"), ("HCP_STATE", token)]).unwrap();
+            let options = parse(&[("BCP_DEMO", "1"), ("BCP_STATE", token)]).unwrap();
             assert_eq!(options.states, vec![state], "{token}");
         }
     }
 
     #[test]
     fn state_tokens_need_demo_mode_and_known_names() {
-        assert!(parse(&[("HCP_STATE", "wide")]).is_err());
-        let error = parse(&[("HCP_DEMO", "1"), ("HCP_STATE", "wide,sideways")]).unwrap_err();
+        assert!(parse(&[("BCP_STATE", "wide")]).is_err());
+        let error = parse(&[("BCP_DEMO", "1"), ("BCP_STATE", "wide,sideways")]).unwrap_err();
         assert!(
             error.contains("sideways") && error.contains("scope-off"),
             "{error}"

@@ -12,7 +12,7 @@ pub mod values;
 
 use eframe::egui::{self, Context, Event, Frame, Key};
 
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind, supply_limits};
 use crate::core::types::ConnectionState;
 use crate::ui::console::controls::Edit;
@@ -83,7 +83,7 @@ impl SupplyUi {
 }
 
 /// The page of `kind`: fixed regions, each in its own child `Ui`. Later tasks fill them.
-pub fn show(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
+pub fn show(app: &mut BenchControlApp, ctx: &Context, kind: SupplyKind) {
     ui_of(app, kind).begin_show(ctx.cumulative_pass_nr());
     keys(app, ctx, kind);
     let p = palette();
@@ -139,7 +139,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
 /// of the page is open, in a frame in which a pointer button is pressed (deviation 38: this runs
 /// before the rows see the press, which may end the active field), and for repeats and presses
 /// with a modifier.
-fn keys(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
+fn keys(app: &mut BenchControlApp, ctx: &Context, kind: SupplyKind) {
     let list_open = ctx.memory(|memory| memory.any_popup_open());
     let focused = ctx.memory(|memory| memory.focused()).is_some();
     let pointer_pressed = ctx.input(|input| input.pointer.any_pressed());
@@ -182,20 +182,20 @@ fn keys(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
 }
 
 /// The spec of `field` with the limits the supply reports, or the driver's before the first snapshot.
-pub(crate) fn spec_of(app: &HomeControlApp, kind: SupplyKind, field: SupplyField) -> FieldSpec {
+pub(crate) fn spec_of(app: &BenchControlApp, kind: SupplyKind, field: SupplyField) -> FieldSpec {
     let limits = app
         .supply_data(kind)
         .map_or_else(|| supply_limits(kind, None), |data| data.limits);
     field_spec(kind, field, limits)
 }
 
-fn ui_of(app: &mut HomeControlApp, kind: SupplyKind) -> &mut SupplyUi {
+fn ui_of(app: &mut BenchControlApp, kind: SupplyKind) -> &mut SupplyUi {
     &mut app.console.supplies[kind.index()]
 }
 
 /// A click on Connect / Disconnect, in the header or in the Connection section ("What each
 /// control does"): `Disconnect` while connected, nothing while connecting, else `Connect`.
-pub(crate) fn connect_or_disconnect(app: &mut HomeControlApp, kind: SupplyKind) {
+pub(crate) fn connect_or_disconnect(app: &mut BenchControlApp, kind: SupplyKind) {
     let action = match app.supply_connection(kind) {
         ConnectionState::Connecting => return,
         ConnectionState::Connected => SupplyAction::Disconnect,
@@ -217,7 +217,7 @@ fn sendable(value: f64, spec: &FieldSpec) -> Option<f64> {
 /// Sends `value` as `field` if it passes `sendable`: then `Sent`. If not, nothing is sent and an
 /// `Edited` value of the field is dropped; a `Sent` one keeps its 3 s check.
 fn send_checked(
-    app: &mut HomeControlApp,
+    app: &mut BenchControlApp,
     kind: SupplyKind,
     field: SupplyField,
     value: f64,
@@ -241,7 +241,7 @@ fn send_checked(
 
 /// Steps the shown value of `field` (`pending::step`) and makes it the active field. Sends nothing.
 pub(crate) fn step_field(
-    app: &mut HomeControlApp,
+    app: &mut BenchControlApp,
     kind: SupplyKind,
     field: SupplyField,
     steps: i32,
@@ -264,7 +264,7 @@ pub(crate) fn step_field(
 /// not finite, below zero or more than half a resolution step above `spec_of(..).max` is not sent:
 /// the pending value is dropped (deviation 32).
 pub(crate) fn apply_field(
-    app: &mut HomeControlApp,
+    app: &mut BenchControlApp,
     kind: SupplyKind,
     field: SupplyField,
     now: f64,
@@ -281,7 +281,7 @@ pub(crate) fn apply_field(
 /// fails the check of `apply_field` all the same is not sent; an `Edited` value of the field is
 /// dropped, a `Sent` one stays.
 pub(crate) fn send_typed(
-    app: &mut HomeControlApp,
+    app: &mut BenchControlApp,
     kind: SupplyKind,
     field: SupplyField,
     value: f64,
@@ -294,7 +294,7 @@ pub(crate) fn send_typed(
 }
 
 /// Drops an `Edited` value; a `Sent` one stays.
-pub(crate) fn discard_field(app: &mut HomeControlApp, kind: SupplyKind, field: SupplyField) {
+pub(crate) fn discard_field(app: &mut BenchControlApp, kind: SupplyKind, field: SupplyField) {
     if !app.supply_live(kind) {
         return;
     }

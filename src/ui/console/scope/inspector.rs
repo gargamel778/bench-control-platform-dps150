@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 
 use super::{InspectorTab, connection_fields, slot};
-use crate::app::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget};
+use crate::app::{BenchControlApp, ScreenshotStatus, WaveformCursorTarget};
 use crate::core::types::ConnectionState;
 use crate::devices::rigol::model::{
     AcquireType, Field, MeasurementKind, MeasurementSlotConfig, MemoryDepth, format_sample_rate,
@@ -88,7 +88,7 @@ pub struct MeasurementRow {
 }
 
 /// One row per configured slot (four), also without a snapshot.
-pub fn measurement_rows(app: &HomeControlApp) -> Vec<MeasurementRow> {
+pub fn measurement_rows(app: &BenchControlApp) -> Vec<MeasurementRow> {
     let results = app
         .rigol_snapshot
         .as_ref()
@@ -141,7 +141,7 @@ pub struct CursorModel {
     pub dv: String,
 }
 
-pub fn cursors(app: &HomeControlApp) -> CursorModel {
+pub fn cursors(app: &BenchControlApp) -> CursorModel {
     let [t1, t2] = app.rigol_waveform_time_cursors;
     let [v1, v2] = app.rigol_waveform_voltage_cursors;
     let dt = t1.zip(t2).map(|(a, b)| (b - a).abs());
@@ -182,7 +182,7 @@ pub struct AcquireModel {
     pub averages_hover: Option<String>,
 }
 
-pub fn acquire(app: &HomeControlApp) -> AcquireModel {
+pub fn acquire(app: &BenchControlApp) -> AcquireModel {
     let snapshot = app
         .rigol_snapshot
         .as_ref()
@@ -225,7 +225,7 @@ pub struct DeviceModel {
 }
 
 /// The identity the scope reported; "--" without one.
-pub fn device(app: &HomeControlApp) -> DeviceModel {
+pub fn device(app: &BenchControlApp) -> DeviceModel {
     let identity = app
         .rigol_snapshot
         .as_ref()
@@ -246,7 +246,7 @@ fn read_error<T>(field: &Field<T>) -> Option<String> {
 
 /// The sections from the top, each with a 1 px line under it; the tab group
 /// takes what they leave.
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
+pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
     let area = ui.max_rect();
     let acquire = acquire(app);
     let acquire_height = HEADER
@@ -281,7 +281,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
 
 /// The tab row at the top of `area`, the body of the selected tab below it.
 /// The body scrolls when it is higher than what is left.
-fn tab_group(app: &mut HomeControlApp, ui: &mut Ui, area: Rect) {
+fn tab_group(app: &mut BenchControlApp, ui: &mut Ui, area: Rect) {
     let row = Rect::from_min_size(area.min, vec2(area.width(), TABS_HEIGHT));
     let stroke = Stroke::new(1.0, palette().line);
     ui.painter()
@@ -326,7 +326,7 @@ fn tab_group(app: &mut HomeControlApp, ui: &mut Ui, area: Rect) {
         });
 }
 
-fn screen_tab(app: &mut HomeControlApp, ui: &mut Ui) {
+fn screen_tab(app: &mut BenchControlApp, ui: &mut Ui) {
     let p = palette();
     let connected = app.rigol_connection.is_connected();
     let width = ui.available_width();
@@ -408,7 +408,7 @@ fn screen_tab(app: &mut HomeControlApp, ui: &mut Ui) {
     ui.add(Label::new(text).truncate());
 }
 
-fn export_tab(app: &mut HomeControlApp, ui: &mut Ui) {
+fn export_tab(app: &mut BenchControlApp, ui: &mut Ui) {
     let p = palette();
     let connected = app.rigol_connection.is_connected();
     let off = (!connected).then_some(NOT_CONNECTED);
@@ -440,7 +440,7 @@ fn export_tab(app: &mut HomeControlApp, ui: &mut Ui) {
     ui.add(Label::new(note).wrap());
 }
 
-fn device_tab(app: &mut HomeControlApp, ui: &mut Ui) {
+fn device_tab(app: &mut BenchControlApp, ui: &mut Ui) {
     let p = palette();
     let model = device(app);
     ui.scope(|ui| {
@@ -476,27 +476,27 @@ fn device_tab(app: &mut HomeControlApp, ui: &mut Ui) {
     );
     let off = (!connected).then_some(NOT_CONNECTED);
     ui.horizontal_wrapped(|ui| {
-        let buttons: [(&str, &str, f32, bool, fn(&mut HomeControlApp)); 3] = [
+        let buttons: [(&str, &str, f32, bool, fn(&mut BenchControlApp)); 3] = [
             (
                 "scope.device.connect",
                 "Connect",
                 80.0,
                 idle,
-                HomeControlApp::connect_rigol,
+                BenchControlApp::connect_rigol,
             ),
             (
                 "scope.device.disconnect",
                 "Disconnect",
                 96.0,
                 connected,
-                HomeControlApp::disconnect_rigol,
+                BenchControlApp::disconnect_rigol,
             ),
             (
                 "scope.device.refresh",
                 "Refresh status",
                 116.0,
                 connected,
-                HomeControlApp::refresh_rigol,
+                BenchControlApp::refresh_rigol,
             ),
         ];
         for (name, text, width, enabled, action) in buttons {
@@ -531,7 +531,7 @@ fn centred(row: Rect, x: f32, width: f32, height: f32) -> Rect {
     Rect::from_min_size(pos2(x, row.center().y - height / 2.0), vec2(width, height))
 }
 
-fn measurements(app: &mut HomeControlApp, ui: &mut Ui, inner: Rect) {
+fn measurements(app: &mut BenchControlApp, ui: &mut Ui, inner: Rect) {
     let p = palette();
     header(ui, inner, "measurements", "Measurements");
     let kinds: Vec<String> = MeasurementKind::ALL
@@ -607,7 +607,7 @@ fn measurements(app: &mut HomeControlApp, ui: &mut Ui, inner: Rect) {
     }
 }
 
-fn cursor_section(app: &mut HomeControlApp, ui: &mut Ui, inner: Rect) {
+fn cursor_section(app: &mut BenchControlApp, ui: &mut Ui, inner: Rect) {
     let p = palette();
     let model = cursors(app);
     let off = (!model.enabled).then_some("No waveform to place cursors on");
@@ -716,7 +716,7 @@ fn cursor_button(
     response
 }
 
-fn acquire_section(app: &mut HomeControlApp, ui: &mut Ui, inner: Rect, model: &AcquireModel) {
+fn acquire_section(app: &mut BenchControlApp, ui: &mut Ui, inner: Rect, model: &AcquireModel) {
     let p = palette();
     let connected = app.rigol_connection.is_connected();
     let off = (!connected).then_some(NOT_CONNECTED);
@@ -816,7 +816,7 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget};
+    use crate::app::{BenchControlApp, ScreenshotStatus, WaveformCursorTarget};
     use crate::core::types::ConnectionState;
     use crate::devices::rigol::model::{
         AcquireType, Field, MeasurementKind, MeasurementResult, MemoryDepth,
@@ -849,7 +849,7 @@ mod tests {
         "scope.acquire.depth",
     ];
 
-    fn demo(states: &[DemoState]) -> HomeControlApp {
+    fn demo(states: &[DemoState]) -> BenchControlApp {
         Bench::scope([1440.0, 900.0], states).app
     }
 

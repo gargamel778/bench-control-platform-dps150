@@ -16,7 +16,7 @@ use eframe::egui::{
 
 use crate::app::capture::{DemoState, DemoVariant};
 use crate::app::supplies::{SupplyField, SupplyKind};
-use crate::app::{DevOptions, HomeControlApp};
+use crate::app::{BenchControlApp, DevOptions};
 use crate::core::types::{AppTab, UiMode};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::fnirsi::runtime::{FnirsiCommand, FnirsiEvent, FnirsiRuntimeHandle};
@@ -251,9 +251,9 @@ pub(crate) const SIZES: [[f32; 2]; 4] = [
 /// The whole app, headless: demo mode, the new interface (or Classic) on one
 /// page, `states` applied, and handles for the scope, both supplies and the
 /// meter that record commands and have no worker. Every frame runs
-/// `HomeControlApp::update`.
+/// `BenchControlApp::update`.
 pub(crate) struct Bench {
-    pub app: HomeControlApp,
+    pub app: BenchControlApp,
     /// Events delivered here reach the app as if the HM310T's worker sent them.
     pub hanmatek_events: Sender<HanmatekEvent>,
     /// Events delivered here reach the app as if the IPS3608's worker sent them.
@@ -342,7 +342,7 @@ impl Bench {
         let ctx = egui::Context::default();
         theme::install_fonts(&ctx);
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = HomeControlApp::new(
+        let mut app = BenchControlApp::new(
             &cc,
             DevOptions {
                 demo: Some(variant),
@@ -539,7 +539,7 @@ pub(crate) fn meter_benches(states: &[DemoState]) -> Vec<(String, Bench)> {
     benches
 }
 
-/// A directory `<system temp>/hcp-test-<process id>-<number>-<name>`, created empty (removed first
+/// A directory `<system temp>/bcp-test-<process id>-<number>-<name>`, created empty (removed first
 /// if a crashed run left it), removed with its content on drop; errors on removal are ignored.
 /// `number` counts the directories of the process, so two tests that pick the same `name` never
 /// remove each other's directory.
@@ -553,7 +553,7 @@ static NEXT_TEMP_DIR: AtomicUsize = AtomicUsize::new(0);
 impl TempDir {
     pub fn new(name: &str) -> Self {
         let number = NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed);
-        let name = format!("hcp-test-{}-{number}-{name}", std::process::id());
+        let name = format!("bcp-test-{}-{number}-{name}", std::process::id());
         let path = std::env::temp_dir().join(name);
         let _ = std::fs::remove_dir_all(&path);
         if let Err(error) = std::fs::create_dir(&path) {
@@ -857,6 +857,19 @@ mod tests {
         bench.app.set_rigol_waveform_rate_hz(20); // marks the settings as changed
         bench.frame();
         assert_eq!(stamp(), before);
+    }
+
+    #[test]
+    fn demo_mode_copies_no_settings() {
+        let old = crate::core::settings::old_settings_path().unwrap();
+        let new = crate::core::settings::settings_path().unwrap();
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "rigol_host = \"192.0.2.10\"\n").unwrap();
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        bench.frame();
+        let copied = new.exists();
+        let _ = std::fs::remove_dir_all(old.parent().unwrap());
+        assert!(!copied, "{new:?}");
     }
 
     /// A probe for the lookups: drawn while `.0`, with its left edge at `.1`.

@@ -1,6 +1,6 @@
 //! The "New" interface: fixed pages, one per instrument, with a tab bar that
 //! shows the live values of all instruments. It works on the same
-//! `HomeControlApp` state as the Classic card UI.
+//! `BenchControlApp` state as the Classic card UI.
 
 pub mod arming;
 pub mod axis;
@@ -20,7 +20,7 @@ pub mod widgets;
 
 use eframe::egui::{self, Context};
 
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::app::supplies::SupplyKind;
 use crate::core::types::AppTab;
 
@@ -54,7 +54,7 @@ pub fn console_tab(stored: AppTab) -> AppTab {
     }
 }
 
-pub fn show(app: &mut HomeControlApp, ctx: &Context) {
+pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     // Stored, not only shown: live waveform polling checks the stored tab.
     let tab = console_tab(app.settings.selected_tab);
     if tab != app.settings.selected_tab {

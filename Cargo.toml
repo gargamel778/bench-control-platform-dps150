@@ -1,5 +1,5 @@
 [package]
-name = "home-control-platform"
+name = "bench-control-platform"
 version = "0.5.0"
 edition = "2024"
 

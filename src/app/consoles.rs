@@ -3,11 +3,11 @@
 
 use eframe::egui::Vec2;
 
-use super::{HomeControlApp, SteppedSetting};
+use super::{BenchControlApp, SteppedSetting};
 use crate::core::types::UiMode;
 use crate::devices::rigol::model::{ChannelSnapshot, Field};
 
-impl HomeControlApp {
+impl BenchControlApp {
     /// Set a scope value the user typed. It is shown at once and sent after
     /// `STEP_SEND_DELAY`, exactly like a step; also when the scope did not
     /// report the current value. Ignored while the scope is not connected,

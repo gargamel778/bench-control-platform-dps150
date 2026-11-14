@@ -9,7 +9,7 @@ use eframe::egui::{
 use egui_material_icons::icons::ICON_SAVE;
 
 use super::{NOT_CONNECTED, ui_of};
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind};
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, Look, tip};
@@ -103,7 +103,7 @@ fn amps(value: f64) -> String {
 }
 
 /// Six tiles; without data their lines are "--".
-pub fn tiles(app: &HomeControlApp, kind: SupplyKind, now: f64) -> Vec<Tile> {
+pub fn tiles(app: &BenchControlApp, kind: SupplyKind, now: f64) -> Vec<Tile> {
     let data = app.supply_data(kind);
     let live = app.supply_live(kind);
     let state = &app.console.supplies[kind.index()];
@@ -167,7 +167,7 @@ pub fn tiles(app: &HomeControlApp, kind: SupplyKind, now: f64) -> Vec<Tile> {
 
 /// The strip in `ui.max_rect()`: the section label, then six tiles of one width. A tile is
 /// `supply.memory.<n>`, its store button `supply.memory.<n>.store`.
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind) {
+pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
     let area = ui.max_rect();
     let now = ui.input(|input| input.time);
     let state = ui_of(app, kind);
@@ -220,7 +220,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind) {
 /// A click on tile `slot` of a live supply: arms it or recalls it (`recall_click`). A recall
 /// drops the pending Set and Limit, `Edited` or `Sent`, without a warning, closes their text field
 /// and ends them as the active field (deviations 5 and 37); OVP, OCP and OPP stay.
-fn click_tile(app: &mut HomeControlApp, kind: SupplyKind, slot: usize, now: f64) {
+fn click_tile(app: &mut BenchControlApp, kind: SupplyKind, slot: usize, now: f64) {
     let Some(data) = app.supply_data(kind) else {
         return;
     };

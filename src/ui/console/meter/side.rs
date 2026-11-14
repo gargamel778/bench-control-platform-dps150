@@ -5,7 +5,7 @@ use eframe::egui::text::TextFormat;
 use eframe::egui::{Color32, FontId, Rect, Sense, Ui, pos2, vec2};
 
 use super::{reset_click, scan_click};
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::core::types::ConnectionState;
 use crate::devices::fnb58::driver::{USB_PID, USB_VID};
 use crate::devices::fnb58::model::Totals;
@@ -104,7 +104,7 @@ pub struct DeviceModel {
 /// The totals of the last reading, in Classic's formats; dimmed while the meter is not connected
 /// (deviation 17). Reset is armed while `reset_armed` is not over at `now` and the meter is
 /// connected; it is enabled while the meter is connected (deviation 7).
-pub fn totals(app: &HomeControlApp, now: f64) -> TotalsModel {
+pub fn totals(app: &BenchControlApp, now: f64) -> TotalsModel {
     let connected = app.fnb58_connection == ConnectionState::Connected;
     let totals = app.fnb58_reading.map(|shown| shown.totals);
     let text = |pick: fn(&Totals) -> String| totals.as_ref().map_or(NO_DATA.to_string(), pick);
@@ -131,7 +131,7 @@ pub fn totals(app: &HomeControlApp, now: f64) -> TotalsModel {
 }
 
 /// The running recording, else the last one that ended (deviation 9), else none.
-pub fn recording(app: &HomeControlApp) -> RecordingModel {
+pub fn recording(app: &BenchControlApp) -> RecordingModel {
     let chip = |text: &str, kind| {
         Some(Chip {
             text: text.to_string(),
@@ -167,7 +167,7 @@ fn file_name(status: &RecordingStatus) -> String {
 
 /// The first meter of the last scan, the USB ID and the trend's length. A product or serial the
 /// meter reports empty reads "--".
-pub fn device(app: &HomeControlApp) -> DeviceModel {
+pub fn device(app: &BenchControlApp) -> DeviceModel {
     let first = app.fnb58_devices.first();
     let text = |pick: fn(&HidDeviceSummary) -> &str| {
         let reported = first.map(pick).filter(|text| !text.is_empty());
@@ -190,7 +190,7 @@ pub fn device(app: &HomeControlApp) -> DeviceModel {
 }
 
 /// The column in `ui.max_rect()`: Session totals, Recording and Device, one below the other.
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
+pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
     let area = ui.max_rect();
     let mut rows = Rows {
         x: area.left() + PAD_X..=area.right() - PAD_X,
@@ -225,7 +225,7 @@ fn reset_tip(model: &TotalsModel) -> &'static str {
     }
 }
 
-fn session_totals(app: &mut HomeControlApp, ui: &mut Ui, rows: &mut Rows) {
+fn session_totals(app: &mut BenchControlApp, ui: &mut Ui, rows: &mut Rows) {
     let now = ui.input(|input| input.time);
     let model = totals(app, now);
     let p = palette();
@@ -300,7 +300,7 @@ fn stat_row(
         .galley(pos2(x, baseline - ascent(&unit)), unit, p.text);
 }
 
-fn recording_section(app: &HomeControlApp, ui: &mut Ui, rows: &mut Rows) {
+fn recording_section(app: &BenchControlApp, ui: &mut Ui, rows: &mut Rows) {
     let model = recording(app);
     let p = palette();
     let chip = model.chip.as_ref().map(|chip| (REC_CHIP, chip));
@@ -316,7 +316,7 @@ fn recording_section(app: &HomeControlApp, ui: &mut Ui, rows: &mut Rows) {
     rows.next(SECTION_END);
 }
 
-fn device_section(app: &mut HomeControlApp, ui: &mut Ui, rows: &mut Rows) {
+fn device_section(app: &mut BenchControlApp, ui: &mut Ui, rows: &mut Rows) {
     let model = device(app);
     let p = palette();
     let header = rows.next(HEADER_ROW);

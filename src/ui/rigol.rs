@@ -9,7 +9,7 @@ use egui_plot::{
 };
 
 use crate::app::{
-    HomeControlApp, ScreenshotStatus, SteppedSetting, WaveformCursorTarget, WaveformStatus,
+    BenchControlApp, ScreenshotStatus, SteppedSetting, WaveformCursorTarget, WaveformStatus,
 };
 use crate::core::types::ConnectionState;
 use crate::devices::rigol::model::{
@@ -99,7 +99,7 @@ fn pressed_shortcuts(ctx: &Context) -> Vec<Shortcut> {
 
 /// Run the scope page shortcuts. Scope commands only fire while connected,
 /// like their buttons.
-pub fn handle_shortcuts(app: &mut HomeControlApp, ctx: &Context) {
+pub fn handle_shortcuts(app: &mut BenchControlApp, ctx: &Context) {
     let connected = app.rigol_connection.is_connected();
     for shortcut in pressed_shortcuts(ctx) {
         match shortcut {
@@ -125,13 +125,13 @@ pub(crate) fn run_toggle_stops(state: Option<&RunState>) -> bool {
     )
 }
 
-pub(crate) fn current_run_state(app: &HomeControlApp) -> Option<&RunState> {
+pub(crate) fn current_run_state(app: &BenchControlApp) -> Option<&RunState> {
     app.rigol_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.run_state.value.as_ref())
 }
 
-pub(crate) fn toggle_run_stop(app: &mut HomeControlApp) {
+pub(crate) fn toggle_run_stop(app: &mut BenchControlApp) {
     if run_toggle_stops(current_run_state(app)) {
         app.rigol_stop();
     } else {
@@ -142,7 +142,7 @@ pub(crate) fn toggle_run_stop(app: &mut HomeControlApp) {
 /// Slim bar above the oscilloscope cards: connection, run controls and a
 /// summary of the acquisition settings. Must be shown before the central
 /// panel; the presets reserve `SCOPE_BAR_HEIGHT` for it.
-pub fn show_control_bar(app: &mut HomeControlApp, ctx: &Context) {
+pub fn show_control_bar(app: &mut BenchControlApp, ctx: &Context) {
     egui::TopBottomPanel::top("rigol_control_bar")
         .exact_height(SCOPE_BAR_HEIGHT)
         .frame(
@@ -163,7 +163,7 @@ pub fn show_control_bar(app: &mut HomeControlApp, ctx: &Context) {
         });
 }
 
-fn control_bar_connection(app: &mut HomeControlApp, ui: &mut Ui) {
+fn control_bar_connection(app: &mut BenchControlApp, ui: &mut Ui) {
     let state = app.rigol_connection.clone();
     let dot_color = match &state {
         ConnectionState::Disconnected => theme::MUTED,
@@ -208,7 +208,7 @@ fn control_bar_connection(app: &mut HomeControlApp, ui: &mut Ui) {
     }
 }
 
-fn control_bar_run_controls(app: &mut HomeControlApp, ui: &mut Ui) {
+fn control_bar_run_controls(app: &mut BenchControlApp, ui: &mut Ui) {
     let connected = app.rigol_connection.is_connected();
     let state = current_run_state(app).cloned();
 
@@ -283,7 +283,7 @@ fn control_bar_run_controls(app: &mut HomeControlApp, ui: &mut Ui) {
     }
 }
 
-fn control_bar_summary(app: &mut HomeControlApp, ui: &mut Ui) {
+fn control_bar_summary(app: &mut BenchControlApp, ui: &mut Ui) {
     let Some(snapshot) = app.rigol_snapshot.clone() else {
         toolbar_note(ui, "No scope data", theme::MUTED);
         return;
@@ -389,7 +389,7 @@ pub(crate) fn compact_time(seconds: f64) -> String {
     }
 }
 
-pub fn show(app: &mut HomeControlApp, ctx: &Context) {
+pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     let mut layout = app.settings.card_layouts.tab_mut("rigol").clone();
     let force = app.card_layout_force_reposition;
 
@@ -576,7 +576,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     }
 }
 
-pub(crate) fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn connection_content(app: &mut BenchControlApp, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Host").size(12.0).color(theme::MUTED));
         if ui
@@ -634,7 +634,7 @@ pub(crate) fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
     });
 }
 
-pub(crate) fn acquisition_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn acquisition_content(app: &mut BenchControlApp, ui: &mut Ui) {
     let connected = app.rigol_connection.is_connected();
     ui.horizontal_wrapped(|ui| {
         if ui
@@ -781,7 +781,7 @@ pub(crate) fn acquisition_content(app: &mut HomeControlApp, ui: &mut Ui) {
     }
 }
 
-pub(crate) fn instrument_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn instrument_content(app: &mut BenchControlApp, ui: &mut Ui) {
     if let Some(snapshot) = &app.rigol_snapshot {
         if let Some(identity) = &snapshot.identity {
             theme::kv_row(
@@ -845,7 +845,7 @@ pub(crate) fn instrument_content(app: &mut HomeControlApp, ui: &mut Ui) {
     }
 }
 
-pub(crate) fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn render_waveform_toolbar(app: &mut BenchControlApp, ui: &mut Ui) {
     let connected = app.rigol_connection.is_connected();
     let focus_enabled = app.is_rigol_channel_enabled(app.rigol_waveform_channel);
     let has_visible_enabled_channels = !app.visible_enabled_rigol_waveform_channels().is_empty();
@@ -1061,7 +1061,7 @@ pub(crate) fn axis_tick(value: f64, range: &RangeInclusive<f64>, unit: &str) -> 
 
 /// `- 50 mV/div +` for the focused channel. Steps go through 1-2-5 and are
 /// sent to the scope shortly after the last one.
-fn vertical_scale_stepper(app: &mut HomeControlApp, ui: &mut Ui) {
+fn vertical_scale_stepper(app: &mut BenchControlApp, ui: &mut Ui) {
     let channel = app.rigol_waveform_channel;
     let scale = app.rigol_channel_scale(channel);
     let steps = stepper(
@@ -1083,7 +1083,7 @@ fn vertical_scale_stepper(app: &mut HomeControlApp, ui: &mut Ui) {
 /// The scope screen for the plot: the waveform's time range with timebase
 /// divisions, and 8 divisions of the focused channel's V/div around its
 /// offset. Returns the bounds and the (time, volts) per division.
-fn scope_screen(app: &HomeControlApp, waveform: &RigolWaveform) -> Option<(PlotBounds, f64, f64)> {
+fn scope_screen(app: &BenchControlApp, waveform: &RigolWaveform) -> Option<(PlotBounds, f64, f64)> {
     let snapshot = app.rigol_snapshot.as_ref()?;
     let channel = app.rigol_waveform_channel;
     let volts_per_div = app.rigol_channel_scale(channel)?;
@@ -1112,7 +1112,7 @@ fn scope_screen(app: &HomeControlApp, waveform: &RigolWaveform) -> Option<(PlotB
 /// Turn scroll over the plot into steps: vertical scroll steps the focused
 /// channel's V/div, horizontal scroll (or Shift+wheel) the timebase.
 /// Scrolling up or left zooms in (smaller V/div or s/div).
-pub(crate) fn scroll_plot_scales(app: &mut HomeControlApp, ui: &Ui, hovered: bool) {
+pub(crate) fn scroll_plot_scales(app: &mut BenchControlApp, ui: &Ui, hovered: bool) {
     if !hovered {
         app.rigol_plot_scroll = egui::Vec2::ZERO;
         return;
@@ -1134,7 +1134,7 @@ pub(crate) fn scroll_plot_scales(app: &mut HomeControlApp, ui: &Ui, hovered: boo
 }
 
 pub(crate) fn render_waveform_plot(
-    app: &mut HomeControlApp,
+    app: &mut BenchControlApp,
     ui: &mut Ui,
     plot_id: &str,
     plot_height: f32,
@@ -1361,7 +1361,7 @@ fn render_plot_cursors(
     }
 }
 
-fn waveform_rate_selector(app: &mut HomeControlApp, ui: &mut Ui) {
+fn waveform_rate_selector(app: &mut BenchControlApp, ui: &mut Ui) {
     ui.label(RichText::new("Rate").size(12.0).color(theme::MUTED));
     ComboBox::from_id_salt("rigol_waveform_rate")
         .width(64.0)
@@ -1380,7 +1380,7 @@ fn waveform_rate_selector(app: &mut HomeControlApp, ui: &mut Ui) {
         });
 }
 
-fn waveform_status_label(app: &HomeControlApp, ui: &mut Ui) {
+fn waveform_status_label(app: &BenchControlApp, ui: &mut Ui) {
     match app.rigol_waveform_status {
         WaveformStatus::Idle => {
             toolbar_note(ui, "No waveform yet", theme::MUTED);
@@ -1421,7 +1421,7 @@ fn toolbar_note(ui: &mut Ui, text: &str, color: egui::Color32) -> egui::Response
 
 /// Acquisition details of the focused waveform, shown on hover over the
 /// waveform status.
-pub(crate) fn waveform_meta_text(app: &HomeControlApp) -> Option<String> {
+pub(crate) fn waveform_meta_text(app: &BenchControlApp) -> Option<String> {
     let waveform = app.primary_rigol_waveform()?;
     let channels = app
         .visible_rigol_waveforms()
@@ -1456,7 +1456,7 @@ pub(crate) fn waveform_meta_text(app: &HomeControlApp) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-pub(crate) fn render_timebase_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn render_timebase_content(app: &mut BenchControlApp, ui: &mut Ui) {
     let current_scale = app
         .rigol_snapshot
         .as_ref()
@@ -1487,7 +1487,7 @@ pub(crate) fn render_timebase_content(app: &mut HomeControlApp, ui: &mut Ui) {
     });
 }
 
-pub(crate) fn render_trigger_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn render_trigger_content(app: &mut BenchControlApp, ui: &mut Ui) {
     let snapshot = app.rigol_snapshot.clone();
     let current_source = snapshot
         .as_ref()
@@ -1602,7 +1602,7 @@ pub(crate) fn render_trigger_content(app: &mut HomeControlApp, ui: &mut Ui) {
     });
 }
 
-pub(crate) fn render_channels_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn render_channels_content(app: &mut BenchControlApp, ui: &mut Ui) {
     let Some(snapshot) = app.rigol_snapshot.clone() else {
         theme::muted(ui, "Connect to configure channels.");
         return;
@@ -1621,7 +1621,7 @@ pub(crate) fn render_channels_content(app: &mut HomeControlApp, ui: &mut Ui) {
     }
 }
 
-pub(crate) fn render_measurements_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn render_measurements_content(app: &mut BenchControlApp, ui: &mut Ui) {
     let slots = app.settings.rigol_measurement_slots.clone();
     egui::Grid::new("rigol_measurement_grid")
         .num_columns(3)
@@ -1634,7 +1634,7 @@ pub(crate) fn render_measurements_content(app: &mut HomeControlApp, ui: &mut Ui)
         });
 }
 
-pub(crate) fn render_screenshot_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn render_screenshot_toolbar(app: &mut BenchControlApp, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         let can_fetch = app.rigol_connection.is_connected()
             && app.screenshot_status != ScreenshotStatus::Fetching;
@@ -1659,7 +1659,7 @@ pub(crate) fn render_screenshot_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
     });
 }
 
-fn screenshot_status_label(app: &HomeControlApp, ui: &mut Ui) {
+fn screenshot_status_label(app: &BenchControlApp, ui: &mut Ui) {
     match app.screenshot_status {
         ScreenshotStatus::Idle => {
             toolbar_note(ui, "No preview yet", theme::MUTED);
@@ -1683,7 +1683,7 @@ fn screenshot_status_label(app: &HomeControlApp, ui: &mut Ui) {
 }
 
 pub(crate) fn render_screenshot_image(
-    app: &HomeControlApp,
+    app: &BenchControlApp,
     ui: &mut Ui,
     max_width: f32,
     empty_height: f32,
@@ -1720,7 +1720,7 @@ pub(crate) fn render_screenshot_image(
     }
 }
 
-pub(crate) fn export_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn export_content(app: &mut BenchControlApp, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         if ui.button("Save Screenshot to File").clicked() {
             app.save_rigol_screenshot();
@@ -1748,7 +1748,7 @@ pub(crate) fn export_content(app: &mut HomeControlApp, ui: &mut Ui) {
     );
 }
 
-pub(crate) fn console_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn console_content(app: &mut BenchControlApp, ui: &mut Ui) {
     // Buttons are laid out right to left first, so the input can take
     // exactly the remaining width and never widens the card. The row is
     // bounded to one button height or it would claim the whole card.
@@ -1837,7 +1837,7 @@ pub(crate) fn console_content(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 fn render_channel_card(
-    app: &mut HomeControlApp,
+    app: &mut BenchControlApp,
     ui: &mut Ui,
     channel: &crate::devices::rigol::model::ChannelSnapshot,
 ) {
@@ -1975,7 +1975,7 @@ fn render_channel_card(
 }
 
 fn render_measurement_row(
-    app: &mut HomeControlApp,
+    app: &mut BenchControlApp,
     ui: &mut Ui,
     index: usize,
     slot_config: MeasurementSlotConfig,

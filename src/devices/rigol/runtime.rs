@@ -2,7 +2,7 @@
 //!
 //! The runtime isolates all blocking scope communication on a dedicated thread.
 //! The UI talks to it through `RigolCommand` and consumes `RigolEvent` updates
-//! during `HomeControlApp::update`.
+//! during `BenchControlApp::update`.
 //!
 //! # DHO900 TCP/SCPI connection model
 //!

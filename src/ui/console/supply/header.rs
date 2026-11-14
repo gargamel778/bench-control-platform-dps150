@@ -5,7 +5,7 @@ use eframe::egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use super::values::plain;
 use super::{NOT_CONNECTED, connect_or_disconnect, paint_from};
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::app::supplies::{Regulation, SupplyAction, SupplyKind, supply_limits};
 use crate::core::types::ConnectionState;
 use crate::ui::console::controls::{self, Look, tip};
@@ -50,7 +50,7 @@ pub struct HeaderModel {
     pub connect_enabled: bool,
 }
 
-pub fn model(app: &HomeControlApp, kind: SupplyKind) -> HeaderModel {
+pub fn model(app: &BenchControlApp, kind: SupplyKind) -> HeaderModel {
     let connection = app.supply_connection(kind);
     let connected = *connection == ConnectionState::Connected;
     let data = app.supply_data(kind);
@@ -113,7 +113,7 @@ fn chip(text: &str, kind: ChipKind) -> Chip {
     }
 }
 
-fn saved_port(app: &HomeControlApp, kind: SupplyKind) -> String {
+fn saved_port(app: &BenchControlApp, kind: SupplyKind) -> String {
     match kind {
         SupplyKind::Hanmatek => app.settings.hanmatek_port.trim().to_string(),
         SupplyKind::Fnirsi => app.settings.fnirsi_port.trim().to_string(),
@@ -122,7 +122,7 @@ fn saved_port(app: &HomeControlApp, kind: SupplyKind) -> String {
 
 /// The header in `ui.max_rect()`: from the left name, maker and limits, the connection box and the
 /// chips; at the right Refresh and Connect / Disconnect.
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind) {
+pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
     let model = model(app, kind);
     let p = palette();
     let area = ui.max_rect();

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::screen::{PlotState, Vertical, View, grid_lines, nice_step, plot_state};
 use super::{Moved, connection_fields, same_time_axis};
-use crate::app::{HomeControlApp, SteppedSetting, WaveformCursorTarget, WaveformStatus};
+use crate::app::{BenchControlApp, SteppedSetting, WaveformCursorTarget, WaveformStatus};
 use crate::core::types::ConnectionState;
 use crate::ui::console::controls::{self, Look};
 use crate::ui::console::format::{si, si_short};
@@ -99,7 +99,7 @@ pub struct Scene {
 }
 
 /// The mapping of `channel` in the Screen view, from what the page shows.
-fn vertical(app: &HomeControlApp, channel: u8) -> Option<Vertical> {
+fn vertical(app: &BenchControlApp, channel: u8) -> Option<Vertical> {
     Vertical::new(
         app.rigol_stepped_value(SteppedSetting::ChannelScale(channel)),
         app.rigol_stepped_value(SteppedSetting::ChannelOffset(channel)),
@@ -154,7 +154,7 @@ fn divisions(origin: f64, step: f64, range: [f64; 2]) -> Vec<(i64, f64)> {
         .collect()
 }
 
-fn status(app: &HomeControlApp) -> Status {
+fn status(app: &BenchControlApp) -> Status {
     match app.rigol_waveform_status {
         WaveformStatus::Idle => Status {
             dot: Dot::Off,
@@ -200,7 +200,7 @@ fn status(app: &HomeControlApp) -> Status {
     }
 }
 
-pub fn scene(app: &HomeControlApp, rect: Rect) -> Scene {
+pub fn scene(app: &BenchControlApp, rect: Rect) -> Scene {
     let connected = app.rigol_connection.is_connected();
     let waveforms = app.visible_rigol_waveforms();
     let state = plot_state(
@@ -431,7 +431,7 @@ pub fn readout(scene: &Scene, rect: Rect, pos: Pos2) -> Option<String> {
     })
 }
 
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
+pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
     let rect = ui.max_rect();
     let mut drawn = scene(app, rect);
     ui.painter().rect_filled(rect, 0.0, palette().plot_bg);
@@ -450,7 +450,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
     }
     match drawn.state {
         PlotState::Traces => {
-            let placed = |app: &HomeControlApp| {
+            let placed = |app: &BenchControlApp| {
                 (
                     app.console.scope.moved,
                     app.rigol_waveform_time_cursors,
@@ -482,7 +482,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
 /// What the pointer does on the plot: the wheel steps scales, a primary
 /// click or drag places the armed cursor or else drags the view, a middle
 /// click puts the view back.
-fn pointer(app: &mut HomeControlApp, ui: &Ui, rect: Rect, drawn: &Scene) -> Response {
+fn pointer(app: &mut BenchControlApp, ui: &Ui, rect: Rect, drawn: &Scene) -> Response {
     let response = ui.interact(rect, controls::id("scope.plot"), Sense::CLICK | Sense::DRAG);
     app.rigol_waveform_plot_hovered = response.contains_pointer();
     scroll_plot_scales(app, ui, app.rigol_waveform_plot_hovered);
@@ -588,7 +588,7 @@ fn trigger_line(scene: &Scene) -> Option<(u8, f32)> {
 }
 
 /// Grid, trigger line, traces, tags, trigger position and labels.
-fn paint(app: &HomeControlApp, ui: &Ui, rect: Rect, scene: &Scene) {
+fn paint(app: &BenchControlApp, ui: &Ui, rect: Rect, scene: &Scene) {
     let p = palette();
     let painter = ui.painter();
     let line = Stroke::new(1.0, p.plot_grid);
@@ -815,7 +815,7 @@ fn status_box(ui: &mut Ui, rect: Rect, status: &Status) {
 }
 
 /// The content of a plot without traces, centred in the region.
-fn empty(app: &mut HomeControlApp, ui: &mut Ui, state: PlotState) {
+fn empty(app: &mut BenchControlApp, ui: &mut Ui, state: PlotState) {
     let p = palette();
     let note = |ui: &Ui, text: &str| galley(ui, text, UI, 13.0, p.text3);
     match state {
@@ -906,7 +906,7 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::{HomeControlApp, SteppedSetting, WaveformCursorTarget, WaveformStatus};
+    use crate::app::{BenchControlApp, SteppedSetting, WaveformCursorTarget, WaveformStatus};
     use crate::devices::rigol::model::Field;
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::ui::console::testing::{Bench, Driver};
@@ -918,7 +918,7 @@ mod tests {
         max: pos2(1000.0, 400.0),
     };
 
-    fn demo(states: &[DemoState]) -> HomeControlApp {
+    fn demo(states: &[DemoState]) -> BenchControlApp {
         Bench::scope([1440.0, 900.0], states).app
     }
     fn near(a: f32, b: f32) {

@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 
 use super::theme::{self, MONO, UI, UI_MEDIUM, palette};
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::core::logging::{LogEntry, LogLevel, LogStore};
 use crate::core::types::{AppTab, UiMode};
 
@@ -41,7 +41,7 @@ pub fn level_color(level: LogLevel) -> Color32 {
     }
 }
 
-pub fn show(app: &mut HomeControlApp, ctx: &Context) {
+pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     let p = palette();
     let on_scope = app.settings.selected_tab == AppTab::Rigol;
     let mut open_logs = false;

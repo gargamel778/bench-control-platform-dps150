@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use eframe::egui::Context;
 
-use super::HomeControlApp;
+use super::BenchControlApp;
 use crate::core::logging::LogLevel;
 use crate::core::types::ConnectionState;
 use crate::devices::fnirsi::driver as fnirsi_driver;
@@ -285,7 +285,7 @@ pub(crate) fn supply_limits(kind: SupplyKind, reported: Option<(f32, f32)>) -> L
     }
 }
 
-impl HomeControlApp {
+impl BenchControlApp {
     pub(crate) fn supply_connection(&self, kind: SupplyKind) -> &ConnectionState {
         match kind {
             SupplyKind::Hanmatek => &self.hanmatek_connection,

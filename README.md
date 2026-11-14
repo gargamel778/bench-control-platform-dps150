@@ -1,6 +1,6 @@
-# homeControlPlatform
+# benchControlPlatform
 
-`homeControlPlatform` is a Rust + egui desktop application for controlling bench
+`benchControlPlatform` is a Rust + egui desktop application for controlling bench
 instruments from a single UI. The current implementation is optimized for a
 small lab workflow and uses dedicated worker threads so the interface stays
 responsive while devices are polled over LAN and serial links.
@@ -109,18 +109,23 @@ included, reaches a device:
 
 | Variable | Values | Effect |
 |---|---|---|
-| `HCP_DEMO` | `1`, `connected`, `mixed` | demo mode; `mixed` shows a disconnected, a failed and a missing instrument |
-| `HCP_UI` | `classic`, `new` | interface to start in |
-| `HCP_TAB` | `overview`, `rigol`, `hanmatek`, `fnirsi`, `fnb58`, `logs` | page to start on |
-| `HCP_WINDOW` | `<width>x<height>`, e.g. `1200x740` | window size in points |
-| `HCP_CAPTURE` | path of a `.png` file | save the window once, then quit |
-| `HCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed`, `supply-wide`, `supply-off`, `supply-trip`, `supply-pending`, `supply-armed`, `supply-power`, `meter-off`, `meter-idle`, `meter-wide`, `meter-cleared`, `meter-armed` | states of the demo data |
+| `BCP_DEMO` | `1`, `connected`, `mixed` | demo mode; `mixed` shows a disconnected, a failed and a missing instrument |
+| `BCP_UI` | `classic`, `new` | interface to start in |
+| `BCP_TAB` | `overview`, `rigol`, `hanmatek`, `fnirsi`, `fnb58`, `logs` | page to start on |
+| `BCP_WINDOW` | `<width>x<height>`, e.g. `1200x740` | window size in points |
+| `BCP_CAPTURE` | path of a `.png` file | save the window once, then quit |
+| `BCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed`, `supply-wide`, `supply-off`, `supply-trip`, `supply-pending`, `supply-armed`, `supply-power`, `meter-off`, `meter-idle`, `meter-wide`, `meter-cleared`, `meter-armed` | states of the demo data |
 
-The last five only work together with `HCP_DEMO`. In demo mode nothing is
+The last five only work together with `BCP_DEMO`. In demo mode nothing is
 fetched from an instrument and no file dialog opens.
 
+A variable whose name starts with `HCP_`, the prefix of the project's old
+name, ends the start with exit code 2 and a line that names its new name.
+Other names that start with `BCP_` are not read: a mistyped name is ignored
+without a message, so a mistyped `BCP_DEMO` starts a normal run.
+
 ```bash
-HCP_DEMO=1 HCP_UI=new HCP_TAB=fnirsi HCP_WINDOW=1440x900 HCP_CAPTURE=target/captures/fnirsi.png cargo run
+BCP_DEMO=1 BCP_UI=new BCP_TAB=fnirsi BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/fnirsi.png cargo run
 ```
 
 Hardware check against a connected IPS3608 (output must be off; it nudges the
@@ -142,8 +147,12 @@ cargo test fnb58_ -- --ignored --test-threads=1
 The app stores persistent settings in `settings.toml` under the OS config
 directory.
 
-- macOS: `~/Library/Application Support/homeControlPlatform/settings.toml`
-- Linux: typically `~/.config/homeControlPlatform/settings.toml`
+- macOS: `~/Library/Application Support/benchControlPlatform/settings.toml`
+- Linux: typically `~/.config/benchControlPlatform/settings.toml`
+
+The first start outside demo mode copies `settings.toml` from the folder
+`homeControlPlatform` when the new folder has none, and leaves the old file as
+it is.
 
 Persisted values include the selected tab, Rigol connection defaults, Hanmatek
 and IPS3608 serial defaults, measurement slot configuration, waveform polling rate, the

@@ -1,12 +1,12 @@
 use eframe::egui::{self, ComboBox, Context, RichText, TextEdit, Ui};
 use egui_material_icons::icons::*;
 
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::devices::hanmatek::model::PRESET_COUNT;
 use crate::ui::card_layout::{CardState, snapping_card};
 use crate::ui::theme;
 
-pub fn show(app: &mut HomeControlApp, ctx: &Context) {
+pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     let mut layout = app.settings.card_layouts.tab_mut("hanmatek").clone();
     let force = app.card_layout_force_reposition;
 
@@ -145,7 +145,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     }
 }
 
-pub(crate) fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn connection_content(app: &mut BenchControlApp, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Port").size(12.0).color(theme::MUTED));
         ComboBox::from_id_salt("hanmatek_port_select")
@@ -242,7 +242,7 @@ pub(crate) fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 pub(crate) fn output_state_content(
-    app: &mut HomeControlApp,
+    app: &mut BenchControlApp,
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
 ) {
@@ -307,7 +307,7 @@ pub(crate) fn measurements_content(
 }
 
 pub(crate) fn setpoints_content(
-    app: &mut HomeControlApp,
+    app: &mut BenchControlApp,
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
 ) {
@@ -339,7 +339,7 @@ pub(crate) fn setpoints_content(
 }
 
 pub(crate) fn protection_content(
-    app: &mut HomeControlApp,
+    app: &mut BenchControlApp,
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
 ) {
@@ -404,7 +404,7 @@ pub(crate) fn protection_content(
 }
 
 pub(crate) fn presets_content(
-    app: &mut HomeControlApp,
+    app: &mut BenchControlApp,
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
 ) {
@@ -443,7 +443,7 @@ pub(crate) fn presets_content(
 }
 
 pub(crate) fn device_details_content(
-    app: &mut HomeControlApp,
+    app: &mut BenchControlApp,
     snapshot: &crate::devices::hanmatek::model::HanmatekSnapshot,
     ui: &mut Ui,
 ) {

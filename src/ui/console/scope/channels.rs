@@ -4,7 +4,7 @@ use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{Color32, CursorIcon, Painter, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
 use super::{Setting, setting, slot, value_spec};
-use crate::app::{HomeControlApp, SteppedSetting};
+use crate::app::{BenchControlApp, SteppedSetting};
 use crate::devices::rigol::model::{BandwidthLimit, ChannelCoupling, format_compact_number};
 use crate::ui::console::controls::{self, ChipLook, Seg, Stepped, stepper_parts, tip};
 use crate::ui::console::format::parse_value;
@@ -59,7 +59,7 @@ pub struct TileModel {
     pub probe: String,
 }
 
-pub fn tile(app: &HomeControlApp, channel: u8, compact: bool) -> TileModel {
+pub fn tile(app: &BenchControlApp, channel: u8, compact: bool) -> TileModel {
     let on = app.rigol_connection.is_connected() && app.is_rigol_channel_enabled(channel);
     // A channel that is off shows nothing of what the scope last said about it.
     let reported = app.rigol_channel(channel).filter(|_| on);
@@ -105,7 +105,7 @@ pub fn tile(app: &HomeControlApp, channel: u8, compact: bool) -> TileModel {
 }
 
 /// The strip: four tiles of a quarter of its width each.
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
+pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
     let strip = ui.max_rect();
     let width = strip.width() / 4.0;
     let compact = width < COMPACT_BELOW;
@@ -123,7 +123,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
 }
 
 /// One tile in `ui`, whose max rect is the tile.
-fn draw_tile(app: &mut HomeControlApp, ui: &mut Ui, model: &TileModel, compact: bool) {
+fn draw_tile(app: &mut BenchControlApp, ui: &mut Ui, model: &TileModel, compact: bool) {
     let p = palette();
     let rect = ui.max_rect();
     let channel = model.channel;
@@ -308,13 +308,13 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::{HomeControlApp, SteppedSetting};
+    use crate::app::{BenchControlApp, SteppedSetting};
     use crate::devices::rigol::model::{BandwidthLimit, ChannelCoupling, Field};
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::ui::console::controls;
     use crate::ui::console::testing::{Bench, Driver, SCALES, assert_laid_out};
 
-    fn demo(states: &[DemoState]) -> HomeControlApp {
+    fn demo(states: &[DemoState]) -> BenchControlApp {
         Bench::scope([1440.0, 900.0], states).app
     }
     fn names(channel: u8) -> Vec<String> {

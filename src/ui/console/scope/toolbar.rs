@@ -9,7 +9,7 @@ use egui_material_icons::icons::{ICON_DOWNLOAD, ICON_PHOTO_CAMERA, ICON_REFRESH,
 
 use super::layout::{TOOLBAR_ROW, toolbar_rows};
 use super::{InspectorTab, Setting, setting, slot, value_spec};
-use crate::app::{HomeControlApp, ScreenshotStatus, SteppedSetting, WaveformStatus};
+use crate::app::{BenchControlApp, ScreenshotStatus, SteppedSetting, WaveformStatus};
 use crate::devices::rigol::model::{TriggerSlope, TriggerSource, TriggerSweep};
 use crate::ui::console::controls::{
     self, ChipLook, Look, Seg, Stepped, segment_ids, stepper_parts, tip,
@@ -87,7 +87,7 @@ pub struct ToolbarModel {
     pub drawer_open: bool,
 }
 
-pub fn model(app: &HomeControlApp) -> ToolbarModel {
+pub fn model(app: &BenchControlApp) -> ToolbarModel {
     let connected = app.rigol_connection.is_connected();
     let trigger = app
         .rigol_snapshot
@@ -224,7 +224,7 @@ pub fn one_row_width() -> f32 {
     PADDING + block(&LEFT) + GAP + block(&RIGHT) + PADDING
 }
 
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
+pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
     let model = model(app);
     let area = ui.max_rect();
     let row = |index: usize| {
@@ -248,7 +248,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
 /// `items` side by side in `row` from `x` on, each in a child `Ui` of its
 /// slot, vertically centred. `block` keeps the ids of the slots apart.
 fn place(
-    app: &mut HomeControlApp,
+    app: &mut BenchControlApp,
     ui: &mut Ui,
     model: &ToolbarModel,
     (block, row): (usize, Rect),
@@ -278,7 +278,7 @@ fn enabled(item: Item, model: &ToolbarModel) -> bool {
     }
 }
 
-fn draw(app: &mut HomeControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item) {
+fn draw(app: &mut BenchControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item) {
     // What a disabled control says while the scope is not connected.
     let off = (!model.connected).then_some(NOT_CONNECTED);
     match item {
@@ -919,7 +919,7 @@ mod tests {
     #[test]
     fn in_demo_mode_no_toolbar_control_leaves_the_page_busy() {
         let mut bench = bench();
-        bench.app.rigol_runtime = RigolRuntimeHandle::idle(); // as under HCP_DEMO
+        bench.app.rigol_runtime = RigolRuntimeHandle::idle(); // as under BCP_DEMO
         for name in ["scope.refresh", "scope.capture", "scope.live"] {
             bench.click(name);
         }

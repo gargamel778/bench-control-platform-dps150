@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use eframe::egui::{Align, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2};
 
 use super::ui_of;
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::app::supplies::{SupplyField, SupplyKind, SupplySample};
 use crate::ui::console::axis;
 pub use crate::ui::console::axis::Axis;
@@ -235,7 +235,7 @@ const LEGEND_GAP: f32 = 14.0;
 
 /// The trend in `ui.max_rect()`: a header row with the label, the mode and window controls and
 /// the legend, under it the plot box `supply.trend.plot`.
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind) {
+pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
     let area = ui.max_rect();
     let state = ui_of(app, kind);
     let (mode, window) = (state.trend, state.window);

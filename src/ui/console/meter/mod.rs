@@ -8,7 +8,7 @@ pub mod trend;
 
 use eframe::egui::{self, Context, Frame};
 
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::core::types::ConnectionState;
 use crate::ui::console::arming;
 use crate::ui::console::theme::palette;
@@ -44,7 +44,7 @@ impl MeterUi {
 }
 
 /// The FNB58 page: fixed regions, each in its own child `Ui`. Later tasks fill them.
-pub fn show(app: &mut HomeControlApp, ctx: &Context) {
+pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     app.console.meter.begin_show(ctx.cumulative_pass_nr());
     let now = ctx.input(|input| input.time);
     let connected = app.fnb58_connection == ConnectionState::Connected;
@@ -97,7 +97,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
 /// A click on Connect / Disconnect at `now`: nothing if `arming::too_soon(connect_clicked, now)`;
 /// else `disconnect_fnb58()` while connected, nothing while connecting, else `connect_fnb58()`.
 /// `connect_clicked = Some(now)` in every case.
-pub(crate) fn connect_click(app: &mut HomeControlApp, now: f64) {
+pub(crate) fn connect_click(app: &mut BenchControlApp, now: f64) {
     let last = app.console.meter.connect_clicked.replace(now);
     if arming::too_soon(last, now) {
         return;
@@ -112,7 +112,7 @@ pub(crate) fn connect_click(app: &mut HomeControlApp, now: f64) {
 /// A click on Record / Stop recording at `now`: nothing if too soon; else `stop_fnb58_recording()`
 /// while the worker reports a recording, `start_fnb58_recording()` while connected, else nothing.
 /// `record_clicked = Some(now)` in every case.
-pub(crate) fn record_click(app: &mut HomeControlApp, now: f64) {
+pub(crate) fn record_click(app: &mut BenchControlApp, now: f64) {
     let last = app.console.meter.record_clicked.replace(now);
     if arming::too_soon(last, now) {
         return;
@@ -126,7 +126,7 @@ pub(crate) fn record_click(app: &mut HomeControlApp, now: f64) {
 
 /// A click on Reset at `now`: nothing unless connected; else `arming::arm_click` on `reset_armed`
 /// (deviation 3), and on act `reset_fnb58_totals()`.
-pub(crate) fn reset_click(app: &mut HomeControlApp, now: f64) {
+pub(crate) fn reset_click(app: &mut BenchControlApp, now: f64) {
     if app.fnb58_connection != ConnectionState::Connected {
         return;
     }
@@ -138,12 +138,12 @@ pub(crate) fn reset_click(app: &mut HomeControlApp, now: f64) {
 }
 
 /// A click on Scan: `refresh_fnb58_devices()`, whatever the connection (deviation 8).
-pub(crate) fn scan_click(app: &mut HomeControlApp) {
+pub(crate) fn scan_click(app: &mut BenchControlApp) {
     app.refresh_fnb58_devices();
 }
 
 /// A click on Clear: `fnb58_history.clear()`, one click (ruling P1). Sends nothing.
-pub(crate) fn clear_click(app: &mut HomeControlApp) {
+pub(crate) fn clear_click(app: &mut BenchControlApp) {
     app.fnb58_history.clear();
 }
 

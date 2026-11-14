@@ -1,6 +1,6 @@
 //! Application orchestration layer.
 //!
-//! `HomeControlApp` owns the egui-facing state, persists user settings, forwards
+//! `BenchControlApp` owns the egui-facing state, persists user settings, forwards
 //! commands to device worker threads, and translates runtime events back into
 //! UI-ready state.
 
@@ -17,7 +17,9 @@ use rfd::FileDialog;
 use time::{OffsetDateTime, macros::format_description};
 
 use crate::core::logging::{LogEntry, LogLevel, LogStore};
-use crate::core::settings::{AppSettings, load_settings, save_settings};
+use crate::core::settings::{
+    AppSettings, copy_settings_once, load_settings, old_settings_path, save_settings, settings_path,
+};
 use crate::core::types::{AppTab, ConnectionState, UiMode};
 use crate::devices::fnb58::model::Fnb58Reading;
 use crate::devices::fnb58::recorder::RecordingStatus;
@@ -130,7 +132,7 @@ impl WaveformCursorTarget {
 /// The struct intentionally keeps transport and protocol logic out of the UI
 /// layer. Blocking device work is delegated to runtime handles, while this type
 /// focuses on presentation state, cached snapshots, and user input buffers.
-pub struct HomeControlApp {
+pub struct BenchControlApp {
     pub(crate) settings: AppSettings,
     pub(crate) settings_dirty: bool,
     /// When `true`, the next frame will use `current_pos()` and disable
@@ -144,9 +146,9 @@ pub struct HomeControlApp {
     /// `egui` time of the first frame that showed the Classic UI in this
     /// session; the startup preset settles relative to it.
     classic_since: Option<f64>,
-    /// Demo mode (`HCP_DEMO`): sample data, settings neither read nor saved.
+    /// Demo mode (`BCP_DEMO`): sample data, settings neither read nor saved.
     demo: Option<capture::DemoVariant>,
-    /// Pending one-shot capture of the window (`HCP_CAPTURE`).
+    /// Pending one-shot capture of the window (`BCP_CAPTURE`).
     capture: Option<capture::Capture>,
     /// Test builds only: what the next `pick_save_file` returns instead of asking; `Some(None)` is
     /// Cancel. Taken by that call.
@@ -246,18 +248,38 @@ pub struct HomeControlApp {
     pub(crate) console: ui::console::ConsoleState,
 }
 
-impl HomeControlApp {
+impl BenchControlApp {
     pub fn new(cc: &eframe::CreationContext<'_>, dev: DevOptions) -> Self {
         ui::theme::apply_theme(&cc.egui_ctx);
         let classic_style = cc.egui_ctx.style();
 
-        // Demo mode never reads or writes the settings file.
-        let (mut settings, startup_log) = if dev.demo.is_some() {
-            (AppSettings::default(), None)
+        // Demo mode never reads or writes the settings file, nor copies the old one.
+        let mut startup_log = Vec::new();
+        let mut settings = if dev.demo.is_some() {
+            AppSettings::default()
         } else {
+            if let (Ok(old), Ok(new)) = (old_settings_path(), settings_path()) {
+                match copy_settings_once(&old, &new) {
+                    Ok(true) => startup_log.push((
+                        LogLevel::Info,
+                        format!("Copied settings.toml from {}", old.display()),
+                    )),
+                    Ok(false) => {}
+                    Err(error) => startup_log.push((
+                        LogLevel::Warn,
+                        format!(
+                            "Could not copy the settings from {}: {error}",
+                            old.display()
+                        ),
+                    )),
+                }
+            }
             match load_settings() {
-                Ok(settings) => (settings, None),
-                Err(error) => (AppSettings::default(), Some(error)),
+                Ok(settings) => settings,
+                Err(error) => {
+                    startup_log.push((LogLevel::Warn, format!("Using default settings: {error}")));
+                    AppSettings::default()
+                }
             }
         };
         if let Some(ui_mode) = dev.ui {
@@ -386,12 +408,8 @@ impl HomeControlApp {
                 CardLayouts::factory_default()
             };
 
-        if let Some(message) = startup_log {
-            app.record(
-                "app",
-                LogLevel::Warn,
-                format!("Using default settings: {message}"),
-            );
+        for (level, message) in startup_log {
+            app.record("app", level, message);
         }
 
         match app.demo {
@@ -1931,7 +1949,7 @@ impl HomeControlApp {
     }
 }
 
-impl eframe::App for HomeControlApp {
+impl eframe::App for BenchControlApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.drain_runtime_events(ctx);
         self.handle_auto_refresh(ctx);
@@ -1959,7 +1977,7 @@ impl eframe::App for HomeControlApp {
                 ui.add_space(12.0);
                 ui.vertical_centered(|ui| {
                     ui.label(
-                        RichText::new("homeControlPlatform")
+                        RichText::new("benchControlPlatform")
                             .strong()
                             .size(13.0)
                             .color(theme::ACCENT),
@@ -2305,7 +2323,7 @@ mod tests {
 
     #[test]
     fn demo_mode_runs_no_instrument_workers() {
-        use super::{DevOptions, HomeControlApp, capture::DemoVariant};
+        use super::{BenchControlApp, DevOptions, capture::DemoVariant};
         use crossbeam_channel::TryRecvError;
 
         let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
@@ -2313,7 +2331,7 @@ mod tests {
             demo: Some(DemoVariant::Mixed),
             ..Default::default()
         };
-        let app = HomeControlApp::new(&cc, dev);
+        let app = BenchControlApp::new(&cc, dev);
 
         // A worker holds the sending end of its event channel for as long as
         // it lives. A closed channel means there is no worker that a Connect,
@@ -2328,16 +2346,16 @@ mod tests {
     #[test]
     fn demo_mode_starts_nothing_that_waits_for_an_answer() {
         use super::{
-            DevOptions, HomeControlApp, ScreenshotStatus, WaveformStatus, capture::DemoVariant,
+            BenchControlApp, DevOptions, ScreenshotStatus, WaveformStatus, capture::DemoVariant,
         };
 
-        // As under HCP_DEMO: handles without a worker.
+        // As under BCP_DEMO: handles without a worker.
         let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
         let dev = DevOptions {
             demo: Some(DemoVariant::Connected),
             ..Default::default()
         };
-        let mut app = HomeControlApp::new(&cc, dev);
+        let mut app = BenchControlApp::new(&cc, dev);
         assert!(app.rigol_runtime.is_idle());
 
         app.refresh_rigol_waveform();
@@ -2402,14 +2420,14 @@ mod tests {
     #[test]
     #[should_panic(expected = "a test reached the native file dialog")]
     fn a_test_build_never_opens_the_file_dialog() {
-        use super::{DevOptions, HomeControlApp, capture::DemoVariant};
+        use super::{BenchControlApp, DevOptions, capture::DemoVariant};
         // Built in demo mode (handles without a worker), then taken out of it.
         let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
         let dev = DevOptions {
             demo: Some(DemoVariant::Mixed),
             ..Default::default()
         };
-        let mut app = HomeControlApp::new(&cc, dev);
+        let mut app = BenchControlApp::new(&cc, dev);
         app.demo = None;
         app.start_fnb58_recording();
     }

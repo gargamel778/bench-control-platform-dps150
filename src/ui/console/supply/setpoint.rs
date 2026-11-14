@@ -8,7 +8,7 @@ use egui_material_icons::icons::{ICON_CHECK, ICON_CLOSE};
 use super::pending::{self, Pending};
 use super::values::{self, plain, step_size};
 use super::{NOT_CONNECTED, apply_field, discard_field, send_typed, spec_of, step_field, ui_of};
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::app::supplies::{SupplyField, SupplyKind};
 use crate::ui::console::controls::{self, Look, Stepped, ValueSpec, tip};
 use crate::ui::console::theme::{self, UI, palette};
@@ -47,7 +47,7 @@ pub struct RowModel {
     pub discard_tip: String,
 }
 
-pub fn row_model(app: &HomeControlApp, kind: SupplyKind, field: SupplyField) -> RowModel {
+pub fn row_model(app: &BenchControlApp, kind: SupplyKind, field: SupplyField) -> RowModel {
     let spec = spec_of(app, kind, field);
     let state = &app.console.supplies[kind.index()];
     let pending = state.pending[field.index()];
@@ -97,7 +97,7 @@ pub fn row_model(app: &HomeControlApp, kind: SupplyKind, field: SupplyField) -> 
 /// row is the span from the left edge of the label slot to the right edge of the discard slot,
 /// at the height of `rect`, also while the buttons are not drawn; the rest of `rect` is outside.
 pub fn row(
-    app: &mut HomeControlApp,
+    app: &mut BenchControlApp,
     ui: &mut Ui,
     kind: SupplyKind,
     field: SupplyField,
@@ -108,7 +108,7 @@ pub fn row(
     let p = palette();
     let name = format!("supply.set.{}", field.key());
     let live = app.supply_live(kind);
-    let is_open = |app: &HomeControlApp| {
+    let is_open = |app: &BenchControlApp| {
         let edit = &app.console.supplies[kind.index()].edit;
         edit.as_ref().is_some_and(|edit| edit.name == name)
     };

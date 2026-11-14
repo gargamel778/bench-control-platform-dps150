@@ -431,6 +431,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08606f8c3cbf4ce6ec8e28fb0014a2c086708fe954eaa885384a6165172e7e8"
 
 [[package]]
+name = "bench-control-platform"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "dirs",
+ "eframe",
+ "egui",
+ "egui_material_icons",
+ "egui_plot",
+ "hidapi",
+ "image",
+ "rfd",
+ "serde",
+ "serialport",
+ "thiserror 2.0.18",
+ "time",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1517,29 +1540,6 @@ dependencies = [
  "libc",
  "pkg-config",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "home-control-platform"
-version = "0.5.0"
-dependencies = [
- "anyhow",
- "crossbeam-channel",
- "dirs",
- "eframe",
- "egui",
- "egui_material_icons",
- "egui_plot",
- "hidapi",
- "image",
- "rfd",
- "serde",
- "serialport",
- "thiserror 2.0.18",
- "time",
- "toml",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

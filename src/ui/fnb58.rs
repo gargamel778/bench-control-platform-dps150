@@ -2,7 +2,7 @@ use eframe::egui::{self, ComboBox, Context, RichText, Ui};
 use egui_material_icons::icons::*;
 use egui_plot::{Line, Plot, PlotPoints};
 
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::devices::fnb58::driver::{USB_PID, USB_VID};
 use crate::devices::fnb58::model::Fnb58Reading;
 use crate::ui::card_layout::{CardState, snapping_card};
@@ -55,7 +55,7 @@ impl TrendQuantity {
     }
 }
 
-pub fn show(app: &mut HomeControlApp, ctx: &Context) {
+pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     let mut layout = app.settings.card_layouts.tab_mut("fnb58").clone();
     let force = app.card_layout_force_reposition;
 
@@ -171,7 +171,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     }
 }
 
-pub(crate) fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn connection_content(app: &mut BenchControlApp, ui: &mut Ui) {
     match app.fnb58_devices.as_slice() {
         [] => theme::kv_row(ui, "Device", "No FNB58 found"),
         [device, rest @ ..] => {
@@ -244,7 +244,7 @@ pub(crate) fn measurements_content(reading: &Fnb58Reading, ui: &mut Ui) {
     });
 }
 
-pub(crate) fn trend_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn trend_content(app: &mut BenchControlApp, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         for quantity in TrendQuantity::ALL {
             ui.selectable_value(&mut app.fnb58_trend_quantity, quantity, quantity.label());
@@ -310,7 +310,7 @@ pub(crate) fn trend_content(app: &mut HomeControlApp, ui: &mut Ui) {
     });
 }
 
-pub(crate) fn totals_content(app: &mut HomeControlApp, reading: &Fnb58Reading, ui: &mut Ui) {
+pub(crate) fn totals_content(app: &mut BenchControlApp, reading: &Fnb58Reading, ui: &mut Ui) {
     let totals = &reading.totals;
     theme::kv_row(
         ui,
@@ -341,7 +341,7 @@ pub(crate) fn totals_content(app: &mut HomeControlApp, reading: &Fnb58Reading, u
     });
 }
 
-pub(crate) fn recording_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn recording_content(app: &mut BenchControlApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         if app.fnb58_recording.is_some() {
             if theme::danger_button(ui, "Stop").clicked() {
@@ -372,7 +372,7 @@ pub(crate) fn recording_content(app: &mut HomeControlApp, ui: &mut Ui) {
     }
 }
 
-pub(crate) fn details_content(app: &mut HomeControlApp, ui: &mut Ui) {
+pub(crate) fn details_content(app: &mut BenchControlApp, ui: &mut Ui) {
     let device = app.fnb58_devices.first();
     theme::kv_row(
         ui,

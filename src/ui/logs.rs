@@ -1,10 +1,10 @@
 use eframe::egui::{RichText, ScrollArea, Ui};
 
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::core::logging::LogLevel;
 use crate::ui::theme;
 
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
+pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
     theme::page_header(ui, "Logs", "Activity and diagnostics");
 
     // Toolbar

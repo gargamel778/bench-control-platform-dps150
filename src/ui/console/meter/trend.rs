@@ -10,7 +10,7 @@ use eframe::egui::text::TextFormat;
 use eframe::egui::{Align, Color32, Layout, Pos2, Rect, Sense, Ui, UiBuilder, pos2};
 
 use super::clear_click;
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::devices::fnb58::model::Fnb58Reading;
 use crate::ui::console::axis::{self, Axis};
 use crate::ui::console::controls::{self, Seg, tip};
@@ -232,7 +232,7 @@ pub fn strips(area: Rect) -> ([Rect; 3], [Rect; 3]) {
 
 /// The trend in `ui.max_rect()`: a header row with the label, the window and Clear, under it the
 /// three strips `meter.trend.voltage`, `.current` and `.power`.
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
+pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
     let area = ui.max_rect();
     let header = Rect::from_x_y_ranges(
         area.left() + PAD..=area.right() - PAD,

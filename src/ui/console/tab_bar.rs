@@ -10,7 +10,7 @@ use egui_material_icons::icons::{ICON_POWER_SETTINGS_NEW, ICON_RECEIPT_LONG};
 
 use super::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_MEDIUM, UI_SEMIBOLD, palette};
 use super::widgets::{self, Chip, ChipKind, Dot};
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::model::Fnb58Reading;
 use crate::devices::fnb58::recorder::RecordingStatus;
@@ -290,7 +290,7 @@ enum Click {
     Act(AppTab, TabAction),
 }
 
-pub fn show(app: &mut HomeControlApp, ctx: &Context) {
+pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     let p = palette();
     let summaries = [
         rigol_summary(&app.rigol_connection, app.rigol_snapshot.as_ref()),
@@ -539,7 +539,7 @@ fn second_line(ui: &mut Ui, summary: &TabSummary) -> Option<TabAction> {
 }
 
 /// "All outputs off" and "Logs" at the right end of the bar.
-fn tools(ui: &mut Ui, rect: Rect, app: &mut HomeControlApp) -> Option<Click> {
+fn tools(ui: &mut Ui, rect: Rect, app: &mut BenchControlApp) -> Option<Click> {
     let p = palette();
     let mut click = None;
     let builder = UiBuilder::new()

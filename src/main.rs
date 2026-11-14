@@ -36,11 +36,11 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "homeControlPlatform",
+        "benchControlPlatform",
         options,
         Box::new(move |cc| {
             ui::console::theme::install_fonts(&cc.egui_ctx);
-            Ok(Box::new(app::HomeControlApp::new(cc, dev)))
+            Ok(Box::new(app::BenchControlApp::new(cc, dev)))
         }),
     )
 }

@@ -13,7 +13,7 @@ use super::layout::{self, Size};
 use super::setpoint;
 use super::values::{self, field_spec};
 use super::{NOT_CONNECTED, ui_of};
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::app::supplies::{Regulation, SupplyAction, SupplyData, SupplyField, SupplyKind};
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, DigitSlot, tip};
@@ -92,7 +92,7 @@ struct Measure {
     setpoint: Option<SupplyField>,
 }
 
-pub fn model(app: &HomeControlApp, kind: SupplyKind) -> ReadoutsModel {
+pub fn model(app: &BenchControlApp, kind: SupplyKind) -> ReadoutsModel {
     let data = app.supply_data(kind);
     let live = app.supply_live(kind);
     // Lamps and the amber bar only while the output of a live supply is on (deviation 13).
@@ -292,7 +292,7 @@ fn state_size(size: Size) -> f32 {
 
 /// The readouts in `ui.max_rect()`: Voltage, Current and Power columns and the output switch, at
 /// the size step `size` of the page (`layout::size` of the page width, from `supply::show`).
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind, size: Size) {
+pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, size: Size) {
     let model = model(app, kind);
     let p = palette();
     let columns = layout::columns(ui.max_rect(), size);
@@ -458,7 +458,7 @@ fn stats(ui: &mut Ui, row: Rect, stats: &[(&'static str, String)], dim: bool) {
 /// The output switch: `supply.output`. A click on it while the supply is live sends what
 /// `output_click` says.
 fn output_switch(
-    app: &mut HomeControlApp,
+    app: &mut BenchControlApp,
     ui: &mut Ui,
     column: Rect,
     size: Size,

@@ -1,11 +1,11 @@
 use eframe::egui::{self, Context, RichText, Ui};
 use egui_material_icons::icons::*;
 
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::ui::card_layout::{CardState, snapping_card};
 use crate::ui::theme;
 
-pub fn show(app: &mut HomeControlApp, ctx: &Context) {
+pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     let mut layout = app.settings.card_layouts.tab_mut("overview").clone();
     let force = app.card_layout_force_reposition;
 
@@ -159,7 +159,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     }
 }
 
-fn rigol_content(app: &mut HomeControlApp, ui: &mut Ui) {
+fn rigol_content(app: &mut BenchControlApp, ui: &mut Ui) {
     theme::status_badge(ui, &app.rigol_connection);
     ui.add_space(4.0);
 
@@ -203,7 +203,7 @@ fn rigol_content(app: &mut HomeControlApp, ui: &mut Ui) {
     });
 }
 
-fn hanmatek_content(app: &mut HomeControlApp, ui: &mut Ui) {
+fn hanmatek_content(app: &mut BenchControlApp, ui: &mut Ui) {
     theme::status_badge(ui, &app.hanmatek_connection);
     ui.add_space(4.0);
 
@@ -254,7 +254,7 @@ fn hanmatek_content(app: &mut HomeControlApp, ui: &mut Ui) {
     });
 }
 
-fn fnirsi_content(app: &mut HomeControlApp, ui: &mut Ui) {
+fn fnirsi_content(app: &mut BenchControlApp, ui: &mut Ui) {
     theme::status_badge(ui, &app.fnirsi_connection);
     ui.add_space(4.0);
 
@@ -307,7 +307,7 @@ fn fnirsi_content(app: &mut HomeControlApp, ui: &mut Ui) {
     });
 }
 
-fn fnb58_content(app: &mut HomeControlApp, ui: &mut Ui) {
+fn fnb58_content(app: &mut BenchControlApp, ui: &mut Ui) {
     theme::status_badge(ui, &app.fnb58_connection);
     ui.add_space(4.0);
 

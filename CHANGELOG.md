@@ -1,6 +1,18 @@
 # Changelog
 ## 2026-11-14
 
+### Renamed to benchControlPlatform
+
+- The project is called benchControlPlatform, was homeControlPlatform. The
+  package and the binary are `bench-control-platform`, were
+  `home-control-platform`.
+- The settings folder is `benchControlPlatform`, was `homeControlPlatform`.
+  The first start outside demo mode copies `settings.toml` from the old
+  folder once, when the new folder has none; the old file stays as it is.
+- The environment variables are `BCP_DEMO`, `BCP_UI`, `BCP_TAB`,
+  `BCP_WINDOW`, `BCP_CAPTURE` and `BCP_STATE`, were `HCP_...`. A variable
+  whose name starts with `HCP_` ends the start with exit code 2.
+
 ### FNB58: write gap across connections
 
 - Every write to the meter comes at least 100 ms after the previous one,

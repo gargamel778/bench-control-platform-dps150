@@ -6,7 +6,7 @@ use eframe::egui::{
 
 use super::setpoint;
 use super::{NOT_CONNECTED, connect_or_disconnect, header, paint_from};
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind};
 use crate::devices::fnirsi::model::FnirsiSnapshot;
 use crate::ui::console::controls::{self, Look, tip};
@@ -49,7 +49,7 @@ const SELECT_PORT: &str = "Select port";
 const HINT: &str = "Disconnect hands control back to the front panel.";
 
 /// The read-only rows of Protection, as label and value: OTP and LVP of the IPS3608.
-pub fn protection_rows(app: &HomeControlApp, kind: SupplyKind) -> Vec<(&'static str, String)> {
+pub fn protection_rows(app: &BenchControlApp, kind: SupplyKind) -> Vec<(&'static str, String)> {
     match kind {
         SupplyKind::Hanmatek => Vec::new(),
         SupplyKind::Fnirsi => {
@@ -79,7 +79,7 @@ pub struct DeviceRow {
 }
 
 /// The rows of the Device section, in Classic's formats.
-pub fn device_rows(app: &HomeControlApp, kind: SupplyKind) -> Vec<DeviceRow> {
+pub fn device_rows(app: &BenchControlApp, kind: SupplyKind) -> Vec<DeviceRow> {
     let row = |label, value, cut| DeviceRow { label, value, cut };
     match kind {
         SupplyKind::Hanmatek => {
@@ -127,14 +127,14 @@ fn or_dashes(value: Option<String>) -> String {
 }
 
 /// HM310T with data: `Some(reported)`, or `None` if the supply does not expose the buzzer.
-pub fn buzzer(app: &HomeControlApp) -> Option<bool> {
+pub fn buzzer(app: &BenchControlApp) -> Option<bool> {
     app.hanmatek_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.buzzer_enabled)
 }
 
 /// The column in `ui.max_rect()`: Protection, Connection and Device, one below the other.
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind) {
+pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
     let area = ui.max_rect();
     let mut rows = Rows {
         x: area.left() + PAD_X..=area.right() - PAD_X,
@@ -147,7 +147,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind) {
     device(app, ui, kind, &mut rows);
 }
 
-fn protection(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Rows) {
+fn protection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Rows) {
     let model = header::model(app, kind);
     let live = app.supply_live(kind);
     let chip = model.protection.as_ref();
@@ -200,7 +200,7 @@ fn protection_label(ui: &mut Ui, rect: Rect, label: &str, live: bool) {
     paint_from(&child, rect, galley);
 }
 
-fn connection(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Rows) {
+fn connection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Rows) {
     let model = header::model(app, kind);
     let chip = Chip {
         text: model.state.to_string(),
@@ -339,7 +339,7 @@ fn connection(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mu
     rows.next(SECTION_END);
 }
 
-fn port_mut(app: &mut HomeControlApp, kind: SupplyKind) -> &mut String {
+fn port_mut(app: &mut BenchControlApp, kind: SupplyKind) -> &mut String {
     match kind {
         SupplyKind::Hanmatek => &mut app.settings.hanmatek_port,
         SupplyKind::Fnirsi => &mut app.settings.fnirsi_port,
@@ -378,7 +378,7 @@ fn number(ui: &mut Ui, rect: Rect, name: &str, value: DragValue<'_>) -> bool {
     child.add_sized(rect.size(), value).changed()
 }
 
-fn device(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Rows) {
+fn device(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Rows) {
     let live = app.supply_live(kind);
     let color = value_color(live);
     section_header(ui, rows.next(HEADER_ROW), "Device", None);
@@ -401,7 +401,7 @@ fn device(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Ro
 }
 
 /// The buzzer of the HM310T: a switch while the supply exposes it, else a text.
-fn buzzer_row(app: &mut HomeControlApp, ui: &mut Ui, rect: Rect, live: bool) {
+fn buzzer_row(app: &mut BenchControlApp, ui: &mut Ui, rect: Rect, live: bool) {
     let p = palette();
     let Some(on) = buzzer(app) else {
         let (value, font, color) = match app.hanmatek_snapshot {

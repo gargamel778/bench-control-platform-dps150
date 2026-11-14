@@ -1,4 +1,4 @@
-//! Fixed sample data for the demo mode (`HCP_DEMO`): what the pages show
+//! Fixed sample data for the demo mode (`BCP_DEMO`): what the pages show
 //! without any instrument. The values follow the UI mockups in
 //! `docs/research/ui-redesign-mockups.html`.
 
@@ -8,7 +8,7 @@ use std::time::{Instant, SystemTime};
 
 use super::capture::{DemoState, DemoVariant};
 use super::supplies::{SupplyField, SupplyKind, SupplySample};
-use super::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
+use super::{BenchControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
 use crate::core::logging::LogLevel;
 use crate::core::types::ConnectionState;
 use crate::devices::fnb58::model::{Fnb58Reading, Totals};
@@ -486,7 +486,7 @@ pub(crate) fn fnb58_recording() -> RecordingStatus {
 
 /// Fill the app state as if the instruments had reported `variant`. Nothing
 /// is sent to a worker.
-pub(crate) fn apply(app: &mut HomeControlApp, variant: DemoVariant) {
+pub(crate) fn apply(app: &mut BenchControlApp, variant: DemoVariant) {
     let all_connected = variant == DemoVariant::Connected;
     app.status = "Demo mode".to_string();
     app.record(
@@ -561,9 +561,9 @@ pub(crate) fn apply(app: &mut HomeControlApp, variant: DemoVariant) {
     app.record("rigol", LogLevel::Info, "Waveform CH1, CH2 updated");
 }
 
-/// Put the demo data in `states`, in this order (`HCP_STATE`). Call after
+/// Put the demo data in `states`, in this order (`BCP_STATE`). Call after
 /// `apply`. Nothing is sent to a worker.
-pub(crate) fn apply_states(app: &mut HomeControlApp, states: &[DemoState]) {
+pub(crate) fn apply_states(app: &mut BenchControlApp, states: &[DemoState]) {
     for state in states {
         match state {
             DemoState::ScopeOff => {
@@ -662,7 +662,7 @@ pub(crate) fn apply_states(app: &mut HomeControlApp, states: &[DemoState]) {
 
 /// The meter at values as long as they get: 48 V and 10 A, totals of more than five days, a
 /// recording of 123:45:59 with a long file name, two meters found.
-fn apply_meter_wide(app: &mut HomeControlApp) {
+fn apply_meter_wide(app: &mut BenchControlApp) {
     let history: Vec<Fnb58Reading> = fnb58_readings()
         .into_iter()
         .map(|reading| {
@@ -708,7 +708,7 @@ fn apply_meter_wide(app: &mut HomeControlApp) {
 }
 
 /// Both supplies at values as long as they get: everything at its limit.
-fn apply_supply_wide(app: &mut HomeControlApp) {
+fn apply_supply_wide(app: &mut BenchControlApp) {
     if let Some(hm) = app.hanmatek_snapshot.as_mut() {
         let preset = hanmatek::MemoryPreset {
             voltage: 30.0,
@@ -759,7 +759,7 @@ fn apply_supply_wide(app: &mut HomeControlApp) {
 /// Both supplies with values that wait for a confirmation, one step below what they report:
 /// voltage, current, OVP and OPP stepped and not sent, the voltage the active field; the OCP
 /// sent and not confirmed yet.
-fn apply_supply_pending(app: &mut HomeControlApp) {
+fn apply_supply_pending(app: &mut BenchControlApp) {
     for kind in SupplyKind::ALL {
         let Some(data) = app.supply_data(kind) else {
             continue;
@@ -789,7 +789,7 @@ fn apply_supply_pending(app: &mut HomeControlApp) {
 
 /// Both supplies tripped: every protection bit of the HM310T, OCP on the
 /// IPS3608, outputs off.
-fn apply_supply_trip(app: &mut HomeControlApp) {
+fn apply_supply_trip(app: &mut BenchControlApp) {
     if let Some(hm) = app.hanmatek_snapshot.as_mut() {
         hm.protection_status = hanmatek::ProtectionStatus::new(0b1_1111);
         hm.output_enabled = false;
@@ -807,7 +807,7 @@ fn apply_supply_trip(app: &mut HomeControlApp) {
 }
 
 /// What the app does when the scope reports `state` after a disconnect.
-fn disconnect_scope(app: &mut HomeControlApp, state: ConnectionState) {
+fn disconnect_scope(app: &mut BenchControlApp, state: ConnectionState) {
     app.rigol_connection = state;
     app.screenshot_status = ScreenshotStatus::Idle;
     app.rigol_waveform_status = WaveformStatus::Idle;
@@ -823,7 +823,7 @@ fn disconnect_scope(app: &mut HomeControlApp, state: ConnectionState) {
 }
 
 /// The wide data of the scope, all four channels shown, focus on CH1.
-fn apply_wide(app: &mut HomeControlApp) {
+fn apply_wide(app: &mut BenchControlApp) {
     let scope = rigol_snapshot_wide();
     app.settings.rigol_measurement_slots = wide_measurement_slots();
     app.clear_rigol_inputs();
@@ -850,12 +850,12 @@ mod tests {
     use crate::ui::console::testing::Bench;
 
     /// The app in demo mode with all instruments connected and `states` applied.
-    fn app(states: &[DemoState]) -> HomeControlApp {
+    fn app(states: &[DemoState]) -> BenchControlApp {
         Bench::supply(SupplyKind::Hanmatek, [1440.0, 900.0], states).app
     }
 
     /// The app in demo mode on the meter's page, all instruments connected, `states` applied.
-    fn meter_app(states: &[DemoState]) -> HomeControlApp {
+    fn meter_app(states: &[DemoState]) -> BenchControlApp {
         Bench::meter([1440.0, 900.0], states).app
     }
 

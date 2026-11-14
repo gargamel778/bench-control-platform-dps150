@@ -4,7 +4,7 @@
 use eframe::egui::{Color32, Rangef, Rect, Sense, Stroke, Ui, pos2};
 
 use super::layout::{self, Size};
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::core::types::ConnectionState;
 use crate::devices::fnb58::model::Fnb58Reading;
 use crate::ui::console::controls::{self, DigitSlot};
@@ -60,7 +60,7 @@ pub struct ReadoutsModel {
     pub dim: bool,
 }
 
-pub fn model(app: &HomeControlApp) -> ReadoutsModel {
+pub fn model(app: &BenchControlApp) -> ReadoutsModel {
     let shown = app.fnb58_reading.as_ref();
     // Without a reading every value is NaN, which `reading` writes as "--".
     let value = |pick: fn(&Fnb58Reading) -> f64| shown.map_or(f64::NAN, pick);
@@ -96,7 +96,7 @@ fn with_unit(value: f64, decimals: usize, unit: &str) -> String {
 /// The readouts in `ui.max_rect()`: Voltage, Current and Power columns, each with a line at its
 /// right edge, and the extra column, at the size step `size` of the page (`layout::size` of the
 /// page width, from `meter::show`).
-pub fn show(app: &HomeControlApp, ui: &mut Ui, size: Size) {
+pub fn show(app: &BenchControlApp, ui: &mut Ui, size: Size) {
     let model = model(app);
     let p = palette();
     let digit_slot = match size {

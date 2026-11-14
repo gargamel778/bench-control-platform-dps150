@@ -4,12 +4,12 @@ use eframe::egui::{self, Align, Layout, RichText, ScrollArea, Stroke, Ui, Vec2};
 
 use super::status_bar::level_color;
 use super::theme::{self, MONO, UI, UI_MEDIUM, UI_SEMIBOLD, palette};
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 
 const PADDING: f32 = 16.0;
 const ROW_HEIGHT: f32 = 22.0;
 
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
+pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
     let p = palette();
     let mut clear = false;
 

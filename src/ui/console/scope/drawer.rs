@@ -8,7 +8,7 @@ use eframe::egui::{
 use egui_material_icons::icons::ICON_CLOSE;
 
 use super::slot;
-use crate::app::HomeControlApp;
+use crate::app::BenchControlApp;
 use crate::ui::console::controls;
 use crate::ui::console::theme::{self, MONO, UI, palette};
 
@@ -50,7 +50,7 @@ pub struct Line {
 
 /// The console history, oldest first. `reply` is the response, or the error
 /// if the command failed.
-pub fn lines(app: &HomeControlApp) -> Vec<Line> {
+pub fn lines(app: &BenchControlApp) -> Vec<Line> {
     app.rigol_console_history
         .iter()
         .map(|entry| Line {
@@ -63,7 +63,7 @@ pub fn lines(app: &HomeControlApp) -> Vec<Line> {
 }
 
 /// The drawer: header, log and input row in the region `ui.max_rect()`.
-pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
+pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
     let area = ui.max_rect();
     let stroke = Stroke::new(1.0, palette().line2);
     let header = Rect::from_min_size(area.min, vec2(area.width(), HEADER));
@@ -84,7 +84,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
     input_row(app, ui, input);
 }
 
-fn header_row(app: &mut HomeControlApp, ui: &mut Ui, header: Rect) {
+fn header_row(app: &mut BenchControlApp, ui: &mut Ui, header: Rect) {
     let label = Rect::from_min_max(pos2(header.left() + PADDING, header.top()), header.max);
     slot(ui, label, "drawer.label", true, |ui| {
         controls::section_label(ui, "SCPI console")
@@ -111,7 +111,7 @@ fn header_row(app: &mut HomeControlApp, ui: &mut Ui, header: Rect) {
 
 /// The entries in a scroll area that sticks to the newest one. The labels
 /// are selectable.
-fn log(app: &HomeControlApp, ui: &mut Ui, body: Rect) {
+fn log(app: &BenchControlApp, ui: &mut Ui, body: Rect) {
     let p = palette();
     let mut child = ui.new_child(
         UiBuilder::new()
@@ -185,7 +185,7 @@ fn log(app: &HomeControlApp, ui: &mut Ui, body: Rect) {
 
 /// The command field and the Query and Send buttons. Enter sends a query if
 /// the text ends in "?", else a command, and the field keeps the keyboard.
-fn input_row(app: &mut HomeControlApp, ui: &mut Ui, row: Rect) {
+fn input_row(app: &mut BenchControlApp, ui: &mut Ui, row: Rect) {
     let inner = row.shrink2(vec2(PADDING, 0.0));
     let send = Rect::from_min_max(pos2(inner.right() - SEND_WIDTH, inner.top()), inner.max);
     let query = Rect::from_min_max(
@@ -223,7 +223,7 @@ fn input_row(app: &mut HomeControlApp, ui: &mut Ui, row: Rect) {
 
 /// The command field `id` in `field`: Enter sends, Up and Down step through
 /// the history. It asks for the keyboard in the drawer's first frame.
-fn command_field(app: &mut HomeControlApp, ui: &mut Ui, field: Rect, id: egui::Id) {
+fn command_field(app: &mut BenchControlApp, ui: &mut Ui, field: Rect, id: egui::Id) {
     if !app.console.scope.drawer_was_open {
         keep_keyboard(ui, id);
     }
