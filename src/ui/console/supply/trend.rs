@@ -5,9 +5,7 @@
 
 use std::collections::VecDeque;
 
-use eframe::egui::{
-    Align, CornerRadius, Layout, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2,
-};
+use eframe::egui::{Align, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2};
 
 use super::ui_of;
 use crate::app::HomeControlApp;
@@ -18,7 +16,8 @@ pub use crate::ui::console::axis::Axis;
 #[cfg(test)]
 pub use crate::ui::console::axis::label_decimals;
 use crate::ui::console::controls::{self, Seg};
-use crate::ui::console::theme::{self, MONO, UI, palette};
+use crate::ui::console::plotting;
+use crate::ui::console::theme::{self, UI, palette};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TrendMode {
@@ -229,14 +228,6 @@ const LABELS_RIGHT: f32 = 52.0;
 const LABELS_RIGHT_POWER: f32 = 12.0;
 const LABELS_TOP: f32 = 10.0;
 const LABELS_BOTTOM: f32 = 20.0;
-/// Between an axis label and the plot, and between it and the box edge.
-const LABEL_GAP: f32 = 6.0;
-const LABEL_EDGE: f32 = 2.0;
-/// Between the plot and the top of a time label (13 high): it ends 2 above the box edge.
-const TIME_GAP: f32 = 5.0;
-/// Between the bottom of the lowest axis labels and the top of the time labels: the lowest axis
-/// labels sit this much higher than centred on the bottom grid line would put them.
-const TIME_CLEAR: f32 = 1.0;
 /// A legend entry: swatch, gap to its text, gap to the next entry.
 const SWATCH: f32 = 14.0;
 const SWATCH_GAP: f32 = 6.0;
@@ -356,87 +347,37 @@ fn paint_legend(ui: &Ui, header: Rect, left: f32, mode: TrendMode) {
 /// The plot box, its grid, the lines, the limit, the labels and the hint.
 fn paint(ui: &Ui, plot_box: Rect, plot: Rect, scene: &Scene, mode: TrendMode, window: TrendWindow) {
     let p = palette();
-    let painter = ui.painter();
-    painter.rect(
-        plot_box,
-        CornerRadius::same(8),
-        p.plot_bg,
-        Stroke::new(1.0, p.line),
-        StrokeKind::Inside,
-    );
-
-    // Grid. Lines sit on pixel centres to stay 1 px wide.
-    let crisp = |value: f32| value.round() + 0.5;
-    let grid = Stroke::new(1.0, p.plot_grid);
-    let row_y = |row: usize| plot.bottom() - plot.height() * row as f32 / ROWS as f32;
-    for row in 0..=ROWS {
-        painter.hline(plot.x_range(), crisp(row_y(row)), grid);
-    }
+    plotting::plot_box(ui, plot_box);
     let times = window.labels();
-    let columns = times.len().saturating_sub(1).max(1);
-    let column_x = |column: usize| plot.left() + plot.width() * column as f32 / columns as f32;
-    for column in 0..times.len() {
-        painter.vline(crisp(column_x(column)), plot.y_range(), grid);
-    }
+    plotting::grid(ui, plot, ROWS, times.len());
 
     // The limit under the lines.
-    let lines = painter.with_clip_rect(plot.expand(1.0).intersect(ui.clip_rect()));
+    let lines = plotting::line_painter(ui, plot);
     if let Some(y) = scene.limit_y {
         let ends = [pos2(plot.left(), y), pos2(plot.right(), y)];
         let stroke = Stroke::new(1.0, p.series_a.gamma_multiply(0.65));
         lines.extend(Shape::dashed_line(&ends, stroke, 6.0, 4.0));
     }
     for (series, points) in &scene.lines {
-        if points.len() < 2 {
-            continue;
-        }
         let color = match series {
             Series::Voltage => p.series_v,
             Series::Current => p.series_a,
             Series::Power => p.series_w,
         };
-        lines.add(Shape::line(points.clone(), Stroke::new(1.5, color)));
+        plotting::line(&lines, points, color);
     }
 
     // Axis labels, right-aligned in their slots on both sides.
-    let font = theme::font(MONO, 10.0);
     let left_color = match mode {
         TrendMode::VoltsAmps => p.series_v,
         TrendMode::Power => p.series_w,
     };
-    let left_slot = plot.left() - LABEL_GAP - (plot_box.left() + LABEL_EDGE);
-    let right_end = plot_box.right() - LABEL_EDGE;
-    let right_slot = right_end - (plot.right() + LABEL_GAP);
-    // Centred on its grid line, but the lowest ones end above the time labels.
-    let label_top = |row: usize, height: f32| {
-        let above_times = plot.bottom() + TIME_GAP - TIME_CLEAR - height;
-        (row_y(row) - height / 2.0).min(above_times)
-    };
-    for (row, text) in scene.left.iter().enumerate() {
-        let galley = controls::fitted(ui, text, font.clone(), left_color, left_slot);
-        let at = pos2(
-            plot.left() - LABEL_GAP - galley.size().x,
-            label_top(row, galley.size().y),
-        );
-        painter.galley(at, galley, left_color);
-    }
-    for (row, text) in scene.right.iter().enumerate() {
-        let galley = controls::fitted(ui, text, font.clone(), p.series_a, right_slot);
-        let at = pos2(right_end - galley.size().x, label_top(row, galley.size().y));
-        painter.galley(at, galley, p.series_a);
-    }
-    // Time labels centred under their grid lines, each in what the box leaves on both sides.
-    for (column, text) in times.iter().enumerate() {
-        let x = column_x(column);
-        let half = (x - plot_box.left()).min(plot_box.right() - x) - LABEL_EDGE;
-        let galley = controls::fitted(ui, text, font.clone(), p.plot_text, 2.0 * half.max(0.0));
-        let at = pos2(x - galley.size().x / 2.0, plot.bottom() + TIME_GAP);
-        painter.galley(at, galley, p.plot_text);
-    }
+    plotting::left_labels(ui, plot_box, plot, ROWS, &scene.left, left_color);
+    plotting::right_labels(ui, plot_box, plot, ROWS, &scene.right, p.series_a);
+    plotting::time_labels(ui, plot_box, plot, times);
 
     if let Some(hint) = scene.hint {
-        let galley = controls::fitted(ui, hint, theme::font(UI, 12.0), p.text3, plot.width());
-        painter.galley(plot.center() - galley.size() / 2.0, galley, p.text3);
+        plotting::hint(ui, plot, hint);
     }
 }
 
@@ -446,7 +387,9 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::ui::console::testing::{Bench, Driver, assert_region_fits, supply_benches};
+    use crate::ui::console::testing::{
+        Bench, Driver, assert_labels_apart, assert_region_fits, supply_benches,
+    };
 
     const HINT: &str = "No trend data yet";
 
@@ -810,38 +753,6 @@ mod tests {
         }
     }
 
-    /// No axis label of the plot box touches a time label: their galley rects do not intersect.
-    fn assert_labels_apart(bench: &Bench, what: &str) {
-        let plot_box = bench.rect("supply.trend.plot");
-        let times: Vec<&str> = TrendWindow::ALL
-            .iter()
-            .flat_map(|window| window.labels().iter().copied())
-            .collect();
-        let inside: Vec<(String, Rect)> = bench
-            .painted_rects()
-            .into_iter()
-            .filter(|(_, rect)| plot_box.contains_rect(*rect))
-            .collect();
-        let (time_labels, axis_labels): (Vec<_>, Vec<_>) = inside
-            .into_iter()
-            .filter(|(text, _)| text != HINT)
-            .partition(|(text, _)| times.contains(&text.as_str()));
-        assert!(!time_labels.is_empty() && !axis_labels.is_empty(), "{what}");
-        for (axis, axis_rect) in &axis_labels {
-            assert!(
-                [" V", " A", " W"].iter().any(|unit| axis.ends_with(unit)),
-                "{what}: {axis} is no axis label"
-            );
-            for (time, time_rect) in &time_labels {
-                let overlap = axis_rect.intersect(*time_rect);
-                assert!(
-                    overlap.width() <= 0.0 || overlap.height() <= 0.0,
-                    "{what}: {axis} at {axis_rect:?} touches {time} at {time_rect:?}"
-                );
-            }
-        }
-    }
-
     #[test]
     fn the_trend_fits_at_every_size_and_scale() {
         let region = "supply.region.trend";
@@ -850,6 +761,10 @@ mod tests {
             "supply.trend.window",
             "supply.trend.plot",
         ];
+        let times: Vec<&str> = TrendWindow::ALL
+            .iter()
+            .flat_map(|window| window.labels().iter().copied())
+            .collect();
         for states in [
             &[][..],
             &[DemoState::SupplyWide][..],
@@ -862,7 +777,8 @@ mod tests {
                 for window in TrendWindow::ALL {
                     bench.app.console.supplies[kind.index()].window = window;
                     bench.frame();
-                    assert_labels_apart(&bench, &format!("{what} {window:?}"));
+                    let at = format!("{what} {window:?}");
+                    assert_labels_apart(&bench, &["supply.trend.plot"], &times, &[HINT], &at);
                 }
                 if bench.ctx().screen_rect().width() < 1201.0 {
                     let plot = bench.rect("supply.trend.plot");

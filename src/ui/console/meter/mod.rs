@@ -4,6 +4,7 @@ pub mod header;
 pub mod layout;
 pub mod readouts;
 pub mod side;
+pub mod trend;
 
 use eframe::egui::{self, Context, Frame};
 
@@ -87,7 +88,9 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
                 bottom,
                 |ui| readouts::show(app, ui, size),
             );
-            region(ui, r.trend, "meter.region.trend", p.bg1, none, |_| {});
+            region(ui, r.trend, "meter.region.trend", p.bg1, none, |ui| {
+                trend::show(app, ui)
+            });
             region(ui, r.side, "meter.region.side", p.bg1, left, |ui| {
                 side::show(app, ui)
             });
@@ -140,6 +143,11 @@ pub(crate) fn reset_click(app: &mut HomeControlApp, now: f64) {
 /// A click on Scan: `refresh_fnb58_devices()`, whatever the connection (deviation 8).
 pub(crate) fn scan_click(app: &mut HomeControlApp) {
     app.refresh_fnb58_devices();
+}
+
+/// A click on Clear: `fnb58_history.clear()`, one click (ruling P1). Sends nothing.
+pub(crate) fn clear_click(app: &mut HomeControlApp) {
+    app.fnb58_history.clear();
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ pub mod format;
 pub mod logs;
 #[allow(dead_code)] // until Task 9
 pub mod meter;
+pub mod plotting;
 pub mod scope;
 pub mod status_bar;
 pub mod supply;

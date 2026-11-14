@@ -682,6 +682,42 @@ pub(crate) fn assert_region_fits(bench: &mut Bench, region: &str, names: &[&str]
     );
 }
 
+/// No axis label inside the plot boxes `boxes` touches a time label: their galley rects do not
+/// intersect. `times` are the texts of the time labels; the texts of `skip` (a hint, a title) are
+/// neither.
+pub(crate) fn assert_labels_apart(
+    bench: &Bench,
+    boxes: &[&str],
+    times: &[&str],
+    skip: &[&str],
+    what: &str,
+) {
+    let boxes: Vec<Rect> = boxes.iter().map(|name| bench.rect(name)).collect();
+    let inside: Vec<(String, Rect)> = bench
+        .painted_rects()
+        .into_iter()
+        .filter(|(_, rect)| boxes.iter().any(|plot_box| plot_box.contains_rect(*rect)))
+        .collect();
+    let (time_labels, axis_labels): (Vec<_>, Vec<_>) = inside
+        .into_iter()
+        .filter(|(text, _)| !skip.contains(&text.as_str()))
+        .partition(|(text, _)| times.contains(&text.as_str()));
+    assert!(!time_labels.is_empty() && !axis_labels.is_empty(), "{what}");
+    for (axis, axis_rect) in &axis_labels {
+        assert!(
+            [" V", " A", " W"].iter().any(|unit| axis.ends_with(unit)),
+            "{what}: {axis} is no axis label"
+        );
+        for (time, time_rect) in &time_labels {
+            let overlap = axis_rect.intersect(*time_rect);
+            assert!(
+                overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                "{what}: {axis} at {axis_rect:?} touches {time} at {time_rect:?}"
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use eframe::egui::{Pos2, Rect, Vec2};
