@@ -10,9 +10,7 @@ pub mod side;
 pub mod trend;
 pub mod values;
 
-use std::sync::Arc;
-
-use eframe::egui::{self, Context, Event, Frame, Galley, Key, Rect, Ui, pos2};
+use eframe::egui::{self, Context, Event, Frame, Key};
 
 use crate::app::HomeControlApp;
 use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind, supply_limits};
@@ -20,6 +18,8 @@ use crate::core::types::ConnectionState;
 use crate::ui::console::controls::Edit;
 use crate::ui::console::theme::palette;
 use crate::ui::console::widgets::{Edges, region};
+// The page's modules take these through `super::`.
+use crate::ui::console::widgets::{NOT_CONNECTED, paint_from};
 use pending::Pending;
 use values::{FieldSpec, StepSize, field_spec};
 
@@ -194,15 +194,6 @@ pub(crate) fn spec_of(app: &HomeControlApp, kind: SupplyKind, field: SupplyField
 
 fn ui_of(app: &mut HomeControlApp, kind: SupplyKind) -> &mut SupplyUi {
     &mut app.console.supplies[kind.index()]
-}
-
-/// Hover text of every control that is off because the supply is not live.
-pub const NOT_CONNECTED: &str = "Not connected";
-
-/// `galley` vertically centred in `rect`, from its left edge.
-pub(crate) fn paint_from(ui: &Ui, rect: Rect, galley: Arc<Galley>) {
-    let pos = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
-    ui.painter().galley(pos, galley, palette().text);
 }
 
 /// A click on Connect / Disconnect, in the header or in the Connection section ("What each

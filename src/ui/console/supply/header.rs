@@ -1,9 +1,7 @@
 //! The header of a supply page: name, maker and limits, connection, regulation and protection,
 //! Refresh and Connect / Disconnect.
 
-use eframe::egui::{
-    Align, CornerRadius, Layout, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
-};
+use eframe::egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use super::values::plain;
 use super::{NOT_CONNECTED, connect_or_disconnect, paint_from};
@@ -11,7 +9,7 @@ use crate::app::HomeControlApp;
 use crate::app::supplies::{Regulation, SupplyAction, SupplyKind, supply_limits};
 use crate::core::types::ConnectionState;
 use crate::ui::console::controls::{self, Look, tip};
-use crate::ui::console::theme::{self, MONO, UI, UI_SEMIBOLD, palette};
+use crate::ui::console::theme::{self, UI, UI_SEMIBOLD, palette};
 use crate::ui::console::widgets::{self, Chip, ChipKind, Dot, slot};
 
 /// Space at both ends of the header.
@@ -22,9 +20,6 @@ const NAME_SLOT: f32 = 64.0;
 const SUB_SLOT: f32 = 136.0;
 const BOX_WIDTH: f32 = 280.0;
 const BOX_HEIGHT: f32 = 26.0;
-/// Space inside the connection box at its ends, and between its parts.
-const BOX_INSET: f32 = 9.0;
-const BOX_GAP: f32 = 7.0;
 const REFRESH_WIDTH: f32 = 70.0;
 const CONNECT_WIDTH: f32 = 92.0;
 const BUTTON_GAP: f32 = 8.0;
@@ -161,7 +156,8 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind) {
         pos2(sub.right() + GAP, area.center().y - BOX_HEIGHT / 2.0),
         vec2(BOX_WIDTH, BOX_HEIGHT),
     );
-    connection_box(ui, boxed, &model);
+    let (dot, state, detail) = (model.dot, model.state, &model.detail);
+    widgets::connection_box(ui, boxed, "supply.header.box", dot, state, detail);
 
     let mut x = boxed.right();
     let chips = [
@@ -222,47 +218,6 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind) {
             }
         },
     );
-}
-
-/// The connection box: a dot, the state and the port or the error text, which may be cut and
-/// shows in full on hover.
-fn connection_box(ui: &mut Ui, rect: Rect, model: &HeaderModel) {
-    let p = palette();
-    let name = "supply.header.box";
-    ui.interact(rect, controls::id(name), Sense::hover());
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(6),
-        p.bg2,
-        Stroke::new(1.0, p.line),
-        StrokeKind::Inside,
-    );
-    let mut inner = ui.new_child(
-        UiBuilder::new()
-            .id_salt(name)
-            .max_rect(rect.shrink2(vec2(BOX_INSET, 0.0)))
-            .layout(Layout::left_to_right(Align::Center)),
-    );
-    inner.spacing_mut().item_spacing.x = 0.0;
-    widgets::dot(&mut inner, model.dot);
-    inner.add_space(BOX_GAP);
-    let font = theme::font(UI, 12.0);
-    let state = controls::fitted(&inner, model.state, font, p.text, inner.available_width());
-    place(&mut inner, state);
-    if !model.detail.is_empty() {
-        inner.add_space(BOX_GAP);
-        let font = theme::font(MONO, 11.5);
-        let width = inner.available_width();
-        let detail = controls::cut(&inner, &model.detail, font, p.text2, width);
-        place(&mut inner, detail);
-        tip(ui, &[controls::id(name)], Some(&model.detail));
-    }
-}
-
-/// `galley` as the next item of `ui`.
-fn place(ui: &mut Ui, galley: std::sync::Arc<eframe::egui::Galley>) {
-    let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
-    ui.painter().galley(rect.min, galley, palette().text);
 }
 
 #[cfg(test)]

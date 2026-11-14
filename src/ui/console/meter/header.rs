@@ -1,11 +1,7 @@
 //! The header of the meter page: name, maker, connection, the note on the sample rate, the REC
 //! chip, Record / Stop recording and Connect / Disconnect.
 
-use std::sync::Arc;
-
-use eframe::egui::{
-    Align, CornerRadius, Galley, Layout, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
-};
+use eframe::egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use super::{connect_click, record_click};
 use crate::app::HomeControlApp;
@@ -13,9 +9,8 @@ use crate::core::types::ConnectionState;
 use crate::devices::fnb58::driver::{USB_PID, USB_VID};
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::format;
-use crate::ui::console::supply::{NOT_CONNECTED, paint_from};
-use crate::ui::console::theme::{self, MONO, UI, UI_SEMIBOLD, palette};
-use crate::ui::console::widgets::{self, Chip, ChipKind, Dot, slot};
+use crate::ui::console::theme::{self, UI, UI_SEMIBOLD, palette};
+use crate::ui::console::widgets::{self, Chip, ChipKind, Dot, NOT_CONNECTED, paint_from, slot};
 
 /// Space at both ends of the header.
 const PADDING: f32 = 16.0;
@@ -25,9 +20,6 @@ const NAME_SLOT: f32 = 52.0;
 const SUB_SLOT: f32 = 148.0;
 const BOX_WIDTH: f32 = 270.0;
 const BOX_HEIGHT: f32 = 26.0;
-/// Space inside the connection box at its ends, and between its parts.
-const BOX_INSET: f32 = 9.0;
-const BOX_GAP: f32 = 7.0;
 const NOTE_SLOT: f32 = 252.0;
 const CONNECT_WIDTH: f32 = 92.0;
 const RECORD_WIDTH: f32 = 112.0;
@@ -143,7 +135,8 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
         pos2(sub.right() + GAP, area.center().y - BOX_HEIGHT / 2.0),
         vec2(BOX_WIDTH, BOX_HEIGHT),
     );
-    connection_box(ui, boxed, &model);
+    let (dot, state, detail) = (model.dot, model.state, &model.detail);
+    widgets::connection_box(ui, boxed, BOX, dot, state, detail);
     let note = column(boxed.right() + GAP, NOTE_SLOT);
     let font = theme::font(UI, 12.0);
     paint_from(
@@ -199,45 +192,6 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui) {
     );
     let connecting = (!model.connect_enabled).then_some("Connecting...");
     tip(ui, &[controls::id(CONNECT)], connecting);
-}
-
-/// The connection box: a dot, the state and the USB ID with the serial or the error text, which
-/// may be cut and shows in full on hover.
-fn connection_box(ui: &mut Ui, rect: Rect, model: &HeaderModel) {
-    let p = palette();
-    ui.interact(rect, controls::id(BOX), Sense::hover());
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(6),
-        p.bg2,
-        Stroke::new(1.0, p.line),
-        StrokeKind::Inside,
-    );
-    slot(ui, rect.shrink2(vec2(BOX_INSET, 0.0)), BOX, true, |inner| {
-        inner.spacing_mut().item_spacing.x = 0.0;
-        widgets::dot(inner, model.dot);
-        inner.add_space(BOX_GAP);
-        let font = theme::font(UI, 12.0);
-        let state = controls::fitted(inner, model.state, font, p.text, inner.available_width());
-        place(inner, state);
-        if !model.detail.is_empty() {
-            inner.add_space(BOX_GAP);
-            let font = theme::font(MONO, 11.5);
-            let width = inner.available_width();
-            place(
-                inner,
-                controls::cut(inner, &model.detail, font, p.text2, width),
-            );
-        }
-    });
-    let detail = (!model.detail.is_empty()).then_some(model.detail.as_str());
-    tip(ui, &[controls::id(BOX)], detail);
-}
-
-/// `galley` as the next item of `ui`.
-fn place(ui: &mut Ui, galley: Arc<Galley>) {
-    let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
-    ui.painter().galley(rect.min, galley, palette().text);
 }
 
 #[cfg(test)]
