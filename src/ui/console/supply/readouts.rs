@@ -16,7 +16,8 @@ use super::{NOT_CONNECTED, ui_of};
 use crate::app::HomeControlApp;
 use crate::app::supplies::{Regulation, SupplyAction, SupplyData, SupplyField, SupplyKind};
 use crate::ui::console::arming;
-use crate::ui::console::controls::{self, ascent, tip};
+use crate::ui::console::controls::{self, DigitSlot, tip};
+use crate::ui::console::format::reading;
 use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_SEMIBOLD, palette};
 
 /// Space left and right inside a readout column.
@@ -34,8 +35,6 @@ const SCALE_GAP: f32 = 8.0;
 const SETPOINT_ROW: f32 = 26.0;
 /// The slot of `Set` and `Limit` in the setpoint row.
 const SETPOINT_LABEL: f32 = 34.0;
-/// Between the digits' slot and the unit.
-const UNIT_GAP: f32 = 8.0;
 /// How far the setpoint tick reaches above and below the bar.
 const TICK_OVERHANG: f32 = 4.0;
 const LAMP_DOT: f32 = 8.0;
@@ -49,7 +48,7 @@ const OUTPUT_GAP: f32 = 9.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Readout {
-    /// `values::reading` of the measured value; "--" without data.
+    /// `format::reading` of the measured value; "--" without data.
     pub digits: String,
     pub unit: &'static str,
     /// Characters the slot is made for: 6 (voltage, current), 7 (power).
@@ -122,7 +121,7 @@ pub fn model(app: &HomeControlApp, kind: SupplyKind) -> ReadoutsModel {
             scale: String::new(),
         };
         if let Some(data) = &data {
-            readout.digits = values::reading(measure.measured, measure.decimals);
+            readout.digits = reading(measure.measured, measure.decimals);
             readout.fill = values::headroom(measure.measured, data.value(measure.protection));
             readout.tick = measure.setpoint.map(|setpoint| {
                 values::headroom(data.value(setpoint), data.value(measure.protection))
@@ -269,15 +268,8 @@ fn rows(column: Rect, size: Size) -> Rows {
 }
 
 /// Font size, slot width, unit size and unit slot of the digits ("Sizes").
-struct Slot {
-    size: f32,
-    width: f32,
-    unit_size: f32,
-    unit_width: f32,
-}
-
-fn slot_of(size: Size, power: bool) -> Slot {
-    let slot = |size, width, unit_size, unit_width| Slot {
+fn slot_of(size: Size, power: bool) -> DigitSlot {
+    let slot = |size, width, unit_size, unit_width| DigitSlot {
         size,
         width,
         unit_size,
@@ -308,11 +300,7 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind, size: Size)
     // The digits of all three columns sit on the baseline of the voltage digits: a line of the
     // voltage font centred in the number row.
     let number = rows(columns.voltage, size).number;
-    let reference = ui.fonts(|fonts| {
-        let font = theme::font(MONO_SEMIBOLD, slot_of(size, false).size);
-        fonts.layout_no_wrap("0".to_string(), font, p.text)
-    });
-    let baseline = number.center().y - reference.size().y / 2.0 + ascent(&reference);
+    let (_, baseline) = controls::digit_line(ui, number.y_range(), slot_of(size, false).size);
 
     let stroke = Stroke::new(1.0, p.line);
     for (name, label, column, readout) in [
@@ -374,13 +362,10 @@ fn label_row(ui: &mut Ui, rect: Rect, name: &str, label: &str, lamp: Option<(&st
 
 /// The digits right-aligned in their slot and the unit after them, both on `baseline`; registered
 /// as `supply.readout.<name>`.
-fn digits(ui: &Ui, row: Rect, slot: &Slot, baseline: f32, name: &str, readout: &Readout) {
+fn digits(ui: &Ui, row: Rect, slot: &DigitSlot, baseline: f32, name: &str, readout: &Readout) {
     let p = palette();
     let left = row.left();
-    let registered = Rect::from_min_size(
-        pos2(left, row.top()),
-        vec2(slot.width + UNIT_GAP + slot.unit_width, row.height()),
-    );
+    let registered = Rect::from_min_size(pos2(left, row.top()), vec2(slot.span(), row.height()));
     ui.interact(
         registered,
         controls::id(&format!("supply.readout.{name}")),
@@ -388,21 +373,9 @@ fn digits(ui: &Ui, row: Rect, slot: &Slot, baseline: f32, name: &str, readout: &
     );
 
     let color = if readout.dim { p.text3 } else { p.text };
-    let chars = readout.digits.chars().count();
-    let size = values::digit_size(slot.size, readout.slot_chars, chars);
-    let mut format = TextFormat::simple(theme::font(MONO_SEMIBOLD, size), color);
-    format.extra_letter_spacing = -0.03 * size;
-    let galley = controls::fitted_format(ui, &readout.digits, format, slot.width);
-    let pos = pos2(
-        left + slot.width - galley.size().x,
-        baseline - ascent(&galley),
-    );
-    ui.painter().galley(pos, galley, color);
-
-    let font = theme::font(MONO, slot.unit_size);
-    let unit = controls::fitted(ui, readout.unit, font, p.text3, slot.unit_width);
-    let pos = pos2(left + slot.width + UNIT_GAP, baseline - ascent(&unit));
-    ui.painter().galley(pos, unit, p.text3);
+    let (at, chars) = (pos2(left, baseline), readout.slot_chars);
+    let (digits, unit) = (&readout.digits, readout.unit);
+    controls::digits_and_unit(ui, at, slot, chars, digits, unit, color);
 }
 
 /// The colors of the fill and of the setpoint tick of a headroom bar. A supply that is not live

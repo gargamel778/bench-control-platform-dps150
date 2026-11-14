@@ -8,11 +8,12 @@ use std::sync::Arc;
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat, TextWrapping};
 use eframe::egui::{
     self, AboveOrBelow, Align, Color32, CornerRadius, CursorIcon, FontId, Frame, Galley, Key,
-    Layout, Margin, PopupCloseBehavior, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind,
-    TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
+    Layout, Margin, PopupCloseBehavior, Pos2, Rangef, Rect, Response, ScrollArea, Sense, Stroke,
+    StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use egui_material_icons::icons::{ICON_ADD, ICON_CHECK, ICON_EXPAND_MORE, ICON_REMOVE};
 
+use super::format::digit_size;
 use super::theme::{self, ICONS, MONO, MONO_SEMIBOLD, UI, UI_MEDIUM, UI_SEMIBOLD, palette};
 
 /// Height of a menu row.
@@ -231,6 +232,64 @@ pub fn ascent(galley: &Galley) -> f32 {
                 .first()
                 .map_or(row.rect.height(), |g| g.font_ascent)
     })
+}
+
+/// Between the slot of a reading's large digits and its unit.
+const UNIT_GAP: f32 = 8.0;
+/// Letter spacing of a reading's large digits, times their size.
+const DIGIT_SPACING: f32 = -0.03;
+
+/// The large digits of a reading and their unit ("Sizes"): the size of the digits and the width
+/// of their slot, the size of the unit and the width of its slot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DigitSlot {
+    pub size: f32,
+    pub width: f32,
+    pub unit_size: f32,
+    pub unit_width: f32,
+}
+
+impl DigitSlot {
+    /// From the left edge of the digits' slot to the right edge of the unit's slot.
+    pub fn span(&self) -> f32 {
+        self.width + UNIT_GAP + self.unit_width
+    }
+}
+
+/// One line of the digit font (`MONO_SEMIBOLD` at `size`) centred in the number row `row`: its
+/// vertical range and its baseline. A reading drawn smaller on that baseline stays inside the line.
+pub fn digit_line(ui: &Ui, row: Rangef, size: f32) -> (Rangef, f32) {
+    let font = theme::font(MONO_SEMIBOLD, size);
+    let zero = ui.fonts(|fonts| fonts.layout_no_wrap("0".to_owned(), font, Color32::PLACEHOLDER));
+    let top = row.center() - zero.size().y / 2.0;
+    (Rangef::new(top, top + zero.size().y), top + ascent(&zero))
+}
+
+/// The large `digits` of a reading in `color`, right-aligned in the slot of `slot` that starts at
+/// `at.x`, smaller if they have more than `slot_chars` characters (`format::digit_size`); `unit`
+/// after the slot in `text3`. Both with the baseline of their first row on `at.y`. A cut is
+/// recorded in tests.
+pub fn digits_and_unit(
+    ui: &Ui,
+    at: Pos2,
+    slot: &DigitSlot,
+    slot_chars: usize,
+    digits: &str,
+    unit: &str,
+    color: Color32,
+) {
+    let size = digit_size(slot.size, slot_chars, digits.chars().count());
+    let mut digits_format = TextFormat::simple(theme::font(MONO_SEMIBOLD, size), color);
+    digits_format.extra_letter_spacing = DIGIT_SPACING * size;
+    let galley = fitted_format(ui, digits, digits_format, slot.width);
+    let pos = pos2(at.x + slot.width - galley.size().x, at.y - ascent(&galley));
+    ui.painter().galley(pos, galley, color);
+
+    let text3 = palette().text3;
+    let font = theme::font(MONO, slot.unit_size);
+    let unit = fitted(ui, unit, font, text3, slot.unit_width);
+    let pos = pos2(at.x + slot.width + UNIT_GAP, at.y - ascent(&unit));
+    ui.painter().galley(pos, unit, text3);
 }
 
 /// Steps a held stepper button owes after `held_seconds`.

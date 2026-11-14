@@ -1,18 +1,15 @@
 //! The readouts of the meter page: voltage, current and power as large digits; D+, D- and the
 //! temperature as rows next to them.
 
-use std::sync::Arc;
-
-use eframe::egui::text::TextFormat;
-use eframe::egui::{Color32, Galley, Rangef, Rect, Sense, Stroke, Ui, pos2};
+use eframe::egui::{Color32, Rangef, Rect, Sense, Stroke, Ui, pos2};
 
 use super::layout::{self, Size};
 use crate::app::HomeControlApp;
 use crate::core::types::ConnectionState;
 use crate::devices::fnb58::model::Fnb58Reading;
-use crate::ui::console::controls::{self, ascent};
-use crate::ui::console::supply::values::{digit_size, reading};
-use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, palette};
+use crate::ui::console::controls::{self, DigitSlot};
+use crate::ui::console::format::reading;
+use crate::ui::console::theme::{self, MONO, UI, palette};
 use crate::ui::console::widgets::{paint_from, slot};
 
 /// The characters the slot of the large digits is made for: `48.0000`, `480.000`.
@@ -24,37 +21,24 @@ const PAD_X: f32 = 12.0;
 const PAD_TOP: f32 = 14.0;
 const LABEL_ROW: f32 = 18.0;
 const LABEL_GAP: f32 = 8.0;
-/// Between the digits' slot and the unit.
-const UNIT_GAP: f32 = 8.0;
-/// Letter spacing of the digits, times their size.
-const DIGIT_SPACING: f32 = -0.03;
 /// The rows of the extra column, the slot of a label and the slot of a value ("Extra column").
 const EXTRA_ROW: f32 = 26.0;
 const EXTRA_LABEL: f32 = 80.0;
 const EXTRA_VALUE: f32 = 70.0;
 
-/// The number row of a readout column at one size step.
-struct NumberRow {
-    /// Size of the digits, and the height of the row.
-    digits: f32,
-    /// The digits are right-aligned in a slot this wide.
-    slot: f32,
-    /// Size of the unit, and the width of its slot.
-    unit: f32,
-    unit_slot: f32,
-}
-
-const LARGE: NumberRow = NumberRow {
-    digits: 56.0,
-    slot: 226.0,
-    unit: 22.0,
-    unit_slot: 14.0,
+/// The digits and the unit of a readout column at each size step. The size of the digits is also
+/// the height of the number row.
+const LARGE: DigitSlot = DigitSlot {
+    size: 56.0,
+    width: 226.0,
+    unit_size: 22.0,
+    unit_width: 14.0,
 };
-const SMALL: NumberRow = NumberRow {
-    digits: 44.0,
-    slot: 179.0,
-    unit: 18.0,
-    unit_slot: 11.0,
+const SMALL: DigitSlot = DigitSlot {
+    size: 44.0,
+    width: 179.0,
+    unit_size: 18.0,
+    unit_width: 11.0,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -115,7 +99,7 @@ fn with_unit(value: f64, decimals: usize, unit: &str) -> String {
 pub fn show(app: &HomeControlApp, ui: &mut Ui, size: Size) {
     let model = model(app);
     let p = palette();
-    let number_row = match size {
+    let digit_slot = match size {
         Size::Large => &LARGE,
         Size::Small => &SMALL,
     };
@@ -125,7 +109,8 @@ pub fn show(app: &HomeControlApp, ui: &mut Ui, size: Size) {
     // The three number rows lie at the same height: one line of the digit font centred in them
     // gives every reading its baseline and the height of its slot.
     let number_top = columns.voltage.top() + PAD_TOP + LABEL_ROW + LABEL_GAP;
-    let (line, baseline) = digit_line(ui, number_top, number_row.digits);
+    let number = Rangef::new(number_top, number_top + digit_slot.size);
+    let (line, baseline) = controls::digit_line(ui, number, digit_slot.size);
 
     let stroke = Stroke::new(1.0, p.line);
     for (name, label, column, readout) in [
@@ -143,50 +128,16 @@ pub fn show(app: &HomeControlApp, ui: &mut Ui, size: Size) {
         slot(ui, label_row, ("meter.readout.label", name), true, |ui| {
             controls::section_label(ui, label)
         });
-        let right = left + number_row.slot + UNIT_GAP + number_row.unit_slot;
-        let digits_and_unit = Rect::from_x_y_ranges(left..=right, line);
+        let digits_and_unit = Rect::from_x_y_ranges(left..=left + digit_slot.span(), line);
         let id = controls::id(&format!("meter.readout.{name}"));
         ui.interact(digits_and_unit, id, Sense::hover());
-        number(ui, left, baseline, number_row, readout, color);
+        // A reading of more than `SLOT_CHARS` characters is drawn smaller (deviation 15).
+        let at = pos2(left, baseline);
+        let (digits, unit) = (&readout.digits, readout.unit);
+        controls::digits_and_unit(ui, at, digit_slot, SLOT_CHARS, digits, unit, color);
     }
 
     extra(ui, columns.extra, &model.extra, color);
-}
-
-/// The line of the digit font at `size` centred in the number row that starts at `top` and is
-/// `size` high: its vertical range and its baseline. A reading drawn smaller on that baseline stays
-/// inside the line.
-fn digit_line(ui: &Ui, top: f32, size: f32) -> (Rangef, f32) {
-    let font = theme::font(MONO_SEMIBOLD, size);
-    let zero = ui
-        .painter()
-        .layout_no_wrap("0".to_owned(), font, Color32::PLACEHOLDER);
-    let height = zero.size().y;
-    let line_top = top + (size - height) / 2.0;
-    (
-        Rangef::new(line_top, line_top + height),
-        line_top + ascent(&zero),
-    )
-}
-
-/// The digits of `readout` right-aligned in the slot that starts at `left`, a reading of more than
-/// `SLOT_CHARS` characters smaller (`digit_size`); the unit after the slot. Both on `baseline`.
-fn number(ui: &Ui, left: f32, baseline: f32, row: &NumberRow, readout: &Readout, color: Color32) {
-    let size = digit_size(row.digits, SLOT_CHARS, readout.digits.chars().count());
-    let mut format = TextFormat::simple(theme::font(MONO_SEMIBOLD, size), color);
-    format.extra_letter_spacing = DIGIT_SPACING * size;
-    let digits = controls::fitted_format(ui, &readout.digits, format, row.slot);
-    on_baseline(ui, left + row.slot - digits.size().x, baseline, digits);
-
-    let font = theme::font(MONO, row.unit);
-    let unit = controls::fitted(ui, readout.unit, font, palette().text3, row.unit_slot);
-    on_baseline(ui, left + row.slot + UNIT_GAP, baseline, unit);
-}
-
-/// `galley` from `x`, with the baseline of its first row on `baseline`.
-fn on_baseline(ui: &Ui, x: f32, baseline: f32, galley: Arc<Galley>) {
-    let pos = pos2(x, baseline - ascent(&galley));
-    ui.painter().galley(pos, galley, palette().text);
 }
 
 /// D+, D- and the temperature in `column`: three rows centred in its height, registered together
@@ -227,6 +178,7 @@ mod tests {
     use super::*;
     use crate::app::capture::DemoState;
     use crate::devices::fnb58::runtime::Fnb58Event;
+    use crate::ui::console::format::digit_size;
     use crate::ui::console::testing::{Bench, Driver, SIZES, assert_region_fits, meter_benches};
 
     const CONTROLS: [&str; 4] = [

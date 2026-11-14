@@ -13,8 +13,7 @@ use crate::devices::fnb58::recorder::RecordingStatus;
 use crate::transport::hid::HidDeviceSummary;
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, Look, ascent, tip};
-use crate::ui::console::format;
-use crate::ui::console::supply::values::reading;
+use crate::ui::console::format::{self, reading};
 use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, palette};
 use crate::ui::console::widgets::{
     self, Chip, ChipKind, NOT_CONNECTED, Rows, cut_row, kv_row, paint_from, section_header, slot,

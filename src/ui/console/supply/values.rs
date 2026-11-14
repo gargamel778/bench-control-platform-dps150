@@ -4,7 +4,7 @@
 use eframe::egui;
 
 use crate::app::supplies::{Limits, SupplyField, SupplyKind};
-use crate::ui::console::format::parse_value;
+use crate::ui::console::format::{parse_value, reading};
 
 /// How a field of a supply is stepped, limited and written (spec 8.4).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,28 +123,6 @@ pub fn headroom(measured: f64, limit: f64) -> f32 {
     (measured / limit).clamp(0.0, 1.0) as f32
 }
 
-/// A reading with fixed decimals; "--" if not finite; never "-0.000" (deviation 11).
-pub fn reading(value: f64, decimals: usize) -> String {
-    if !value.is_finite() {
-        return "--".to_string();
-    }
-    let text = format!("{value:.decimals$}");
-    match text.strip_prefix('-') {
-        Some(unsigned) if unsigned.chars().all(|c| c == '0' || c == '.') => unsigned.to_string(),
-        _ => text,
-    }
-}
-
-/// Font size of a reading of `chars` characters in a slot made for `slot_chars` at `base`:
-/// `base` if it fits, else `floor(base * slot_chars / chars * 0.97)`.
-pub fn digit_size(base: f32, slot_chars: usize, chars: usize) -> f32 {
-    if chars <= slot_chars {
-        base
-    } else {
-        (base * slot_chars as f32 / chars as f32 * 0.97).floor()
-    }
-}
-
 /// Energy or charge: four decimals below 100, three below 1000, two below 10000, one below 100000,
 /// else none, judged by the value rounded to those decimals, so at most six significant digits
 /// (deviation 12): 99.99996 is "100.000".
@@ -168,6 +146,7 @@ pub fn metered(value: f64, unit: &str) -> String {
 mod tests {
     use super::*;
     use crate::app::supplies::{SupplyField, SupplyKind, supply_limits};
+    use crate::ui::console::format::digit_size;
 
     fn spec(kind: SupplyKind, field: SupplyField) -> FieldSpec {
         field_spec(kind, field, supply_limits(kind, None))

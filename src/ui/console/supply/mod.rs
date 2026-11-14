@@ -17,7 +17,7 @@ use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind, supply_limits}
 use crate::core::types::ConnectionState;
 use crate::ui::console::controls::Edit;
 use crate::ui::console::theme::palette;
-use crate::ui::console::widgets::{Edges, region};
+use crate::ui::console::widgets::{self, Edges, region};
 // The page's modules take these through `super::`.
 use crate::ui::console::widgets::{NOT_CONNECTED, paint_from};
 use pending::Pending;
@@ -64,10 +64,7 @@ impl SupplyUi {
     /// `leave`. The first show drops nothing: the demo states put pending values and an armed tile
     /// into the state before any frame ran.
     pub fn begin_show(&mut self, pass: u64) {
-        let shown_before = self
-            .shown_in
-            .is_none_or(|last| last.checked_add(1) == Some(pass));
-        if !shown_before {
+        if !widgets::shown_before(self.shown_in, pass) {
             self.leave();
         }
         self.shown_in = Some(pass);
@@ -319,8 +316,8 @@ mod tests {
     use crate::devices::fnirsi::runtime::FnirsiEvent;
     use crate::devices::hanmatek::runtime::HanmatekEvent;
     use crate::ui::console::controls;
-    use crate::ui::console::testing::{Bench, Driver, SIZES, supply_benches};
-    use eframe::egui::{Id, Modifiers, Pos2, Rect, TextEdit};
+    use crate::ui::console::testing::{Bench, Driver, SIZES, focused, supply_benches, tab};
+    use eframe::egui::{Id, Pos2, Rect, TextEdit};
 
     /// The demo setpoint of `kind`, the text and the command after one step up of the voltage.
     pub(super) fn up(kind: SupplyKind) -> (f64, &'static str, &'static str) {
@@ -747,8 +744,6 @@ mod tests {
 
     // The whole page.
 
-    const DT: f64 = 1.0 / 60.0;
-
     const STEPPERS: [&str; 5] = [
         "supply.set.voltage",
         "supply.set.current",
@@ -1000,27 +995,6 @@ mod tests {
                 assert_page_fits(&mut bench, kind, &what);
             }
         }
-    }
-
-    fn key_event(key: Key, pressed: bool) -> Event {
-        Event::Key {
-            key,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        }
-    }
-
-    /// One press of Tab, its release and two frames: 4 frames of bench time.
-    fn tab(bench: &mut Bench) {
-        bench.step(vec![key_event(Key::Tab, true)], DT);
-        bench.step(vec![key_event(Key::Tab, false)], DT);
-        bench.frames(2);
-    }
-
-    fn focused(bench: &Bench) -> Option<Id> {
-        bench.ctx().memory(|memory| memory.focused())
     }
 
     /// The number of distinct Tab stops of the page of `kind`.

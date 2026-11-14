@@ -126,6 +126,28 @@ pub fn hms(seconds: f64) -> String {
     )
 }
 
+/// A reading with fixed decimals; "--" if not finite; never "-0.000" (M3-11).
+pub fn reading(value: f64, decimals: usize) -> String {
+    if !value.is_finite() {
+        return "--".to_string();
+    }
+    let text = format!("{value:.decimals$}");
+    match text.strip_prefix('-') {
+        Some(unsigned) if unsigned.chars().all(|c| c == '0' || c == '.') => unsigned.to_string(),
+        _ => text,
+    }
+}
+
+/// Font size of a reading of `chars` characters in a slot made for `slot_chars` at `base`:
+/// `base` if it fits, else `floor(base * slot_chars / chars * 0.97)`.
+pub fn digit_size(base: f32, slot_chars: usize, chars: usize) -> f32 {
+    if chars <= slot_chars {
+        base
+    } else {
+        (base * slot_chars as f32 / chars as f32 * 0.97).floor()
+    }
+}
+
 /// A typed value in `unit`. `None` if the text is not a finite number in that unit.
 pub fn parse_value(text: &str, unit: &str) -> Option<f64> {
     let text = text.trim();

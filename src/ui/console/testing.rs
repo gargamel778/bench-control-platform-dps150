@@ -25,7 +25,7 @@ use crate::ui::console::controls::{self, id};
 use crate::ui::console::theme;
 
 /// Length of a frame unless a helper says otherwise.
-const FRAME_DT: f64 = 1.0 / 60.0;
+pub(crate) const FRAME_DT: f64 = 1.0 / 60.0;
 
 /// Frame length while a button is held.
 const HOLD_DT: f64 = 0.05;
@@ -125,16 +125,7 @@ pub(crate) trait Driver {
     }
 
     fn key(&mut self, key: Key) {
-        self.step(
-            vec![Event::Key {
-                key,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: Modifiers::NONE,
-            }],
-            FRAME_DT,
-        );
+        self.step(vec![key_event(key, true)], FRAME_DT);
     }
 
     fn wheel(&mut self, pos: Pos2, delta: Vec2, modifiers: Modifiers) {
@@ -193,6 +184,29 @@ fn pointer_button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
         pressed,
         modifiers: Modifiers::NONE,
     }
+}
+
+/// A press or a release of `key`, no repeat, no modifier.
+pub(crate) fn key_event(key: Key, pressed: bool) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+/// One press of Tab, its release and two frames: 4 frames of bench time.
+pub(crate) fn tab(driver: &mut impl Driver) {
+    driver.step(vec![key_event(Key::Tab, true)], FRAME_DT);
+    driver.step(vec![key_event(Key::Tab, false)], FRAME_DT);
+    driver.frames(2);
+}
+
+/// The widget that has the keyboard focus.
+pub(crate) fn focused(driver: &impl Driver) -> Option<egui::Id> {
+    driver.ctx().memory(|memory| memory.focused())
 }
 
 /// One frame's input for a window of `size` points on a display with

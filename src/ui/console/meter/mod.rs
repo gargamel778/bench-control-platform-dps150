@@ -12,7 +12,7 @@ use crate::app::HomeControlApp;
 use crate::core::types::ConnectionState;
 use crate::ui::console::arming;
 use crate::ui::console::theme::palette;
-use crate::ui::console::widgets::{Edges, region};
+use crate::ui::console::widgets::{self, Edges, region};
 
 /// Session state of the meter page. Not saved.
 #[derive(Debug, Default)]
@@ -36,10 +36,7 @@ impl MeterUi {
     /// The page is drawn in the pass `pass`. If it was not drawn in the pass before, it was left:
     /// `leave`. The first show drops nothing: a demo state can arm Reset before any frame runs.
     pub fn begin_show(&mut self, pass: u64) {
-        let shown_before = self
-            .shown_in
-            .is_none_or(|last| last.checked_add(1) == Some(pass));
-        if !shown_before {
+        if !widgets::shown_before(self.shown_in, pass) {
             self.leave();
         }
         self.shown_in = Some(pass);
@@ -159,8 +156,10 @@ mod tests {
     use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::ui::console::controls;
-    use crate::ui::console::testing::{Bench, Driver, SIZES, TempDir, meter_benches};
-    use eframe::egui::{Event, Id, Key, Modifiers, Pos2, Rect, vec2};
+    use crate::ui::console::testing::{
+        Bench, Driver, FRAME_DT, SIZES, TempDir, focused, meter_benches, tab,
+    };
+    use eframe::egui::{Event, Key, Modifiers, Pos2, Rect, vec2};
 
     /// The regions of the page, in the order of `expected_regions`.
     const REGIONS: [&str; 4] = [
@@ -252,8 +251,6 @@ mod tests {
     const WINDOW: &str = "meter.trend.window";
     const CLEAR: &str = "meter.trend.clear";
     const RESET: &str = "meter.totals.reset";
-    /// Length of a frame of the key helpers.
-    const DT: f64 = 1.0 / 60.0;
 
     /// The named controls of the page by region, as the fit tests of Tasks 5 to 8 name them: the
     /// REC chip of the header and the chip of the Recording section where their models have one.
@@ -394,27 +391,6 @@ mod tests {
     fn assert_nothing_sent(bench: &mut Bench, what: &str) {
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new(), "{what}");
         assert_others_got_nothing(bench, what);
-    }
-
-    fn key_event(key: Key, pressed: bool) -> Event {
-        Event::Key {
-            key,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        }
-    }
-
-    /// One press of Tab, its release and two frames.
-    fn tab(bench: &mut Bench) {
-        bench.step(vec![key_event(Key::Tab, true)], DT);
-        bench.step(vec![key_event(Key::Tab, false)], DT);
-        bench.frames(2);
-    }
-
-    fn focused(bench: &Bench) -> Option<Id> {
-        bench.ctx().memory(|memory| memory.focused())
     }
 
     #[test]
@@ -666,7 +642,7 @@ mod tests {
             "meter.trend.power",
         ] {
             let at = bench.rect(strip).center();
-            bench.step(vec![Event::PointerMoved(at)], DT);
+            bench.step(vec![Event::PointerMoved(at)], FRAME_DT);
             // Long enough for a hover text to appear.
             bench.wait(1.0);
             bench.frame();

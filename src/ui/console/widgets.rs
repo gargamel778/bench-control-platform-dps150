@@ -23,6 +23,12 @@ pub(crate) const KV_LABEL: f32 = 96.0;
 /// Between the label slot and the value of a key-value row.
 pub(crate) const KV_GAP: f32 = 12.0;
 
+/// Whether a page drawn last in the pass `shown_in` (`Context::cumulative_pass_nr`) was drawn in
+/// the pass before `pass`. A page never drawn counts as drawn: its first show drops nothing.
+pub fn shown_before(shown_in: Option<u64>, pass: u64) -> bool {
+    shown_in.is_none_or(|last| last.checked_add(1) == Some(pass))
+}
+
 /// Connection state of an instrument, drawn as a dot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dot {
@@ -296,4 +302,20 @@ pub fn connection_box(ui: &mut Ui, rect: Rect, name: &str, dot: Dot, state: &str
 fn place(ui: &mut Ui, galley: Arc<Galley>) {
     let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
     ui.painter().galley(rect.min, galley, palette().text);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown_before;
+
+    #[test]
+    fn a_page_was_shown_before_only_in_the_pass_right_before() {
+        assert!(shown_before(None, 0), "never shown: the first show");
+        assert!(shown_before(None, 7));
+        assert!(shown_before(Some(7), 8));
+        assert!(!shown_before(Some(7), 9), "pass 8 showed something else");
+        assert!(!shown_before(Some(7), 7));
+        assert!(!shown_before(Some(8), 7));
+        assert!(!shown_before(Some(u64::MAX), 0), "no wrap at the end");
+    }
 }
