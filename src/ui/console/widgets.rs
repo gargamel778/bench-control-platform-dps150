@@ -1,7 +1,11 @@
 //! Small shared pieces of the new interface.
 
-use eframe::egui::{CornerRadius, Frame, Margin, RichText, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{
+    Align, Color32, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, Ui,
+    UiBuilder, Vec2,
+};
 
+use super::controls;
 use super::theme::{self, UI_SEMIBOLD, palette};
 
 /// Connection state of an instrument, drawn as a dot.
@@ -102,4 +106,65 @@ pub fn pinned_card(ui: &mut Ui, icon: &str, title: &str, add_contents: impl FnOn
             ui.add_space(6.0);
             add_contents(ui);
         });
+}
+
+/// Which edges of a region carry a 1 px separator line.
+#[derive(Clone, Copy, Default)]
+pub struct Edges {
+    pub top: bool,
+    pub bottom: bool,
+    pub left: bool,
+}
+
+/// One region of a page: its background and separator lines, registered as
+/// the control `name` (`"scope.region.toolbar"`), and `add_contents` in a
+/// child `Ui` whose max rect and clip rect are `rect`.
+pub fn region(
+    ui: &mut Ui,
+    rect: Rect,
+    name: &str,
+    fill: Color32,
+    edges: Edges,
+    add_contents: impl FnOnce(&mut Ui),
+) {
+    let mut child = ui.new_child(UiBuilder::new().id_salt(name).max_rect(rect));
+    child.set_clip_rect(rect.intersect(ui.clip_rect()));
+    child.interact(rect, controls::id(name), Sense::hover());
+
+    let painter = child.painter();
+    painter.rect_filled(rect, 0.0, fill);
+    let stroke = Stroke::new(1.0, palette().line);
+    if edges.top {
+        painter.hline(rect.x_range(), rect.top() + 0.5, stroke);
+    }
+    if edges.bottom {
+        painter.hline(rect.x_range(), rect.bottom() - 0.5, stroke);
+    }
+    if edges.left {
+        painter.vline(rect.left() + 0.5, rect.y_range(), stroke);
+    }
+
+    add_contents(&mut child);
+}
+
+/// A child `Ui` of `rect` for one control, laid out left to right and
+/// vertically centred, disabled unless `enabled`. A disabled `Ui` also
+/// paints faded.
+pub fn slot(
+    ui: &mut Ui,
+    rect: Rect,
+    salt: impl std::hash::Hash,
+    enabled: bool,
+    add: impl FnOnce(&mut Ui),
+) {
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .id_salt(salt)
+            .max_rect(rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    if !enabled {
+        child.disable();
+    }
+    add(&mut child);
 }

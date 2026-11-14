@@ -560,6 +560,40 @@ pub(crate) fn assert_laid_out<N: AsRef<str>>(driver: &impl Driver, region: Rect,
     }
 }
 
+/// The fit check of a region of the page `bench` shows: every control of `names` was drawn, lies
+/// inside the control `region` and overlaps no other; no text of the page was cut
+/// (`Bench::clipped`); every hover text found its control (`controls::take_untipped`).
+pub(crate) fn assert_region_fits(bench: &mut Bench, region: &str, names: &[&str], what: &str) {
+    assert!(bench.shown(region), "{what}: {region} was not drawn");
+    let region_rect = bench.rect(region);
+    let mut rects = Vec::with_capacity(names.len());
+    for name in names {
+        assert!(bench.shown(name), "{what}: {name} was not drawn");
+        let rect = bench.rect(name);
+        assert!(
+            region_rect.contains_rect(rect),
+            "{what}: {name} at {rect:?} leaves {region} at {region_rect:?}"
+        );
+        rects.push((name, rect));
+    }
+    for (index, (name, rect)) in rects.iter().enumerate() {
+        for (other, other_rect) in &rects[index + 1..] {
+            let overlap = rect.intersect(*other_rect);
+            assert!(
+                overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                "{what}: {name} at {rect:?} overlaps {other} at {other_rect:?}"
+            );
+        }
+    }
+    controls::take_untipped();
+    assert_eq!(bench.clipped(), Vec::<String>::new(), "{what}: cut texts");
+    assert_eq!(
+        controls::take_untipped(),
+        Vec::<String>::new(),
+        "{what}: hover texts without their control"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use eframe::egui::{Pos2, Rect, Vec2};

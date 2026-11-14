@@ -9,15 +9,17 @@ pub mod screen;
 pub mod toolbar;
 
 use eframe::egui::{
-    self, Align, Color32, Context, DragValue, Frame, Layout, Rect, Sense, Stroke, TextEdit, Ui,
-    UiBuilder, pos2, vec2,
+    self, Color32, Context, DragValue, Frame, Rect, Sense, TextEdit, Ui, UiBuilder, pos2, vec2,
 };
 
 use super::controls::{self, Edit, ValueSpec};
 use super::format::si_short;
 use super::theme::{self as console_theme, UI, palette};
+use super::widgets::{Edges, region};
 use crate::app::{HomeControlApp, SteppedSetting};
 use screen::View;
+
+pub(super) use crate::ui::console::widgets::slot;
 
 /// The tabs of the inspector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -123,28 +125,6 @@ pub(super) fn value_spec<'a>(
     }
 }
 
-/// A child `Ui` of `rect` for one control, laid out left to right and
-/// vertically centred, disabled unless `enabled`. A disabled `Ui` also
-/// paints faded.
-pub(super) fn slot(
-    ui: &mut Ui,
-    rect: Rect,
-    salt: impl std::hash::Hash,
-    enabled: bool,
-    add: impl FnOnce(&mut Ui),
-) {
-    let mut child = ui.new_child(
-        UiBuilder::new()
-            .id_salt(salt)
-            .max_rect(rect)
-            .layout(Layout::left_to_right(Align::Center)),
-    );
-    if !enabled {
-        child.disable();
-    }
-    add(&mut child);
-}
-
 /// Width of the connection fields.
 const CONNECTION_FIELDS_WIDTH: f32 = 248.0;
 /// Height of the connection fields: two rows of 26 px, 6 px apart.
@@ -233,14 +213,6 @@ pub(super) fn connection_fields(app: &mut HomeControlApp, ui: &mut Ui, prefix: &
     }
 }
 
-/// Which edges of a region carry a 1 px separator line.
-#[derive(Clone, Copy, Default)]
-struct Edges {
-    top: bool,
-    bottom: bool,
-    left: bool,
-}
-
 /// The oscilloscope page: fixed regions, each in its own child `Ui`.
 pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     app.follow_rigol_focus();
@@ -262,58 +234,35 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
                 left: true,
                 ..Edges::default()
             };
-            region(ui, r.toolbar, "toolbar", p.bg1, bottom, |ui| {
+            region(ui, r.toolbar, "scope.region.toolbar", p.bg1, bottom, |ui| {
                 toolbar::show(app, ui)
             });
-            region(ui, r.plot, "plot", p.plot_bg, Edges::default(), |ui| {
-                plot::show(app, ui)
-            });
+            region(
+                ui,
+                r.plot,
+                "scope.region.plot",
+                p.plot_bg,
+                Edges::default(),
+                |ui| plot::show(app, ui),
+            );
             if let Some(drawer) = r.drawer {
-                region(ui, drawer, "drawer", p.bg1, top, |ui| drawer::show(app, ui));
+                region(ui, drawer, "scope.region.drawer", p.bg1, top, |ui| {
+                    drawer::show(app, ui)
+                });
             }
             app.console.scope.drawer_was_open = r.drawer.is_some();
-            region(ui, r.strip, "strip", p.bg1, top, |ui| {
+            region(ui, r.strip, "scope.region.strip", p.bg1, top, |ui| {
                 channels::show(app, ui)
             });
-            region(ui, r.inspector, "inspector", p.bg1, left, |ui| {
-                inspector::show(app, ui)
-            });
+            region(
+                ui,
+                r.inspector,
+                "scope.region.inspector",
+                p.bg1,
+                left,
+                |ui| inspector::show(app, ui),
+            );
         });
-}
-
-/// One region: its background and separator lines, registered as
-/// `scope.region.<name>`, and `add_contents` in a child `Ui` whose max rect
-/// and clip rect are `rect`.
-fn region(
-    ui: &mut Ui,
-    rect: Rect,
-    name: &str,
-    fill: Color32,
-    edges: Edges,
-    add_contents: impl FnOnce(&mut Ui),
-) {
-    let mut child = ui.new_child(UiBuilder::new().id_salt(name).max_rect(rect));
-    child.set_clip_rect(rect.intersect(ui.clip_rect()));
-    child.interact(
-        rect,
-        controls::id(&format!("scope.region.{name}")),
-        Sense::hover(),
-    );
-
-    let painter = child.painter();
-    painter.rect_filled(rect, 0.0, fill);
-    let stroke = Stroke::new(1.0, palette().line);
-    if edges.top {
-        painter.hline(rect.x_range(), rect.top() + 0.5, stroke);
-    }
-    if edges.bottom {
-        painter.hline(rect.x_range(), rect.bottom() - 0.5, stroke);
-    }
-    if edges.left {
-        painter.vline(rect.left() + 0.5, rect.y_range(), stroke);
-    }
-
-    add_contents(&mut child);
 }
 
 #[cfg(test)]

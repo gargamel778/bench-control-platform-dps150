@@ -1,11 +1,16 @@
 //! The supply pages of the new interface: the HM310T and the IPS3608.
 
+pub mod layout;
 pub mod pending;
 pub mod values;
+
+use eframe::egui::{self, Context, Frame};
 
 use crate::app::HomeControlApp;
 use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind, supply_limits};
 use crate::ui::console::controls::Edit;
+use crate::ui::console::theme::palette;
+use crate::ui::console::widgets::{Edges, region};
 use pending::Pending;
 use values::{FieldSpec, StepSize, field_spec};
 
@@ -34,6 +39,19 @@ impl SupplyUi {
         self.active = None;
     }
 
+    /// The page is drawn in the pass `pass`. If it was not drawn in the pass before, it was left:
+    /// `leave`. The first show drops nothing: the demo states put pending values and an armed tile
+    /// into the state before any frame ran.
+    pub fn begin_show(&mut self, pass: u64) {
+        let shown_before = self
+            .shown_in
+            .is_none_or(|last| last.checked_add(1) == Some(pass));
+        if !shown_before {
+            self.leave();
+        }
+        self.shown_in = Some(pass);
+    }
+
     /// The connection ended: drop the text, every pending value and the active field.
     /// `shown_in` and, later, the trend selection stay.
     pub fn reset(&mut self) {
@@ -41,6 +59,45 @@ impl SupplyUi {
         self.pending = [None; 5];
         self.active = None;
     }
+}
+
+/// The page of `kind`: fixed regions, each in its own child `Ui`. Later tasks fill them.
+pub fn show(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
+    ui_of(app, kind).begin_show(ctx.cumulative_pass_nr());
+    let p = palette();
+    egui::CentralPanel::default()
+        .frame(Frame::new().fill(p.bg1))
+        .show(ctx, |ui| {
+            ui.style_mut().interaction.selectable_labels = false;
+            let r = layout::regions(ui.max_rect());
+            let bottom = Edges {
+                bottom: true,
+                ..Edges::default()
+            };
+            let top_and_bottom = Edges {
+                top: true,
+                bottom: true,
+                ..Edges::default()
+            };
+            let left = Edges {
+                left: true,
+                ..Edges::default()
+            };
+            let none = Edges::default();
+            region(ui, r.header, "supply.region.header", p.bg1, bottom, |_| {});
+            region(
+                ui,
+                r.readouts,
+                "supply.region.readouts",
+                p.bg1,
+                none,
+                |_| {},
+            );
+            let memory = "supply.region.memory";
+            region(ui, r.memory, memory, p.bg1, top_and_bottom, |_| {});
+            region(ui, r.trend, "supply.region.trend", p.bg1, none, |_| {});
+            region(ui, r.side, "supply.region.side", p.bg1, left, |_| {});
+        });
 }
 
 /// The spec of `field` with the limits the supply reports, or the driver's before the first snapshot.
@@ -152,10 +209,12 @@ mod tests {
     use super::pending::Pending;
     use super::values::StepSize;
     use super::*;
+    use crate::app::capture::DemoState;
     use crate::app::supplies::{SupplyField, SupplyKind};
     use crate::core::logging::LogLevel;
-    use crate::core::types::ConnectionState;
-    use crate::ui::console::testing::{Bench, Driver};
+    use crate::core::types::{AppTab, ConnectionState, UiMode};
+    use crate::ui::console::testing::{Bench, Driver, supply_benches};
+    use eframe::egui::{Pos2, Rect};
 
     /// The demo setpoint of `kind`, the text and the command after one step up of the voltage.
     fn up(kind: SupplyKind) -> (f64, &'static str, &'static str) {
@@ -364,5 +423,139 @@ mod tests {
         let mut bench = Bench::supply(ips, [1440.0, 900.0], &[]);
         send_typed(&mut bench.app, ips, SupplyField::Current, 8.1, 0.0);
         assert_eq!(bench.sent_to(ips), Vec::<String>::new());
+    }
+
+    const REGIONS: [&str; 5] = [
+        "supply.region.header",
+        "supply.region.readouts",
+        "supply.region.memory",
+        "supply.region.trend",
+        "supply.region.side",
+    ];
+
+    fn near(a: Rect, b: Rect) -> bool {
+        (a.min - b.min).length() < 0.5 && (a.max - b.max).length() < 0.5
+    }
+
+    #[test]
+    fn the_page_draws_its_regions_where_the_layout_puts_them() {
+        for (label, _, bench) in supply_benches(&[]) {
+            let screen = bench.ctx().screen_rect();
+            let page = Rect::from_min_max(
+                Pos2::new(0.0, 52.0),
+                Pos2::new(screen.width(), screen.height() - 24.0),
+            );
+            let r = layout::regions(page);
+            let expected = [r.header, r.readouts, r.memory, r.trend, r.side];
+            for (name, expected) in REGIONS.into_iter().zip(expected) {
+                let drawn = bench.rect(name);
+                assert!(
+                    near(drawn, expected),
+                    "{label}: {name} at {drawn:?}, expected {expected:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn both_supply_tabs_show_the_console_and_the_other_pages_do_not() {
+        let mut bench = Bench::supply(SupplyKind::Hanmatek, [1440.0, 900.0], &[]);
+        for (tab, shown) in [
+            (AppTab::Hanmatek, true),
+            (AppTab::Fnirsi, true),
+            (AppTab::Rigol, false),
+            (AppTab::Fnb58, false),
+            (AppTab::Logs, false),
+        ] {
+            bench.app.settings.selected_tab = tab;
+            bench.frame();
+            assert_eq!(bench.shown("supply.region.header"), shown, "{tab:?}");
+            assert_eq!(
+                bench.shown("scope.region.plot"),
+                tab == AppTab::Rigol,
+                "{tab:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_first_show_drops_nothing_and_a_missed_frame_drops_what_is_not_sent() {
+        let mut ui = SupplyUi::default();
+        ui.pending[0] = Some(Pending::Edited(1.0));
+        ui.pending[3] = Some(Pending::Sent {
+            value: 2.0,
+            at: 0.0,
+        });
+        ui.active = Some(SupplyField::Voltage);
+        ui.begin_show(7); // the first show: a state the demo put there stays
+        assert!(ui.pending[0].is_some() && ui.active.is_some() && ui.shown_in == Some(7));
+        ui.begin_show(8); // drawn in the frame before
+        assert!(ui.pending[0].is_some() && ui.active.is_some());
+        ui.begin_show(10); // frame 9 showed something else
+        assert!(ui.pending[0].is_none() && ui.active.is_none() && ui.pending[3].is_some());
+        assert_eq!(ui.shown_in, Some(10));
+    }
+
+    /// Steps the voltage and the OCP, applies the OCP and drops what was sent.
+    fn step_both_and_send_ocp(bench: &mut Bench, kind: SupplyKind) {
+        step_field(
+            &mut bench.app,
+            kind,
+            SupplyField::Voltage,
+            1,
+            StepSize::Normal,
+        );
+        step_field(&mut bench.app, kind, SupplyField::Ocp, 1, StepSize::Normal);
+        let now = bench.ctx().input(|input| input.time);
+        apply_field(&mut bench.app, kind, SupplyField::Ocp, now);
+        let _ = bench.sent_to(kind);
+    }
+
+    /// The voltage is dropped, no field is active, the OCP is still `Sent` and times out once.
+    fn assert_left(bench: &mut Bench, kind: SupplyKind, what: &str) {
+        assert_eq!(pending(bench, kind, SupplyField::Voltage), None, "{what}");
+        assert_eq!(
+            bench.app.console.supplies[kind.index()].active,
+            None,
+            "{what}"
+        );
+        assert!(
+            matches!(
+                pending(bench, kind, SupplyField::Ocp),
+                Some(Pending::Sent { .. })
+            ),
+            "{what}"
+        );
+        bench.wait(3.5);
+        assert_eq!(warnings(bench).len(), 1, "{what}: {:?}", warnings(bench));
+    }
+
+    #[test]
+    fn the_page_notices_that_it_was_not_shown() {
+        for kind in SupplyKind::ALL {
+            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            step_both_and_send_ocp(&mut bench, kind);
+            bench.app.settings.selected_tab = AppTab::Logs;
+            bench.frame();
+            bench.app.settings.selected_tab = kind.tab();
+            bench.frame();
+            assert_left(&mut bench, kind, &format!("{} after Logs", kind.name()));
+
+            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            step_both_and_send_ocp(&mut bench, kind);
+            bench.app.set_ui_mode(UiMode::Classic);
+            bench.frame();
+            bench.app.set_ui_mode(UiMode::New);
+            bench.frame();
+            assert_left(&mut bench, kind, &format!("{} after Classic", kind.name()));
+        }
+    }
+
+    #[test]
+    fn a_window_far_below_the_minimum_panics_nowhere() {
+        for kind in SupplyKind::ALL {
+            let mut bench = Bench::supply(kind, [308.0, 200.0], &[DemoState::SupplyWide]);
+            bench.frames(3);
+        }
     }
 }

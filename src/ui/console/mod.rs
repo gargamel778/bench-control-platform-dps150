@@ -19,6 +19,7 @@ pub mod widgets;
 use eframe::egui::{self, Context};
 
 use crate::app::HomeControlApp;
+use crate::app::supplies::SupplyKind;
 use crate::core::types::AppTab;
 
 /// Frames after a Tab press in which the oscilloscope shortcuts are skipped,
@@ -74,6 +75,8 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
                 .show(ctx, |ui| logs::show(app, ui));
         }
         AppTab::Rigol => scope::show(app, ctx),
+        AppTab::Hanmatek => supply::show(app, ctx, SupplyKind::Hanmatek),
+        AppTab::Fnirsi => supply::show(app, ctx, SupplyKind::Fnirsi),
         _ => standin::show(app, ctx),
     }
 }
