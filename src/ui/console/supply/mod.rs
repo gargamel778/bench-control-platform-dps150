@@ -1,3 +1,368 @@
 //! The supply pages of the new interface: the HM310T and the IPS3608.
 
+pub mod pending;
 pub mod values;
+
+use crate::app::HomeControlApp;
+use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind, supply_limits};
+use crate::ui::console::controls::Edit;
+use pending::Pending;
+use values::{FieldSpec, StepSize, field_spec};
+
+/// Session state of one supply page. Not saved. Later tasks add fields.
+#[derive(Debug, Default)]
+pub struct SupplyUi {
+    /// The value being typed, if any.
+    pub edit: Option<Edit>,
+    /// Values the supply has not confirmed, by `SupplyField::index`.
+    pub pending: [Option<Pending>; 5],
+    /// The field Enter and Esc act on: the one stepped or opened last.
+    pub active: Option<SupplyField>,
+    /// The pass in which the page was drawn last (`Context::cumulative_pass_nr`).
+    pub shown_in: Option<u64>,
+}
+
+impl SupplyUi {
+    /// The page was not shown: drop what is not sent (text, `Edited` values, the active field).
+    pub fn leave(&mut self) {
+        self.edit = None;
+        for pending in &mut self.pending {
+            if matches!(pending, Some(Pending::Edited(_))) {
+                *pending = None;
+            }
+        }
+        self.active = None;
+    }
+
+    /// The connection ended: drop the text, every pending value and the active field.
+    /// `shown_in` and, later, the trend selection stay.
+    pub fn reset(&mut self) {
+        self.edit = None;
+        self.pending = [None; 5];
+        self.active = None;
+    }
+}
+
+/// The spec of `field` with the limits the supply reports, or the driver's before the first snapshot.
+pub(crate) fn spec_of(app: &HomeControlApp, kind: SupplyKind, field: SupplyField) -> FieldSpec {
+    let limits = app
+        .supply_data(kind)
+        .map_or_else(|| supply_limits(kind, None), |data| data.limits);
+    field_spec(kind, field, limits)
+}
+
+fn ui_of(app: &mut HomeControlApp, kind: SupplyKind) -> &mut SupplyUi {
+    &mut app.console.supplies[kind.index()]
+}
+
+/// `value` as it may go out: finite, not below zero and at most half a resolution step above the
+/// limit (then the limit); `None` if not (deviation 32). A zero is `+0.0`.
+fn sendable(value: f64, spec: &FieldSpec) -> Option<f64> {
+    if !value.is_finite() || value < 0.0 || (value - spec.max) / spec.resolution > 0.5 {
+        return None;
+    }
+    let kept = value.min(spec.max);
+    Some(if kept == 0.0 { 0.0 } else { kept })
+}
+
+/// Sends `value` as `field` if it passes `sendable`: then `Sent`, else nothing is pending.
+fn send_checked(
+    app: &mut HomeControlApp,
+    kind: SupplyKind,
+    field: SupplyField,
+    value: f64,
+    now: f64,
+) {
+    let spec = spec_of(app, kind, field);
+    let state = sendable(value, &spec).map(|value| {
+        app.supply_act(kind, SupplyAction::Set(field, value));
+        Pending::Sent { value, at: now }
+    });
+    ui_of(app, kind).pending[field.index()] = state;
+}
+
+// The four operations on a field. Each does nothing unless the supply is live.
+
+/// Steps the shown value of `field` (`pending::step`) and makes it the active field. Sends nothing.
+pub(crate) fn step_field(
+    app: &mut HomeControlApp,
+    kind: SupplyKind,
+    field: SupplyField,
+    steps: i32,
+    size: StepSize,
+) {
+    if !app.supply_live(kind) {
+        return;
+    }
+    let Some(data) = app.supply_data(kind) else {
+        return;
+    };
+    let spec = field_spec(kind, field, data.limits);
+    let ui = ui_of(app, kind);
+    let slot = &mut ui.pending[field.index()];
+    *slot = pending::step(*slot, data.value(field), steps, size, &spec);
+    ui.active = Some(field);
+}
+
+/// `Edited` becomes `Sent` and its command goes out. Nothing in any other state. A value that is
+/// not finite, below zero or more than half a resolution step above `spec_of(..).max` is not sent:
+/// the pending value is dropped (deviation 32).
+pub(crate) fn apply_field(
+    app: &mut HomeControlApp,
+    kind: SupplyKind,
+    field: SupplyField,
+    now: f64,
+) {
+    if !app.supply_live(kind) {
+        return;
+    }
+    if let Some(Pending::Edited(value)) = ui_of(app, kind).pending[field.index()] {
+        send_checked(app, kind, field, value, now);
+    }
+}
+
+/// A typed value: sent at once, state `Sent`. The caller has it from `values::typed`; a value that
+/// fails the check of `apply_field` all the same is not sent and nothing becomes pending.
+pub(crate) fn send_typed(
+    app: &mut HomeControlApp,
+    kind: SupplyKind,
+    field: SupplyField,
+    value: f64,
+    now: f64,
+) {
+    if !app.supply_live(kind) {
+        return;
+    }
+    send_checked(app, kind, field, value, now);
+}
+
+/// Drops an `Edited` value; a `Sent` one stays.
+pub(crate) fn discard_field(app: &mut HomeControlApp, kind: SupplyKind, field: SupplyField) {
+    if !app.supply_live(kind) {
+        return;
+    }
+    let slot = &mut ui_of(app, kind).pending[field.index()];
+    if matches!(slot, Some(Pending::Edited(_))) {
+        *slot = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pending::Pending;
+    use super::values::StepSize;
+    use super::*;
+    use crate::app::supplies::{SupplyField, SupplyKind};
+    use crate::core::logging::LogLevel;
+    use crate::core::types::ConnectionState;
+    use crate::ui::console::testing::{Bench, Driver};
+
+    /// The demo setpoint of `kind`, the text and the command after one step up of the voltage.
+    fn up(kind: SupplyKind) -> (f64, &'static str, &'static str) {
+        match kind {
+            SupplyKind::Hanmatek => (12.0, "12.10 V", "SetVoltage(12.1)"),
+            SupplyKind::Fnirsi => (5.0, "5.10 V", "SetVoltage(5.1)"),
+        }
+    }
+
+    fn pending(bench: &Bench, kind: SupplyKind, field: SupplyField) -> Option<Pending> {
+        bench.app.console.supplies[kind.index()].pending[field.index()]
+    }
+
+    /// The messages of the log entries at `LogLevel::Warn`.
+    fn warnings(bench: &Bench) -> Vec<String> {
+        let entries = bench.app.logs.entries().iter();
+        let warned = entries.filter(|entry| entry.level == LogLevel::Warn);
+        warned.map(|entry| entry.message.clone()).collect()
+    }
+
+    #[test]
+    fn a_step_sends_nothing_apply_sends_it_and_the_report_confirms_it() {
+        for kind in SupplyKind::ALL {
+            let (set, _, command) = up(kind);
+            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            step_field(
+                &mut bench.app,
+                kind,
+                SupplyField::Voltage,
+                1,
+                StepSize::Normal,
+            );
+            bench.frames(3);
+            assert!(matches!(
+                pending(&bench, kind, SupplyField::Voltage),
+                Some(Pending::Edited(_))
+            ));
+            assert_eq!(
+                bench.app.console.supplies[kind.index()].active,
+                Some(SupplyField::Voltage)
+            );
+            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
+
+            let now = bench.ctx().input(|input| input.time);
+            apply_field(&mut bench.app, kind, SupplyField::Voltage, now);
+            apply_field(&mut bench.app, kind, SupplyField::Voltage, now); // a second apply sends nothing
+            assert_eq!(bench.sent_to(kind), [command]);
+            assert!(matches!(
+                pending(&bench, kind, SupplyField::Voltage),
+                Some(Pending::Sent { .. })
+            ));
+            bench.frame();
+            assert!(pending(&bench, kind, SupplyField::Voltage).is_some());
+
+            bench.report(kind, SupplyField::Voltage, set + 0.1);
+            bench.frame();
+            assert_eq!(pending(&bench, kind, SupplyField::Voltage), None);
+            assert_eq!(warnings(&bench), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn a_sent_value_the_supply_does_not_report_falls_back_after_3_s_with_one_warning() {
+        for kind in SupplyKind::ALL {
+            let (_, text, _) = up(kind);
+            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            step_field(
+                &mut bench.app,
+                kind,
+                SupplyField::Voltage,
+                1,
+                StepSize::Normal,
+            );
+            let now = bench.ctx().input(|input| input.time);
+            apply_field(&mut bench.app, kind, SupplyField::Voltage, now);
+            let _ = bench.sent_to(kind);
+            bench.wait(2.9);
+            assert!(pending(&bench, kind, SupplyField::Voltage).is_some());
+            bench.wait(0.2);
+            bench.frames(3);
+            assert_eq!(pending(&bench, kind, SupplyField::Voltage), None);
+            let expected = format!(
+                "{} did not confirm the voltage setpoint {text} within 3 s",
+                kind.name()
+            );
+            assert_eq!(warnings(&bench), [expected]);
+            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn losing_the_connection_drops_all_pending_values() {
+        for kind in SupplyKind::ALL {
+            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            step_field(
+                &mut bench.app,
+                kind,
+                SupplyField::Voltage,
+                1,
+                StepSize::Normal,
+            );
+            step_field(&mut bench.app, kind, SupplyField::Ocp, 1, StepSize::Normal);
+            let now = bench.ctx().input(|input| input.time);
+            apply_field(&mut bench.app, kind, SupplyField::Ocp, now);
+            let _ = bench.sent_to(kind);
+            match kind {
+                SupplyKind::Hanmatek => {
+                    bench.app.hanmatek_connection = ConnectionState::Error("gone".into())
+                }
+                SupplyKind::Fnirsi => bench.app.fnirsi_connection = ConnectionState::Disconnected,
+            }
+            bench.frame();
+            let ui = &bench.app.console.supplies[kind.index()];
+            assert!(
+                ui.pending.iter().all(Option::is_none) && ui.active.is_none() && ui.edit.is_none()
+            );
+            bench.wait(3.5);
+            assert_eq!(warnings(&bench), Vec::<String>::new());
+            // Nothing works on a supply that is not live.
+            step_field(
+                &mut bench.app,
+                kind,
+                SupplyField::Voltage,
+                1,
+                StepSize::Normal,
+            );
+            send_typed(&mut bench.app, kind, SupplyField::Voltage, 3.3, 0.0);
+            assert!(
+                bench.app.console.supplies[kind.index()]
+                    .pending
+                    .iter()
+                    .all(Option::is_none)
+            );
+            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn typed_values_go_out_at_once_and_supplies_do_not_share_pending_values() {
+        let (hm, ips) = (SupplyKind::Hanmatek, SupplyKind::Fnirsi);
+        let mut bench = Bench::supply(hm, [1440.0, 900.0], &[]);
+        send_typed(&mut bench.app, hm, SupplyField::Current, 1.5, 0.0);
+        assert_eq!(bench.sent_to(hm), ["SetCurrent(1.5)"]);
+        assert!(matches!(
+            pending(&bench, hm, SupplyField::Current),
+            Some(Pending::Sent { .. })
+        ));
+        step_field(
+            &mut bench.app,
+            hm,
+            SupplyField::Voltage,
+            1,
+            StepSize::Normal,
+        );
+        discard_field(&mut bench.app, hm, SupplyField::Voltage);
+        discard_field(&mut bench.app, hm, SupplyField::Current); // a sent value cannot be discarded
+        assert_eq!(pending(&bench, hm, SupplyField::Voltage), None);
+        assert!(pending(&bench, hm, SupplyField::Current).is_some());
+        assert!(
+            bench.app.console.supplies[ips.index()]
+                .pending
+                .iter()
+                .all(Option::is_none)
+        );
+        assert_eq!(bench.sent_to(ips), Vec::<String>::new());
+
+        let mut left = SupplyUi::default();
+        left.pending = [
+            Some(Pending::Edited(1.0)),
+            Some(Pending::Sent {
+                value: 2.0,
+                at: 0.0,
+            }),
+            None,
+            None,
+            None,
+        ];
+        left.active = Some(SupplyField::Voltage);
+        left.leave();
+        assert_eq!(left.pending[0], None);
+        assert!(left.pending[1].is_some() && left.active.is_none());
+        left.reset();
+        assert!(left.pending.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn a_value_outside_the_limits_is_not_sent() {
+        for kind in SupplyKind::ALL {
+            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            let max = spec_of(&bench.app, kind, SupplyField::Voltage).max; // 30 V; 36 V
+            for bad in [max + 0.01, 99.0, -0.01, f64::NAN, f64::INFINITY] {
+                send_typed(&mut bench.app, kind, SupplyField::Voltage, bad, 0.0);
+                assert_eq!(pending(&bench, kind, SupplyField::Voltage), None, "{bad}");
+                // A pending value that did not come from a step (a fault elsewhere) does not go out either.
+                bench.app.console.supplies[kind.index()].pending[0] = Some(Pending::Edited(bad));
+                apply_field(&mut bench.app, kind, SupplyField::Voltage, 0.0);
+                assert_eq!(pending(&bench, kind, SupplyField::Voltage), None, "{bad}");
+            }
+            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
+            // The limit itself goes out.
+            send_typed(&mut bench.app, kind, SupplyField::Voltage, max, 0.0);
+            assert_eq!(bench.sent_to(kind).len(), 1);
+        }
+        // The IPS3608's limit is what it reports: the demo reports 8 A, the driver would take 8.2 A.
+        let ips = SupplyKind::Fnirsi;
+        let mut bench = Bench::supply(ips, [1440.0, 900.0], &[]);
+        send_typed(&mut bench.app, ips, SupplyField::Current, 8.1, 0.0);
+        assert_eq!(bench.sent_to(ips), Vec::<String>::new());
+    }
+}

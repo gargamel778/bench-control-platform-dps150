@@ -32,6 +32,8 @@ pub(crate) const TAB_SETTLE_FRAMES: usize = 1;
 #[derive(Debug, Default)]
 pub struct ConsoleState {
     pub scope: scope::ScopeUi,
+    /// The supply pages, by `SupplyKind::index`.
+    pub supplies: [supply::SupplyUi; 2],
     /// Frames in which the oscilloscope shortcuts are still skipped after a
     /// Tab press.
     shortcut_pause: usize,

@@ -2,8 +2,12 @@
 //! one shape, their limits, one way to send to either, and their history.
 
 use std::collections::VecDeque;
+use std::time::Duration;
+
+use eframe::egui::Context;
 
 use super::HomeControlApp;
+use crate::core::logging::LogLevel;
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnirsi::driver as fnirsi_driver;
 use crate::devices::fnirsi::model::{FnirsiSnapshot, RegulationMode};
@@ -11,6 +15,8 @@ use crate::devices::fnirsi::runtime::FnirsiCommand;
 use crate::devices::hanmatek::driver as hanmatek_driver;
 use crate::devices::hanmatek::model::HanmatekSnapshot;
 use crate::devices::hanmatek::runtime::HanmatekCommand;
+use crate::ui::console::supply::pending::{self, CONFIRM_TIMEOUT, Outcome, Pending};
+use crate::ui::console::supply::values;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum SupplyKind {
@@ -317,6 +323,51 @@ impl HomeControlApp {
             power: data.power,
         };
         push_sample(&mut self.supply_history[kind.index()], sample);
+    }
+
+    /// Ends the pending values of both supplies that are confirmed or timed out, and all of a
+    /// supply that is not live. Runs every frame, on any page (deviation 5).
+    pub(crate) fn settle_supply_values(&mut self, ctx: &Context) {
+        let now = ctx.input(|input| input.time);
+        let mut repaint_in: Option<f64> = None;
+        for kind in SupplyKind::ALL {
+            let data = match self.supply_data(kind) {
+                Some(data) if self.supply_live(kind) => data,
+                _ => {
+                    self.console.supplies[kind.index()].reset();
+                    continue;
+                }
+            };
+            for field in SupplyField::ALL {
+                let Some(value) = self.console.supplies[kind.index()].pending[field.index()] else {
+                    continue;
+                };
+                let spec = values::field_spec(kind, field, data.limits);
+                match pending::check(value, data.value(field), now, &spec) {
+                    Outcome::Keep => {
+                        if let Pending::Sent { at, .. } = value {
+                            let left = (at + CONFIRM_TIMEOUT - now).max(0.0);
+                            repaint_in = Some(repaint_in.map_or(left, |current| current.min(left)));
+                        }
+                        continue;
+                    }
+                    Outcome::Confirmed => {}
+                    Outcome::TimedOut => {
+                        let message = format!(
+                            "{} did not confirm the {} {} within 3 s",
+                            kind.name(),
+                            field.label(),
+                            values::text(value.value(), &spec)
+                        );
+                        self.record(kind.log_source(), LogLevel::Warn, message);
+                    }
+                }
+                self.console.supplies[kind.index()].pending[field.index()] = None;
+            }
+        }
+        if let Some(seconds) = repaint_in {
+            ctx.request_repaint_after(Duration::from_secs_f64(seconds));
+        }
     }
 
     pub(crate) fn supply_act(&mut self, kind: SupplyKind, action: SupplyAction) {

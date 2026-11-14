@@ -1911,6 +1911,7 @@ impl eframe::App for HomeControlApp {
         self.handle_auto_refresh(ctx);
         self.handle_waveform_auto_refresh(ctx);
         self.handle_pending_rigol_steps(ctx);
+        self.settle_supply_values(ctx);
         self.rigol_waveform_plot_hovered = false;
 
         self.sync_style(ctx);
