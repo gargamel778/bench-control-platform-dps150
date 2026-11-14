@@ -33,7 +33,7 @@
 
 ## Checklist
 
-- [ ] `cargo test` passes
+- [ ] `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass
 - [ ] My contribution is under the project's license (see CONTRIBUTING.md)
 
 With all of the above the device is `verified`, otherwise `experimental`.

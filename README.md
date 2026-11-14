@@ -100,8 +100,9 @@ Useful development checks:
 
 ```bash
 cargo fmt --check
-cargo check
+cargo clippy --all-targets -- -D warnings
 cargo test
+cargo deny check licenses
 ```
 
 The UI can be looked at without instruments. Demo mode fills the app with

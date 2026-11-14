@@ -14,7 +14,17 @@ second time. The license does not require this; we ask for it.
 
 Building, running and the demo mode, which needs no instrument, are
 described in the README. Before you open a merge request, make sure that
-`cargo test` passes.
+these four pass:
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo deny check licenses
+```
+
+`cargo deny` is a tool of its own (`cargo install cargo-deny --locked`).
+The pipeline runs the same four, and each of them has to pass.
 
 Contributions made with an AI agent are welcome. The rule is the same for
 everybody: a new device needs somebody who ran it on the hardware.

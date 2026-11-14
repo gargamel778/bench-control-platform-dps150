@@ -110,6 +110,8 @@ cargo deny check licenses
 ```
 
 `cargo deny` is a tool of its own (`cargo install cargo-deny --locked`).
-`cargo test` skips the hardware tests; they are marked ignored and need the
-instrument (see the README). On macOS all four pass at this commit. In the
-Linux container the first three passed; `cargo deny` was not run there.
+The pipeline (`.gitlab-ci.yml`) runs the same four in the image
+`rust:1.94.1`. `cargo test` skips the hardware tests; they are marked
+ignored and need the instrument (see the README). On macOS all four pass at
+this commit. In the Linux container the first three passed; `cargo deny`
+was not run there.

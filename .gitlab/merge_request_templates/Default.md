@@ -6,7 +6,7 @@
 
 ## Checklist
 
-- [ ] `cargo test` passes
+- [ ] `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass
 - [ ] README and changelog are updated where the behavior changed
 - [ ] My contribution is under the project's license (see CONTRIBUTING.md)
 
