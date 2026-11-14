@@ -21,7 +21,7 @@ const BOX_GAP: f32 = 7.0;
 /// The slot of the label of a key-value row of a right column.
 pub(crate) const KV_LABEL: f32 = 96.0;
 /// Between the label slot and the value of a key-value row.
-pub(crate) const KV_GAP: f32 = 12.0;
+const KV_GAP: f32 = 12.0;
 
 /// Whether a page drawn last in the pass `shown_in` (`Context::cumulative_pass_nr`) was drawn in
 /// the pass before `pass`. A page never drawn counts as drawn: its first show drops nothing.

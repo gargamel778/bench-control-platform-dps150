@@ -49,6 +49,7 @@ fn scaled(mantissa: f64, exponent: i32) -> f64 {
 /// The smallest of 1, 2, 2.5 and 5 times a power of ten with `step * rows >= span`. A span that
 /// is not a positive finite number gives 1.
 pub fn nice_step(span: f64, rows: usize) -> f64 {
+    debug_assert!(rows > 0, "an axis needs at least one row");
     if !(span.is_finite() && span > 0.0) {
         return 1.0;
     }
@@ -67,6 +68,7 @@ pub fn nice_step(span: f64, rows: usize) -> f64 {
 
 /// From 0 to above `max`: step `nice_step(max * 1.1, rows)`, for a `max` of at least 0.01.
 pub fn axis_from_zero(max: f64, rows: usize) -> Axis {
+    debug_assert!(rows > 0, "an axis needs at least one row");
     let max = if max.is_finite() { max.max(0.01) } else { 0.01 };
     Axis {
         low: 0.0,
@@ -80,6 +82,7 @@ pub fn axis_from_zero(max: f64, rows: usize) -> Axis {
 /// multiple of the step, never below zero for data that is not; the step grows until the rows
 /// hold the data. Bounds that are not finite or not ordered count as 0, 0.
 pub fn axis_around(min: f64, max: f64, min_span: f64, rows: usize) -> Axis {
+    debug_assert!(rows > 0, "an axis needs at least one row");
     let (min, max) = if min.is_finite() && max.is_finite() && min <= max {
         (min, max)
     } else {
@@ -178,5 +181,38 @@ mod tests {
         );
         let plot_bottom = 100.0;
         assert!((volts.y(5.0812, plot_bottom, 100.0) - 45.8667).abs() < 0.01);
+    }
+
+    /// The text of a panic's payload.
+    fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
+        payload
+            .downcast_ref::<&str>()
+            .map(|text| text.to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_default()
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn an_axis_without_rows_stops_a_debug_build() {
+        let attempts: [(&str, fn()); 3] = [
+            ("nice_step", || {
+                nice_step(1.0, 0);
+            }),
+            ("axis_from_zero", || {
+                axis_from_zero(1.0, 0);
+            }),
+            ("axis_around", || {
+                axis_around(1.0, 2.0, 0.1, 0);
+            }),
+        ];
+        for (what, attempt) in attempts {
+            let payload = std::panic::catch_unwind(attempt).expect_err(what);
+            assert_eq!(
+                panic_text(payload),
+                "an axis needs at least one row",
+                "{what}"
+            );
+        }
     }
 }

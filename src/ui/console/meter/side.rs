@@ -598,6 +598,11 @@ mod tests {
         bench.frame();
         // The worker's end of the recording comes after the state change, here a frame later.
         assert_eq!(header::model(&bench.app).record_label, "Stop recording");
+        // Stop recording works in this frame too (deviation 7); the click changes nothing the
+        // assertions below read.
+        assert!(header::model(&bench.app).record_enabled);
+        bench.click("meter.record");
+        assert_eq!(bench.meter_sent(), [Fnb58Command::StopRecording]);
         bench
             .meter_events
             .send(Fnb58Event::Recording(None))

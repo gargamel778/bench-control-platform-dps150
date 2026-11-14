@@ -2432,6 +2432,15 @@ mod tests {
             .unwrap();
         bench.frame();
         assert_eq!(bench.app.fnb58_last_recording, Some(next));
+        // A `Recording(None)` while nothing records leaves the last recording alone.
+        let last = bench.app.fnb58_last_recording.clone();
+        bench
+            .meter_events
+            .send(Fnb58Event::Recording(None))
+            .unwrap();
+        bench.frame();
+        assert_eq!(bench.app.fnb58_recording, None);
+        assert_eq!(bench.app.fnb58_last_recording, last);
     }
 
     #[test]

@@ -109,17 +109,23 @@ pub struct Scene {
     pub hint: Option<&'static str>,
 }
 
-/// The time grid of each window of `WINDOWS`: its columns, and whether its labels are in minutes.
-const TIME_GRIDS: [(usize, bool); 4] = [(6, false), (6, false), (5, true), (5, true)];
+/// The time grid of each window of `WINDOWS`, by its seconds: its columns, and whether its labels
+/// are in minutes.
+const TIME_GRIDS: [(f64, usize, bool); 4] = [
+    (30.0, 6, false),
+    (60.0, 6, false),
+    (300.0, 5, true),
+    (600.0, 5, true),
+];
 
 /// Labels of the time grid from the left edge to "now": 30 s "-30 s".."-5 s","now" (six columns);
 /// 60 s "-60 s".."-10 s","now"; 300 s "-5 min".."-1 min","now" (five); 600 s "-10 min","-8 min",
 /// "-6 min","-4 min","-2 min","now"; any other value: its seconds ("-45 s") and "now".
 pub fn time_labels(window_s: f64) -> Vec<String> {
-    let (columns, in_minutes) = WINDOWS
-        .iter()
-        .position(|(seconds, _)| *seconds == window_s)
-        .map_or((1, false), |index| TIME_GRIDS[index]);
+    let (columns, in_minutes) = match TIME_GRIDS.iter().find(|grid| grid.0 == window_s) {
+        Some(&(_, columns, in_minutes)) => (columns, in_minutes),
+        None => (1, false),
+    };
     let mut labels: Vec<String> = (0..columns)
         .map(|column| {
             let ago = window_s * (columns - column) as f64 / columns as f64;
@@ -377,6 +383,11 @@ mod tests {
             ["-10 min", "-8 min", "-6 min", "-4 min", "-2 min", "now"]
         );
         assert_eq!(time_labels(45.0), ["-45 s", "now"]);
+        // Every window has a grid of its own seconds.
+        for (seconds, label) in WINDOWS {
+            let grids = TIME_GRIDS.iter().filter(|(grid, _, _)| *grid == seconds);
+            assert_eq!(grids.count(), 1, "{label}");
+        }
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! test.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crossbeam_channel::{Receiver, Sender};
 use eframe::App as _;
@@ -538,15 +539,21 @@ pub(crate) fn meter_benches(states: &[DemoState]) -> Vec<(String, Bench)> {
     benches
 }
 
-/// A directory `<system temp>/hcp-test-<process id>-<name>`, created empty (removed first if a
-/// crashed run left it), removed with its content on drop; errors on removal are ignored.
+/// A directory `<system temp>/hcp-test-<process id>-<number>-<name>`, created empty (removed first
+/// if a crashed run left it), removed with its content on drop; errors on removal are ignored.
+/// `number` counts the directories of the process, so two tests that pick the same `name` never
+/// remove each other's directory.
 pub(crate) struct TempDir {
     path: PathBuf,
 }
 
+/// The `number` of the next `TempDir` of the process.
+static NEXT_TEMP_DIR: AtomicUsize = AtomicUsize::new(0);
+
 impl TempDir {
     pub fn new(name: &str) -> Self {
-        let name = format!("hcp-test-{}-{name}", std::process::id());
+        let number = NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed);
+        let name = format!("hcp-test-{}-{number}-{name}", std::process::id());
         let path = std::env::temp_dir().join(name);
         let _ = std::fs::remove_dir_all(&path);
         if let Err(error) = std::fs::create_dir(&path) {
@@ -802,6 +809,16 @@ mod tests {
             assert!(dir.path().starts_with(std::env::temp_dir()));
             std::fs::write(dir.path().join("a.csv"), "x").unwrap();
             assert!(!dir.is_empty());
+            // Another directory of the same name is a different one; its end leaves this one alone.
+            let twin = TempDir::new("bench-self-test");
+            assert_ne!(twin.path(), dir.path());
+            assert!(twin.path().is_dir() && twin.is_empty());
+            assert!(!dir.is_empty(), "the twin removed the first directory");
+            drop(twin);
+            assert!(
+                !dir.is_empty(),
+                "the twin's end removed the first directory"
+            );
             dir.path().to_path_buf()
         };
         assert!(!path.exists());

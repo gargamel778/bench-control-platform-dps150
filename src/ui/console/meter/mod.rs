@@ -505,6 +505,7 @@ mod tests {
             let reading = bench.app.fnb58_reading;
             let recording = bench.app.fnb58_recording.clone();
             let history = bench.app.fnb58_history.len();
+            let window = bench.app.fnb58_trend_window_s;
             let logged = bench.app.logs.entries().len();
             target.click(&mut bench);
             bench.frames(2);
@@ -523,6 +524,7 @@ mod tests {
                 }
                 Target::Centre(_) => {
                     assert_eq!(bench.app.fnb58_history.len(), history, "{what}");
+                    assert_eq!(bench.app.fnb58_trend_window_s, window, "{what}: the window");
                 }
             }
             // The totals come with the reading; Clear and every other click leave both alone.
@@ -565,7 +567,11 @@ mod tests {
             }
             let connecting = bench.app.fnb58_connection == ConnectionState::Connecting;
             assert_eq!(connecting, variant == "connecting", "{variant}");
-            assert_ne!(bench.app.fnb58_connection, ConnectionState::Connected);
+            assert_ne!(
+                bench.app.fnb58_connection,
+                ConnectionState::Connected,
+                "{variant}: the meter must not be connected"
+            );
             let logged = bench.app.logs.entries().len();
             for target in targets(&bench) {
                 let what = format!("{variant}: {target:?}");
