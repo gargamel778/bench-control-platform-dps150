@@ -19,7 +19,7 @@ use crate::transport::serial::SerialTransport;
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Commands sent from the UI thread to the Hanmatek worker.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum HanmatekCommand {
     RefreshPorts,
     Connect(HanmatekConfig),
@@ -78,6 +78,21 @@ impl HanmatekRuntimeHandle {
             receiver: event_rx,
             join: None,
         }
+    }
+
+    /// No worker either, but the commands can be read and events delivered
+    /// the way a worker does. For tests.
+    #[cfg(test)]
+    pub fn probe() -> (Self, Receiver<HanmatekCommand>, Sender<HanmatekEvent>) {
+        let (command_tx, command_rx) = unbounded();
+        let (event_tx, event_rx) = unbounded();
+
+        let handle = Self {
+            sender: command_tx,
+            receiver: event_rx,
+            join: None,
+        };
+        (handle, command_rx, event_tx)
     }
 
     pub fn send(&self, command: HanmatekCommand) {

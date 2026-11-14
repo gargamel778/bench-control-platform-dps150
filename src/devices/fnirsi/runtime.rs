@@ -22,7 +22,7 @@ const USB_VID: u16 = 0x2E3C;
 const USB_PID: u16 = 0x5740;
 
 /// Commands sent from the UI thread to the FNIRSI worker.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum FnirsiCommand {
     RefreshPorts,
     Connect(FnirsiConfig),
@@ -84,6 +84,21 @@ impl FnirsiRuntimeHandle {
             receiver: event_rx,
             join: None,
         }
+    }
+
+    /// No worker either, but the commands can be read and events delivered
+    /// the way a worker does. For tests.
+    #[cfg(test)]
+    pub fn probe() -> (Self, Receiver<FnirsiCommand>, Sender<FnirsiEvent>) {
+        let (command_tx, command_rx) = unbounded();
+        let (event_tx, event_rx) = unbounded();
+
+        let handle = Self {
+            sender: command_tx,
+            receiver: event_rx,
+            join: None,
+        };
+        (handle, command_rx, event_tx)
     }
 
     pub fn send(&self, command: FnirsiCommand) {

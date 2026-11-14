@@ -27,8 +27,8 @@ const REG_OUTPUT: u8 = 0xDB;
 const REG_MODEL: u8 = 0xDE;
 const REG_STATE_DUMP: u8 = 0xFF;
 
-const VOLTAGE_LIMIT: f32 = 36.0;
-const CURRENT_LIMIT: f32 = 8.2;
+pub const VOLTAGE_LIMIT: f32 = 36.0;
+pub const CURRENT_LIMIT: f32 = 8.2;
 
 /// CDC ignores the line rate; 9600 matches the vendor software.
 const BAUD: u32 = 9_600;

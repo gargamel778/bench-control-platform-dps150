@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
 
 use super::capture::{DemoState, DemoVariant};
+use super::supplies::SupplyKind;
 use super::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
 use crate::core::logging::LogLevel;
 use crate::core::types::ConnectionState;
@@ -457,12 +458,14 @@ pub(crate) fn apply(app: &mut HomeControlApp, variant: DemoVariant) {
         app.seed_hanmatek_inputs(&supply);
         app.hanmatek_snapshot = Some(supply);
         app.hanmatek_connection = ConnectionState::Connected;
+        app.supply_fresh[SupplyKind::Hanmatek.index()] = true;
         app.record("hanmatek", LogLevel::Info, "Connected");
 
         let supply = fnirsi_snapshot();
         app.seed_fnirsi_inputs(&supply);
         app.fnirsi_snapshot = Some(supply);
         app.fnirsi_connection = ConnectionState::Connected;
+        app.supply_fresh[SupplyKind::Fnirsi.index()] = true;
         app.record("fnirsi", LogLevel::Info, "Connected");
 
         let readings = fnb58_readings();

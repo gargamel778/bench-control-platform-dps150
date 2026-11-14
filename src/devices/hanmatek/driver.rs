@@ -27,8 +27,8 @@ const REG_PRESET_STRIDE: u16 = 0x0010;
 const REG_BUZZER: u16 = 0x8804;
 const REG_COMM_ADDRESS: u16 = 0x9999;
 
-const VOLTAGE_LIMIT: f32 = 30.0;
-const CURRENT_LIMIT: f32 = 10.0;
+pub const VOLTAGE_LIMIT: f32 = 30.0;
+pub const CURRENT_LIMIT: f32 = 10.0;
 #[derive(Debug, Error)]
 pub enum DeviceError {
     #[error(transparent)]

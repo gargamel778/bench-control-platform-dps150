@@ -1,18 +1,22 @@
 #![allow(dead_code)]
 //! Test only: the new interface without a window. `Bench` runs the whole app
-//! on the oscilloscope page, `Stage` a single control or two; both are
+//! on the oscilloscope page or a supply page, `Stage` a single control or
+//! two; both are
 //! driven through `Driver`. A tool box: not every helper is used by every
 //! test.
 
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, Sender};
 use eframe::App as _;
 use eframe::egui::{
     self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Vec2,
 };
 
 use crate::app::capture::{DemoState, DemoVariant};
+use crate::app::supplies::{SupplyField, SupplyKind};
 use crate::app::{DevOptions, HomeControlApp};
 use crate::core::types::{AppTab, UiMode};
+use crate::devices::fnirsi::runtime::{FnirsiCommand, FnirsiEvent, FnirsiRuntimeHandle};
+use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
 use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
 use crate::ui::console::controls::{self, id};
 use crate::ui::console::theme;
@@ -189,11 +193,18 @@ fn pointer_button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
 }
 
 /// One frame's input for a window of `size` points on a display with
-/// `scale` native pixels per point.
-fn raw_input(size: Vec2, scale: f32, clock: f64, events: Vec<Event>) -> RawInput {
+/// `scale` native pixels per point, with `modifiers` held.
+fn raw_input(
+    size: Vec2,
+    scale: f32,
+    clock: f64,
+    modifiers: Modifiers,
+    events: Vec<Event>,
+) -> RawInput {
     let mut input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
         time: Some(clock),
+        modifiers,
         events,
         ..Default::default()
     };
@@ -210,17 +221,35 @@ fn raw_input(size: Vec2, scale: f32, clock: f64, events: Vec<Event>) -> RawInput
 /// one. Text is wider in points at 1.5 and 2 than at 1.
 pub(crate) const SCALES: [f32; 3] = [1.0, 1.5, 2.0];
 
-/// The whole app, headless: demo mode with all instruments connected, the new
-/// interface, the oscilloscope page, `states` applied, and a Rigol handle
-/// that records commands. Every frame runs `HomeControlApp::update`.
+/// The page sizes in points the fit tests of the supply pages run at: the
+/// smallest page, two common ones, and a full HD screen.
+pub(crate) const SIZES: [[f32; 2]; 4] = [
+    [1200.0, 740.0],
+    [1280.0, 800.0],
+    [1440.0, 900.0],
+    [1920.0, 1080.0],
+];
+
+/// The whole app, headless: demo mode, the new interface (or Classic) on one
+/// page, `states` applied, and handles for the scope and both supplies that
+/// record commands and have no worker. Every frame runs
+/// `HomeControlApp::update`.
 pub(crate) struct Bench {
     pub app: HomeControlApp,
+    /// Events delivered here reach the app as if the HM310T's worker sent them.
+    pub hanmatek_events: Sender<HanmatekEvent>,
+    /// Events delivered here reach the app as if the IPS3608's worker sent them.
+    pub fnirsi_events: Sender<FnirsiEvent>,
     ctx: egui::Context,
     frame: eframe::Frame,
     commands: Receiver<RigolCommand>,
+    hanmatek_commands: Receiver<HanmatekCommand>,
+    fnirsi_commands: Receiver<FnirsiCommand>,
     size: Vec2,
     /// Native pixels per point of the display.
     scale: f32,
+    /// Modifier keys held in every frame.
+    modifiers: Modifiers,
     clock: f64,
     /// The texts painted in the last frame.
     painted: Vec<String>,
@@ -237,38 +266,73 @@ impl Bench {
 
     /// `scope` on a display with `scale` native pixels per point.
     pub fn scope_at(size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
-        Self::open(size, states, scale, UiMode::New)
+        let connected = DemoVariant::Connected;
+        Self::open(size, states, scale, UiMode::New, AppTab::Rigol, connected)
     }
 
     /// The Classic interface on its oscilloscope page, at scale 1.
     pub fn classic_scope(size: [f32; 2], states: &[DemoState]) -> Self {
-        Self::open(size, states, 1.0, UiMode::Classic)
+        let connected = DemoVariant::Connected;
+        Self::open(size, states, 1.0, UiMode::Classic, AppTab::Rigol, connected)
     }
 
-    fn open(size: [f32; 2], states: &[DemoState], scale: f32, ui: UiMode) -> Self {
+    /// The new interface on the page of `kind`, all instruments connected, at scale 1.
+    pub fn supply(kind: SupplyKind, size: [f32; 2], states: &[DemoState]) -> Self {
+        Self::supply_at(kind, size, states, 1.0)
+    }
+
+    /// `supply` on a display with `scale` native pixels per point.
+    pub fn supply_at(kind: SupplyKind, size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
+        let connected = DemoVariant::Connected;
+        Self::open(size, states, scale, UiMode::New, kind.tab(), connected)
+    }
+
+    /// `DemoVariant::Mixed`: HM310T disconnected without data, IPS3608 failed to connect.
+    pub fn supply_mixed(kind: SupplyKind, size: [f32; 2]) -> Self {
+        let mixed = DemoVariant::Mixed;
+        Self::open(size, &[], 1.0, UiMode::New, kind.tab(), mixed)
+    }
+
+    fn open(
+        size: [f32; 2],
+        states: &[DemoState],
+        scale: f32,
+        ui: UiMode,
+        tab: AppTab,
+        variant: DemoVariant,
+    ) -> Self {
         let ctx = egui::Context::default();
         theme::install_fonts(&ctx);
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = HomeControlApp::new(
             &cc,
             DevOptions {
-                demo: Some(DemoVariant::Connected),
+                demo: Some(variant),
                 ui: Some(ui),
-                tab: Some(AppTab::Rigol),
+                tab: Some(tab),
                 states: states.to_vec(),
                 ..Default::default()
             },
         );
         let (handle, commands) = RigolRuntimeHandle::probe();
         app.rigol_runtime = handle;
+        let (handle, hanmatek_commands, hanmatek_events) = HanmatekRuntimeHandle::probe();
+        app.hanmatek_runtime = handle;
+        let (handle, fnirsi_commands, fnirsi_events) = FnirsiRuntimeHandle::probe();
+        app.fnirsi_runtime = handle;
 
         let mut bench = Self {
             app,
+            hanmatek_events,
+            fnirsi_events,
             ctx,
             frame: eframe::Frame::_new_kittest(),
             commands,
+            hanmatek_commands,
+            fnirsi_commands,
             size: Vec2::from(size),
             scale,
+            modifiers: Modifiers::NONE,
             clock: 0.0,
             painted: Vec::new(),
             viewport_commands: Vec::new(),
@@ -280,6 +344,79 @@ impl Bench {
     /// The commands sent to the Rigol worker since the last call.
     pub fn sent(&mut self) -> Vec<RigolCommand> {
         self.commands.try_iter().collect()
+    }
+
+    /// The commands sent to the HM310T's worker since the last call.
+    pub fn hanmatek_sent(&mut self) -> Vec<HanmatekCommand> {
+        self.hanmatek_commands.try_iter().collect()
+    }
+
+    /// The commands sent to the IPS3608's worker since the last call.
+    pub fn fnirsi_sent(&mut self) -> Vec<FnirsiCommand> {
+        self.fnirsi_commands.try_iter().collect()
+    }
+
+    /// The commands sent to `kind` since the last call, each as its `Debug` text: "SetVoltage(12.1)".
+    pub fn sent_to(&mut self, kind: SupplyKind) -> Vec<String> {
+        match kind {
+            SupplyKind::Hanmatek => debug_texts(self.hanmatek_sent()),
+            SupplyKind::Fnirsi => debug_texts(self.fnirsi_sent()),
+        }
+    }
+
+    /// Change what `kind` reported last (its snapshot in the app).
+    pub fn report(&mut self, kind: SupplyKind, field: SupplyField, value: f64) {
+        let value = value as f32;
+        match kind {
+            SupplyKind::Hanmatek => {
+                let snapshot = self.app.hanmatek_snapshot.as_mut();
+                let snapshot = snapshot.expect("the HM310T has no snapshot");
+                *match field {
+                    SupplyField::Voltage => &mut snapshot.voltage_setpoint,
+                    SupplyField::Current => &mut snapshot.current_setpoint,
+                    SupplyField::Ovp => &mut snapshot.ovp,
+                    SupplyField::Ocp => &mut snapshot.ocp,
+                    SupplyField::Opp => &mut snapshot.opp,
+                } = value;
+            }
+            SupplyKind::Fnirsi => {
+                let snapshot = self.app.fnirsi_snapshot.as_mut();
+                let snapshot = snapshot.expect("the IPS3608 has no snapshot");
+                *match field {
+                    SupplyField::Voltage => &mut snapshot.voltage_setpoint,
+                    SupplyField::Current => &mut snapshot.current_setpoint,
+                    SupplyField::Ovp => &mut snapshot.ovp,
+                    SupplyField::Ocp => &mut snapshot.ocp,
+                    SupplyField::Opp => &mut snapshot.opp,
+                } = value;
+            }
+        }
+    }
+
+    /// Change the output state `kind` reported last.
+    pub fn report_output(&mut self, kind: SupplyKind, on: bool) {
+        match kind {
+            SupplyKind::Hanmatek => {
+                let snapshot = self.app.hanmatek_snapshot.as_mut();
+                snapshot.expect("the HM310T has no snapshot").output_enabled = on;
+            }
+            SupplyKind::Fnirsi => {
+                let snapshot = self.app.fnirsi_snapshot.as_mut();
+                snapshot
+                    .expect("the IPS3608 has no snapshot")
+                    .output_enabled = on;
+            }
+        }
+    }
+
+    /// Modifier keys held in every frame from now on.
+    pub fn hold_modifiers(&mut self, modifiers: Modifiers) {
+        self.modifiers = modifiers;
+    }
+
+    /// One frame in which egui's clock advances by `seconds`.
+    pub fn wait(&mut self, seconds: f64) {
+        self.step(vec![], seconds);
     }
 
     /// The commands the frames sent to the window since the last call, as
@@ -308,7 +445,7 @@ impl Driver for Bench {
 
     fn step(&mut self, events: Vec<Event>, dt: f64) {
         self.clock += dt;
-        let input = raw_input(self.size, self.scale, self.clock, events);
+        let input = raw_input(self.size, self.scale, self.clock, self.modifiers, events);
         let Self {
             app, ctx, frame, ..
         } = self;
@@ -322,6 +459,24 @@ impl Driver for Bench {
             self.viewport_commands.extend(root.commands.iter().cloned());
         }
     }
+}
+
+/// A bench for both supplies at every size of `SIZES` and scale of `SCALES`, with a text saying which.
+pub(crate) fn supply_benches(states: &[DemoState]) -> Vec<(String, SupplyKind, Bench)> {
+    let mut benches = Vec::new();
+    for kind in SupplyKind::ALL {
+        for size in SIZES {
+            for scale in SCALES {
+                let label = format!("{} at {}x{}, scale {scale}", kind.name(), size[0], size[1]);
+                benches.push((label, kind, Bench::supply_at(kind, size, states, scale)));
+            }
+        }
+    }
+    benches
+}
+
+fn debug_texts<T: std::fmt::Debug>(items: Vec<T>) -> Vec<String> {
+    items.iter().map(|item| format!("{item:?}")).collect()
 }
 
 /// The texts a shape paints.
@@ -372,7 +527,7 @@ impl<S> Driver for Stage<S> {
 
     fn step(&mut self, events: Vec<Event>, dt: f64) {
         self.clock += dt;
-        let input = raw_input(STAGE_SIZE, 1.0, self.clock, events);
+        let input = raw_input(STAGE_SIZE, 1.0, self.clock, Modifiers::NONE, events);
         let Self {
             state, ctx, draw, ..
         } = self;
@@ -409,9 +564,35 @@ pub(crate) fn assert_laid_out<N: AsRef<str>>(driver: &impl Driver, region: Rect,
 mod tests {
     use eframe::egui::{Pos2, Rect, Vec2};
 
-    use super::{Bench, Driver, Stage, id};
+    use eframe::egui::Modifiers;
+
+    use super::{Bench, Driver, SCALES, SIZES, Stage, id, supply_benches};
     use crate::app::WaveformStatus;
+    use crate::app::supplies::{SupplyField, SupplyKind};
     use crate::devices::rigol::runtime::RigolCommand;
+
+    #[test]
+    fn the_supply_bench_opens_on_its_page_and_holds_modifiers() {
+        for kind in SupplyKind::ALL {
+            let mut bench = Bench::supply(kind, [1200.0, 740.0], &[]);
+            assert_eq!(bench.app.settings.selected_tab, kind.tab());
+            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
+            bench.report(kind, SupplyField::Voltage, 7.5);
+            bench.report_output(kind, false);
+            let data = bench.app.supply_data(kind).unwrap();
+            assert_eq!(
+                (data.value(SupplyField::Voltage), data.output_on),
+                (7.5, false)
+            );
+            bench.hold_modifiers(Modifiers::SHIFT);
+            bench.frame();
+            assert!(bench.ctx().input(|input| input.modifiers.shift));
+            let before = bench.ctx().input(|input| input.time);
+            bench.wait(3.0);
+            assert!((bench.ctx().input(|input| input.time) - before - 3.0).abs() < 1e-9);
+        }
+        assert_eq!(supply_benches(&[]).len(), 2 * SIZES.len() * SCALES.len());
+    }
 
     #[test]
     fn the_bench_drives_the_app_and_sees_its_commands() {

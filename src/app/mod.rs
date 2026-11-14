@@ -42,6 +42,8 @@ use crate::ui::theme;
 pub(crate) mod capture;
 pub(crate) mod consoles;
 pub(crate) mod demo;
+#[allow(dead_code)] // until Task 12
+pub(crate) mod supplies;
 
 pub use capture::DevOptions;
 
@@ -220,6 +222,8 @@ pub struct HomeControlApp {
     pub(crate) fnirsi_ovp_input: String,
     pub(crate) fnirsi_ocp_input: String,
     pub(crate) fnirsi_opp_input: String,
+    /// By `SupplyKind::index`: a snapshot arrived since this supply last connected.
+    pub(crate) supply_fresh: [bool; 2],
     // FNIRSI FNB58
     pub(crate) fnb58_runtime: Fnb58RuntimeHandle,
     pub(crate) fnb58_connection: ConnectionState,
@@ -344,6 +348,7 @@ impl HomeControlApp {
             fnirsi_ovp_input: String::new(),
             fnirsi_ocp_input: String::new(),
             fnirsi_opp_input: String::new(),
+            supply_fresh: [false; 2],
             fnb58_runtime,
             fnb58_connection: ConnectionState::Disconnected,
             fnb58_devices: Vec::new(),
@@ -1441,6 +1446,7 @@ impl HomeControlApp {
                             self.record("hanmatek", LogLevel::Error, message);
                         }
                         ConnectionState::Connected => {
+                            self.supply_fresh[supplies::SupplyKind::Hanmatek.index()] = false;
                             self.record("hanmatek", LogLevel::Info, "Connected");
                         }
                         ConnectionState::Disconnected => {
@@ -1461,6 +1467,7 @@ impl HomeControlApp {
                         self.seed_hanmatek_inputs(&snapshot);
                     }
                     self.hanmatek_snapshot = Some(snapshot);
+                    self.supply_fresh[supplies::SupplyKind::Hanmatek.index()] = true;
                     self.status = "Hanmatek status updated.".to_string();
                 }
                 HanmatekEvent::Notice(message) => {
@@ -1479,6 +1486,7 @@ impl HomeControlApp {
                             self.record("fnirsi", LogLevel::Error, message);
                         }
                         ConnectionState::Connected => {
+                            self.supply_fresh[supplies::SupplyKind::Fnirsi.index()] = false;
                             self.record("fnirsi", LogLevel::Info, "Connected");
                         }
                         ConnectionState::Disconnected => {
@@ -1510,6 +1518,7 @@ impl HomeControlApp {
                         self.seed_fnirsi_inputs(&snapshot);
                     }
                     self.fnirsi_snapshot = Some(snapshot);
+                    self.supply_fresh[supplies::SupplyKind::Fnirsi.index()] = true;
                     self.status = "IPS3608 status updated.".to_string();
                 }
                 FnirsiEvent::Notice(message) => {
