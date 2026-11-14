@@ -20,8 +20,8 @@ use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_SEMIBOLD, pale
 
 /// How long a tile stays armed after the first click.
 pub const ARM_SECS: f64 = 3.0;
-/// A second click on the armed tile sooner than this after the first only arms: a double click
-/// does not recall (deviation 6).
+/// A click on the armed tile less than this after the previous click on that tile does not recall
+/// and counts as the previous click (deviations 6 and 36): a burst of clicks never recalls.
 pub const ARM_MIN_GAP: f64 = 0.5;
 /// For this long after the page sent `SetOutput(true)` the output counts as on (deviation 29).
 pub const ON_SETTLE: f64 = 2.0;
@@ -60,6 +60,8 @@ pub fn still_armed(armed: Option<(usize, f64)>, now: f64) -> Option<(usize, f64)
 }
 
 /// What a click on tile `slot` (0 to 5) at `now` does: the new armed tile, and whether to recall.
+/// A click less than 0.5 s after the previous click on that tile does not recall (deviations 6
+/// and 36); it re-arms the tile at `now`, so the 3 s count from it.
 pub fn recall_click(
     armed: Option<(usize, f64)>,
     slot: usize,
@@ -74,7 +76,7 @@ pub fn recall_click(
             if now - at >= ARM_MIN_GAP {
                 (None, true)
             } else {
-                (Some((armed_slot, at)), false)
+                (Some((armed_slot, now)), false)
             }
         }
         _ => (Some((slot, now)), false),
@@ -399,15 +401,28 @@ mod tests {
         assert_eq!(recall_click(Some((2, 10.0)), 2, 10.5, true), (None, true));
         assert_eq!(recall_click(Some((2, 10.0)), 2, 11.0, true), (None, true));
         assert_eq!(recall_click(Some((2, 10.0)), 2, 13.0, true), (None, true));
-        // A double click only arms.
+        // A double click only arms, and the ignored click counts as the previous one (deviation 36;
+        // these two vectors and the two chains were changed and added by that ruling, after Task 10
+        // was committed with `(Some((2, 10.0)), false)` in both).
         assert_eq!(
             recall_click(Some((2, 10.0)), 2, 10.2, true),
-            (Some((2, 10.0)), false)
+            (Some((2, 10.2)), false)
         );
         assert_eq!(
             recall_click(Some((2, 10.0)), 2, 10.49, true),
-            (Some((2, 10.0)), false)
+            (Some((2, 10.49)), false)
         );
+        // A burst never recalls: arm at 10.0, ignored at 10.25 and 10.5, recall at 11.0.
+        let (armed, recall) = recall_click(Some((2, 10.0)), 2, 10.25, true);
+        assert_eq!((armed, recall), (Some((2, 10.25)), false));
+        let (armed, recall) = recall_click(armed, 2, 10.5, true);
+        assert_eq!((armed, recall), (Some((2, 10.5)), false));
+        assert_eq!(recall_click(armed, 2, 11.0, true), (None, true));
+        // The 3 s count from the ignored click: arm at 10.0, ignored at 10.3, recall at 13.2.
+        let (armed, recall) = recall_click(Some((2, 10.0)), 2, 10.3, true);
+        assert_eq!((armed, recall), (Some((2, 10.3)), false));
+        assert_eq!(still_armed(armed, 13.2), Some((2, 10.3)));
+        assert_eq!(recall_click(armed, 2, 13.2, true), (None, true));
         // After 3 s the arming is over: the click arms again.
         assert_eq!(
             recall_click(Some((2, 10.0)), 2, 13.01, true),
@@ -476,6 +491,29 @@ mod tests {
                     .map(|(slot, _)| slot),
                 Some(4)
             );
+        }
+    }
+
+    #[test]
+    fn a_burst_of_clicks_on_a_tile_never_recalls() {
+        for kind in SupplyKind::ALL {
+            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]); // the demo output is on
+            bench.click("supply.memory.3");
+            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
+            // Clicks 0.3 s apart (a click is three frames, 0.05 s): the third 0.6 s after the first.
+            for _ in 0..2 {
+                bench.wait(0.25);
+                bench.click("supply.memory.3");
+                assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
+                assert_eq!(
+                    armed(&bench, kind).map(|(slot, _)| slot),
+                    Some(2),
+                    "{kind:?}"
+                );
+            }
+            bench.wait(0.6);
+            bench.click("supply.memory.3");
+            assert_eq!(bench.sent_to(kind), ["RecallPreset(2)"], "{kind:?}");
         }
     }
 
