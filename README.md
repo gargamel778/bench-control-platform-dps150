@@ -27,16 +27,16 @@ and expanding beyond the currently tested macOS setup.
 - Export screenshots and waveform CSV files
 - Fetch and render live waveforms with multi-channel visibility
 - Use interactive time and voltage cursors for waveform inspection
-- Step the Focus channel's V/div from the plot toolbar or with the scroll
-  wheel over the plot; the "Screen" view shows the plot like the scope
-  screen (8 vertical divisions)
-- Step the timebase and trigger level from the control bar; Shift+scroll
-  (or horizontal scroll) over the plot steps the timebase, and the trigger
+- Step each channel's V/div on its tile, and the focus channel's with the
+  scroll wheel over the plot; the "Screen" view shows the plot like the
+  scope screen (8 vertical divisions)
+- Step the timebase and trigger level from the toolbar; Shift+scroll (or
+  horizontal scroll) over the plot steps the timebase, and the trigger
   level is marked in the plot
 - Send raw SCPI commands through the debug console
-- Run, stop, single, autoset, and trigger acquisition commands from an
-  always-visible control bar that also shows connection, run state, sample
-  rate, timebase, and trigger
+- Run, stop, single, autoset and force trigger from the toolbar, which also
+  shows the run state, timebase and trigger; the tab bar shows the
+  connection and sample rate
 - Keyboard shortcuts on the oscilloscope page (when no text field has focus):
   Space Run/Stop, S Single, F Force trigger, R refresh waveform, 1-4 toggle
   channel visibility, Esc disarm cursor
