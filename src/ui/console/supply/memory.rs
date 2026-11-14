@@ -372,6 +372,8 @@ fn draw_tile(ui: &mut Ui, rect: Rect, slot: usize, tile: &Tile, live: bool) -> (
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::{Event, Key};
+
     use crate::app::capture::DemoState;
     use crate::core::types::{AppTab, ConnectionState};
     use crate::ui::console::supply::pending::Pending;
@@ -681,6 +683,84 @@ mod tests {
                 ),
                 "{kind:?}"
             );
+        }
+    }
+
+    fn active(bench: &Bench, kind: SupplyKind) -> Option<SupplyField> {
+        bench.app.console.supplies[kind.index()].active
+    }
+
+    #[test]
+    fn a_recall_ends_the_set_and_limit_row_and_enter_sends_nothing_after_it() {
+        for kind in SupplyKind::ALL {
+            // Through the page: OVP stepped, Limit sent, Set stepped last (the active field).
+            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            bench.report_output(kind, false);
+            bench.frame();
+            bench.click_part("supply.set.ovp", "plus");
+            let at = now(&bench);
+            send_typed(&mut bench.app, kind, SupplyField::Current, 0.5, at);
+            bench.wait(1.0);
+            bench.click_part("supply.set.voltage", "plus");
+            assert_eq!(active(&bench, kind), Some(SupplyField::Voltage), "{kind:?}");
+            let _ = bench.sent_to(kind);
+            bench.wait(1.0);
+            bench.click("supply.memory.1");
+            assert_eq!(bench.sent_to(kind), ["RecallPreset(0)"], "{kind:?}");
+            assert_eq!(
+                pending(&bench, kind, SupplyField::Voltage),
+                None,
+                "{kind:?}"
+            );
+            assert_eq!(
+                pending(&bench, kind, SupplyField::Current),
+                None,
+                "{kind:?}"
+            );
+            assert_eq!(active(&bench, kind), None, "{kind:?}");
+            bench.frame();
+            bench.key(Key::Enter);
+            bench.frames(2);
+            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
+            assert!(
+                matches!(
+                    pending(&bench, kind, SupplyField::Ovp),
+                    Some(Pending::Edited(_))
+                ),
+                "{kind:?}"
+            );
+
+            // The recall itself (a click on a tile also ends the row by its press, deviation 28):
+            // an open text field of Set or Limit is closed and the field is no longer active.
+            for field in [SupplyField::Voltage, SupplyField::Current] {
+                let what = format!("{kind:?} {field:?}");
+                let name = format!("supply.set.{}", field.key());
+                let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+                bench.report_output(kind, false);
+                bench.frame();
+                bench.click_part(&name, "plus");
+                bench.wait(1.0);
+                bench.click_part(&name, "value");
+                bench.frame();
+                bench.step(vec![Event::Text("1".to_string())], 1.0 / 60.0);
+                let state = &bench.app.console.supplies[kind.index()];
+                assert!(
+                    state.edit.as_ref().is_some_and(|edit| edit.name == name),
+                    "{what}"
+                );
+                assert_eq!(state.active, Some(field), "{what}");
+                let at = now(&bench);
+                click_tile(&mut bench.app, kind, 0, at);
+                assert_eq!(bench.sent_to(kind), ["RecallPreset(0)"], "{what}");
+                let state = &bench.app.console.supplies[kind.index()];
+                assert!(state.edit.is_none(), "{what}");
+                assert_eq!(state.active, None, "{what}");
+                assert_eq!(pending(&bench, kind, field), None, "{what}");
+                bench.frames(2);
+                bench.key(Key::Enter);
+                bench.frames(2);
+                assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{what}");
+            }
         }
     }
 

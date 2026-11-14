@@ -822,6 +822,41 @@ mod tests {
     }
 
     #[test]
+    fn an_ignored_click_on_the_switch_counts_as_the_previous_one() {
+        for kind in SupplyKind::ALL {
+            // Reported on, no readback. A click is three frames (0.05 s): "x s after the click
+            // before" is a wait of x - 0.05 s and a click.
+            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            bench.click("supply.output");
+            assert_eq!(bench.sent_to(kind), ["SetOutput(false)"], "{kind:?}");
+            // 0.2 s after: ignored.
+            bench.wait(0.15);
+            bench.click("supply.output");
+            assert_eq!(
+                bench.sent_to(kind),
+                Vec::<String>::new(),
+                "{kind:?} at 0.2 s"
+            );
+            // 0.4 s after the ignored click, 0.6 s after the first: ignored as well (deviation 27).
+            bench.wait(0.35);
+            bench.click("supply.output");
+            assert_eq!(
+                bench.sent_to(kind),
+                Vec::<String>::new(),
+                "{kind:?} at 0.6 s"
+            );
+            // 0.6 s after that one: sent once more.
+            bench.wait(0.55);
+            bench.click("supply.output");
+            assert_eq!(
+                bench.sent_to(kind),
+                ["SetOutput(false)"],
+                "{kind:?} at 1.2 s"
+            );
+        }
+    }
+
+    #[test]
     fn the_output_switch_does_nothing_while_the_supply_is_not_live() {
         for kind in SupplyKind::ALL {
             let mut bench = Bench::supply(kind, [1440.0, 900.0], &[DemoState::SupplyOff]);

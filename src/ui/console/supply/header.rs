@@ -374,6 +374,35 @@ mod tests {
     }
 
     #[test]
+    fn connected_with_only_the_snapshot_of_the_previous_connection_shows_no_chips() {
+        use crate::devices::fnirsi::runtime::FnirsiEvent;
+        use crate::devices::hanmatek::runtime::HanmatekEvent;
+        for kind in SupplyKind::ALL {
+            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            // The worker announces a connection and no snapshot follows (deviation 31).
+            let connected = ConnectionState::Connected;
+            match kind {
+                SupplyKind::Hanmatek => bench
+                    .hanmatek_events
+                    .send(HanmatekEvent::ConnectionStateChanged(connected))
+                    .unwrap(),
+                SupplyKind::Fnirsi => bench
+                    .fnirsi_events
+                    .send(FnirsiEvent::ConnectionStateChanged(connected))
+                    .unwrap(),
+            }
+            bench.frames(2);
+            assert!(bench.app.supply_data(kind).is_some(), "{kind:?}");
+            assert!(!bench.app.supply_live(kind), "{kind:?}");
+            let header = model(&bench.app, kind);
+            assert_eq!(header.state, "Connected", "{kind:?}");
+            assert_eq!((header.mode, header.protection), (None, None), "{kind:?}");
+            assert!(!bench.shown("supply.header.mode"), "{kind:?}");
+            assert!(!bench.shown("supply.header.protection"), "{kind:?}");
+        }
+    }
+
+    #[test]
     fn the_header_buttons_send_what_the_table_says() {
         for kind in SupplyKind::ALL {
             let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);

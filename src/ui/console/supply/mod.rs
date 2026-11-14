@@ -201,7 +201,8 @@ fn sendable(value: f64, spec: &FieldSpec) -> Option<f64> {
     Some(if kept == 0.0 { 0.0 } else { kept })
 }
 
-/// Sends `value` as `field` if it passes `sendable`: then `Sent`, else nothing is pending.
+/// Sends `value` as `field` if it passes `sendable`: then `Sent`. If not, nothing is sent and an
+/// `Edited` value of the field is dropped; a `Sent` one keeps its 3 s check.
 fn send_checked(
     app: &mut HomeControlApp,
     kind: SupplyKind,
@@ -210,11 +211,17 @@ fn send_checked(
     now: f64,
 ) {
     let spec = spec_of(app, kind, field);
-    let state = sendable(value, &spec).map(|value| {
-        app.supply_act(kind, SupplyAction::Set(field, value));
-        Pending::Sent { value, at: now }
-    });
-    ui_of(app, kind).pending[field.index()] = state;
+    let slot = match sendable(value, &spec) {
+        Some(value) => {
+            app.supply_act(kind, SupplyAction::Set(field, value));
+            Some(Pending::Sent { value, at: now })
+        }
+        None => match ui_of(app, kind).pending[field.index()] {
+            sent @ Some(Pending::Sent { .. }) => sent,
+            _ => None,
+        },
+    };
+    ui_of(app, kind).pending[field.index()] = slot;
 }
 
 // The four operations on a field. Each does nothing unless the supply is live.
@@ -258,7 +265,8 @@ pub(crate) fn apply_field(
 }
 
 /// A typed value: sent at once, state `Sent`. The caller has it from `values::typed`; a value that
-/// fails the check of `apply_field` all the same is not sent and nothing becomes pending.
+/// fails the check of `apply_field` all the same is not sent; an `Edited` value of the field is
+/// dropped, a `Sent` one stays.
 pub(crate) fn send_typed(
     app: &mut HomeControlApp,
     kind: SupplyKind,
@@ -505,6 +513,80 @@ mod tests {
         let mut bench = Bench::supply(ips, [1440.0, 900.0], &[]);
         send_typed(&mut bench.app, ips, SupplyField::Current, 8.1, 0.0);
         assert_eq!(bench.sent_to(ips), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_value_just_above_the_limit_goes_out_as_exactly_the_limit() {
+        for kind in SupplyKind::ALL {
+            for field in SupplyField::ALL {
+                let command = match field {
+                    SupplyField::Voltage => "SetVoltage",
+                    SupplyField::Current => "SetCurrent",
+                    SupplyField::Ovp => "SetOvp",
+                    SupplyField::Ocp => "SetOcp",
+                    SupplyField::Opp => "SetOpp",
+                };
+                let what = format!("{kind:?} {field:?}");
+                let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+                let spec = spec_of(&bench.app, kind, field);
+                // HM310T 30 V, 10 A, 300 W; the demo IPS3608 36 V, 8 A, 295.2 W.
+                let expected = format!("{command}({:?})", spec.max as f32);
+                let above = spec.max + 0.4 * spec.resolution;
+
+                send_typed(&mut bench.app, kind, field, above, 0.0);
+                assert_eq!(bench.sent_to(kind), [expected.clone()], "{what} typed");
+                assert_eq!(
+                    pending(&bench, kind, field).map(Pending::value),
+                    Some(spec.max),
+                    "{what} typed"
+                );
+
+                let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+                bench.app.console.supplies[kind.index()].pending[field.index()] =
+                    Some(Pending::Edited(above));
+                apply_field(&mut bench.app, kind, field, 0.0);
+                assert_eq!(bench.sent_to(kind), [expected], "{what} applied");
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_value_leaves_a_sent_value_of_its_field() {
+        for kind in SupplyKind::ALL {
+            let (_, text, command) = up(kind);
+            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            step_field(
+                &mut bench.app,
+                kind,
+                SupplyField::Voltage,
+                1,
+                StepSize::Normal,
+            );
+            let now = bench.ctx().input(|input| input.time);
+            apply_field(&mut bench.app, kind, SupplyField::Voltage, now);
+            assert_eq!(bench.sent_to(kind), [command]);
+            let sent = pending(&bench, kind, SupplyField::Voltage);
+            assert!(matches!(sent, Some(Pending::Sent { at, .. }) if at == now));
+
+            let max = spec_of(&bench.app, kind, SupplyField::Voltage).max;
+            bench.frame();
+            let later = bench.ctx().input(|input| input.time);
+            for bad in [max + 1.0, -0.01, f64::NAN] {
+                send_typed(&mut bench.app, kind, SupplyField::Voltage, bad, later);
+                assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{bad}");
+                assert_eq!(pending(&bench, kind, SupplyField::Voltage), sent, "{bad}");
+            }
+
+            bench.wait(3.1);
+            bench.frames(3);
+            assert_eq!(pending(&bench, kind, SupplyField::Voltage), None);
+            let expected = format!(
+                "{} did not confirm the voltage setpoint {text} within 3 s",
+                kind.name()
+            );
+            assert_eq!(warnings(&bench), [expected]);
+            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
+        }
     }
 
     const REGIONS: [&str; 5] = [
