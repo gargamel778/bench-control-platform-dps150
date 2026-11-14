@@ -3,12 +3,15 @@
 pub mod header;
 pub mod layout;
 pub mod readouts;
+pub mod side;
+
+use std::time::Duration;
 
 use eframe::egui::{self, Context, Frame};
 
 use crate::app::HomeControlApp;
 use crate::core::types::ConnectionState;
-use crate::ui::console::arming;
+use crate::ui::console::arming::{self, ARM_SECS};
 use crate::ui::console::theme::palette;
 use crate::ui::console::widgets::{Edges, region};
 
@@ -47,6 +50,19 @@ impl MeterUi {
 /// The FNB58 page: fixed regions, each in its own child `Ui`. Later tasks fill them.
 pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     app.console.meter.begin_show(ctx.cumulative_pass_nr());
+    let now = ctx.input(|input| input.time);
+    let connected = app.fnb58_connection == ConnectionState::Connected;
+    let meter = &mut app.console.meter;
+    // Reset stays armed only while the meter is connected (deviation 5), for at most `ARM_SECS`.
+    if !connected {
+        meter.reset_armed = None;
+    }
+    meter.reset_armed = arming::still_armed(meter.reset_armed, now);
+    if let Some(at) = meter.reset_armed {
+        // Just past the end, so that the frame sees the arming over.
+        let left = (at + ARM_SECS - now).max(0.0) + 0.01;
+        ctx.request_repaint_after(Duration::from_secs_f64(left));
+    }
     let p = palette();
     egui::CentralPanel::default()
         .frame(Frame::new().fill(p.bg1))
@@ -76,7 +92,9 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
                 |ui| readouts::show(app, ui, size),
             );
             region(ui, r.trend, "meter.region.trend", p.bg1, none, |_| {});
-            region(ui, r.side, "meter.region.side", p.bg1, left, |_| {});
+            region(ui, r.side, "meter.region.side", p.bg1, left, |ui| {
+                side::show(app, ui)
+            });
         });
 }
 
@@ -108,6 +126,24 @@ pub(crate) fn record_click(app: &mut HomeControlApp, now: f64) {
     } else if app.fnb58_connection == ConnectionState::Connected {
         app.start_fnb58_recording();
     }
+}
+
+/// A click on Reset at `now`: nothing unless connected; else `arming::arm_click` on `reset_armed`
+/// (deviation 3), and on act `reset_fnb58_totals()`.
+pub(crate) fn reset_click(app: &mut HomeControlApp, now: f64) {
+    if app.fnb58_connection != ConnectionState::Connected {
+        return;
+    }
+    let (armed, act) = arming::arm_click(app.console.meter.reset_armed, now);
+    app.console.meter.reset_armed = armed;
+    if act {
+        app.reset_fnb58_totals();
+    }
+}
+
+/// A click on Scan: `refresh_fnb58_devices()`, whatever the connection (deviation 8).
+pub(crate) fn scan_click(app: &mut HomeControlApp) {
+    app.refresh_fnb58_devices();
 }
 
 #[cfg(test)]

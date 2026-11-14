@@ -88,6 +88,8 @@ pub enum Look {
     Selected,
     /// Red: a button that ends something ("Stop recording").
     Danger,
+    /// Amber: a button armed by a first click that acts on the second ("Click again").
+    Armed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -292,6 +294,7 @@ fn paint_button(ui: &Ui, rect: Rect, response: &Response, look: Look, radius: u8
         Look::Plain => (p.bg2, p.line, p.text),
         Look::Selected => (p.sel_bg, p.sel_line, p.sel_text),
         Look::Danger => (p.bad_bg, p.bad_line, p.bad),
+        Look::Armed => (p.warn_bg, p.warn, p.warn),
     };
     ui.painter().rect(
         rect,
@@ -312,8 +315,13 @@ pub fn button(ui: &mut Ui, name: &str, text: &str, width: f32, look: Look) -> Re
 }
 
 pub fn small_button(ui: &mut Ui, name: &str, text: &str, width: f32) -> Response {
+    small_button_look(ui, name, text, width, Look::Plain)
+}
+
+/// A small button in `look`: 22 high, `width` wide.
+pub fn small_button_look(ui: &mut Ui, name: &str, text: &str, width: f32, look: Look) -> Response {
     let (rect, response) = simple(ui, name, vec2(width, 22.0));
-    let color = paint_button(ui, rect, &response, Look::Plain, 5);
+    let color = paint_button(ui, rect, &response, look, 5);
     let galley = fitted(ui, text, theme::font(UI_MEDIUM, 11.0), color, width - 8.0);
     paint_centered(ui, rect, galley);
     response

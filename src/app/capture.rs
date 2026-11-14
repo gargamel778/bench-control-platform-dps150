@@ -68,11 +68,13 @@ pub enum DemoState {
     MeterWide,
     /// The meter's trend is empty.
     MeterCleared,
+    /// Reset of the meter's session totals is armed at time 0.
+    MeterArmed,
 }
 
 impl DemoState {
     /// The `HCP_STATE` token of every state.
-    pub const ALL: [(&'static str, DemoState); 21] = [
+    pub const ALL: [(&'static str, DemoState); 22] = [
         ("scope-off", DemoState::ScopeOff),
         ("scope-failed", DemoState::ScopeFailed),
         ("no-channel", DemoState::NoChannel),
@@ -94,6 +96,7 @@ impl DemoState {
         ("meter-idle", DemoState::MeterIdle),
         ("meter-wide", DemoState::MeterWide),
         ("meter-cleared", DemoState::MeterCleared),
+        ("meter-armed", DemoState::MeterArmed),
     ];
 }
 

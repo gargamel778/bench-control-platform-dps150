@@ -655,6 +655,7 @@ pub(crate) fn apply_states(app: &mut HomeControlApp, states: &[DemoState]) {
             }
             DemoState::MeterWide => apply_meter_wide(app),
             DemoState::MeterCleared => app.fnb58_history.clear(),
+            DemoState::MeterArmed => app.console.meter.reset_armed = Some(0.0),
         }
     }
 }
@@ -898,6 +899,13 @@ mod tests {
             meter_app(&[DemoState::MeterCleared])
                 .fnb58_history
                 .is_empty()
+        );
+        assert_eq!(
+            meter_app(&[DemoState::MeterArmed])
+                .console
+                .meter
+                .reset_armed,
+            Some(0.0)
         );
     }
 

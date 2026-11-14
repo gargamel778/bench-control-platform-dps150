@@ -1,10 +1,8 @@
 //! The right column of a supply page: Protection, Connection and Device.
 
 use eframe::egui::{
-    Align, Color32, DragValue, FontId, Galley, Layout, Rect, Sense, TextEdit, Ui, UiBuilder, pos2,
-    vec2,
+    Align, Color32, DragValue, FontId, Layout, Rect, Sense, TextEdit, Ui, UiBuilder, pos2, vec2,
 };
-use std::sync::Arc;
 
 use super::setpoint;
 use super::{NOT_CONNECTED, connect_or_disconnect, header, paint_from};
@@ -13,7 +11,9 @@ use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind};
 use crate::devices::fnirsi::model::FnirsiSnapshot;
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, MONO, UI, UI_SEMIBOLD, palette};
-use crate::ui::console::widgets::{self, Chip, ChipKind, Dot, slot};
+use crate::ui::console::widgets::{
+    self, Chip, ChipKind, Dot, KV_LABEL, Rows, cut_row, kv_row, section_header, slot,
+};
 
 /// Space left and right inside a section.
 const PAD_X: f32 = 12.0;
@@ -26,10 +26,6 @@ const PROTECTION_ROW: f32 = 30.0;
 const PROTECTION_LABEL: f32 = 40.0;
 /// A row of a label and a value.
 const KV_ROW: f32 = 24.0;
-/// The slot of the label of a key-value row.
-const KV_LABEL: f32 = 96.0;
-/// Between the label slot and the value of a key-value row.
-const KV_GAP: f32 = 12.0;
 const FIELD_ROW: f32 = 30.0;
 /// The slot of `Port`, `Path`, `Baud`, `Timeout`.
 const FIELD_LABEL: f32 = 58.0;
@@ -137,20 +133,6 @@ pub fn buzzer(app: &HomeControlApp) -> Option<bool> {
         .and_then(|snapshot| snapshot.buzzer_enabled)
 }
 
-/// Hands out the rows of the column from the top.
-struct Rows {
-    x: std::ops::RangeInclusive<f32>,
-    y: f32,
-}
-
-impl Rows {
-    fn next(&mut self, height: f32) -> Rect {
-        let rect = Rect::from_x_y_ranges(self.x.clone(), self.y..=self.y + height);
-        self.y += height;
-        rect
-    }
-}
-
 /// The column in `ui.max_rect()`: Protection, Connection and Device, one below the other.
 pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind) {
     let area = ui.max_rect();
@@ -158,14 +140,10 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind) {
         x: area.left() + PAD_X..=area.right() - PAD_X,
         y: area.top(),
     };
-    let separator = |ui: &Ui, y: f32| {
-        let stroke = eframe::egui::Stroke::new(1.0, palette().line);
-        ui.painter().hline(area.x_range(), y - 0.5, stroke);
-    };
     protection(app, ui, kind, &mut rows);
-    separator(ui, rows.y);
+    widgets::separator(ui, area.x_range(), rows.y);
     connection(app, ui, kind, &mut rows);
-    separator(ui, rows.y);
+    widgets::separator(ui, area.x_range(), rows.y);
     device(app, ui, kind, &mut rows);
 }
 
@@ -407,7 +385,11 @@ fn device(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Ro
     for row in device_rows(app, kind) {
         let rect = rows.next(KV_ROW);
         if row.cut {
-            cut_row(ui, rect, &row, color);
+            // A value the supply reports as text (the IPS3608's model): it may be cut and shows in
+            // full on hover.
+            let value = row.value.as_str();
+            let name = "supply.side.model";
+            cut_row(ui, rect, name, row.label, value, Some(value), color);
         } else {
             kv_row(ui, rect, row.label, &row.value, mono(), color);
         }
@@ -416,24 +398,6 @@ fn device(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Ro
         buzzer_row(app, ui, rows.next(KV_ROW), live);
     }
     rows.next(SECTION_END);
-}
-
-/// A row whose value the supply reports as text (the IPS3608's model): the value may be cut and
-/// shows in full on hover, as `supply.side.model`.
-fn cut_row(ui: &mut Ui, rect: Rect, row: &DeviceRow, color: Color32) {
-    let p = palette();
-    let value = row.value.as_str();
-    let galley = controls::fitted(ui, row.label, theme::font(UI, 12.0), p.text3, KV_LABEL);
-    paint_from(ui, rect, galley);
-    let value_rect = Rect::from_x_y_ranges(
-        rect.left() + KV_LABEL + KV_GAP..=rect.right(),
-        rect.y_range(),
-    );
-    let galley = controls::cut(ui, value, mono(), color, value_rect.width());
-    paint_to(ui, value_rect, galley);
-    let name = controls::id("supply.side.model");
-    ui.interact(value_rect, name, Sense::hover());
-    tip(ui, &[name], Some(value));
 }
 
 /// The buzzer of the HM310T: a switch while the supply exposes it, else a text.
@@ -460,38 +424,6 @@ fn buzzer_row(app: &mut HomeControlApp, ui: &mut Ui, rect: Rect, live: bool) {
     tip(ui, &[controls::id("supply.buzzer")], off);
 }
 
-/// A section label at the left of `rect`, and `chip` at its right, registered as its name.
-fn section_header(ui: &mut Ui, rect: Rect, label: &str, chip: Option<(&str, &Chip)>) {
-    let mut child = ui.new_child(
-        UiBuilder::new()
-            .id_salt(("supply.side.section", label))
-            .max_rect(rect)
-            .layout(Layout::left_to_right(Align::Center)),
-    );
-    controls::section_label(&mut child, label);
-    let Some((name, chip)) = chip else {
-        return;
-    };
-    let mut child = ui.new_child(
-        UiBuilder::new()
-            .id_salt(name)
-            .max_rect(rect)
-            .layout(Layout::right_to_left(Align::Center)),
-    );
-    widgets::chip(&mut child, chip);
-    ui.interact(child.min_rect(), controls::id(name), Sense::hover());
-}
-
-/// A label at the left of `rect` and `value` at its right.
-fn kv_row(ui: &Ui, rect: Rect, label: &str, value: &str, font: FontId, color: Color32) {
-    let p = palette();
-    let galley = controls::fitted(ui, label, theme::font(UI, 12.0), p.text3, KV_LABEL);
-    paint_from(ui, rect, galley);
-    let width = rect.width() - KV_LABEL - KV_GAP;
-    let galley = controls::fitted(ui, value, font, color, width);
-    paint_to(ui, rect, galley);
-}
-
 fn mono() -> FontId {
     theme::font(MONO, 12.0)
 }
@@ -500,15 +432,6 @@ fn mono() -> FontId {
 fn value_color(live: bool) -> Color32 {
     let p = palette();
     if live { p.text } else { p.text3 }
-}
-
-/// `galley` vertically centred in `rect`, ending at its right edge.
-fn paint_to(ui: &Ui, rect: Rect, galley: Arc<Galley>) {
-    let pos = pos2(
-        rect.right() - galley.size().x,
-        rect.center().y - galley.size().y / 2.0,
-    );
-    ui.painter().galley(pos, galley, palette().text);
 }
 
 #[cfg(test)]

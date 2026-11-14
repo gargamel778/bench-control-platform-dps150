@@ -1,10 +1,11 @@
 //! Small shared pieces of the new interface.
 
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align, Color32, CornerRadius, Galley, Layout, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder,
-    Vec2, pos2, vec2,
+    Align, Color32, CornerRadius, FontId, Galley, Layout, Rangef, Rect, Sense, Stroke, StrokeKind,
+    Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
 use super::controls::{self, tip};
@@ -16,6 +17,11 @@ pub const NOT_CONNECTED: &str = "Not connected";
 /// Space inside a connection box at its ends, and between its parts.
 const BOX_INSET: f32 = 9.0;
 const BOX_GAP: f32 = 7.0;
+
+/// The slot of the label of a key-value row of a right column.
+pub(crate) const KV_LABEL: f32 = 96.0;
+/// Between the label slot and the value of a key-value row.
+pub(crate) const KV_GAP: f32 = 12.0;
 
 /// Connection state of an instrument, drawn as a dot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +163,93 @@ pub fn slot(
 pub(crate) fn paint_from(ui: &Ui, rect: Rect, galley: Arc<Galley>) {
     let pos = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
     ui.painter().galley(pos, galley, palette().text);
+}
+
+/// `galley` vertically centred in `rect`, ending at its right edge.
+pub(crate) fn paint_to(ui: &Ui, rect: Rect, galley: Arc<Galley>) {
+    let pos = pos2(
+        rect.right() - galley.size().x,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter().galley(pos, galley, palette().text);
+}
+
+/// Hands out the rows of a right column from the top.
+pub(crate) struct Rows {
+    pub(crate) x: RangeInclusive<f32>,
+    pub(crate) y: f32,
+}
+
+impl Rows {
+    pub(crate) fn next(&mut self, height: f32) -> Rect {
+        let rect = Rect::from_x_y_ranges(self.x.clone(), self.y..=self.y + height);
+        self.y += height;
+        rect
+    }
+}
+
+/// The 1 px line across `x` between two sections of a right column, the upper one ending at `y`.
+pub(crate) fn separator(ui: &Ui, x: Rangef, y: f32) {
+    let stroke = Stroke::new(1.0, palette().line);
+    ui.painter().hline(x, y - 0.5, stroke);
+}
+
+/// A section label at the left of `rect`, and `chip` at its right, registered as its name.
+pub(crate) fn section_header(ui: &mut Ui, rect: Rect, label: &str, chip: Option<(&str, &Chip)>) {
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .id_salt(("side.section", label))
+            .max_rect(rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    controls::section_label(&mut child, label);
+    let Some((name, chip)) = chip else {
+        return;
+    };
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .id_salt(name)
+            .max_rect(rect)
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    self::chip(&mut child, chip);
+    ui.interact(child.min_rect(), controls::id(name), Sense::hover());
+}
+
+/// A label at the left of `rect` and `value` at its right.
+pub(crate) fn kv_row(ui: &Ui, rect: Rect, label: &str, value: &str, font: FontId, color: Color32) {
+    let p = palette();
+    let galley = controls::fitted(ui, label, theme::font(UI, 12.0), p.text3, KV_LABEL);
+    paint_from(ui, rect, galley);
+    let width = rect.width() - KV_LABEL - KV_GAP;
+    let galley = controls::fitted(ui, value, font, color, width);
+    paint_to(ui, rect, galley);
+}
+
+/// A key-value row whose `value` (`MONO` 12) may be cut: a text an instrument reports, a file
+/// name. The value is registered as the control `name` and shows `hover` on hover.
+pub(crate) fn cut_row(
+    ui: &Ui,
+    rect: Rect,
+    name: &str,
+    label: &str,
+    value: &str,
+    hover: Option<&str>,
+    color: Color32,
+) {
+    let p = palette();
+    let galley = controls::fitted(ui, label, theme::font(UI, 12.0), p.text3, KV_LABEL);
+    paint_from(ui, rect, galley);
+    let value_rect = Rect::from_x_y_ranges(
+        rect.left() + KV_LABEL + KV_GAP..=rect.right(),
+        rect.y_range(),
+    );
+    let font = theme::font(MONO, 12.0);
+    let galley = controls::cut(ui, value, font, color, value_rect.width());
+    paint_to(ui, value_rect, galley);
+    let id = controls::id(name);
+    ui.interact(value_rect, id, Sense::hover());
+    tip(ui, &[id], hover);
 }
 
 /// The connection box of a page header in `rect`, registered as the control `name`: `dot`, the
