@@ -7,8 +7,9 @@ pub mod axis;
 pub mod controls;
 pub mod format;
 pub mod logs;
+#[allow(dead_code)] // until Task 9
+pub mod meter;
 pub mod scope;
-pub mod standin;
 pub mod status_bar;
 pub mod supply;
 pub mod tab_bar;
@@ -36,6 +37,7 @@ pub struct ConsoleState {
     pub scope: scope::ScopeUi,
     /// The supply pages, by `SupplyKind::index`.
     pub supplies: [supply::SupplyUi; 2],
+    pub meter: meter::MeterUi,
     /// Frames in which the oscilloscope shortcuts are still skipped after a
     /// Tab press.
     shortcut_pause: usize,
@@ -81,7 +83,9 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
         AppTab::Rigol => scope::show(app, ctx),
         AppTab::Hanmatek => supply::show(app, ctx, SupplyKind::Hanmatek),
         AppTab::Fnirsi => supply::show(app, ctx, SupplyKind::Fnirsi),
-        _ => standin::show(app, ctx),
+        AppTab::Fnb58 => meter::show(app, ctx),
+        // `console_tab` has mapped `Overview` to `Rigol` above: not reached.
+        AppTab::Overview => {}
     }
 }
 
