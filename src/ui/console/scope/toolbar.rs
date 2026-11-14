@@ -376,7 +376,8 @@ fn draw(app: &mut BenchControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item
             tip(ui, &[controls::id("scope.source")], off);
         }
         Item::Slope => {
-            let paint: [&dyn Fn(&Painter, Rect, Color32); 3] = [
+            type SlopeIcon<'a> = &'a dyn Fn(&Painter, Rect, Color32);
+            let paint: [SlopeIcon<'_>; 3] = [
                 &|painter, rect, color| edge(painter, rect, color, SLOPE_ICONS[0]),
                 &|painter, rect, color| edge(painter, rect, color, SLOPE_ICONS[1]),
                 &|painter, rect, color| edge(painter, rect, color, SLOPE_ICONS[2]),

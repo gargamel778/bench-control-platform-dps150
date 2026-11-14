@@ -236,8 +236,8 @@ pub fn scene(app: &BenchControlApp, rect: Rect) -> Scene {
     let focus_channel = app.rigol_waveform_channel;
     // The plot coordinates: the base screen of the time axis, and how each
     // drawn channel maps volts to y.
-    let (view, base, mapping): (Option<View>, Option<View>, Vec<(u8, Option<Vertical>)>) = if screen
-    {
+    type ChannelMappings = Vec<(u8, Option<Vertical>)>;
+    let (view, base, mapping): (Option<View>, Option<View>, ChannelMappings) = if screen {
         let base = app.primary_rigol_waveform().and_then(View::screen);
         let mapping = waveforms
             .iter()

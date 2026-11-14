@@ -108,7 +108,7 @@ pub enum RigolCommand {
 #[derive(Debug, Clone)]
 pub enum RigolEvent {
     ConnectionStateChanged(ConnectionState),
-    SnapshotUpdated(RigolSnapshot),
+    SnapshotUpdated(Box<RigolSnapshot>),
     WaveformsUpdated(Vec<RigolWaveform>),
     WaveformError(String),
     ScreenshotFetched(Vec<u8>),
@@ -624,14 +624,14 @@ fn with_configured_scope<F>(
         match connect_scope(&config).and_then(|mut scope| action(&mut scope)) {
             Ok(message) => {
                 emit(sender, repaint_ctx, RigolEvent::Notice(message));
-                if state.connected {
-                    if let Err(error) = emit_snapshot(state, sender, repaint_ctx) {
-                        emit(
-                            sender,
-                            repaint_ctx,
-                            RigolEvent::Notice(format!("Readback failed: {error}")),
-                        );
-                    }
+                if state.connected
+                    && let Err(error) = emit_snapshot(state, sender, repaint_ctx)
+                {
+                    emit(
+                        sender,
+                        repaint_ctx,
+                        RigolEvent::Notice(format!("Readback failed: {error}")),
+                    );
                 }
             }
             Err(error) => emit(sender, repaint_ctx, RigolEvent::Notice(error.to_string())),
@@ -658,7 +658,11 @@ fn emit_snapshot(
     if let Some(config) = state.config.as_ref() {
         let snapshot =
             read_status_snapshot(config, state.identity.clone(), &state.measurement_slots)?;
-        emit(sender, repaint_ctx, RigolEvent::SnapshotUpdated(snapshot));
+        emit(
+            sender,
+            repaint_ctx,
+            RigolEvent::SnapshotUpdated(Box::new(snapshot)),
+        );
         Ok(())
     } else {
         Ok(())

@@ -796,7 +796,7 @@ impl BenchControlApp {
         if self
             .rigol_console_cmd_history
             .last()
-            .map_or(true, |last| last != cmd)
+            .is_none_or(|last| last != cmd)
         {
             self.rigol_console_cmd_history.push(cmd.to_string());
         }
@@ -895,38 +895,38 @@ impl BenchControlApp {
     fn seed_rigol_inputs(&mut self, snapshot: &RigolSnapshot) {
         for channel in &snapshot.channels {
             if let Some(index) = rigol_channel_index(channel.channel) {
-                if self.rigol_channel_scale_inputs[index].is_empty() {
-                    if let Some(value) = channel.scale_volts.value {
-                        self.rigol_channel_scale_inputs[index] = format_compact_number(value);
-                    }
+                if self.rigol_channel_scale_inputs[index].is_empty()
+                    && let Some(value) = channel.scale_volts.value
+                {
+                    self.rigol_channel_scale_inputs[index] = format_compact_number(value);
                 }
-                if self.rigol_channel_offset_inputs[index].is_empty() {
-                    if let Some(value) = channel.offset_volts.value {
-                        self.rigol_channel_offset_inputs[index] = format_compact_number(value);
-                    }
+                if self.rigol_channel_offset_inputs[index].is_empty()
+                    && let Some(value) = channel.offset_volts.value
+                {
+                    self.rigol_channel_offset_inputs[index] = format_compact_number(value);
                 }
             }
         }
 
-        if self.rigol_timebase_scale_input.is_empty() {
-            if let Some(value) = snapshot.timebase.scale_seconds.value {
-                self.rigol_timebase_scale_input = format_compact_number(value);
-            }
+        if self.rigol_timebase_scale_input.is_empty()
+            && let Some(value) = snapshot.timebase.scale_seconds.value
+        {
+            self.rigol_timebase_scale_input = format_compact_number(value);
         }
-        if self.rigol_timebase_offset_input.is_empty() {
-            if let Some(value) = snapshot.timebase.offset_seconds.value {
-                self.rigol_timebase_offset_input = format_compact_number(value);
-            }
+        if self.rigol_timebase_offset_input.is_empty()
+            && let Some(value) = snapshot.timebase.offset_seconds.value
+        {
+            self.rigol_timebase_offset_input = format_compact_number(value);
         }
-        if self.rigol_trigger_level_input.is_empty() {
-            if let Some(value) = snapshot.trigger.level_volts.value {
-                self.rigol_trigger_level_input = format_compact_number(value);
-            }
+        if self.rigol_trigger_level_input.is_empty()
+            && let Some(value) = snapshot.trigger.level_volts.value
+        {
+            self.rigol_trigger_level_input = format_compact_number(value);
         }
-        if let Some(source) = snapshot.trigger.source.value.as_ref() {
-            if let Some(channel) = parse_channel_token(&source.to_string()) {
-                self.rigol_trigger_source_channel = channel;
-            }
+        if let Some(source) = snapshot.trigger.source.value.as_ref()
+            && let Some(channel) = parse_channel_token(&source.to_string())
+        {
+            self.rigol_trigger_source_channel = channel;
         }
     }
 
@@ -1411,7 +1411,7 @@ impl BenchControlApp {
                         self.rigol_waveform_error = None;
                         self.rigol_waveform_cursor_target = None;
                     }
-                    self.rigol_snapshot = Some(snapshot);
+                    self.rigol_snapshot = Some(*snapshot);
                 }
                 RigolEvent::WaveformsUpdated(waveforms) => {
                     for waveform in waveforms {
@@ -2148,16 +2148,14 @@ impl eframe::App for BenchControlApp {
                                 )
                                 .on_hover_text("Restore layout from this profile")
                                 .clicked()
-                            {
-                                if let Some(layouts) =
+                                && let Some(layouts) =
                                     self.settings.layout_profiles.load_from_slot(slot).cloned()
-                                {
-                                    self.settings.card_layouts = layouts;
-                                    self.card_layout_force_reposition = true;
-                                    self.startup_layout = None;
-                                    ui::card_layout::reset_card_windows(ui.ctx());
-                                    self.mark_settings_dirty();
-                                }
+                            {
+                                self.settings.card_layouts = layouts;
+                                self.card_layout_force_reposition = true;
+                                self.startup_layout = None;
+                                ui::card_layout::reset_card_windows(ui.ctx());
+                                self.mark_settings_dirty();
                             }
                         });
                     });

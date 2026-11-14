@@ -776,9 +776,7 @@ fn open_field(
 ) -> Option<f64> {
     let p = palette();
     let field = id(name).with("edit");
-    let Some(typing) = edit.as_mut().filter(|edit| edit.name == name) else {
-        return None;
-    };
+    let typing = edit.as_mut().filter(|edit| edit.name == name)?;
     let (escape, enter, pressed_at) = ui.input(|input| {
         let pressed = input.pointer.any_pressed();
         (

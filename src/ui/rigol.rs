@@ -1234,14 +1234,14 @@ pub(crate) fn render_waveform_plot(
                 }
                 render_plot_cursors(plot_ui, time_cursors, voltage_cursors, active_cursor);
 
-                if let Some(target) = active_cursor {
-                    if let Some(pointer) = plot_ui.pointer_coordinate() {
-                        let response = plot_ui.response();
-                        if response.dragged_by(egui::PointerButton::Primary)
-                            || response.clicked_by(egui::PointerButton::Primary)
-                        {
-                            return Some((target, pointer.x, pointer.y));
-                        }
+                if let Some(target) = active_cursor
+                    && let Some(pointer) = plot_ui.pointer_coordinate()
+                {
+                    let response = plot_ui.response();
+                    if response.dragged_by(egui::PointerButton::Primary)
+                        || response.clicked_by(egui::PointerButton::Primary)
+                    {
+                        return Some((target, pointer.x, pointer.y));
                     }
                 }
 

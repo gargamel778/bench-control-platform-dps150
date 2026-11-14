@@ -198,8 +198,8 @@ impl<T: Transport> HanmatekHm310t<T> {
 
     pub fn get_all_presets(&mut self) -> Result<[MemoryPreset; PRESET_COUNT], DeviceError> {
         let mut presets = [MemoryPreset::default(); PRESET_COUNT];
-        for i in 0..PRESET_COUNT {
-            presets[i] = self.get_preset(i as u8)?;
+        for (i, preset) in presets.iter_mut().enumerate() {
+            *preset = self.get_preset(i as u8)?;
         }
         Ok(presets)
     }

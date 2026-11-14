@@ -646,7 +646,8 @@ mod tests {
 
     #[test]
     fn number_fields_keep_the_ranges_of_classic() {
-        let hm_cases: [(&str, &str, fn(&Bench) -> u64, u64); 6] = [
+        type NumberCase = (&'static str, &'static str, fn(&Bench) -> u64, u64);
+        let hm_cases: [NumberCase; 6] = [
             (
                 "supply.baud",
                 "999999",

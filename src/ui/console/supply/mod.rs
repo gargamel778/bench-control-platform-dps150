@@ -484,18 +484,20 @@ mod tests {
         );
         assert_eq!(bench.sent_to(ips), Vec::<String>::new());
 
-        let mut left = SupplyUi::default();
-        left.pending = [
-            Some(Pending::Edited(1.0)),
-            Some(Pending::Sent {
-                value: 2.0,
-                at: 0.0,
-            }),
-            None,
-            None,
-            None,
-        ];
-        left.active = Some(SupplyField::Voltage);
+        let mut left = SupplyUi {
+            pending: [
+                Some(Pending::Edited(1.0)),
+                Some(Pending::Sent {
+                    value: 2.0,
+                    at: 0.0,
+                }),
+                None,
+                None,
+                None,
+            ],
+            active: Some(SupplyField::Voltage),
+            ..Default::default()
+        };
         left.leave();
         assert_eq!(left.pending[0], None);
         assert!(left.pending[1].is_some() && left.active.is_none());
@@ -547,7 +549,11 @@ mod tests {
                 let above = spec.max + 0.4 * spec.resolution;
 
                 send_typed(&mut bench.app, kind, field, above, 0.0);
-                assert_eq!(bench.sent_to(kind), [expected.clone()], "{what} typed");
+                assert_eq!(
+                    bench.sent_to(kind),
+                    std::slice::from_ref(&expected),
+                    "{what} typed"
+                );
                 assert_eq!(
                     pending(&bench, kind, field).map(Pending::value),
                     Some(spec.max),
@@ -1132,7 +1138,8 @@ mod tests {
     fn before_the_supply_reports_only_the_connection_controls_and_the_trend_work() {
         let size = [1440.0, 900.0];
         for kind in SupplyKind::ALL {
-            let open: [(&str, fn(SupplyKind, [f32; 2]) -> Bench); 4] = [
+            type WayToOpen = (&'static str, fn(SupplyKind, [f32; 2]) -> Bench);
+            let open: [WayToOpen; 4] = [
                 ("SupplyOff", |kind, size| {
                     Bench::supply(kind, size, &[DemoState::SupplyOff])
                 }),

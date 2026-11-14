@@ -651,7 +651,7 @@ mod tests {
             SupplyKind::Hanmatek => {
                 let hm = bench.app.hanmatek_snapshot.as_mut().unwrap();
                 hm.voltage_display = 655.35;
-                hm.power_display = 123456.789;
+                hm.power_display = 123_456.79;
             }
             SupplyKind::Fnirsi => {
                 let ips = bench.app.fnirsi_snapshot.as_mut().unwrap();

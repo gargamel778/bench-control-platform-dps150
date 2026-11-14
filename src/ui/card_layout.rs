@@ -604,6 +604,8 @@ pub fn reset_card_windows(ctx: &Context) {
 ///   or loading a profile.
 /// - The sidebar safe zone (left 184 px) is enforced: card X is clamped, and
 ///   card Y is clamped below top panels.
+// Classic; the file goes with Classic.
+#[allow(clippy::too_many_arguments)]
 pub fn snapping_card<R>(
     ctx: &Context,
     layout: &mut TabLayout,

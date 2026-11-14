@@ -476,7 +476,14 @@ fn device_tab(app: &mut BenchControlApp, ui: &mut Ui) {
     );
     let off = (!connected).then_some(NOT_CONNECTED);
     ui.horizontal_wrapped(|ui| {
-        let buttons: [(&str, &str, f32, bool, fn(&mut BenchControlApp)); 3] = [
+        type DeviceButton = (
+            &'static str,
+            &'static str,
+            f32,
+            bool,
+            fn(&mut BenchControlApp),
+        );
+        let buttons: [DeviceButton; 3] = [
             (
                 "scope.device.connect",
                 "Connect",

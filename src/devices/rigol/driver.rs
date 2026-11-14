@@ -727,8 +727,8 @@ mod tests {
 
     #[test]
     fn plot_point_cap_is_reasonable() {
-        assert!(MAX_PLOT_POINTS >= 1500);
-        assert!(MAX_PLOT_POINTS <= 2000);
+        const { assert!(MAX_PLOT_POINTS >= 1500) };
+        const { assert!(MAX_PLOT_POINTS <= 2000) };
     }
 
     #[test]

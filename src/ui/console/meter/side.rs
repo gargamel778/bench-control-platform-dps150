@@ -537,8 +537,8 @@ mod tests {
 
     #[test]
     fn leaving_the_page_disarms_reset() {
-        let ways: [(&str, fn(&mut Bench)); 2] =
-            [("Logs", leave_for_the_logs), ("Classic", leave_for_classic)];
+        type WayToLeave = (&'static str, fn(&mut Bench));
+        let ways: [WayToLeave; 2] = [("Logs", leave_for_the_logs), ("Classic", leave_for_classic)];
         for (what, leave) in ways {
             let mut bench = Bench::meter([1440.0, 900.0], &[]);
             bench.click("meter.totals.reset");
