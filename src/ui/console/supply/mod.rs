@@ -4,9 +4,10 @@ pub mod header;
 pub mod layout;
 pub mod pending;
 pub mod readouts;
+pub mod setpoint;
 pub mod values;
 
-use eframe::egui::{self, Context, Frame};
+use eframe::egui::{self, Context, Event, Frame, Key};
 
 use crate::app::HomeControlApp;
 use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind, supply_limits};
@@ -73,6 +74,7 @@ impl SupplyUi {
 /// The page of `kind`: fixed regions, each in its own child `Ui`. Later tasks fill them.
 pub fn show(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
     ui_of(app, kind).begin_show(ctx.cumulative_pass_nr());
+    keys(app, ctx, kind);
     let p = palette();
     egui::CentralPanel::default()
         .frame(Frame::new().fill(p.bg1))
@@ -109,6 +111,52 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
             region(ui, r.trend, "supply.region.trend", p.bg1, none, |_| {});
             region(ui, r.side, "supply.region.side", p.bg1, left, |_| {});
         });
+}
+
+/// Enter and Esc of the page: apply and discard of the active field (table "The confirm step").
+/// An open list, or the keyboard with anything but a text field of the page's steppers, ends the
+/// active field (deviation 28). The keys do nothing while a list is open, in the frame of a Tab
+/// press and the frame after it (deviation 30), while anything has the keyboard or a text field
+/// of the page is open, and for repeats and presses with a modifier.
+fn keys(app: &mut HomeControlApp, ctx: &Context, kind: SupplyKind) {
+    let list_open = ctx.memory(|memory| memory.any_popup_open());
+    let focused = ctx.memory(|memory| memory.focused()).is_some();
+    let paused = app.console.keys_paused;
+    let state = ui_of(app, kind);
+    let typing = state.edit.is_some();
+    if list_open || (focused && !typing) {
+        state.active = None;
+    }
+    if list_open || paused || focused || typing {
+        return;
+    }
+    let Some(field) = state.active else {
+        return;
+    };
+    let (now, pressed) = ctx.input(|input| {
+        let pressed: Vec<Key> = input
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } if modifiers.is_none() => Some(*key),
+                _ => None,
+            })
+            .collect();
+        (input.time, pressed)
+    });
+    for key in pressed {
+        match key {
+            Key::Enter => apply_field(app, kind, field, now),
+            Key::Escape => discard_field(app, kind, field),
+            _ => {}
+        }
+    }
 }
 
 /// The spec of `field` with the limits the supply reports, or the driver's before the first snapshot.
@@ -228,14 +276,14 @@ mod tests {
     use eframe::egui::{Pos2, Rect};
 
     /// The demo setpoint of `kind`, the text and the command after one step up of the voltage.
-    fn up(kind: SupplyKind) -> (f64, &'static str, &'static str) {
+    pub(super) fn up(kind: SupplyKind) -> (f64, &'static str, &'static str) {
         match kind {
             SupplyKind::Hanmatek => (12.0, "12.10 V", "SetVoltage(12.1)"),
             SupplyKind::Fnirsi => (5.0, "5.10 V", "SetVoltage(5.1)"),
         }
     }
 
-    fn pending(bench: &Bench, kind: SupplyKind, field: SupplyField) -> Option<Pending> {
+    pub(super) fn pending(bench: &Bench, kind: SupplyKind, field: SupplyField) -> Option<Pending> {
         bench.app.console.supplies[kind.index()].pending[field.index()]
     }
 

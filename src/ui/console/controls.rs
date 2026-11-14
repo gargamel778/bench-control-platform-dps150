@@ -318,6 +318,15 @@ pub fn icon_button(ui: &mut Ui, name: &str, icon: &str, selected: bool) -> Respo
     response
 }
 
+/// A 22 x 22 button with an icon, as next to a stepper.
+pub fn mini_button(ui: &mut Ui, name: &str, icon: &str, look: Look) -> Response {
+    let (rect, response) = simple(ui, name, Vec2::splat(22.0));
+    let color = paint_button(ui, rect, &response, look, 5);
+    let galley = fitted(ui, icon, theme::font(ICONS, 14.0), color, 20.0);
+    paint_centered(ui, rect, galley);
+    response
+}
+
 /// With a label the label is part of the switch; with "" it is the bare 28 x 16 switch.
 pub fn switch(ui: &mut Ui, name: &str, label: &str, on: bool) -> Response {
     let p = palette();

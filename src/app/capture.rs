@@ -54,11 +54,13 @@ pub enum DemoState {
     SupplyOff,
     /// Both supplies report a protection trip with the output off.
     SupplyTrip,
+    /// Both supplies have four values stepped and not sent and the OCP sent, not confirmed.
+    SupplyPending,
 }
 
 impl DemoState {
     /// The `HCP_STATE` token of every state.
-    pub const ALL: [(&'static str, DemoState); 14] = [
+    pub const ALL: [(&'static str, DemoState); 15] = [
         ("scope-off", DemoState::ScopeOff),
         ("scope-failed", DemoState::ScopeFailed),
         ("no-channel", DemoState::NoChannel),
@@ -73,6 +75,7 @@ impl DemoState {
         ("supply-wide", DemoState::SupplyWide),
         ("supply-off", DemoState::SupplyOff),
         ("supply-trip", DemoState::SupplyTrip),
+        ("supply-pending", DemoState::SupplyPending),
     ];
 }
 

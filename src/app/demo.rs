@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
 
 use super::capture::{DemoState, DemoVariant};
-use super::supplies::{SupplyKind, SupplySample};
+use super::supplies::{SupplyField, SupplyKind, SupplySample};
 use super::{HomeControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
 use crate::core::logging::LogLevel;
 use crate::core::types::ConnectionState;
@@ -23,6 +23,9 @@ use crate::devices::rigol::model::{
 };
 use crate::transport::hid::HidDeviceSummary;
 use crate::ui::console::scope::InspectorTab;
+use crate::ui::console::supply::pending::Pending;
+use crate::ui::console::supply::spec_of;
+use crate::ui::console::supply::values::{StepSize, stepped};
 
 const HANMATEK_PORT_WIDE: &str = "/dev/cu.usbserial-A50285BI";
 const FNIRSI_PORT_WIDE: &str = "/dev/cu.usbmodem1420112345";
@@ -614,6 +617,7 @@ pub(crate) fn apply_states(app: &mut HomeControlApp, states: &[DemoState]) {
                 app.record("fnirsi", LogLevel::Info, "Disconnected");
             }
             DemoState::SupplyTrip => apply_supply_trip(app),
+            DemoState::SupplyPending => apply_supply_pending(app),
         }
     }
 }
@@ -665,6 +669,37 @@ fn apply_supply_wide(app: &mut HomeControlApp) {
     }
     app.settings.fnirsi_port = FNIRSI_PORT_WIDE.to_string();
     app.fnirsi_ports = vec![FNIRSI_PORT_WIDE.to_string()];
+}
+
+/// Both supplies with values that wait for a confirmation, one step below what they report:
+/// voltage, current, OVP and OPP stepped and not sent, the voltage the active field; the OCP
+/// sent and not confirmed yet.
+fn apply_supply_pending(app: &mut HomeControlApp) {
+    for kind in SupplyKind::ALL {
+        let Some(data) = app.supply_data(kind) else {
+            continue;
+        };
+        let below = |field: SupplyField| {
+            let spec = spec_of(app, kind, field);
+            stepped(data.value(field), -1, StepSize::Normal, &spec)
+        };
+        let mut pending = [None; 5];
+        for field in [
+            SupplyField::Voltage,
+            SupplyField::Current,
+            SupplyField::Ovp,
+            SupplyField::Opp,
+        ] {
+            pending[field.index()] = Some(Pending::Edited(below(field)));
+        }
+        pending[SupplyField::Ocp.index()] = Some(Pending::Sent {
+            value: below(SupplyField::Ocp),
+            at: 0.0,
+        });
+        let ui = &mut app.console.supplies[kind.index()];
+        ui.pending = pending;
+        ui.active = Some(SupplyField::Voltage);
+    }
 }
 
 /// Both supplies tripped: every protection bit of the HM310T, OCP on the

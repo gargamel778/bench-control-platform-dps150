@@ -10,6 +10,7 @@ use eframe::egui::{
 };
 
 use super::layout::{self, Size};
+use super::setpoint;
 use super::ui_of;
 use super::values::{self, field_spec};
 use crate::app::HomeControlApp;
@@ -30,6 +31,8 @@ const BAR_GAP: f32 = 5.0;
 const SCALE_ROW: f32 = 13.0;
 const SCALE_GAP: f32 = 8.0;
 const SETPOINT_ROW: f32 = 26.0;
+/// The slot of `Set` and `Limit` in the setpoint row.
+const SETPOINT_LABEL: f32 = 34.0;
 /// Between the digits' slot and the unit.
 const UNIT_GAP: f32 = 8.0;
 /// How far the setpoint tick reaches above and below the bar.
@@ -338,9 +341,15 @@ pub fn show(app: &mut HomeControlApp, ui: &mut Ui, kind: SupplyKind) {
         digits(ui, rows.number, &slot, baseline, name, readout);
         bar(ui, rows.bar, name, readout);
         scale_row(ui, rows.scale, readout);
-        if name == "power" {
-            stats(ui, rows.setpoint, &model.stats, readout.dim);
-        }
+        let (field, label) = match name {
+            "voltage" => (SupplyField::Voltage, "Set"),
+            "current" => (SupplyField::Current, "Limit"),
+            _ => {
+                stats(ui, rows.setpoint, &model.stats, readout.dim);
+                continue;
+            }
+        };
+        setpoint::row(app, ui, kind, field, label, SETPOINT_LABEL, rows.setpoint);
     }
 
     output_switch(app, ui, columns.output, size, kind, &model);

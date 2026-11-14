@@ -38,6 +38,8 @@ pub struct ConsoleState {
     /// Frames in which the oscilloscope shortcuts are still skipped after a
     /// Tab press.
     shortcut_pause: usize,
+    /// In the frame of a Tab press and the frame after it: the keys of a page do nothing.
+    pub(crate) keys_paused: bool,
 }
 
 /// The page the new UI shows for a stored tab. It has no Overview page: the
@@ -59,6 +61,7 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     if ctx.input(|input| input.key_pressed(egui::Key::Tab)) {
         app.console.shortcut_pause = TAB_SETTLE_FRAMES + 1;
     }
+    app.console.keys_paused = app.console.shortcut_pause > 0;
     if app.console.shortcut_pause > 0 {
         app.console.shortcut_pause -= 1;
     } else if tab == AppTab::Rigol {
