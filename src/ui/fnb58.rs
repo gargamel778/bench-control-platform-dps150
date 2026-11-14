@@ -59,47 +59,109 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     let mut layout = app.settings.card_layouts.tab_mut("fnb58").clone();
     let force = app.card_layout_force_reposition;
 
-    snapping_card(ctx, &mut layout, "fnb58_connection", "Connection", ICON_CABLE,
-        CardState::new(200.0, 20.0, 400.0, 180.0), true, force, |ui| {
-        connection_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "fnb58_connection",
+        "Connection",
+        ICON_CABLE,
+        CardState::new(200.0, 20.0, 400.0, 180.0),
+        true,
+        force,
+        |ui| {
+            connection_content(app, ui);
+        },
+    );
 
     // The last session's readings stay visible after a disconnect.
     if let Some(reading) = app.fnb58_reading {
-        snapping_card(ctx, &mut layout, "fnb58_measurements", "Live Measurements", ICON_SPEED,
-            CardState::new(620.0, 20.0, 600.0, 200.0), true, force, |ui| {
-            measurements_content(&reading, ui);
-        });
-
-        snapping_card(ctx, &mut layout, "fnb58_trend", "Trend", ICON_TIMELINE,
-            CardState::new(620.0, 240.0, 600.0, 400.0), true, force, |ui| {
-            trend_content(app, ui);
-        });
-
-        snapping_card(ctx, &mut layout, "fnb58_totals", "Energy & Charge",
-            ICON_BATTERY_CHARGING_FULL, CardState::new(200.0, 220.0, 400.0, 220.0), true, force,
+        snapping_card(
+            ctx,
+            &mut layout,
+            "fnb58_measurements",
+            "Live Measurements",
+            ICON_SPEED,
+            CardState::new(620.0, 20.0, 600.0, 200.0),
+            true,
+            force,
             |ui| {
-            totals_content(app, &reading, ui);
-        });
+                measurements_content(&reading, ui);
+            },
+        );
 
-        snapping_card(ctx, &mut layout, "fnb58_recording", "Recording", ICON_FIBER_MANUAL_RECORD,
-            CardState::new(200.0, 680.0, 400.0, 140.0), true, force, |ui| {
-            recording_content(app, ui);
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "fnb58_trend",
+            "Trend",
+            ICON_TIMELINE,
+            CardState::new(620.0, 240.0, 600.0, 400.0),
+            true,
+            force,
+            |ui| {
+                trend_content(app, ui);
+            },
+        );
 
-        snapping_card(ctx, &mut layout, "fnb58_details", "Device Details", ICON_INFO,
-            CardState::new(200.0, 460.0, 400.0, 200.0), false, force, |ui| {
-            details_content(app, ui);
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "fnb58_totals",
+            "Energy & Charge",
+            ICON_BATTERY_CHARGING_FULL,
+            CardState::new(200.0, 220.0, 400.0, 220.0),
+            true,
+            force,
+            |ui| {
+                totals_content(app, &reading, ui);
+            },
+        );
+
+        snapping_card(
+            ctx,
+            &mut layout,
+            "fnb58_recording",
+            "Recording",
+            ICON_FIBER_MANUAL_RECORD,
+            CardState::new(200.0, 680.0, 400.0, 140.0),
+            true,
+            force,
+            |ui| {
+                recording_content(app, ui);
+            },
+        );
+
+        snapping_card(
+            ctx,
+            &mut layout,
+            "fnb58_details",
+            "Device Details",
+            ICON_INFO,
+            CardState::new(200.0, 460.0, 400.0, 200.0),
+            false,
+            force,
+            |ui| {
+                details_content(app, ui);
+            },
+        );
     } else {
-        snapping_card(ctx, &mut layout, "fnb58_placeholder", "Status", ICON_INFO,
-            CardState::new(200.0, 220.0, 400.0, 100.0), true, force, |ui| {
-            ui.label(
-                RichText::new("Connect to the FNB58 to see live readings.")
-                    .size(13.0)
-                    .color(theme::MUTED),
-            );
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "fnb58_placeholder",
+            "Status",
+            ICON_INFO,
+            CardState::new(200.0, 220.0, 400.0, 100.0),
+            true,
+            force,
+            |ui| {
+                ui.label(
+                    RichText::new("Connect to the FNB58 to see live readings.")
+                        .size(13.0)
+                        .color(theme::MUTED),
+                );
+            },
+        );
     }
 
     let current = app.settings.card_layouts.tab_mut("fnb58");
@@ -113,7 +175,11 @@ pub(crate) fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
     match app.fnb58_devices.as_slice() {
         [] => theme::kv_row(ui, "Device", "No FNB58 found"),
         [device, rest @ ..] => {
-            theme::kv_row(ui, "Device", format!("{} ({})", device.product, device.serial));
+            theme::kv_row(
+                ui,
+                "Device",
+                format!("{} ({})", device.product, device.serial),
+            );
             if !rest.is_empty() {
                 theme::muted(ui, "More than one FNB58 found; the first one is used.");
             }
@@ -151,8 +217,18 @@ pub(crate) fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
 
 pub(crate) fn measurements_content(reading: &Fnb58Reading, ui: &mut Ui) {
     ui.columns(3, |cols| {
-        theme::metric_card(&mut cols[0], "Voltage", &format!("{:.4}", reading.voltage), "V");
-        theme::metric_card(&mut cols[1], "Current", &format!("{:.4}", reading.current), "A");
+        theme::metric_card(
+            &mut cols[0],
+            "Voltage",
+            &format!("{:.4}", reading.voltage),
+            "V",
+        );
+        theme::metric_card(
+            &mut cols[1],
+            "Current",
+            &format!("{:.4}", reading.current),
+            "A",
+        );
         theme::metric_card(&mut cols[2], "Power", &format!("{:.3}", reading.power), "W");
     });
     ui.add_space(4.0);
@@ -225,14 +301,27 @@ pub(crate) fn trend_content(app: &mut HomeControlApp, ui: &mut Ui) {
         plot = plot.include_y(0.0);
     }
     plot.show(ui, |plot_ui| {
-        plot_ui.line(Line::new(points).name(quantity.label()).color(theme::ACCENT).width(1.5));
+        plot_ui.line(
+            Line::new(points)
+                .name(quantity.label())
+                .color(theme::ACCENT)
+                .width(1.5),
+        );
     });
 }
 
 pub(crate) fn totals_content(app: &mut HomeControlApp, reading: &Fnb58Reading, ui: &mut Ui) {
     let totals = &reading.totals;
-    theme::kv_row(ui, "Energy", format!("{:.3} mWh", totals.energy_wh * 1_000.0));
-    theme::kv_row(ui, "Capacity", format!("{:.3} mAh", totals.capacity_ah * 1_000.0));
+    theme::kv_row(
+        ui,
+        "Energy",
+        format!("{:.3} mWh", totals.energy_wh * 1_000.0),
+    );
+    theme::kv_row(
+        ui,
+        "Capacity",
+        format!("{:.3} mAh", totals.capacity_ah * 1_000.0),
+    );
     theme::kv_row(ui, "Duration", format_duration(totals.elapsed_s));
     theme::kv_row(ui, "Peak Current", format!("{:.4} A", totals.peak_current));
     theme::kv_row(ui, "Peak Power", format!("{:.3} W", totals.peak_power));
@@ -285,8 +374,16 @@ pub(crate) fn recording_content(app: &mut HomeControlApp, ui: &mut Ui) {
 
 pub(crate) fn details_content(app: &mut HomeControlApp, ui: &mut Ui) {
     let device = app.fnb58_devices.first();
-    theme::kv_row(ui, "Product", device.map_or("-", |device| device.product.as_str()));
-    theme::kv_row(ui, "Serial", device.map_or("-", |device| device.serial.as_str()));
+    theme::kv_row(
+        ui,
+        "Product",
+        device.map_or("-", |device| device.product.as_str()),
+    );
+    theme::kv_row(
+        ui,
+        "Serial",
+        device.map_or("-", |device| device.serial.as_str()),
+    );
     theme::kv_row(ui, "USB ID", format!("{USB_VID:04X}:{USB_PID:04X} (HID)"));
     theme::kv_row(ui, "Sample Rate", "100 S/s");
     theme::kv_row(ui, "Trend Points", app.fnb58_history.len().to_string());
@@ -294,7 +391,12 @@ pub(crate) fn details_content(app: &mut HomeControlApp, ui: &mut Ui) {
 
 fn format_duration(seconds: f64) -> String {
     let total = seconds.max(0.0) as u64;
-    format!("{:02}:{:02}:{:02}", total / 3_600, total / 60 % 60, total % 60)
+    format!(
+        "{:02}:{:02}:{:02}",
+        total / 3_600,
+        total / 60 % 60,
+        total % 60
+    )
 }
 
 #[cfg(test)]

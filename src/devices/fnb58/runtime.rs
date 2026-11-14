@@ -738,13 +738,7 @@ mod tests {
 
         assert_eq!(
             states(&events),
-            [
-                Connecting,
-                Connected,
-                Disconnected,
-                Connecting,
-                Connected
-            ]
+            [Connecting, Connected, Disconnected, Connecting, Connected]
         );
         assert_eq!(spaced_writes(&log), [CMD_START, CMD_KEEPALIVE, CMD_START]);
     }
@@ -768,7 +762,10 @@ mod tests {
         let events = events_to_end(&events);
         join.join().unwrap();
 
-        assert_eq!(states(&events), [Connecting, Connected, Connecting, Connected]);
+        assert_eq!(
+            states(&events),
+            [Connecting, Connected, Connecting, Connected]
+        );
         assert_eq!(spaced_writes(&log), [CMD_START, CMD_KEEPALIVE, CMD_START]);
     }
 

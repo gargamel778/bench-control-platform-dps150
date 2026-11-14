@@ -13,9 +13,9 @@ use crate::app::{
 };
 use crate::core::types::ConnectionState;
 use crate::devices::rigol::model::{
-    AcquireType, BandwidthLimit, ChannelCoupling, Field, MeasurementKind,
-    MeasurementSlotConfig, MemoryDepth, RigolWaveform, RunState, TriggerSlope, TriggerSource,
-    TriggerSweep, format_measurement_value, format_sample_rate, format_time,
+    AcquireType, BandwidthLimit, ChannelCoupling, Field, MeasurementKind, MeasurementSlotConfig,
+    MemoryDepth, RigolWaveform, RunState, TriggerSlope, TriggerSource, TriggerSweep,
+    format_measurement_value, format_sample_rate, format_time,
 };
 use crate::ui::card_layout::{CardState, SCOPE_BAR_HEIGHT, snapping_card};
 use crate::ui::theme;
@@ -119,7 +119,10 @@ pub fn handle_shortcuts(app: &mut HomeControlApp, ctx: &Context) {
 
 /// The Run/Stop toggle stops an acquiring scope and starts a stopped one.
 pub(crate) fn run_toggle_stops(state: Option<&RunState>) -> bool {
-    matches!(state, Some(RunState::Run | RunState::Auto | RunState::Single))
+    matches!(
+        state,
+        Some(RunState::Run | RunState::Auto | RunState::Single)
+    )
 }
 
 pub(crate) fn current_run_state(app: &HomeControlApp) -> Option<&RunState> {
@@ -219,11 +222,24 @@ fn control_bar_run_controls(app: &mut HomeControlApp, ui: &mut Ui) {
             theme::ACCENT_DIM,
             "Waiting for a single trigger",
         ),
-        Some(RunState::Stop) => ("STOP".to_string(), theme::ERROR, theme::ERROR_DIM, "Stopped"),
-        Some(RunState::Unknown(raw)) => {
-            (raw.clone(), theme::MUTED, theme::SURFACE, "Run state unknown")
-        }
-        None => ("RUN/STOP".to_string(), theme::MUTED, theme::SURFACE, "Run state unknown"),
+        Some(RunState::Stop) => (
+            "STOP".to_string(),
+            theme::ERROR,
+            theme::ERROR_DIM,
+            "Stopped",
+        ),
+        Some(RunState::Unknown(raw)) => (
+            raw.clone(),
+            theme::MUTED,
+            theme::SURFACE,
+            "Run state unknown",
+        ),
+        None => (
+            "RUN/STOP".to_string(),
+            theme::MUTED,
+            theme::SURFACE,
+            "Run state unknown",
+        ),
     };
     let action = if run_toggle_stops(state.as_ref()) {
         "stop"
@@ -276,7 +292,9 @@ fn control_bar_summary(app: &mut HomeControlApp, ui: &mut Ui) {
     readout(
         ui,
         "Rate",
-        Some(field_text_with(&snapshot.sample_rate, |v| format_sample_rate(*v))),
+        Some(field_text_with(&snapshot.sample_rate, |v| {
+            format_sample_rate(*v)
+        })),
     );
 
     let timebase = app.rigol_stepped_value(SteppedSetting::TimebaseScale);
@@ -362,7 +380,10 @@ pub(crate) fn compact_time(seconds: f64) -> String {
     let text = format_time(seconds);
     match text.split_once(' ') {
         Some((number, unit)) if number.contains('.') => {
-            format!("{} {unit}", number.trim_end_matches('0').trim_end_matches('.'))
+            format!(
+                "{} {unit}",
+                number.trim_end_matches('0').trim_end_matches('.')
+            )
         }
         _ => text,
     }
@@ -373,26 +394,53 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     let force = app.card_layout_force_reposition;
 
     // Row 1 — open: connection + identity side by side
-    snapping_card(ctx, &mut layout, "rigol_connection", "Connection", ICON_CABLE,
-        CardState::new(200.0, 20.0, 500.0, 180.0), true, force, |ui| {
-        connection_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "rigol_connection",
+        "Connection",
+        ICON_CABLE,
+        CardState::new(200.0, 20.0, 500.0, 180.0),
+        true,
+        force,
+        |ui| {
+            connection_content(app, ui);
+        },
+    );
 
-    snapping_card(ctx, &mut layout, "rigol_instrument", "Identity and Status", ICON_INFO,
-        CardState::new(720.0, 20.0, 520.0, 300.0), true, force, |ui| {
-        instrument_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "rigol_instrument",
+        "Identity and Status",
+        ICON_INFO,
+        CardState::new(720.0, 20.0, 520.0, 300.0),
+        true,
+        force,
+        |ui| {
+            instrument_content(app, ui);
+        },
+    );
 
     // Row 2 — open: waveform plot (main working area)
-    snapping_card(ctx, &mut layout, "rigol_waveform", "Waveform Plot", ICON_SHOW_CHART,
-        CardState::new(200.0, 220.0, 860.0, 560.0), true, force, |ui| {
-        render_waveform_toolbar(app, ui);
-        ui.add_space(6.0);
-        // The plot fills the rest of the card, so resizing the card resizes
-        // the plot. Nothing may follow it or the card grows every frame.
-        let plot_height = ui.available_height().max(MIN_PLOT_HEIGHT);
-        render_waveform_plot(app, ui, "rigol_waveform_plot", plot_height);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "rigol_waveform",
+        "Waveform Plot",
+        ICON_SHOW_CHART,
+        CardState::new(200.0, 220.0, 860.0, 560.0),
+        true,
+        force,
+        |ui| {
+            render_waveform_toolbar(app, ui);
+            ui.add_space(6.0);
+            // The plot fills the rest of the card, so resizing the card resizes
+            // the plot. Nothing may follow it or the card grows every frame.
+            let plot_height = ui.available_height().max(MIN_PLOT_HEIGHT);
+            render_waveform_plot(app, ui, "rigol_waveform_plot", plot_height);
+        },
+    );
 
     // Right-aligned collapsed cards — pinned to right window edge.
     let collapsed_w = 400.0;
@@ -400,54 +448,126 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     let mut row_y = 220.0;
     let row_step = 40.0;
 
-    snapping_card(ctx, &mut layout, "rigol_acquisition", "Acquisition", ICON_TUNE,
-        CardState::new(col_x, row_y, 400.0, 220.0), false, force, |ui| {
-        acquisition_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "rigol_acquisition",
+        "Acquisition",
+        ICON_TUNE,
+        CardState::new(col_x, row_y, 400.0, 220.0),
+        false,
+        force,
+        |ui| {
+            acquisition_content(app, ui);
+        },
+    );
     row_y += row_step;
 
-    snapping_card(ctx, &mut layout, "rigol_measurements", "Live Measurements", ICON_SPEED,
-        CardState::new(col_x, row_y, 400.0, 300.0), false, force, |ui| {
-        render_measurements_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "rigol_measurements",
+        "Live Measurements",
+        ICON_SPEED,
+        CardState::new(col_x, row_y, 400.0, 300.0),
+        false,
+        force,
+        |ui| {
+            render_measurements_content(app, ui);
+        },
+    );
     row_y += row_step;
 
-    snapping_card(ctx, &mut layout, "rigol_timebase", "Timebase", ICON_ACCESS_TIME,
-        CardState::new(col_x, row_y, 400.0, 160.0), false, force, |ui| {
-        render_timebase_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "rigol_timebase",
+        "Timebase",
+        ICON_ACCESS_TIME,
+        CardState::new(col_x, row_y, 400.0, 160.0),
+        false,
+        force,
+        |ui| {
+            render_timebase_content(app, ui);
+        },
+    );
     row_y += row_step;
 
-    snapping_card(ctx, &mut layout, "rigol_trigger", "Trigger", ICON_BOLT,
-        CardState::new(col_x, row_y, 400.0, 160.0), false, force, |ui| {
-        render_trigger_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "rigol_trigger",
+        "Trigger",
+        ICON_BOLT,
+        CardState::new(col_x, row_y, 400.0, 160.0),
+        false,
+        force,
+        |ui| {
+            render_trigger_content(app, ui);
+        },
+    );
     row_y += row_step;
 
-    snapping_card(ctx, &mut layout, "rigol_channels", "Channels", ICON_GRAPHIC_EQ,
-        CardState::new(col_x, row_y, 400.0, 400.0), false, force, |ui| {
-        render_channels_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "rigol_channels",
+        "Channels",
+        ICON_GRAPHIC_EQ,
+        CardState::new(col_x, row_y, 400.0, 400.0),
+        false,
+        force,
+        |ui| {
+            render_channels_content(app, ui);
+        },
+    );
     row_y += row_step;
 
-    snapping_card(ctx, &mut layout, "rigol_screenshot", "Screen Preview", ICON_MONITOR,
-        CardState::new(col_x, row_y, 400.0, 340.0), false, force, |ui| {
-        render_screenshot_toolbar(app, ui);
-        ui.add_space(6.0);
-        render_screenshot_image(app, ui, 360.0, 240.0);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "rigol_screenshot",
+        "Screen Preview",
+        ICON_MONITOR,
+        CardState::new(col_x, row_y, 400.0, 340.0),
+        false,
+        force,
+        |ui| {
+            render_screenshot_toolbar(app, ui);
+            ui.add_space(6.0);
+            render_screenshot_image(app, ui, 360.0, 240.0);
+        },
+    );
     row_y += row_step;
 
-    snapping_card(ctx, &mut layout, "rigol_export", "Data Export", ICON_DOWNLOAD,
-        CardState::new(col_x, row_y, 400.0, 140.0), false, force, |ui| {
-        export_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "rigol_export",
+        "Data Export",
+        ICON_DOWNLOAD,
+        CardState::new(col_x, row_y, 400.0, 140.0),
+        false,
+        force,
+        |ui| {
+            export_content(app, ui);
+        },
+    );
     row_y += row_step;
 
-    snapping_card(ctx, &mut layout, "rigol_console", "SCPI Console", ICON_TERMINAL,
-        CardState::new(col_x, row_y, 400.0, 340.0), false, force, |ui| {
-        console_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "rigol_console",
+        "SCPI Console",
+        ICON_TERMINAL,
+        CardState::new(col_x, row_y, 400.0, 340.0),
+        false,
+        force,
+        |ui| {
+            console_content(app, ui);
+        },
+    );
 
     let current = app.settings.card_layouts.tab_mut("rigol");
     if *current != layout {
@@ -516,217 +636,210 @@ pub(crate) fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
 
 pub(crate) fn acquisition_content(app: &mut HomeControlApp, ui: &mut Ui) {
     let connected = app.rigol_connection.is_connected();
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(connected, egui::Button::new("Run"))
-                .on_hover_text("Shortcut: Space toggles Run/Stop")
-                .clicked()
-            {
-                app.rigol_run();
-            }
-            if ui
-                .add_enabled(connected, egui::Button::new("Stop"))
-                .on_hover_text("Shortcut: Space toggles Run/Stop")
-                .clicked()
-            {
-                app.rigol_stop();
-            }
-            if ui
-                .add_enabled(connected, egui::Button::new("Single"))
-                .on_hover_text("Shortcut: S")
-                .clicked()
-            {
-                app.rigol_single();
-            }
-            if ui
-                .add_enabled(connected, egui::Button::new("Force Trigger"))
-                .on_hover_text("Shortcut: F")
-                .clicked()
-            {
-                app.rigol_force_trigger();
-            }
-            if ui
-                .add_enabled(connected, egui::Button::new("Autoset"))
-                .clicked()
-            {
-                app.rigol_autoset();
-            }
-        });
-
-        ui.add_space(6.0);
-        let current_acquire = app
-            .rigol_snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.acquire_type.value.clone());
-
-        let current_mdepth = app
-            .rigol_snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.memory_depth.value);
-
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Acquire Type").size(12.0).color(theme::MUTED));
-            ComboBox::from_id_salt("rigol_acquire_type")
-                .selected_text(
-                    current_acquire
-                        .as_ref()
-                        .map(ToString::to_string)
-                        .unwrap_or_else(|| "--".to_string()),
-                )
-                .show_ui(ui, |ui| {
-                    for acquire_type in [
-                        AcquireType::Normal,
-                        AcquireType::Average,
-                        AcquireType::Peak,
-                        AcquireType::Ultra,
-                    ] {
-                        if ui
-                            .add_enabled(
-                                connected,
-                                egui::Button::new(acquire_type.to_string())
-                                    .selected(current_acquire.as_ref() == Some(&acquire_type)),
-                            )
-                            .clicked()
-                        {
-                            app.set_rigol_acquire_type(acquire_type);
-                            ui.close_menu();
-                        }
-                    }
-                });
-
-            ui.label(RichText::new("Memory").size(12.0).color(theme::MUTED));
-            ComboBox::from_id_salt("rigol_memory_depth")
-                .selected_text(
-                    current_mdepth
-                        .map(|value| value.to_string())
-                        .unwrap_or_else(|| "--".to_string()),
-                )
-                .show_ui(ui, |ui| {
-                    for depth in [
-                        MemoryDepth::Auto,
-                        MemoryDepth::K1,
-                        MemoryDepth::K10,
-                        MemoryDepth::K100,
-                        MemoryDepth::M1,
-                        MemoryDepth::M10,
-                        MemoryDepth::M25,
-                        MemoryDepth::M50,
-                    ] {
-                        if ui
-                            .add_enabled(
-                                connected,
-                                egui::Button::new(depth.to_string())
-                                    .selected(current_mdepth == Some(depth)),
-                            )
-                            .clicked()
-                        {
-                            app.set_rigol_memory_depth(depth);
-                            ui.close_menu();
-                        }
-                    }
-                });
-        });
-
-        if matches!(
-            current_acquire.as_ref(),
-            Some(AcquireType::Average)
-        ) {
-            let current_averages = app
-                .rigol_snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.averages.value);
-
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Averages").size(12.0).color(theme::MUTED));
-                ComboBox::from_id_salt("rigol_averages")
-                    .selected_text(
-                        current_averages
-                            .map(|v| v.to_string())
-                            .unwrap_or_else(|| "--".to_string()),
-                    )
-                    .show_ui(ui, |ui| {
-                        for n in 1..=16u32 {
-                            let count = 1u32 << n;
-                            if ui
-                                .add_enabled(
-                                    connected,
-                                    egui::Button::new(count.to_string())
-                                        .selected(current_averages == Some(count)),
-                                )
-                                .clicked()
-                            {
-                                app.set_rigol_averages(count);
-                                ui.close_menu();
-                            }
-                        }
-                    });
-            });
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(connected, egui::Button::new("Run"))
+            .on_hover_text("Shortcut: Space toggles Run/Stop")
+            .clicked()
+        {
+            app.rigol_run();
         }
+        if ui
+            .add_enabled(connected, egui::Button::new("Stop"))
+            .on_hover_text("Shortcut: Space toggles Run/Stop")
+            .clicked()
+        {
+            app.rigol_stop();
+        }
+        if ui
+            .add_enabled(connected, egui::Button::new("Single"))
+            .on_hover_text("Shortcut: S")
+            .clicked()
+        {
+            app.rigol_single();
+        }
+        if ui
+            .add_enabled(connected, egui::Button::new("Force Trigger"))
+            .on_hover_text("Shortcut: F")
+            .clicked()
+        {
+            app.rigol_force_trigger();
+        }
+        if ui
+            .add_enabled(connected, egui::Button::new("Autoset"))
+            .clicked()
+        {
+            app.rigol_autoset();
+        }
+    });
+
+    ui.add_space(6.0);
+    let current_acquire = app
+        .rigol_snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.acquire_type.value.clone());
+
+    let current_mdepth = app
+        .rigol_snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.memory_depth.value);
+
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Acquire Type").size(12.0).color(theme::MUTED));
+        ComboBox::from_id_salt("rigol_acquire_type")
+            .selected_text(
+                current_acquire
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| "--".to_string()),
+            )
+            .show_ui(ui, |ui| {
+                for acquire_type in [
+                    AcquireType::Normal,
+                    AcquireType::Average,
+                    AcquireType::Peak,
+                    AcquireType::Ultra,
+                ] {
+                    if ui
+                        .add_enabled(
+                            connected,
+                            egui::Button::new(acquire_type.to_string())
+                                .selected(current_acquire.as_ref() == Some(&acquire_type)),
+                        )
+                        .clicked()
+                    {
+                        app.set_rigol_acquire_type(acquire_type);
+                        ui.close_menu();
+                    }
+                }
+            });
+
+        ui.label(RichText::new("Memory").size(12.0).color(theme::MUTED));
+        ComboBox::from_id_salt("rigol_memory_depth")
+            .selected_text(
+                current_mdepth
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| "--".to_string()),
+            )
+            .show_ui(ui, |ui| {
+                for depth in [
+                    MemoryDepth::Auto,
+                    MemoryDepth::K1,
+                    MemoryDepth::K10,
+                    MemoryDepth::K100,
+                    MemoryDepth::M1,
+                    MemoryDepth::M10,
+                    MemoryDepth::M25,
+                    MemoryDepth::M50,
+                ] {
+                    if ui
+                        .add_enabled(
+                            connected,
+                            egui::Button::new(depth.to_string())
+                                .selected(current_mdepth == Some(depth)),
+                        )
+                        .clicked()
+                    {
+                        app.set_rigol_memory_depth(depth);
+                        ui.close_menu();
+                    }
+                }
+            });
+    });
+
+    if matches!(current_acquire.as_ref(), Some(AcquireType::Average)) {
+        let current_averages = app
+            .rigol_snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.averages.value);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Averages").size(12.0).color(theme::MUTED));
+            ComboBox::from_id_salt("rigol_averages")
+                .selected_text(
+                    current_averages
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| "--".to_string()),
+                )
+                .show_ui(ui, |ui| {
+                    for n in 1..=16u32 {
+                        let count = 1u32 << n;
+                        if ui
+                            .add_enabled(
+                                connected,
+                                egui::Button::new(count.to_string())
+                                    .selected(current_averages == Some(count)),
+                            )
+                            .clicked()
+                        {
+                            app.set_rigol_averages(count);
+                            ui.close_menu();
+                        }
+                    }
+                });
+        });
+    }
 }
 
 pub(crate) fn instrument_content(app: &mut HomeControlApp, ui: &mut Ui) {
     if let Some(snapshot) = &app.rigol_snapshot {
-            if let Some(identity) = &snapshot.identity {
-                theme::kv_row(ui, "Model", format!("{} {}", identity.manufacturer, identity.model));
-                theme::kv_row(ui, "Serial", &identity.serial);
-                theme::kv_row(ui, "Firmware", &identity.firmware);
-            }
-            ui.horizontal(|ui| {
-                ui.add_sized(
-                    [140.0, 18.0],
-                    egui::Label::new(RichText::new("Run State").size(12.0).color(theme::MUTED)),
-                );
-                let (color, text) = match &snapshot.run_state.value {
-                    Some(RunState::Run) => (theme::OK, "Run"),
-                    Some(RunState::Auto) => (theme::OK, "Auto"),
-                    Some(RunState::Single) => (theme::WARN, "Single"),
-                    Some(RunState::Stop) => (theme::ERROR, "Stop"),
-                    Some(RunState::Unknown(raw)) => (theme::MUTED, raw.as_str()),
-                    None => (theme::MUTED, "--"),
-                };
-                ui.label(RichText::new(text).size(12.0).strong().color(color));
-            });
-            theme::kv_row(ui, "Acquire Type", field_text(&snapshot.acquire_type));
+        if let Some(identity) = &snapshot.identity {
             theme::kv_row(
                 ui,
-                "Timebase",
-                format!(
-                    "{}/div  offset {}",
-                    field_text_with(&snapshot.timebase.scale_seconds, |v| format_time(*v)),
-                    field_text_with(&snapshot.timebase.offset_seconds, |v| format_time(*v))
-                ),
+                "Model",
+                format!("{} {}", identity.manufacturer, identity.model),
             );
-            theme::kv_row(
-                ui,
-                "Trigger",
-                format!(
-                    "{} | {} | {} | {}",
-                    field_text(&snapshot.trigger.source),
-                    field_text_with(&snapshot.trigger.level_volts, |v| format!("{v:.3} V")),
-                    field_text(&snapshot.trigger.sweep_mode),
-                    field_text(&snapshot.trigger.slope)
-                ),
+            theme::kv_row(ui, "Serial", &identity.serial);
+            theme::kv_row(ui, "Firmware", &identity.firmware);
+        }
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [140.0, 18.0],
+                egui::Label::new(RichText::new("Run State").size(12.0).color(theme::MUTED)),
             );
-            theme::kv_row(
-                ui,
-                "Sample Rate",
-                field_text_with(&snapshot.sample_rate, |v| format_sample_rate(*v)),
-            );
-            theme::kv_row(
-                ui,
-                "Memory Depth",
-                field_text(&snapshot.memory_depth),
-            );
-            if matches!(
-                snapshot.acquire_type.value.as_ref(),
-                Some(AcquireType::Average)
-            ) {
-                theme::kv_row(
-                    ui,
-                    "Averages",
-                    field_text(&snapshot.averages),
-                );
-            }
+            let (color, text) = match &snapshot.run_state.value {
+                Some(RunState::Run) => (theme::OK, "Run"),
+                Some(RunState::Auto) => (theme::OK, "Auto"),
+                Some(RunState::Single) => (theme::WARN, "Single"),
+                Some(RunState::Stop) => (theme::ERROR, "Stop"),
+                Some(RunState::Unknown(raw)) => (theme::MUTED, raw.as_str()),
+                None => (theme::MUTED, "--"),
+            };
+            ui.label(RichText::new(text).size(12.0).strong().color(color));
+        });
+        theme::kv_row(ui, "Acquire Type", field_text(&snapshot.acquire_type));
+        theme::kv_row(
+            ui,
+            "Timebase",
+            format!(
+                "{}/div  offset {}",
+                field_text_with(&snapshot.timebase.scale_seconds, |v| format_time(*v)),
+                field_text_with(&snapshot.timebase.offset_seconds, |v| format_time(*v))
+            ),
+        );
+        theme::kv_row(
+            ui,
+            "Trigger",
+            format!(
+                "{} | {} | {} | {}",
+                field_text(&snapshot.trigger.source),
+                field_text_with(&snapshot.trigger.level_volts, |v| format!("{v:.3} V")),
+                field_text(&snapshot.trigger.sweep_mode),
+                field_text(&snapshot.trigger.slope)
+            ),
+        );
+        theme::kv_row(
+            ui,
+            "Sample Rate",
+            field_text_with(&snapshot.sample_rate, |v| format_sample_rate(*v)),
+        );
+        theme::kv_row(ui, "Memory Depth", field_text(&snapshot.memory_depth));
+        if matches!(
+            snapshot.acquire_type.value.as_ref(),
+            Some(AcquireType::Average)
+        ) {
+            theme::kv_row(ui, "Averages", field_text(&snapshot.averages));
+        }
     } else {
         theme::muted(ui, "Connect to start live Rigol polling and controls.");
     }
@@ -821,7 +934,10 @@ pub(crate) fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
         if !focus_enabled {
             toolbar_note(
                 ui,
-                &format!("Focused CH{} is off on the scope", app.rigol_waveform_channel),
+                &format!(
+                    "Focused CH{} is off on the scope",
+                    app.rigol_waveform_channel
+                ),
                 theme::MUTED,
             );
         }
@@ -883,7 +999,10 @@ pub(crate) fn render_waveform_toolbar(app: &mut HomeControlApp, ui: &mut Ui) {
         if let Some(target) = app.rigol_waveform_cursor_target {
             toolbar_note(
                 ui,
-                &format!("{} armed: click or drag in the plot, Esc disarms", target.short_label()),
+                &format!(
+                    "{} armed: click or drag in the plot, Esc disarms",
+                    target.short_label()
+                ),
                 theme::MUTED,
             );
         }
@@ -899,10 +1018,17 @@ fn readout(ui: &mut Ui, label: &str, value: Option<String>) {
     let mut job = egui::text::LayoutJob::default();
     let style = ui.style().clone();
     for text in [
-        RichText::new(format!("{label} ")).size(12.0).color(theme::MUTED),
+        RichText::new(format!("{label} "))
+            .size(12.0)
+            .color(theme::MUTED),
         RichText::new(value).size(13.0).strong().color(theme::TEXT),
     ] {
-        text.append_to(&mut job, &style, egui::FontSelection::Default, egui::Align::Center);
+        text.append_to(
+            &mut job,
+            &style,
+            egui::FontSelection::Default,
+            egui::Align::Center,
+        );
     }
     ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
 }
@@ -978,10 +1104,8 @@ fn scope_screen(app: &HomeControlApp, waveform: &RigolWaveform) -> Option<(PlotB
     // A positive offset moves the trace up, so the screen centre shows -offset.
     let center = -offset;
     let half_height = volts_per_div * SCREEN_DIVISIONS_Y / 2.0;
-    let bounds = PlotBounds::from_min_max(
-        [start, center - half_height],
-        [end, center + half_height],
-    );
+    let bounds =
+        PlotBounds::from_min_max([start, center - half_height], [end, center + half_height]);
     Some((bounds, seconds_per_div, volts_per_div))
 }
 
@@ -1009,7 +1133,12 @@ pub(crate) fn scroll_plot_scales(app: &mut HomeControlApp, ui: &Ui, hovered: boo
     }
 }
 
-pub(crate) fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_id: &str, plot_height: f32) {
+pub(crate) fn render_waveform_plot(
+    app: &mut HomeControlApp,
+    ui: &mut Ui,
+    plot_id: &str,
+    plot_height: f32,
+) {
     let visible_waveforms: Vec<RigolWaveform> =
         app.visible_rigol_waveforms().into_iter().cloned().collect();
     let primary_waveform = app.primary_rigol_waveform().cloned();
@@ -1058,7 +1187,11 @@ pub(crate) fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_i
                 // Grid lines on the scope divisions; thicker at the centre lines.
                 plot = plot
                     .x_grid_spacer(uniform_grid_spacer(move |_| {
-                        [seconds_per_div / 5.0, seconds_per_div, seconds_per_div * 5.0]
+                        [
+                            seconds_per_div / 5.0,
+                            seconds_per_div,
+                            seconds_per_div * 5.0,
+                        ]
                     }))
                     .y_grid_spacer(uniform_grid_spacer(move |_| {
                         [volts_per_div / 5.0, volts_per_div, volts_per_div * 4.0]
@@ -1142,18 +1275,22 @@ pub(crate) fn render_waveform_plot(app: &mut HomeControlApp, ui: &mut Ui, plot_i
 
             // Dragging with an armed cursor places the cursor, not a pan.
             if active_cursor.is_none()
-                && plot_response.response.dragged_by(egui::PointerButton::Primary)
+                && plot_response
+                    .response
+                    .dragged_by(egui::PointerButton::Primary)
             {
                 app.rigol_waveform_user_panned = true;
             }
 
-            if plot_response.response.clicked_by(egui::PointerButton::Middle) {
+            if plot_response
+                .response
+                .clicked_by(egui::PointerButton::Middle)
+            {
                 app.rigol_waveform_user_panned = false;
                 app.rigol_waveform_auto_fit = true;
             }
 
-            app.rigol_waveform_plot_hovered =
-                plot_response.response.contains_pointer();
+            app.rigol_waveform_plot_hovered = plot_response.response.contains_pointer();
             scroll_plot_scales(app, ui, app.rigol_waveform_plot_hovered);
         }
         _ => {
@@ -1307,7 +1444,11 @@ pub(crate) fn waveform_meta_text(app: &HomeControlApp) -> Option<String> {
         ),
     ];
     if let Some((start, end)) = waveform.time_range() {
-        lines.push(format!("Range: {} to {}", format_time(start), format_time(end)));
+        lines.push(format!(
+            "Range: {} to {}",
+            format_time(start),
+            format_time(end)
+        ));
     }
     if let Some((min, max)) = waveform.voltage_range() {
         lines.push(format!("Voltage: {min:.3} V to {max:.3} V"));
@@ -1348,117 +1489,117 @@ pub(crate) fn render_timebase_content(app: &mut HomeControlApp, ui: &mut Ui) {
 
 pub(crate) fn render_trigger_content(app: &mut HomeControlApp, ui: &mut Ui) {
     let snapshot = app.rigol_snapshot.clone();
-        let current_source = snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.trigger.source.value.clone());
-        let current_sweep = snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.trigger.sweep_mode.value);
+    let current_source = snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.trigger.source.value.clone());
+    let current_sweep = snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.trigger.sweep_mode.value);
 
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Source").size(12.0).color(theme::MUTED));
-            ComboBox::from_id_salt("rigol_trigger_source")
-                .selected_text(
-                    current_source
-                        .as_ref()
-                        .map(ToString::to_string)
-                        .unwrap_or_else(|| "--".to_string()),
-                )
-                .show_ui(ui, |ui| {
-                    for channel in 1..=4 {
-                        let source = TriggerSource::Channel(channel);
-                        if ui
-                            .add_enabled(
-                                app.rigol_connection.is_connected(),
-                                egui::Button::new(source.to_string())
-                                    .selected(current_source.as_ref() == Some(&source)),
-                            )
-                            .clicked()
-                        {
-                            app.set_rigol_trigger_source(source);
-                            ui.close_menu();
-                        }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Source").size(12.0).color(theme::MUTED));
+        ComboBox::from_id_salt("rigol_trigger_source")
+            .selected_text(
+                current_source
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| "--".to_string()),
+            )
+            .show_ui(ui, |ui| {
+                for channel in 1..=4 {
+                    let source = TriggerSource::Channel(channel);
+                    if ui
+                        .add_enabled(
+                            app.rigol_connection.is_connected(),
+                            egui::Button::new(source.to_string())
+                                .selected(current_source.as_ref() == Some(&source)),
+                        )
+                        .clicked()
+                    {
+                        app.set_rigol_trigger_source(source);
+                        ui.close_menu();
                     }
-                });
+                }
+            });
 
-            ui.label(RichText::new("Level").size(12.0).color(theme::MUTED));
-            ui.add(TextEdit::singleline(&mut app.rigol_trigger_level_input).desired_width(100.0));
-            if theme::accent_button(ui, "Apply").clicked() {
-                app.apply_rigol_trigger_level();
-            }
-            theme::muted(
-                ui,
-                &format!(
-                    "Current {}",
-                    snapshot
-                        .as_ref()
-                        .map(|snapshot| {
-                            field_text_with(&snapshot.trigger.level_volts, |v| format!("{v:.3} V"))
-                        })
-                        .unwrap_or_else(|| "--".to_string())
-                ),
-            );
-        });
+        ui.label(RichText::new("Level").size(12.0).color(theme::MUTED));
+        ui.add(TextEdit::singleline(&mut app.rigol_trigger_level_input).desired_width(100.0));
+        if theme::accent_button(ui, "Apply").clicked() {
+            app.apply_rigol_trigger_level();
+        }
+        theme::muted(
+            ui,
+            &format!(
+                "Current {}",
+                snapshot
+                    .as_ref()
+                    .map(|snapshot| {
+                        field_text_with(&snapshot.trigger.level_volts, |v| format!("{v:.3} V"))
+                    })
+                    .unwrap_or_else(|| "--".to_string())
+            ),
+        );
+    });
 
-        let current_slope = snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.trigger.slope.value);
+    let current_slope = snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.trigger.slope.value);
 
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Sweep").size(12.0).color(theme::MUTED));
-            ComboBox::from_id_salt("rigol_trigger_sweep")
-                .selected_text(
-                    current_sweep
-                        .map(|value| value.to_string())
-                        .unwrap_or_else(|| "--".to_string()),
-                )
-                .show_ui(ui, |ui| {
-                    for sweep in [
-                        TriggerSweep::Auto,
-                        TriggerSweep::Normal,
-                        TriggerSweep::Single,
-                    ] {
-                        if ui
-                            .add_enabled(
-                                app.rigol_connection.is_connected(),
-                                egui::Button::new(sweep.to_string())
-                                    .selected(current_sweep == Some(sweep)),
-                            )
-                            .clicked()
-                        {
-                            app.set_rigol_trigger_sweep(sweep);
-                            ui.close_menu();
-                        }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Sweep").size(12.0).color(theme::MUTED));
+        ComboBox::from_id_salt("rigol_trigger_sweep")
+            .selected_text(
+                current_sweep
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| "--".to_string()),
+            )
+            .show_ui(ui, |ui| {
+                for sweep in [
+                    TriggerSweep::Auto,
+                    TriggerSweep::Normal,
+                    TriggerSweep::Single,
+                ] {
+                    if ui
+                        .add_enabled(
+                            app.rigol_connection.is_connected(),
+                            egui::Button::new(sweep.to_string())
+                                .selected(current_sweep == Some(sweep)),
+                        )
+                        .clicked()
+                    {
+                        app.set_rigol_trigger_sweep(sweep);
+                        ui.close_menu();
                     }
-                });
+                }
+            });
 
-            ui.label(RichText::new("Slope").size(12.0).color(theme::MUTED));
-            ComboBox::from_id_salt("rigol_trigger_slope")
-                .selected_text(
-                    current_slope
-                        .map(|value| value.to_string())
-                        .unwrap_or_else(|| "--".to_string()),
-                )
-                .show_ui(ui, |ui| {
-                    for slope in [
-                        TriggerSlope::Rising,
-                        TriggerSlope::Falling,
-                        TriggerSlope::Either,
-                    ] {
-                        if ui
-                            .add_enabled(
-                                app.rigol_connection.is_connected(),
-                                egui::Button::new(slope.to_string())
-                                    .selected(current_slope == Some(slope)),
-                            )
-                            .clicked()
-                        {
-                            app.set_rigol_trigger_slope(slope);
-                            ui.close_menu();
-                        }
+        ui.label(RichText::new("Slope").size(12.0).color(theme::MUTED));
+        ComboBox::from_id_salt("rigol_trigger_slope")
+            .selected_text(
+                current_slope
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| "--".to_string()),
+            )
+            .show_ui(ui, |ui| {
+                for slope in [
+                    TriggerSlope::Rising,
+                    TriggerSlope::Falling,
+                    TriggerSlope::Either,
+                ] {
+                    if ui
+                        .add_enabled(
+                            app.rigol_connection.is_connected(),
+                            egui::Button::new(slope.to_string())
+                                .selected(current_slope == Some(slope)),
+                        )
+                        .clicked()
+                    {
+                        app.set_rigol_trigger_slope(slope);
+                        ui.close_menu();
                     }
-                });
-        });
+                }
+            });
+    });
 }
 
 pub(crate) fn render_channels_content(app: &mut HomeControlApp, ui: &mut Ui) {
@@ -1541,7 +1682,12 @@ fn screenshot_status_label(app: &HomeControlApp, ui: &mut Ui) {
     }
 }
 
-pub(crate) fn render_screenshot_image(app: &HomeControlApp, ui: &mut Ui, max_width: f32, empty_height: f32) {
+pub(crate) fn render_screenshot_image(
+    app: &HomeControlApp,
+    ui: &mut Ui,
+    max_width: f32,
+    empty_height: f32,
+) {
     if let Some(texture) = &app.screenshot_texture {
         let available_width = ui.available_width();
         let tex_size = texture.size_vec2();
@@ -1606,8 +1752,8 @@ pub(crate) fn console_content(app: &mut HomeControlApp, ui: &mut Ui) {
     // Buttons are laid out right to left first, so the input can take
     // exactly the remaining width and never widens the card. The row is
     // bounded to one button height or it would claim the whole card.
-    let row_height = ui.text_style_height(&egui::TextStyle::Button)
-        + 2.0 * ui.spacing().button_padding.y;
+    let row_height =
+        ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
     let row_size = egui::vec2(ui.available_width(), row_height);
     let row_layout = egui::Layout::right_to_left(egui::Align::Center);
     ui.allocate_ui_with_layout(row_size, row_layout, |ui| {
@@ -1703,127 +1849,129 @@ fn render_channel_card(
         .corner_radius(egui::CornerRadius::same(6))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(3.0, 18.0), egui::Sense::hover());
-            ui.painter().rect_filled(rect, egui::CornerRadius::same(1), ch_color);
-            ui.label(
-                RichText::new(format!("CH{}", channel.channel))
-                    .size(14.0)
-                    .strong()
-                    .color(ch_color),
-            );
-            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::Vec2::new(3.0, 18.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(rect, egui::CornerRadius::same(1), ch_color);
+                ui.label(
+                    RichText::new(format!("CH{}", channel.channel))
+                        .size(14.0)
+                        .strong()
+                        .color(ch_color),
+                );
+                ui.add_space(8.0);
 
-            let enabled_now = channel.enabled.value.unwrap_or(false);
-            if ui
-                .add_enabled(
-                    app.rigol_connection.is_connected(),
-                    egui::Button::new(if enabled_now { "Enabled" } else { "Disabled" })
-                        .selected(enabled_now),
-                )
-                .clicked()
-            {
-                app.set_rigol_channel_enabled(channel.channel, !enabled_now);
-            }
+                let enabled_now = channel.enabled.value.unwrap_or(false);
+                if ui
+                    .add_enabled(
+                        app.rigol_connection.is_connected(),
+                        egui::Button::new(if enabled_now { "Enabled" } else { "Disabled" })
+                            .selected(enabled_now),
+                    )
+                    .clicked()
+                {
+                    app.set_rigol_channel_enabled(channel.channel, !enabled_now);
+                }
 
-            ComboBox::from_id_salt(format!("rigol_coupling_{}", channel.channel))
-                .selected_text(field_text(&channel.coupling))
-                .show_ui(ui, |ui| {
-                    for coupling in [
-                        ChannelCoupling::Dc,
-                        ChannelCoupling::Ac,
-                        ChannelCoupling::Gnd,
-                    ] {
-                        if ui
-                            .add_enabled(
-                                app.rigol_connection.is_connected(),
-                                egui::Button::new(coupling.to_string())
-                                    .selected(channel.coupling.value == Some(coupling)),
-                            )
-                            .clicked()
-                        {
-                            app.set_rigol_channel_coupling(channel.channel, coupling);
-                            ui.close_menu();
+                ComboBox::from_id_salt(format!("rigol_coupling_{}", channel.channel))
+                    .selected_text(field_text(&channel.coupling))
+                    .show_ui(ui, |ui| {
+                        for coupling in [
+                            ChannelCoupling::Dc,
+                            ChannelCoupling::Ac,
+                            ChannelCoupling::Gnd,
+                        ] {
+                            if ui
+                                .add_enabled(
+                                    app.rigol_connection.is_connected(),
+                                    egui::Button::new(coupling.to_string())
+                                        .selected(channel.coupling.value == Some(coupling)),
+                                )
+                                .clicked()
+                            {
+                                app.set_rigol_channel_coupling(channel.channel, coupling);
+                                ui.close_menu();
+                            }
                         }
-                    }
-                });
+                    });
 
-            let bw_limited = channel.bandwidth_limit.value == Some(BandwidthLimit::Mhz20);
-            if ui
-                .add_enabled(
-                    app.rigol_connection.is_connected(),
-                    egui::Button::new(if bw_limited { "BW: 20M" } else { "BW: Full" })
-                        .selected(bw_limited),
-                )
-                .clicked()
-            {
-                let next = if bw_limited {
-                    BandwidthLimit::Off
-                } else {
-                    BandwidthLimit::Mhz20
-                };
-                app.set_rigol_channel_bandwidth_limit(channel.channel, next);
-            }
+                let bw_limited = channel.bandwidth_limit.value == Some(BandwidthLimit::Mhz20);
+                if ui
+                    .add_enabled(
+                        app.rigol_connection.is_connected(),
+                        egui::Button::new(if bw_limited { "BW: 20M" } else { "BW: Full" })
+                            .selected(bw_limited),
+                    )
+                    .clicked()
+                {
+                    let next = if bw_limited {
+                        BandwidthLimit::Off
+                    } else {
+                        BandwidthLimit::Mhz20
+                    };
+                    app.set_rigol_channel_bandwidth_limit(channel.channel, next);
+                }
 
-            let inverted_now = channel.inverted.value.unwrap_or(false);
-            if ui
-                .add_enabled(
-                    app.rigol_connection.is_connected(),
-                    egui::Button::new(if inverted_now { "Inv: On" } else { "Inv: Off" })
-                        .selected(inverted_now),
-                )
-                .clicked()
-            {
-                app.set_rigol_channel_inverted(channel.channel, !inverted_now);
-            }
-        });
+                let inverted_now = channel.inverted.value.unwrap_or(false);
+                if ui
+                    .add_enabled(
+                        app.rigol_connection.is_connected(),
+                        egui::Button::new(if inverted_now { "Inv: On" } else { "Inv: Off" })
+                            .selected(inverted_now),
+                    )
+                    .clicked()
+                {
+                    app.set_rigol_channel_inverted(channel.channel, !inverted_now);
+                }
+            });
 
-        ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Scale").size(12.0).color(theme::MUTED));
-            ui.add(
-                TextEdit::singleline(&mut app.rigol_channel_scale_inputs[index])
-                    .desired_width(110.0),
-            );
-            if theme::accent_button(ui, "Apply").clicked() {
-                app.apply_rigol_channel_scale(channel.channel);
-            }
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Scale").size(12.0).color(theme::MUTED));
+                ui.add(
+                    TextEdit::singleline(&mut app.rigol_channel_scale_inputs[index])
+                        .desired_width(110.0),
+                );
+                if theme::accent_button(ui, "Apply").clicked() {
+                    app.apply_rigol_channel_scale(channel.channel);
+                }
+                theme::muted(
+                    ui,
+                    &format!(
+                        "Current {}",
+                        field_text_with(&channel.scale_volts, |v| format!("{v:.3} V/div"))
+                    ),
+                );
+            });
+
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Offset").size(12.0).color(theme::MUTED));
+                ui.add(
+                    TextEdit::singleline(&mut app.rigol_channel_offset_inputs[index])
+                        .desired_width(110.0),
+                );
+                if theme::accent_button(ui, "Apply").clicked() {
+                    app.apply_rigol_channel_offset(channel.channel);
+                }
+                theme::muted(
+                    ui,
+                    &format!(
+                        "Current {}",
+                        field_text_with(&channel.offset_volts, |v| format!("{v:.3} V"))
+                    ),
+                );
+            });
+
+            ui.add_space(4.0);
             theme::muted(
                 ui,
                 &format!(
-                    "Current {}",
-                    field_text_with(&channel.scale_volts, |v| format!("{v:.3} V/div"))
+                    "Probe {}",
+                    field_text_with(&channel.probe_ratio, |v| format!("{v:.0}x"))
                 ),
             );
         });
-
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Offset").size(12.0).color(theme::MUTED));
-            ui.add(
-                TextEdit::singleline(&mut app.rigol_channel_offset_inputs[index])
-                    .desired_width(110.0),
-            );
-            if theme::accent_button(ui, "Apply").clicked() {
-                app.apply_rigol_channel_offset(channel.channel);
-            }
-            theme::muted(
-                ui,
-                &format!(
-                    "Current {}",
-                    field_text_with(&channel.offset_volts, |v| format!("{v:.3} V"))
-                ),
-            );
-        });
-
-        ui.add_space(4.0);
-        theme::muted(
-            ui,
-            &format!(
-                "Probe {}",
-                field_text_with(&channel.probe_ratio, |v| format!("{v:.0}x"))
-            ),
-        );
-    });
 }
 
 fn render_measurement_row(
@@ -1955,7 +2103,10 @@ mod tests {
     #[test]
     fn keys_map_to_shortcuts() {
         let none = egui::Modifiers::NONE;
-        let events = SHORTCUTS.iter().map(|(key, _)| key_press(*key, none)).collect();
+        let events = SHORTCUTS
+            .iter()
+            .map(|(key, _)| key_press(*key, none))
+            .collect();
         let expected: Vec<_> = SHORTCUTS.iter().map(|(_, shortcut)| *shortcut).collect();
         assert_eq!(shortcuts_for(vec![events], false), expected);
     }

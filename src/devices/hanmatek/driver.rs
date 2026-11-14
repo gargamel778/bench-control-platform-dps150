@@ -153,8 +153,7 @@ impl<T: Transport> HanmatekHm310t<T> {
         let high = ((encoded >> 16) & 0xFFFF) as u16;
         let low = (encoded & 0xFFFF) as u16;
         self.client.write_single_register(REG_OPP_HIGH, high)?;
-        self.client
-            .write_single_register(REG_OPP_HIGH + 1, low)?;
+        self.client.write_single_register(REG_OPP_HIGH + 1, low)?;
         Ok(())
     }
 

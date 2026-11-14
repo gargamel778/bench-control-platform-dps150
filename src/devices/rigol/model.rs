@@ -857,8 +857,14 @@ mod tests {
         assert_close(step(MIN_VOLTS_PER_DIV, -1), MIN_VOLTS_PER_DIV);
         assert_close(step(MAX_VOLTS_PER_DIV, 1), MAX_VOLTS_PER_DIV);
         // A 10x probe moves the range up a decade.
-        assert_close(step_scale_125(0.005, -1, 10.0 * MIN_VOLTS_PER_DIV, 100.0), 0.005);
-        assert_close(step_scale_125(50.0, 1, 0.005, 10.0 * MAX_VOLTS_PER_DIV), 100.0);
+        assert_close(
+            step_scale_125(0.005, -1, 10.0 * MIN_VOLTS_PER_DIV, 100.0),
+            0.005,
+        );
+        assert_close(
+            step_scale_125(50.0, 1, 0.005, 10.0 * MAX_VOLTS_PER_DIV),
+            100.0,
+        );
     }
 
     #[test]

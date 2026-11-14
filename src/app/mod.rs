@@ -29,13 +29,13 @@ use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, Hanmatek
 use crate::devices::rigol::model::{
     AcquireType, BandwidthLimit, ChannelCoupling, MAX_SECONDS_PER_DIV, MAX_VOLTS_PER_DIV,
     MIN_SECONDS_PER_DIV, MIN_VOLTS_PER_DIV, MeasurementSlotConfig, MemoryDepth, RigolConfig,
-    RigolSnapshot, RigolWaveform, TriggerSlope, TriggerSource, TriggerSweep,
-    format_compact_number, step_scale_125, step_trigger_level,
+    RigolSnapshot, RigolWaveform, TriggerSlope, TriggerSource, TriggerSweep, format_compact_number,
+    step_scale_125, step_trigger_level,
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
+use crate::transport::hid::HidDeviceSummary;
 use crate::ui;
 use crate::ui::card_layout::{CardLayouts, LayoutPreset};
-use crate::transport::hid::HidDeviceSummary;
 use crate::ui::fnb58::TrendQuantity;
 use crate::ui::theme;
 
@@ -378,14 +378,13 @@ impl HomeControlApp {
         // for initial placement — they are only updated as the user
         // drags/resizes during the session. This avoids stale positions from
         // old app versions.
-        app.settings.card_layouts = if let Some(layouts) =
-            app.settings.layout_profiles.startup_layouts()
-        {
-            layouts
-        } else {
-            app.startup_layout = Some((LayoutPreset::Standard, egui::Rect::NOTHING));
-            CardLayouts::factory_default()
-        };
+        app.settings.card_layouts =
+            if let Some(layouts) = app.settings.layout_profiles.startup_layouts() {
+                layouts
+            } else {
+                app.startup_layout = Some((LayoutPreset::Standard, egui::Rect::NOTHING));
+                CardLayouts::factory_default()
+            };
 
         if let Some(message) = startup_log {
             app.record(
@@ -712,11 +711,7 @@ impl HomeControlApp {
             .send(RigolCommand::SetTriggerSlope(slope));
     }
 
-    pub(crate) fn set_rigol_channel_bandwidth_limit(
-        &mut self,
-        channel: u8,
-        limit: BandwidthLimit,
-    ) {
+    pub(crate) fn set_rigol_channel_bandwidth_limit(&mut self, channel: u8, limit: BandwidthLimit) {
         self.rigol_runtime
             .send(RigolCommand::SetChannelBandwidthLimit { channel, limit });
     }
@@ -727,13 +722,11 @@ impl HomeControlApp {
     }
 
     pub(crate) fn set_rigol_memory_depth(&mut self, depth: MemoryDepth) {
-        self.rigol_runtime
-            .send(RigolCommand::SetMemoryDepth(depth));
+        self.rigol_runtime.send(RigolCommand::SetMemoryDepth(depth));
     }
 
     pub(crate) fn set_rigol_averages(&mut self, count: u32) {
-        self.rigol_runtime
-            .send(RigolCommand::SetAverages(count));
+        self.rigol_runtime.send(RigolCommand::SetAverages(count));
     }
 
     pub(crate) fn apply_rigol_trigger_level(&mut self) {
@@ -782,7 +775,11 @@ impl HomeControlApp {
     }
 
     fn push_console_cmd(&mut self, cmd: &str) {
-        if self.rigol_console_cmd_history.last().map_or(true, |last| last != cmd) {
+        if self
+            .rigol_console_cmd_history
+            .last()
+            .map_or(true, |last| last != cmd)
+        {
             self.rigol_console_cmd_history.push(cmd.to_string());
         }
         self.rigol_console_cmd_index = None;
@@ -2056,7 +2053,11 @@ impl eframe::App for HomeControlApp {
                         ui.set_min_width(150.0);
 
                         // Star icon: toggle startup default
-                        let star_color = if is_startup { theme::ACCENT } else { theme::MUTED };
+                        let star_color = if is_startup {
+                            theme::ACCENT
+                        } else {
+                            theme::MUTED
+                        };
                         let star_text = if is_startup { "\u{2605}" } else { "\u{2606}" };
                         let star_tip = if is_startup {
                             "This profile loads on startup. Click to unset."
@@ -2080,11 +2081,11 @@ impl eframe::App for HomeControlApp {
                             self.mark_settings_dirty();
                         }
 
-                        ui.label(
-                            RichText::new(&name)
-                                .size(11.0)
-                                .color(if has_data { theme::TEXT_SECONDARY } else { theme::MUTED }),
-                        );
+                        ui.label(RichText::new(&name).size(11.0).color(if has_data {
+                            theme::TEXT_SECONDARY
+                        } else {
+                            theme::MUTED
+                        }));
 
                         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
                             // Delete
@@ -2296,7 +2297,10 @@ mod tests {
         assert!(!output_is_live(&ConnectionState::Connected, None));
         assert!(!output_is_live(&ConnectionState::Disconnected, Some(true)));
         assert!(!output_is_live(&ConnectionState::Connecting, Some(true)));
-        assert!(!output_is_live(&ConnectionState::Error("x".into()), Some(true)));
+        assert!(!output_is_live(
+            &ConnectionState::Error("x".into()),
+            Some(true)
+        ));
     }
 
     #[test]
@@ -2347,7 +2351,14 @@ mod tests {
         app.save_rigol_screenshot();
         app.start_fnb58_recording();
         assert_eq!(app.logs.entries().len(), logged + 3);
-        assert!(app.logs.entries().back().unwrap().message.starts_with("Demo mode: fnb58-"));
+        assert!(
+            app.logs
+                .entries()
+                .back()
+                .unwrap()
+                .message
+                .starts_with("Demo mode: fnb58-")
+        );
     }
 
     #[test]

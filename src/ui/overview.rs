@@ -9,94 +9,148 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     let mut layout = app.settings.card_layouts.tab_mut("overview").clone();
     let force = app.card_layout_force_reposition;
 
-    snapping_card(ctx, &mut layout, "overview_rigol", "Rigol DHO924S", ICON_SHOW_CHART,
-        CardState::new(200.0, 20.0, 460.0, 340.0), true, force, |ui| {
-        rigol_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "overview_rigol",
+        "Rigol DHO924S",
+        ICON_SHOW_CHART,
+        CardState::new(200.0, 20.0, 460.0, 340.0),
+        true,
+        force,
+        |ui| {
+            rigol_content(app, ui);
+        },
+    );
 
-    snapping_card(ctx, &mut layout, "overview_hanmatek", "Hanmatek HM310T", ICON_ELECTRIC_BOLT,
-        CardState::new(680.0, 20.0, 460.0, 340.0), true, force, |ui| {
-        hanmatek_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "overview_hanmatek",
+        "Hanmatek HM310T",
+        ICON_ELECTRIC_BOLT,
+        CardState::new(680.0, 20.0, 460.0, 340.0),
+        true,
+        force,
+        |ui| {
+            hanmatek_content(app, ui);
+        },
+    );
 
-    snapping_card(ctx, &mut layout, "overview_fnirsi", "FNIRSI IPS3608", ICON_POWER,
-        CardState::new(1020.0, 20.0, 460.0, 340.0), true, force, |ui| {
-        fnirsi_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "overview_fnirsi",
+        "FNIRSI IPS3608",
+        ICON_POWER,
+        CardState::new(1020.0, 20.0, 460.0, 340.0),
+        true,
+        force,
+        |ui| {
+            fnirsi_content(app, ui);
+        },
+    );
 
-    snapping_card(ctx, &mut layout, "overview_fnb58", "FNIRSI FNB58", ICON_USB,
-        CardState::new(200.0, 340.0, 460.0, 300.0), true, force, |ui| {
-        fnb58_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "overview_fnb58",
+        "FNIRSI FNB58",
+        ICON_USB,
+        CardState::new(200.0, 340.0, 460.0, 300.0),
+        true,
+        force,
+        |ui| {
+            fnb58_content(app, ui);
+        },
+    );
 
-    snapping_card(ctx, &mut layout, "overview_actions", "Quick Actions", ICON_PLAY_ARROW,
-        CardState::new(200.0, 380.0, 460.0, 100.0), true, force, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Connect Rigol").clicked() {
-                app.connect_rigol();
-            }
-            if ui.button("Connect Hanmatek").clicked() {
-                app.connect_hanmatek();
-            }
-            if ui.button("Connect IPS3608").clicked() {
-                app.connect_fnirsi();
-            }
-            if ui.button("Connect FNB58").clicked() {
-                app.connect_fnb58();
-            }
-            if ui.button("Refresh All").clicked() {
-                app.refresh_rigol();
-                app.refresh_hanmatek();
-                app.refresh_fnirsi();
-            }
-            if ui.button("Refresh Ports").clicked() {
-                app.refresh_hanmatek_ports();
-                app.refresh_fnirsi_ports();
-                app.refresh_fnb58_devices();
-            }
-        });
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "overview_actions",
+        "Quick Actions",
+        ICON_PLAY_ARROW,
+        CardState::new(200.0, 380.0, 460.0, 100.0),
+        true,
+        force,
+        |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Connect Rigol").clicked() {
+                    app.connect_rigol();
+                }
+                if ui.button("Connect Hanmatek").clicked() {
+                    app.connect_hanmatek();
+                }
+                if ui.button("Connect IPS3608").clicked() {
+                    app.connect_fnirsi();
+                }
+                if ui.button("Connect FNB58").clicked() {
+                    app.connect_fnb58();
+                }
+                if ui.button("Refresh All").clicked() {
+                    app.refresh_rigol();
+                    app.refresh_hanmatek();
+                    app.refresh_fnirsi();
+                }
+                if ui.button("Refresh Ports").clicked() {
+                    app.refresh_hanmatek_ports();
+                    app.refresh_fnirsi_ports();
+                    app.refresh_fnb58_devices();
+                }
+            });
+        },
+    );
 
-    snapping_card(ctx, &mut layout, "overview_activity", "Recent Activity", ICON_SCHEDULE,
-        CardState::new(680.0, 380.0, 460.0, 300.0), true, force, |ui| {
-        let entries = app.logs.entries();
-        if entries.is_empty() {
-            theme::muted(ui, "No activity yet.");
-        } else {
-            let recent: Vec<_> = entries.iter().rev().take(8).collect();
-            for entry in recent {
-                ui.horizontal(|ui| {
-                    let color = match entry.level {
-                        crate::core::logging::LogLevel::Info => theme::MUTED,
-                        crate::core::logging::LogLevel::Warn => theme::WARN,
-                        crate::core::logging::LogLevel::Error => theme::ERROR,
-                    };
-                    ui.label(
-                        RichText::new(&entry.timestamp)
-                            .size(11.0)
-                            .monospace()
-                            .color(theme::MUTED),
-                    );
-                    ui.label(
-                        RichText::new(&entry.source)
-                            .size(11.0)
-                            .monospace()
-                            .color(color),
-                    );
-                    // Truncated (full text on hover) so long messages don't
-                    // widen the card over its neighbours.
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(&entry.message)
+    snapping_card(
+        ctx,
+        &mut layout,
+        "overview_activity",
+        "Recent Activity",
+        ICON_SCHEDULE,
+        CardState::new(680.0, 380.0, 460.0, 300.0),
+        true,
+        force,
+        |ui| {
+            let entries = app.logs.entries();
+            if entries.is_empty() {
+                theme::muted(ui, "No activity yet.");
+            } else {
+                let recent: Vec<_> = entries.iter().rev().take(8).collect();
+                for entry in recent {
+                    ui.horizontal(|ui| {
+                        let color = match entry.level {
+                            crate::core::logging::LogLevel::Info => theme::MUTED,
+                            crate::core::logging::LogLevel::Warn => theme::WARN,
+                            crate::core::logging::LogLevel::Error => theme::ERROR,
+                        };
+                        ui.label(
+                            RichText::new(&entry.timestamp)
                                 .size(11.0)
-                                .color(theme::TEXT_SECONDARY),
-                        )
-                        .truncate(),
-                    );
-                });
+                                .monospace()
+                                .color(theme::MUTED),
+                        );
+                        ui.label(
+                            RichText::new(&entry.source)
+                                .size(11.0)
+                                .monospace()
+                                .color(color),
+                        );
+                        // Truncated (full text on hover) so long messages don't
+                        // widen the card over its neighbours.
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&entry.message)
+                                    .size(11.0)
+                                    .color(theme::TEXT_SECONDARY),
+                            )
+                            .truncate(),
+                        );
+                    });
+                }
             }
-        }
-    });
+        },
+    );
 
     let current = app.settings.card_layouts.tab_mut("overview");
     if *current != layout {

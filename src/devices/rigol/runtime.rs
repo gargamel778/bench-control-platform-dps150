@@ -650,7 +650,6 @@ fn connect_scope(config: &RigolConfig) -> Result<Dho900, RigolError> {
     Ok(Dho900::new(ScpiClient::new(conn)))
 }
 
-
 fn emit_snapshot(
     state: &WorkerState,
     sender: &Sender<RigolEvent>,
@@ -746,7 +745,10 @@ fn read_status_snapshot(
         })
         .collect();
 
-    tracing::info!(elapsed_ms = started.elapsed().as_millis() as u64, "Snapshot read complete");
+    tracing::info!(
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "Snapshot read complete"
+    );
 
     Ok(RigolSnapshot {
         identity,

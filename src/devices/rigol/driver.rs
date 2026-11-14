@@ -11,8 +11,8 @@
 
 use std::time::Duration;
 
-use tracing::warn;
 use thiserror::Error;
+use tracing::warn;
 
 use crate::devices::rigol::model::{
     AcquireType, BandwidthLimit, ChannelCoupling, InstrumentIdentity, MeasurementKind,
@@ -209,8 +209,10 @@ impl Dho900 {
     }
 
     pub fn set_trigger_level(&mut self, value: f64) -> Result<()> {
-        self.client
-            .command(&format!(":TRIGger:EDGe:LEVel {}", format_scpi_float(value)?))?;
+        self.client.command(&format!(
+            ":TRIGger:EDGe:LEVel {}",
+            format_scpi_float(value)?
+        ))?;
         Ok(())
     }
 
@@ -287,10 +289,8 @@ impl Dho900 {
     }
 
     pub fn set_memory_depth(&mut self, depth: MemoryDepth) -> Result<()> {
-        self.client.command(&format!(
-            ":ACQuire:MDEPth {}",
-            memory_depth_to_scpi(depth)?
-        ))?;
+        self.client
+            .command(&format!(":ACQuire:MDEPth {}", memory_depth_to_scpi(depth)?))?;
         Ok(())
     }
 
@@ -308,8 +308,7 @@ impl Dho900 {
                 "averages must be a power of 2 in 2..=65536, got {count}"
             )));
         }
-        self.client
-            .command(&format!(":ACQuire:AVERages {count}"))?;
+        self.client.command(&format!(":ACQuire:AVERages {count}"))?;
         Ok(())
     }
 
@@ -739,7 +738,10 @@ mod tests {
         assert_eq!(parse_acquire_type_response("NORM"), AcquireType::Normal);
         assert_eq!(parse_acquire_type_response("AVER"), AcquireType::Average);
         assert_eq!(parse_acquire_type_response("PEAK"), AcquireType::Peak);
-        assert_eq!(parse_acquire_type_response("HRES"), AcquireType::HighResolution);
+        assert_eq!(
+            parse_acquire_type_response("HRES"),
+            AcquireType::HighResolution
+        );
     }
 
     #[test]
@@ -818,6 +820,9 @@ mod tests {
         assert_eq!(parse_memory_depth_response("1.000E+7"), MemoryDepth::M10);
         assert_eq!(parse_memory_depth_response("2.500E+7"), MemoryDepth::M25);
         assert_eq!(parse_memory_depth_response("5.000E+7"), MemoryDepth::M50);
-        assert_eq!(parse_memory_depth_response("9.999E+9"), MemoryDepth::Unknown);
+        assert_eq!(
+            parse_memory_depth_response("9.999E+9"),
+            MemoryDepth::Unknown
+        );
     }
 }

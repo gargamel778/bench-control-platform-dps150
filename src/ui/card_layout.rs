@@ -116,7 +116,8 @@ impl TabLayout {
     }
 
     fn put(&mut self, id: &str, x: f32, y: f32, w: f32, h: f32) {
-        self.cards.insert(id.to_string(), CardState::new(x, y, w, h));
+        self.cards
+            .insert(id.to_string(), CardState::new(x, y, w, h));
     }
 }
 
@@ -207,8 +208,7 @@ impl<'a> Column<'a> {
         let needed = |open: &[(&str, f32, u8)], tiles: usize| {
             open.iter().map(|(_, h, _)| h + GRID_SIZE).sum::<f32>() + tiles as f32 * TILE_HEIGHT
         };
-        while !open.is_empty() && self.y + needed(&open, demoted.len() + collapsed.len()) > bottom
-        {
+        while !open.is_empty() && self.y + needed(&open, demoted.len() + collapsed.len()) > bottom {
             let Some(index) = (0..open.len()).max_by_key(|&i| open[i].2) else {
                 break;
             };
@@ -223,7 +223,10 @@ impl<'a> Column<'a> {
 
         // Demoted cards were removed least important first.
         demoted.reverse();
-        let tiles: Vec<(&str, f32)> = demoted.into_iter().chain(collapsed.iter().copied()).collect();
+        let tiles: Vec<(&str, f32)> = demoted
+            .into_iter()
+            .chain(collapsed.iter().copied())
+            .collect();
         let n = tiles.len() as f32;
         let loose = TILE_HEIGHT + GRID_SIZE;
         let step = if self.y + loose * (n - 1.0) + TILE_HEIGHT <= bottom {
@@ -261,7 +264,13 @@ fn overview_preset(tab: &mut TabLayout, a: Area) {
         tab.put("overview_fnb58", col_x(0.0), row2, cw, device_h);
         tab.put("overview_actions", col_x(1.0), row2, wide, actions_h);
         let activity_y = row2 + actions_h + GRID_SIZE;
-        tab.put("overview_activity", col_x(1.0), activity_y, wide, activity_h);
+        tab.put(
+            "overview_activity",
+            col_x(1.0),
+            activity_y,
+            wide,
+            activity_h,
+        );
     } else {
         tab.put("overview_fnirsi", col_x(0.0), row2, cw, device_h);
         tab.put("overview_fnb58", col_x(1.0), row2, cw, device_h);
@@ -319,7 +328,13 @@ fn rigol_preset(tab: &mut TabLayout, preset: LayoutPreset, a: Area) {
         LayoutPreset::ScopeFocus => {
             let right_w = 360.0;
             let right_x = a.x1 - right_w;
-            tab.put("rigol_waveform", a.x0, a.y0, right_x - GRID_SIZE - a.x0, a.height());
+            tab.put(
+                "rigol_waveform",
+                a.x0,
+                a.y0,
+                right_x - GRID_SIZE - a.x0,
+                a.height(),
+            );
 
             Column::new(tab, right_x, a.y0, right_w).fill(
                 &[("rigol_measurements", 200.0, 0)],
@@ -341,10 +356,19 @@ fn rigol_preset(tab: &mut TabLayout, preset: LayoutPreset, a: Area) {
             let console_h = 340.0;
             let plot_h = a.height() - console_h - GRID_SIZE;
             tab.put("rigol_waveform", a.x0, a.y0, left_w, plot_h);
-            tab.put("rigol_console", a.x0, a.y0 + plot_h + GRID_SIZE, left_w, console_h);
+            tab.put(
+                "rigol_console",
+                a.x0,
+                a.y0 + plot_h + GRID_SIZE,
+                left_w,
+                console_h,
+            );
 
             Column::new(tab, right_x, a.y0, right_w).fill(
-                &[("rigol_instrument", 280.0, 1), ("rigol_screenshot", 360.0, 0)],
+                &[
+                    ("rigol_instrument", 280.0, 1),
+                    ("rigol_screenshot", 360.0, 0),
+                ],
                 &[
                     ("rigol_connection", 180.0),
                     ("rigol_acquisition", 180.0),
@@ -406,7 +430,13 @@ fn meter_preset(tab: &mut TabLayout, a: Area) {
     let measurements_h = 200.0;
 
     // Shown instead of the live cards while no reading arrived yet.
-    tab.put("fnb58_placeholder", a.x0, a.y0 + connection_h + GRID_SIZE, cw, 100.0);
+    tab.put(
+        "fnb58_placeholder",
+        a.x0,
+        a.y0 + connection_h + GRID_SIZE,
+        cw,
+        100.0,
+    );
     Column::new(tab, a.x0, a.y0, cw).fill(
         &[
             ("fnb58_connection", connection_h, 0),
@@ -419,7 +449,13 @@ fn meter_preset(tab: &mut TabLayout, a: Area) {
 
     tab.put("fnb58_measurements", right_x, a.y0, right_w, measurements_h);
     let trend_y = a.y0 + measurements_h + GRID_SIZE;
-    tab.put("fnb58_trend", right_x, trend_y, right_w, (a.y1 - trend_y).max(240.0));
+    tab.put(
+        "fnb58_trend",
+        right_x,
+        trend_y,
+        right_w,
+        (a.y1 - trend_y).max(240.0),
+    );
 }
 
 /// All card layouts, keyed by tab name.
@@ -614,12 +650,11 @@ pub fn snapping_card<R>(
     // loading a profile / resetting, or when the card is brand new.
     if force_reposition || is_new_card {
         let collapsing_id = window_id.with("collapsing");
-        let mut collapsing =
-            egui::collapsing_header::CollapsingState::load_with_default_open(
-                ctx,
-                collapsing_id,
-                !state.collapsed,
-            );
+        let mut collapsing = egui::collapsing_header::CollapsingState::load_with_default_open(
+            ctx,
+            collapsing_id,
+            !state.collapsed,
+        );
         collapsing.set_open(!state.collapsed);
         collapsing.store(ctx);
     }
@@ -776,7 +811,10 @@ mod tests {
             let layouts = CardLayouts::preset(LayoutPreset::Standard, card_area(width, height));
             let rigol = &layouts.tabs["rigol"];
             for id in ["rigol_waveform", "rigol_measurements"] {
-                assert!(!rigol.cards[id].collapsed, "{width}x{height}: {id} collapsed");
+                assert!(
+                    !rigol.cards[id].collapsed,
+                    "{width}x{height}: {id} collapsed"
+                );
             }
         }
     }
@@ -788,7 +826,10 @@ mod tests {
                 let layouts = CardLayouts::preset(preset, card_area(width, height));
                 let rigol = &layouts.tabs["rigol"];
                 for id in ["rigol_connection", "rigol_acquisition"] {
-                    assert!(rigol.cards[id].collapsed, "{preset:?} {width}x{height}: {id} open");
+                    assert!(
+                        rigol.cards[id].collapsed,
+                        "{preset:?} {width}x{height}: {id} open"
+                    );
                 }
             }
         }

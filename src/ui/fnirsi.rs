@@ -10,52 +10,124 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     let mut layout = app.settings.card_layouts.tab_mut("fnirsi").clone();
     let force = app.card_layout_force_reposition;
 
-    snapping_card(ctx, &mut layout, "fnirsi_connection", "Connection", ICON_CABLE,
-        CardState::new(200.0, 20.0, 540.0, 200.0), true, force, |ui| {
-        connection_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "fnirsi_connection",
+        "Connection",
+        ICON_CABLE,
+        CardState::new(200.0, 20.0, 540.0, 200.0),
+        true,
+        force,
+        |ui| {
+            connection_content(app, ui);
+        },
+    );
 
     if let Some(snapshot) = &app.fnirsi_snapshot {
         let snapshot = snapshot.clone();
 
-        snapping_card(ctx, &mut layout, "fnirsi_measurements", "Live Measurements", ICON_SPEED,
-            CardState::new(760.0, 20.0, 500.0, 140.0), true, force, |ui| {
-            measurements_content(&snapshot, ui);
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "fnirsi_measurements",
+            "Live Measurements",
+            ICON_SPEED,
+            CardState::new(760.0, 20.0, 500.0, 140.0),
+            true,
+            force,
+            |ui| {
+                measurements_content(&snapshot, ui);
+            },
+        );
 
-        snapping_card(ctx, &mut layout, "fnirsi_output", "Output State", ICON_POWER_SETTINGS_NEW,
-            CardState::new(200.0, 260.0, 340.0, 140.0), true, force, |ui| {
-            output_state_content(app, &snapshot, ui);
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "fnirsi_output",
+            "Output State",
+            ICON_POWER_SETTINGS_NEW,
+            CardState::new(200.0, 260.0, 340.0, 140.0),
+            true,
+            force,
+            |ui| {
+                output_state_content(app, &snapshot, ui);
+            },
+        );
 
-        snapping_card(ctx, &mut layout, "fnirsi_setpoints", "Setpoints", ICON_TUNE,
-            CardState::new(760.0, 200.0, 320.0, 160.0), true, force, |ui| {
-            setpoints_content(app, &snapshot, ui);
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "fnirsi_setpoints",
+            "Setpoints",
+            ICON_TUNE,
+            CardState::new(760.0, 200.0, 320.0, 160.0),
+            true,
+            force,
+            |ui| {
+                setpoints_content(app, &snapshot, ui);
+            },
+        );
 
-        snapping_card(ctx, &mut layout, "fnirsi_protection", "Protection Settings", ICON_SHIELD,
-            CardState::new(200.0, 440.0, 340.0, 240.0), true, force, |ui| {
-            protection_content(app, &snapshot, ui);
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "fnirsi_protection",
+            "Protection Settings",
+            ICON_SHIELD,
+            CardState::new(200.0, 440.0, 340.0, 240.0),
+            true,
+            force,
+            |ui| {
+                protection_content(app, &snapshot, ui);
+            },
+        );
 
-        snapping_card(ctx, &mut layout, "fnirsi_presets", "Memory Presets", ICON_SAVE,
-            CardState::new(760.0, 400.0, 300.0, 280.0), true, force, |ui| {
-            presets_content(app, &snapshot, ui);
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "fnirsi_presets",
+            "Memory Presets",
+            ICON_SAVE,
+            CardState::new(760.0, 400.0, 300.0, 280.0),
+            true,
+            force,
+            |ui| {
+                presets_content(app, &snapshot, ui);
+            },
+        );
 
-        snapping_card(ctx, &mut layout, "fnirsi_details", "Device Details", ICON_INFO,
-            CardState::new(200.0, 720.0, 300.0, 320.0), false, force, |ui| {
-            device_details_content(app, &snapshot, ui);
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "fnirsi_details",
+            "Device Details",
+            ICON_INFO,
+            CardState::new(200.0, 720.0, 300.0, 320.0),
+            false,
+            force,
+            |ui| {
+                device_details_content(app, &snapshot, ui);
+            },
+        );
     } else {
-        snapping_card(ctx, &mut layout, "fnirsi_placeholder", "Status", ICON_INFO,
-            CardState::new(200.0, 280.0, 560.0, 100.0), true, force, |ui| {
-            ui.label(
-                RichText::new("Connect to the IPS3608 to see live data and controls.")
-                    .size(13.0)
-                    .color(theme::MUTED),
-            );
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "fnirsi_placeholder",
+            "Status",
+            ICON_INFO,
+            CardState::new(200.0, 280.0, 560.0, 100.0),
+            true,
+            force,
+            |ui| {
+                ui.label(
+                    RichText::new("Connect to the IPS3608 to see live data and controls.")
+                        .size(13.0)
+                        .color(theme::MUTED),
+                );
+            },
+        );
     }
 
     let current = app.settings.card_layouts.tab_mut("fnirsi");
@@ -150,7 +222,11 @@ pub(crate) fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
     theme::muted(ui, "Disconnect hands control back to the front panel.");
 }
 
-pub(crate) fn output_state_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui: &mut Ui) {
+pub(crate) fn output_state_content(
+    app: &mut HomeControlApp,
+    snapshot: &FnirsiSnapshot,
+    ui: &mut Ui,
+) {
     let (output_color, output_bg, output_text) = if snapshot.output_enabled {
         (theme::OK, theme::OK_DIM, "OUTPUT  ON")
     } else {
@@ -189,7 +265,12 @@ pub(crate) fn output_state_content(app: &mut HomeControlApp, snapshot: &FnirsiSn
         (true, RegulationMode::ConstantCurrent) => theme::WARN,
         (true, RegulationMode::Unknown(_)) => theme::MUTED,
     };
-    status_row(ui, "Regulation", snapshot.regulation_mode.to_string(), mode_color);
+    status_row(
+        ui,
+        "Regulation",
+        snapshot.regulation_mode.to_string(),
+        mode_color,
+    );
     status_row(
         ui,
         "Protection",
@@ -334,7 +415,11 @@ pub(crate) fn presets_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapsho
     }
 }
 
-pub(crate) fn device_details_content(app: &mut HomeControlApp, snapshot: &FnirsiSnapshot, ui: &mut Ui) {
+pub(crate) fn device_details_content(
+    app: &mut HomeControlApp,
+    snapshot: &FnirsiSnapshot,
+    ui: &mut Ui,
+) {
     theme::kv_row(ui, "Model", snapshot.model.clone());
     theme::kv_row(
         ui,
@@ -349,12 +434,19 @@ pub(crate) fn device_details_content(app: &mut HomeControlApp, snapshot: &Fnirsi
     theme::kv_row(
         ui,
         "Limits",
-        format!("{:.1} V / {:.2} A", snapshot.max_voltage, snapshot.max_current),
+        format!(
+            "{:.1} V / {:.2} A",
+            snapshot.max_voltage, snapshot.max_current
+        ),
     );
     theme::kv_row(
         ui,
         "Metering",
-        if snapshot.metering_enabled { "ON" } else { "OFF" },
+        if snapshot.metering_enabled {
+            "ON"
+        } else {
+            "OFF"
+        },
     );
     theme::kv_row(ui, "Capacity", format!("{:.4} Ah", snapshot.capacity_ah));
     theme::kv_row(ui, "Energy", format!("{:.4} Wh", snapshot.energy_wh));

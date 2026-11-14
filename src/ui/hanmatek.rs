@@ -11,59 +11,131 @@ pub fn show(app: &mut HomeControlApp, ctx: &Context) {
     let force = app.card_layout_force_reposition;
 
     // Left column ─────────────────────────────────────────────
-    snapping_card(ctx, &mut layout, "hanmatek_connection", "Connection", ICON_CABLE,
-        CardState::new(200.0, 20.0, 540.0, 220.0), true, force, |ui| {
-        connection_content(app, ui);
-    });
+    snapping_card(
+        ctx,
+        &mut layout,
+        "hanmatek_connection",
+        "Connection",
+        ICON_CABLE,
+        CardState::new(200.0, 20.0, 540.0, 220.0),
+        true,
+        force,
+        |ui| {
+            connection_content(app, ui);
+        },
+    );
 
     if let Some(snapshot) = &app.hanmatek_snapshot {
         let snapshot = snapshot.clone();
 
         // Right column ─────────────────────────────────────────
-        snapping_card(ctx, &mut layout, "hanmatek_measurements", "Live Measurements", ICON_SPEED,
-            CardState::new(760.0, 20.0, 460.0, 160.0), true, force, |ui| {
-            measurements_content(&snapshot, ui);
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "hanmatek_measurements",
+            "Live Measurements",
+            ICON_SPEED,
+            CardState::new(760.0, 20.0, 460.0, 160.0),
+            true,
+            force,
+            |ui| {
+                measurements_content(&snapshot, ui);
+            },
+        );
 
         // Left col row 2
-        snapping_card(ctx, &mut layout, "hanmatek_output", "Output State", ICON_POWER_SETTINGS_NEW,
-            CardState::new(200.0, 260.0, 540.0, 140.0), true, force, |ui| {
-            output_state_content(app, &snapshot, ui);
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "hanmatek_output",
+            "Output State",
+            ICON_POWER_SETTINGS_NEW,
+            CardState::new(200.0, 260.0, 540.0, 140.0),
+            true,
+            force,
+            |ui| {
+                output_state_content(app, &snapshot, ui);
+            },
+        );
 
         // Right col row 2
-        snapping_card(ctx, &mut layout, "hanmatek_setpoints", "Setpoints", ICON_TUNE,
-            CardState::new(760.0, 200.0, 460.0, 180.0), true, force, |ui| {
-            setpoints_content(app, &snapshot, ui);
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "hanmatek_setpoints",
+            "Setpoints",
+            ICON_TUNE,
+            CardState::new(760.0, 200.0, 460.0, 180.0),
+            true,
+            force,
+            |ui| {
+                setpoints_content(app, &snapshot, ui);
+            },
+        );
 
         // Left col row 3
-        snapping_card(ctx, &mut layout, "hanmatek_protection", "Protection Settings", ICON_SHIELD,
-            CardState::new(200.0, 420.0, 540.0, 260.0), true, force, |ui| {
-            protection_content(app, &snapshot, ui);
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "hanmatek_protection",
+            "Protection Settings",
+            ICON_SHIELD,
+            CardState::new(200.0, 420.0, 540.0, 260.0),
+            true,
+            force,
+            |ui| {
+                protection_content(app, &snapshot, ui);
+            },
+        );
 
         // Right col row 3
-        snapping_card(ctx, &mut layout, "hanmatek_presets", "Memory Presets", ICON_SAVE,
-            CardState::new(760.0, 400.0, 460.0, 300.0), true, force, |ui| {
-            presets_content(app, &snapshot, ui);
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "hanmatek_presets",
+            "Memory Presets",
+            ICON_SAVE,
+            CardState::new(760.0, 400.0, 460.0, 300.0),
+            true,
+            force,
+            |ui| {
+                presets_content(app, &snapshot, ui);
+            },
+        );
 
         // Collapsed — below left column
-        snapping_card(ctx, &mut layout, "hanmatek_details", "Device Details", ICON_INFO,
-            CardState::new(200.0, 700.0, 540.0, 240.0), false, force, |ui| {
-            device_details_content(app, &snapshot, ui);
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "hanmatek_details",
+            "Device Details",
+            ICON_INFO,
+            CardState::new(200.0, 700.0, 540.0, 240.0),
+            false,
+            force,
+            |ui| {
+                device_details_content(app, &snapshot, ui);
+            },
+        );
     } else {
         // Show a placeholder when not connected
-        snapping_card(ctx, &mut layout, "hanmatek_placeholder", "Status", ICON_INFO,
-            CardState::new(200.0, 280.0, 560.0, 100.0), true, force, |ui| {
-            ui.label(
-                RichText::new("Connect to the power supply to see live data and controls.")
-                    .size(13.0)
-                    .color(theme::MUTED),
-            );
-        });
+        snapping_card(
+            ctx,
+            &mut layout,
+            "hanmatek_placeholder",
+            "Status",
+            ICON_INFO,
+            CardState::new(200.0, 280.0, 560.0, 100.0),
+            true,
+            force,
+            |ui| {
+                ui.label(
+                    RichText::new("Connect to the power supply to see live data and controls.")
+                        .size(13.0)
+                        .color(theme::MUTED),
+                );
+            },
+        );
     }
 
     let current = app.settings.card_layouts.tab_mut("hanmatek");
@@ -115,10 +187,7 @@ pub(crate) fn connection_content(app: &mut HomeControlApp, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Baud").size(12.0).color(theme::MUTED));
         if ui
-            .add(
-                egui::DragValue::new(&mut app.settings.hanmatek_baud)
-                    .range(1_200..=115_200),
-            )
+            .add(egui::DragValue::new(&mut app.settings.hanmatek_baud).range(1_200..=115_200))
             .changed()
         {
             app.mark_settings_dirty();
@@ -327,9 +396,7 @@ pub(crate) fn protection_content(
                     .corner_radius(egui::CornerRadius::same(3))
                     .inner_margin(egui::Margin::symmetric(6, 2))
                     .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(label).size(11.0).strong().color(color),
-                        );
+                        ui.label(RichText::new(label).size(11.0).strong().color(color));
                     });
             }
         }

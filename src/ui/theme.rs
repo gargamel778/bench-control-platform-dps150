@@ -89,7 +89,6 @@ pub fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
     ui.add_space(8.0);
 }
 
-
 pub fn card<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::group(ui.style())
         .fill(SURFACE_RAISED)

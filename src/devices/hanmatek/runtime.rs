@@ -139,8 +139,7 @@ fn worker_loop(
             Some(HanmatekCommand::Shutdown) => break,
             Some(command) => handle_command(command, &mut state, &sender, &repaint_ctx),
             None => {
-                if let (Some(device), Some(extras)) =
-                    (state.device.as_mut(), state.extras.as_ref())
+                if let (Some(device), Some(extras)) = (state.device.as_mut(), state.extras.as_ref())
                 {
                     let extras = extras.clone();
                     match read_snapshot(device, &extras) {
@@ -230,11 +229,10 @@ fn handle_command(
                 config.slave,
                 config.timeout(),
             ) {
-                Ok(mut device) => match DeviceExtras::read(&mut device)
-                    .and_then(|extras| {
-                        let snapshot = read_snapshot(&mut device, &extras)?;
-                        Ok((extras, snapshot))
-                    }) {
+                Ok(mut device) => match DeviceExtras::read(&mut device).and_then(|extras| {
+                    let snapshot = read_snapshot(&mut device, &extras)?;
+                    Ok((extras, snapshot))
+                }) {
                     Ok((extras, snapshot)) => {
                         state.config = Some(config);
                         state.extras = Some(extras);
