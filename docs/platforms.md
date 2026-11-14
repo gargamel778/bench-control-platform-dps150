@@ -39,12 +39,11 @@ and Wayland are loaded when the app runs (`x11-dl`, `wayland-sys` with
 instead of GTK. The image already has `libx11-dev`, so a build without the
 X11 development files was not tried.
 
-Result, tried on 2026-11-14 at commit `3c77fb9` and again with this page
-added (it changes no code), in the Docker image `rust:1.94.1` (Debian 13.4,
-aarch64, target `aarch64-unknown-linux-gnu`): `cargo fmt --check` passed,
-`cargo build --locked` built, `cargo clippy
+Result, tried on 2026-11-14 at commit `669de92`, in the Docker image
+`rust:1.94.1` (Debian 13.4, aarch64, target `aarch64-unknown-linux-gnu`):
+`cargo fmt --check` passed, `cargo build --locked` built, `cargo clippy
 --locked --all-targets -- -D warnings` passed without a warning, and `cargo
-test --locked` gave 401 passed, 0 failed, 3 ignored (the hardware tests). The
+test --locked` gave 394 passed, 0 failed, 3 ignored (the hardware tests). The
 image has neither `rustfmt` nor `clippy`; `rustup component add rustfmt
 clippy` adds them. x86_64 was not tried. The run, from the repository root:
 
