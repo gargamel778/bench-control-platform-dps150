@@ -38,9 +38,11 @@ starts at [AGENTS.md](AGENTS.md).
 - Every driver has at least one test built from bytes captured from the real
   instrument. The example is `accepts_info_report_captured_from_fnb58` in
   `src/protocol/fnb58.rs`.
-- Protocol knowledge taken from another project is credited in the merge
-  request. Code is ported only from a source whose license allows its use
-  under this project's license.
+- A new device brings its page in `docs/devices/` and its row in the
+  README's table of [supported instruments](README.md#supported-instruments).
+- Protocol knowledge taken from another project is credited in the device's
+  page, in its section "Sources and licenses". Code is ported only from a
+  source whose license allows its use under this project's license.
 
 To be honest about the state: adding a device still means changes in several
 central files. A guide and a simpler way are planned.
