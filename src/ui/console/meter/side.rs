@@ -52,7 +52,7 @@ const TOTALS_HINT: &str = "Integrated from every 10 ms sample; restarts on conne
 const RECORDING_HINT: &str = "Every raw 10 ms sample to CSV; stops on disconnect.";
 const NONE_FOUND: &str = "No FNB58 found. Plug it in, then Scan.";
 const NEVER_SCANNED: &str = "Scan to read product and serial.";
-/// Classic's note, word for word (`src/ui/fnb58.rs:118`).
+/// The hint when the last scan found more than one meter.
 const MORE_THAN_ONE: &str = "More than one FNB58 found; the first one is used.";
 
 const RESET: &str = "meter.totals.reset";
@@ -96,14 +96,15 @@ pub struct DeviceModel {
     /// ("Trend points", history length).
     pub rows: [(&'static str, String); 4],
     /// None found: "Scan to read product and serial." while connected (Connect without a scan),
-    /// else "No FNB58 found. Plug it in, then Scan."; more than one: Classic's
-    /// "More than one FNB58 found; the first one is used." (`src/ui/fnb58.rs:118`).
+    /// else "No FNB58 found. Plug it in, then Scan."; more than one: "More than one FNB58 found;
+    /// the first one is used."
     pub hint: Option<&'static str>,
 }
 
-/// The totals of the last reading, in Classic's formats; dimmed while the meter is not connected
-/// (deviation 17). Reset is armed while `reset_armed` is not over at `now` and the meter is
-/// connected; it is enabled while the meter is connected (deviation 7).
+/// The totals of the last reading: mWh and mAh with three decimals, the duration as hh:mm:ss, the
+/// peak current with four decimals and the peak power with three; dimmed while the meter is not
+/// connected (deviation 17). Reset is armed while `reset_armed` is not over at `now` and the meter
+/// is connected; it is enabled while the meter is connected (deviation 7).
 pub fn totals(app: &BenchControlApp, now: f64) -> TotalsModel {
     let connected = app.fnb58_connection == ConnectionState::Connected;
     let totals = app.fnb58_reading.map(|shown| shown.totals);
@@ -156,7 +157,7 @@ pub fn recording(app: &BenchControlApp) -> RecordingModel {
     }
 }
 
-/// The file name of a recording's path, as Classic shows it.
+/// The file name of a recording's path; the whole path if it has none.
 fn file_name(status: &RecordingStatus) -> String {
     let path = &status.path;
     path.file_name()
@@ -389,7 +390,7 @@ fn mono() -> FontId {
 mod tests {
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::core::types::{AppTab, UiMode};
+    use crate::core::types::AppTab;
     use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
     use crate::ui::console::meter::{header, readouts};
     use crate::ui::console::testing::{Bench, Driver, SIZES, assert_region_fits, meter_benches};
@@ -419,7 +420,7 @@ mod tests {
     }
 
     #[test]
-    fn the_totals_show_what_classic_shows() {
+    fn the_totals_show_the_last_reading_in_their_formats() {
         let demo = totals_of(&Bench::meter([1440.0, 900.0], &[]));
         assert_eq!(
             (demo.energy.as_str(), demo.capacity.as_str()),
@@ -527,18 +528,10 @@ mod tests {
         bench.frame();
     }
 
-    /// The Classic interface for one frame, then the new one again.
-    fn leave_for_classic(bench: &mut Bench) {
-        bench.app.set_ui_mode(UiMode::Classic);
-        bench.frame();
-        bench.app.set_ui_mode(UiMode::New);
-        bench.frame();
-    }
-
     #[test]
     fn leaving_the_page_disarms_reset() {
         type WayToLeave = (&'static str, fn(&mut Bench));
-        let ways: [WayToLeave; 2] = [("Logs", leave_for_the_logs), ("Classic", leave_for_classic)];
+        let ways: [WayToLeave; 1] = [("Logs", leave_for_the_logs)];
         for (what, leave) in ways {
             let mut bench = Bench::meter([1440.0, 900.0], &[]);
             bench.click("meter.totals.reset");

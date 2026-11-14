@@ -4,7 +4,6 @@
 use eframe::egui::Vec2;
 
 use super::{BenchControlApp, SteppedSetting};
-use crate::core::types::UiMode;
 use crate::devices::rigol::model::{ChannelSnapshot, Field};
 
 impl BenchControlApp {
@@ -77,25 +76,16 @@ impl BenchControlApp {
         self.console.scope.drag_from = None;
     }
 
-    /// Choose the Screen view (`true`) or the Fit view; a moved Classic plot
-    /// is put back, as its own "Screen" button does.
+    /// Choose the Screen view (`true`) or the Fit view.
     pub(crate) fn set_rigol_screen_view(&mut self, screen: bool) {
         self.rigol_waveform_screen_view = screen;
-        self.rigol_waveform_user_panned = false;
-        self.rigol_waveform_auto_fit = true;
     }
 }
 
-/// The smallest inner size of the window, in egui points at zoom factor
-/// `zoom`. The fixed pages of the new interface need 1200 x 740 points at any
-/// zoom; Classic keeps the minimum the window was opened with, 1200 x 740
-/// at zoom 1.
-pub(crate) fn min_window_size(mode: UiMode, zoom: f32) -> Vec2 {
-    let size = Vec2::new(1200.0, 740.0);
-    match mode {
-        UiMode::New => size,
-        UiMode::Classic => size / zoom,
-    }
+/// The smallest inner size of the window, in egui points: the fixed pages
+/// need 1200 x 740 points at any zoom.
+pub(crate) fn min_window_size() -> Vec2 {
+    Vec2::new(1200.0, 740.0)
 }
 
 /// The focus channel for what the scope reports: `on` and `shown` per channel 1 to 4.
@@ -115,10 +105,9 @@ mod tests {
 
     use eframe::egui::{Vec2, ViewportCommand};
 
-    use super::{focus_after, min_window_size};
+    use super::focus_after;
     use crate::app::SteppedSetting;
     use crate::app::capture::DemoState;
-    use crate::core::types::UiMode;
     use crate::devices::rigol::model::Field;
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::ui::console::testing::{Bench, Driver};
@@ -178,9 +167,6 @@ mod tests {
         for (_, _, command) in &values {
             assert!(sent.contains(command), "{command:?} is missing in {sent:?}");
         }
-        // The Classic text fields follow, as they do for a step.
-        assert_eq!(bench.app.rigol_timebase_offset_input, "0.00025");
-        assert_eq!(bench.app.rigol_channel_offset_inputs[1], "-1.5");
     }
 
     #[test]
@@ -300,18 +286,6 @@ mod tests {
         assert!(bench.sent().is_empty());
     }
 
-    #[test]
-    fn the_new_interface_keeps_its_minimum_in_points_at_any_zoom() {
-        for zoom in [0.5, 1.0, 1.1, 1.3, 2.0, 3.0] {
-            assert_eq!(min_window_size(UiMode::New, zoom), Vec2::new(1200.0, 740.0));
-            // Classic: the same pixels as at zoom 1, fewer points when zoomed in.
-            assert_eq!(
-                min_window_size(UiMode::Classic, zoom) * zoom,
-                Vec2::new(1200.0, 740.0)
-            );
-        }
-    }
-
     /// The minimum sizes the frames since the last call sent to the window.
     fn min_sizes_sent(bench: &mut Bench) -> Vec<Vec2> {
         bench
@@ -325,7 +299,7 @@ mod tests {
     }
 
     #[test]
-    fn the_app_sends_the_minimum_when_zoom_or_interface_change() {
+    fn the_app_sends_the_minimum_when_zoom_changes() {
         // The window gets the minimum in egui points at the zoom of the frame
         // and turns it into pixels with that zoom: every zoom change needs
         // the command again, even when the points stay the same.
@@ -339,17 +313,6 @@ mod tests {
             bench.frames(2);
             assert_eq!(min_sizes_sent(&mut bench), start, "zoom {zoom}");
         }
-
-        // Classic keeps the pixels of zoom 1.
-        bench.ctx().set_zoom_factor(2.0);
-        bench.frames(2);
-        let _ = min_sizes_sent(&mut bench);
-        bench.app.set_ui_mode(UiMode::Classic);
-        bench.frames(2);
-        assert_eq!(min_sizes_sent(&mut bench), vec![Vec2::new(600.0, 370.0)]);
-        bench.ctx().set_zoom_factor(1.25);
-        bench.frames(2);
-        assert_eq!(min_sizes_sent(&mut bench), vec![Vec2::new(960.0, 592.0)]);
     }
 
     #[test]
@@ -377,15 +340,5 @@ mod tests {
             .retain(|c| c.channel != 1);
         bench.app.follow_rigol_focus();
         assert_eq!(bench.app.rigol_waveform_channel, 1);
-    }
-
-    #[test]
-    fn choosing_a_view_puts_a_moved_classic_plot_back() {
-        let mut bench = bench();
-        bench.app.rigol_waveform_user_panned = true;
-        bench.app.rigol_waveform_auto_fit = false;
-        bench.app.set_rigol_screen_view(false);
-        assert!(!bench.app.rigol_waveform_screen_view);
-        assert!(!bench.app.rigol_waveform_user_panned && bench.app.rigol_waveform_auto_fit);
     }
 }

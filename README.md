@@ -40,8 +40,6 @@ and expanding beyond the currently tested macOS setup.
 - Keyboard shortcuts on the oscilloscope page (when no text field has focus):
   Space Run/Stop, S Single, F Force trigger, R refresh waveform, 1-4 toggle
   channel visibility, Esc disarm cursor
-- The items above describe both interfaces; the new one lays them out as
-  described under "Interface"
 
 ### Hanmatek HM310T
 
@@ -71,7 +69,8 @@ front panel is released.
 - Auto-detect the meter by USB ID (`2E3C:5558`) and show its serial number
 - Stream voltage, current, power, D+/D-, and temperature at 100 samples/s,
   shown as 100 ms averages
-- Trend plot of voltage, current, or power over the last 30 s to 10 min
+- Trend of voltage, current and power as three strips over the last 30 s
+  to 10 min
 - Energy (mWh), capacity (mAh), duration, and peak current/power integrated
   from every 10 ms sample; reset from the UI or on connect
 - Record every raw 10 ms sample to a CSV file (`t_s`, `voltage_V`,
@@ -115,24 +114,24 @@ included, reaches a device:
 | Variable | Values | Effect |
 |---|---|---|
 | `BCP_DEMO` | `1`, `connected`, `mixed` | demo mode; `mixed` shows a disconnected, a failed and a missing instrument |
-| `BCP_UI` | `classic`, `new` | interface to start in |
-| `BCP_TAB` | `overview`, `rigol`, `hanmatek`, `fnirsi`, `fnb58`, `logs` | page to start on |
+| `BCP_TAB` | `rigol`, `hanmatek`, `fnirsi`, `fnb58`, `logs` | page to start on |
 | `BCP_WINDOW` | `<width>x<height>`, e.g. `1200x740` | window size in points |
 | `BCP_CAPTURE` | path of a `.png` file | save the window once, then quit |
 | `BCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed`, `supply-wide`, `supply-off`, `supply-trip`, `supply-pending`, `supply-armed`, `supply-power`, `meter-off`, `meter-idle`, `meter-wide`, `meter-cleared`, `meter-armed` | states of the demo data |
 
-The last five only work together with `BCP_DEMO`. In demo mode nothing is
+The last four only work together with `BCP_DEMO`. In demo mode nothing is
 fetched from an instrument and no file dialog opens.
 
 The six variables of the project's old name (`HCP_DEMO`, `HCP_UI`,
 `HCP_TAB`, `HCP_WINDOW`, `HCP_CAPTURE`, `HCP_STATE`) end the start with exit
-code 2 and a line that names the new variable; other names that start with
+code 2 and a line that names the new variable; `HCP_UI` names none, because
+its option went with the Classic interface. Other names that start with
 `HCP_` are left alone. Other names that start with `BCP_` are not read: a
 mistyped name is ignored without a message, so a mistyped `BCP_DEMO` starts
 a normal run.
 
 ```bash
-BCP_DEMO=1 BCP_UI=new BCP_TAB=fnirsi BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/fnirsi.png cargo run
+BCP_DEMO=1 BCP_TAB=fnirsi BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/fnirsi.png cargo run
 ```
 
 Hardware check against a connected IPS3608 (output must be off; it nudges the
@@ -162,21 +161,18 @@ The first start outside demo mode copies `settings.toml` from the folder
 it is.
 
 Persisted values include the selected tab, Rigol connection defaults, Hanmatek
-and IPS3608 serial defaults, measurement slot configuration, waveform polling rate, the
-last export directory, the four layout profile slots, and the interface
-(`ui_mode`).
+and IPS3608 serial defaults, measurement slot configuration, waveform polling rate, and the
+last export directory. The keys `card_layouts`, `layout_profiles` and
+`ui_mode` of an older file are ignored and dropped at the next save; a stored
+Overview tab opens the oscilloscope page.
 
 ## Interface
 
-The app has two interfaces that work on the same running state:
-
-- **New** (default): fixed pages with nothing to drag or resize. A tab bar
-  shows the connection, state and key values of all four instruments on
-  every page, offers Connect for an instrument that is not connected, and
-  has "All outputs off" for the supplies. The status bar shows the latest
-  log entry, and there is a Logs page. All four instruments have their
-  own pages.
-- **Classic**: the movable cards described under "Card Layouts".
+The app has fixed pages with nothing to drag or resize. A tab bar shows
+the connection, state and key values of all four instruments on every page,
+offers Connect for an instrument that is not connected, and has "All outputs
+off" for the supplies. The status bar shows the latest log entry, and there
+is a Logs page. All four instruments have their own pages.
 
 Oscilloscope page: a toolbar (run control, timebase, trigger, view, live,
 capture, export, SCPI), the plot, four channel tiles, and an inspector with
@@ -286,12 +282,12 @@ Session totals, Recording and Device.
   meter's own sample time, ending at the newest reading. Each strip has
   its own value axis with three rows: voltage around its data, at least
   0.1 V high; current and power from zero to above the largest value. The
-  window is 30 s, 1 min, 5 min or 10 min, the same setting as Classic's
-  trend. With fewer than two readings the strips show "No readings yet".
+  window is 30 s, 1 min, 5 min or 10 min. With fewer than two readings the
+  strips show "No readings yet".
 - A click or the wheel on the strips does nothing, and they show no values
-  under the pointer, unlike Classic's trend.
-- One click on Clear empties the trend, in both interfaces, and leaves the
-  totals and the recording alone.
+  under the pointer.
+- One click on Clear empties the trend and leaves the totals and the
+  recording alone.
 - Reset in Session totals needs two clicks. The first arms it ("Click
   again") for 3 s; a second click at least 0.5 s and at most 3 s after the
   previous click on it resets the totals. A click less than 0.5 s after the
@@ -311,38 +307,13 @@ Session totals, Recording and Device.
   Scan, Clear and the window work.
 - Tab reaches nothing on the page; Space and Enter after Tab send nothing.
 
-"Classic UI" in the status bar switches to the Classic interface, "New UI"
-in its sidebar switches back. Instruments stay connected. The choice is
-stored in `settings.toml` as `ui_mode` (`"New"` or `"Classic"`; the
-lowercase spellings are read as well). The window cannot be made smaller
-than 1200 x 740; while the new interface is shown that holds at any zoom
-(Cmd and + or -), in Classic it is 1200 x 740 at zoom 1.
-
-## Card Layouts
-
-This section describes the Classic interface.
-
-Every page is made of movable, resizable cards that snap to a 20 px grid.
-The sidebar's "Apply preset" menu rebuilds all pages for the current window
-size:
-
-- Standard: waveform plot on the left, timebase, trigger, and measurements
-  open on the right, other cards collapsed below them
-- Scope Focus: largest plot; only measurements stay open
-- Scope + Tools: plot plus SCPI console, screen preview, and instrument details
-
-On the oscilloscope page the control bar above the cards covers connection
-and run controls, so every preset starts Connection and Acquisition collapsed.
-
-The app starts with Standard unless a layout profile is starred as the
-startup profile. Profiles store positions, sizes, and collapse state.
+The window cannot be made smaller than 1200 x 740, at any zoom (Cmd and +
+or -).
 
 ## Architecture Summary
 
 - `src/app/`: central app state, event draining, screenshot decode, and refresh logic
-- `src/ui/`: egui rendering for overview, device pages, logs, and theme helpers
-  (the Classic interface)
-- `src/ui/console/`: the new interface (tab bar, status bar, pages, theme)
+- `src/ui/console/`: the interface (tab bar, status bar, pages, theme)
 - `src/devices/`: device-specific models, drivers, and runtimes
 - `src/protocol/`: reusable SCPI, Modbus, and FNIRSI framing/parsing helpers
 - `src/transport/`: TCP, serial, and USB HID transport implementations

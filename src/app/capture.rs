@@ -6,10 +6,9 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Context};
 
-use crate::core::types::{AppTab, UiMode};
+use crate::core::types::AppTab;
 
-/// Time the UI gets to settle before the capture: the Classic startup preset
-/// follows the window size for its first second.
+/// Time the UI gets to settle before the capture.
 const CAPTURE_AFTER_SECS: f64 = 1.5;
 
 /// Data set of the demo mode.
@@ -105,7 +104,6 @@ impl DemoState {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DevOptions {
     pub demo: Option<DemoVariant>,
-    pub ui: Option<UiMode>,
     pub tab: Option<AppTab>,
     pub window: Option<[f32; 2]>,
     pub capture: Option<PathBuf>,
@@ -137,17 +135,8 @@ impl DevOptions {
                 ));
             }
         };
-        let ui = match get("BCP_UI").as_deref() {
-            None => None,
-            Some("classic") => Some(UiMode::Classic),
-            Some("new") => Some(UiMode::New),
-            Some(other) => {
-                return Err(format!("BCP_UI must be classic or new, not \"{other}\""));
-            }
-        };
         let tab = match get("BCP_TAB").as_deref() {
             None => None,
-            Some("overview") => Some(AppTab::Overview),
             Some("rigol") => Some(AppTab::Rigol),
             Some("hanmatek") => Some(AppTab::Hanmatek),
             Some("fnirsi") => Some(AppTab::Fnirsi),
@@ -155,8 +144,7 @@ impl DevOptions {
             Some("logs") => Some(AppTab::Logs),
             Some(other) => {
                 return Err(format!(
-                    "BCP_TAB must be overview, rigol, hanmatek, fnirsi, fnb58 or logs, \
-                     not \"{other}\""
+                    "BCP_TAB must be rigol, hanmatek, fnirsi, fnb58 or logs, not \"{other}\""
                 ));
             }
         };
@@ -175,7 +163,6 @@ impl DevOptions {
 
         if demo.is_none() {
             let set = [
-                ("BCP_UI", ui.is_some()),
                 ("BCP_TAB", tab.is_some()),
                 ("BCP_WINDOW", window.is_some()),
                 ("BCP_CAPTURE", capture.is_some()),
@@ -190,7 +177,6 @@ impl DevOptions {
 
         Ok(Self {
             demo,
-            ui,
             tab,
             window,
             capture,
@@ -211,11 +197,12 @@ const OLD_VARIABLES: [&str; 6] = [
 
 /// The six variables of the project's old name in `OLD_VARIABLES` are not
 /// read any more. Each of them, whatever its value (empty included), is
-/// refused with one line that names it and its new name, so that an old
-/// command such as `HCP_DEMO=1` cannot start a normal run that reaches the
-/// instruments. Only these six are refused, because the app read only these;
-/// other programs use the `HCP_` prefix too (for example HashiCorp Cloud
-/// Platform), and their variables are left alone.
+/// refused with one line that names it and its new name (`HCP_UI` has none:
+/// its option is gone), so that an old command such as `HCP_DEMO=1` cannot
+/// start a normal run that reaches the instruments. Only these six are
+/// refused, because the app read only these; other programs use the `HCP_`
+/// prefix too (for example HashiCorp Cloud Platform), and their variables are
+/// left alone.
 fn refuse_old_variables(names: impl IntoIterator<Item = String>) -> Result<(), String> {
     let mut old: Vec<String> = names
         .into_iter()
@@ -227,14 +214,19 @@ fn refuse_old_variables(names: impl IntoIterator<Item = String>) -> Result<(), S
     old.sort();
     let new: Vec<String> = old
         .iter()
+        .filter(|name| *name != "HCP_UI")
         .map(|name| format!("BCP_{}", &name["HCP_".len()..]))
         .collect();
     let verb = if old.len() == 1 { "is" } else { "are" };
-    Err(format!(
-        "{} {verb} not read any more: use {}",
-        old.join(", "),
-        new.join(", ")
-    ))
+    let mut message = format!("{} {verb} not read any more", old.join(", "));
+    if !new.is_empty() {
+        message.push_str(&format!(": use {}", new.join(", ")));
+    }
+    if old.iter().any(|name| name == "HCP_UI") {
+        let lead = if new.is_empty() { ": it" } else { "; HCP_UI" };
+        message.push_str(&format!("{lead} went with the Classic interface"));
+    }
+    Err(message)
 }
 
 /// A comma-separated list of `DemoState` tokens; blanks around a token are
@@ -323,7 +315,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{DemoVariant, DevOptions, refuse_old_variables};
-    use crate::core::types::{AppTab, UiMode};
+    use crate::core::types::AppTab;
 
     fn parse(pairs: &[(&str, &str)]) -> Result<DevOptions, String> {
         let map: HashMap<String, String> = pairs
@@ -355,8 +347,12 @@ mod tests {
             "HCP_STATE",
         ] {
             let error = refuse_old_variables([name.to_string()]).unwrap_err();
-            let new = format!("BCP_{}", &name["HCP_".len()..]);
-            assert!(error.contains(name) && error.contains(&new), "{error}");
+            assert!(error.contains(name), "{error}");
+            // `HCP_UI` names no new variable: `the_old_ui_variable_names_no_new_one`.
+            if name != "HCP_UI" {
+                let new = format!("BCP_{}", &name["HCP_".len()..]);
+                assert!(error.contains(&new), "{error}");
+            }
         }
     }
 
@@ -395,14 +391,12 @@ mod tests {
     fn parses_dev_options() {
         let options = parse(&[
             ("BCP_DEMO", "1"),
-            ("BCP_UI", "new"),
             ("BCP_TAB", "fnirsi"),
             ("BCP_WINDOW", "1200x740"),
             ("BCP_CAPTURE", "/tmp/x.png"),
         ])
         .unwrap();
         assert_eq!(options.demo, Some(DemoVariant::Connected));
-        assert_eq!(options.ui, Some(UiMode::New));
         assert_eq!(options.tab, Some(AppTab::Fnirsi));
         assert_eq!(options.window, Some([1200.0, 740.0]));
         assert_eq!(options.capture, Some(PathBuf::from("/tmp/x.png")));
@@ -416,10 +410,26 @@ mod tests {
     fn dev_options_need_demo_mode_and_valid_values() {
         assert_eq!(parse(&[]).unwrap(), DevOptions::default());
         assert!(parse(&[("BCP_CAPTURE", "/tmp/x.png")]).is_err());
-        assert!(parse(&[("BCP_UI", "new")]).is_err());
         assert!(parse(&[("BCP_DEMO", "1"), ("BCP_WINDOW", "wide")]).is_err());
         assert!(parse(&[("BCP_DEMO", "1"), ("BCP_TAB", "settings")]).is_err());
+        assert!(parse(&[("BCP_DEMO", "1"), ("BCP_TAB", "overview")]).is_err());
         assert!(parse(&[("BCP_DEMO", "yes")]).is_err());
+    }
+
+    #[test]
+    fn the_old_ui_variable_names_no_new_one() {
+        let error = refuse_old_variables(["HCP_UI".to_string()]).unwrap_err();
+        assert!(
+            error.contains("HCP_UI") && error.contains("Classic interface"),
+            "{error}"
+        );
+        assert!(!error.contains("BCP_UI"), "{error}");
+        let error = refuse_old_variables(["HCP_UI", "HCP_DEMO"].map(String::from)).unwrap_err();
+        assert!(
+            error.contains("BCP_DEMO") && !error.contains("BCP_UI"),
+            "{error}"
+        );
+        assert!(!error.contains('\n'));
     }
 
     #[test]

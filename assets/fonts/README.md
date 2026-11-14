@@ -1,6 +1,6 @@
 # Bundled fonts
 
-Fonts of the new interface (`src/ui/console/theme.rs`): Inter for text,
+Fonts of the interface (`src/ui/console/theme.rs`): Inter for text,
 JetBrains Mono for numbers. Both are licensed under the SIL Open Font
 License 1.1; the license texts are next to the fonts (`OFL-Inter.txt`,
 `OFL-JetBrainsMono.txt`).

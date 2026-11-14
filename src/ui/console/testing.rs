@@ -17,7 +17,7 @@ use eframe::egui::{
 use crate::app::capture::{DemoState, DemoVariant};
 use crate::app::supplies::{SupplyField, SupplyKind};
 use crate::app::{BenchControlApp, DevOptions};
-use crate::core::types::{AppTab, UiMode};
+use crate::core::types::AppTab;
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::fnirsi::runtime::{FnirsiCommand, FnirsiEvent, FnirsiRuntimeHandle};
 use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
@@ -248,9 +248,9 @@ pub(crate) const SIZES: [[f32; 2]; 4] = [
     [1920.0, 1080.0],
 ];
 
-/// The whole app, headless: demo mode, the new interface (or Classic) on one
-/// page, `states` applied, and handles for the scope, both supplies and the
-/// meter that record commands and have no worker. Every frame runs
+/// The whole app, headless: demo mode, the interface on one page, `states`
+/// applied, and handles for the scope, both supplies and the meter that
+/// record commands and have no worker. Every frame runs
 /// `BenchControlApp::update`.
 pub(crate) struct Bench {
     pub app: BenchControlApp,
@@ -288,13 +288,7 @@ impl Bench {
     /// `scope` on a display with `scale` native pixels per point.
     pub fn scope_at(size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
         let connected = DemoVariant::Connected;
-        Self::open(size, states, scale, UiMode::New, AppTab::Rigol, connected)
-    }
-
-    /// The Classic interface on its oscilloscope page, at scale 1.
-    pub fn classic_scope(size: [f32; 2], states: &[DemoState]) -> Self {
-        let connected = DemoVariant::Connected;
-        Self::open(size, states, 1.0, UiMode::Classic, AppTab::Rigol, connected)
+        Self::open(size, states, scale, AppTab::Rigol, connected)
     }
 
     /// The new interface on the page of `kind`, all instruments connected, at scale 1.
@@ -305,13 +299,13 @@ impl Bench {
     /// `supply` on a display with `scale` native pixels per point.
     pub fn supply_at(kind: SupplyKind, size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
         let connected = DemoVariant::Connected;
-        Self::open(size, states, scale, UiMode::New, kind.tab(), connected)
+        Self::open(size, states, scale, kind.tab(), connected)
     }
 
     /// `DemoVariant::Mixed`: HM310T disconnected without data, IPS3608 failed to connect.
     pub fn supply_mixed(kind: SupplyKind, size: [f32; 2]) -> Self {
         let mixed = DemoVariant::Mixed;
-        Self::open(size, &[], 1.0, UiMode::New, kind.tab(), mixed)
+        Self::open(size, &[], 1.0, kind.tab(), mixed)
     }
 
     /// The new interface on the FNB58 page, all instruments connected, at scale 1.
@@ -322,20 +316,19 @@ impl Bench {
     /// `meter` on a display with `scale` native pixels per point.
     pub fn meter_at(size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
         let connected = DemoVariant::Connected;
-        Self::open(size, states, scale, UiMode::New, AppTab::Fnb58, connected)
+        Self::open(size, states, scale, AppTab::Fnb58, connected)
     }
 
     /// `DemoVariant::Mixed`: no meter found, not connected, no reading.
     pub fn meter_mixed(size: [f32; 2]) -> Self {
         let mixed = DemoVariant::Mixed;
-        Self::open(size, &[], 1.0, UiMode::New, AppTab::Fnb58, mixed)
+        Self::open(size, &[], 1.0, AppTab::Fnb58, mixed)
     }
 
     fn open(
         size: [f32; 2],
         states: &[DemoState],
         scale: f32,
-        ui: UiMode,
         tab: AppTab,
         variant: DemoVariant,
     ) -> Self {
@@ -346,7 +339,6 @@ impl Bench {
             &cc,
             DevOptions {
                 demo: Some(variant),
-                ui: Some(ui),
                 tab: Some(tab),
                 states: states.to_vec(),
                 ..Default::default()

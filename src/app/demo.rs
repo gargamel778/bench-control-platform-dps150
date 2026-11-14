@@ -488,7 +488,6 @@ pub(crate) fn fnb58_recording() -> RecordingStatus {
 /// is sent to a worker.
 pub(crate) fn apply(app: &mut BenchControlApp, variant: DemoVariant) {
     let all_connected = variant == DemoVariant::Connected;
-    app.status = "Demo mode".to_string();
     app.record(
         "app",
         LogLevel::Info,
@@ -507,7 +506,6 @@ pub(crate) fn apply(app: &mut BenchControlApp, variant: DemoVariant) {
         scope.sample_rate = Field::err("timeout");
     }
     app.rigol_connection = ConnectionState::Connected;
-    app.seed_rigol_inputs(&scope);
     app.rigol_snapshot = Some(scope);
     for waveform in rigol_waveforms() {
         let index = usize::from(waveform.channel - 1);
@@ -519,16 +517,12 @@ pub(crate) fn apply(app: &mut BenchControlApp, variant: DemoVariant) {
     app.rigol_waveform_time_cursors = [Some(-500e-6), Some(500e-6)];
 
     if all_connected {
-        let supply = hanmatek_snapshot();
-        app.seed_hanmatek_inputs(&supply);
-        app.hanmatek_snapshot = Some(supply);
+        app.hanmatek_snapshot = Some(hanmatek_snapshot());
         app.hanmatek_connection = ConnectionState::Connected;
         app.supply_fresh[SupplyKind::Hanmatek.index()] = true;
         app.record("hanmatek", LogLevel::Info, "Connected");
 
-        let supply = fnirsi_snapshot();
-        app.seed_fnirsi_inputs(&supply);
-        app.fnirsi_snapshot = Some(supply);
+        app.fnirsi_snapshot = Some(fnirsi_snapshot());
         app.fnirsi_connection = ConnectionState::Connected;
         app.supply_fresh[SupplyKind::Fnirsi.index()] = true;
         app.record("fnirsi", LogLevel::Info, "Connected");
@@ -818,7 +812,6 @@ fn disconnect_scope(app: &mut BenchControlApp, state: ConnectionState) {
     app.rigol_waveform_voltage_cursors = [None, None];
     app.rigol_waveform_cursor_target = None;
     app.rigol_snapshot = None;
-    app.clear_rigol_inputs();
     app.forget_moved_scope_view();
 }
 
@@ -826,8 +819,6 @@ fn disconnect_scope(app: &mut BenchControlApp, state: ConnectionState) {
 fn apply_wide(app: &mut BenchControlApp) {
     let scope = rigol_snapshot_wide();
     app.settings.rigol_measurement_slots = wide_measurement_slots();
-    app.clear_rigol_inputs();
-    app.seed_rigol_inputs(&scope);
     app.rigol_snapshot = Some(scope);
     for waveform in rigol_waveforms_wide() {
         let index = usize::from(waveform.channel - 1);

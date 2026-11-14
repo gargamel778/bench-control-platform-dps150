@@ -1,6 +1,6 @@
-//! The "New" interface: fixed pages, one per instrument, with a tab bar that
-//! shows the live values of all instruments. It works on the same
-//! `BenchControlApp` state as the Classic card UI.
+//! The interface: fixed pages, one per instrument, with a tab bar that
+//! shows the live values of all instruments. The pages draw the
+//! `BenchControlApp` state and act on it.
 
 pub mod arming;
 pub mod axis;
@@ -31,7 +31,7 @@ use crate::core::types::AppTab;
 /// a shortcut key there reached the scope.
 pub(crate) const TAB_SETTLE_FRAMES: usize = 1;
 
-/// Session state of the new interface, apart from the Classic input buffers.
+/// Session state of the pages that `BenchControlApp` does not keep itself.
 #[derive(Debug, Default)]
 pub struct ConsoleState {
     pub scope: scope::ScopeUi,
@@ -45,29 +45,14 @@ pub struct ConsoleState {
     pub(crate) keys_paused: bool,
 }
 
-/// The page the new UI shows for a stored tab. It has no Overview page: the
-/// tab bar is the overview.
-pub fn console_tab(stored: AppTab) -> AppTab {
-    match stored {
-        AppTab::Overview => AppTab::Rigol,
-        other => other,
-    }
-}
-
 pub fn show(app: &mut BenchControlApp, ctx: &Context) {
-    // Stored, not only shown: live waveform polling checks the stored tab.
-    let tab = console_tab(app.settings.selected_tab);
-    if tab != app.settings.selected_tab {
-        app.settings.selected_tab = tab;
-        app.mark_settings_dirty();
-    }
     if ctx.input(|input| input.key_pressed(egui::Key::Tab)) {
         app.console.shortcut_pause = TAB_SETTLE_FRAMES + 1;
     }
     app.console.keys_paused = app.console.shortcut_pause > 0;
     if app.console.shortcut_pause > 0 {
         app.console.shortcut_pause -= 1;
-    } else if tab == AppTab::Rigol {
+    } else if app.settings.selected_tab == AppTab::Rigol {
         scope::shortcuts::handle_shortcuts(app, ctx);
     }
 
@@ -84,27 +69,5 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
         AppTab::Hanmatek => supply::show(app, ctx, SupplyKind::Hanmatek),
         AppTab::Fnirsi => supply::show(app, ctx, SupplyKind::Fnirsi),
         AppTab::Fnb58 => meter::show(app, ctx),
-        // `console_tab` has mapped `Overview` to `Rigol` above: not reached.
-        AppTab::Overview => {}
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::console_tab;
-    use crate::core::types::AppTab;
-
-    #[test]
-    fn overview_maps_to_the_scope_page() {
-        assert_eq!(console_tab(AppTab::Overview), AppTab::Rigol);
-        for tab in [
-            AppTab::Rigol,
-            AppTab::Hanmatek,
-            AppTab::Fnirsi,
-            AppTab::Fnb58,
-            AppTab::Logs,
-        ] {
-            assert_eq!(console_tab(tab), tab);
-        }
     }
 }

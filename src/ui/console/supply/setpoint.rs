@@ -220,7 +220,7 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::core::types::{AppTab, UiMode};
+    use crate::core::types::AppTab;
     use crate::ui::console::supply::layout;
     use crate::ui::console::supply::pending::Pending;
     use crate::ui::console::supply::tests::{pending, up};
@@ -677,20 +677,6 @@ mod tests {
             bench.key(Key::Enter);
             assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?} Logs");
             assert!(nothing_pending(&bench, kind), "{kind:?} Logs");
-
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            bench.click_part("supply.set.voltage", "plus");
-            bench.app.set_ui_mode(UiMode::Classic);
-            bench.frame();
-            bench.app.set_ui_mode(UiMode::New);
-            bench.frame();
-            bench.key(Key::Enter);
-            assert_eq!(
-                bench.sent_to(kind),
-                Vec::<String>::new(),
-                "{kind:?} Classic"
-            );
-            assert!(nothing_pending(&bench, kind), "{kind:?} Classic");
         }
     }
 

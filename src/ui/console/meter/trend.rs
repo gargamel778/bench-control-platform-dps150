@@ -1,8 +1,8 @@
 //! The trend of the meter page: voltage, current and power as three strips over one time axis,
 //! the meter's sample time, ending at the newest reading (deviation 12). The scene is computed
 //! from `fnb58_history` (pure) and painted with egui's painter (deviation 13). The window and
-//! Clear act on what Classic's trend shows too (deviation 22), send nothing and work while the
-//! meter is not connected (deviation 24).
+//! Clear act on the app's `fnb58_trend_window_s` and `fnb58_history` (deviation 22), send nothing
+//! and work while the meter is not connected (deviation 24).
 
 use std::collections::VecDeque;
 
@@ -17,7 +17,7 @@ use crate::ui::console::controls::{self, Seg, tip};
 use crate::ui::console::plotting;
 use crate::ui::console::theme::{self, UI_SEMIBOLD, palette};
 
-/// The windows of the trend: seconds and label, as Classic offers them.
+/// The windows of the trend: seconds and label.
 pub const WINDOWS: [(f64, &str); 4] = [
     (30.0, "30 s"),
     (60.0, "1 min"),
@@ -314,7 +314,7 @@ mod tests {
     use super::*;
     use crate::app::capture::DemoState;
     use crate::app::demo;
-    use crate::core::types::{ConnectionState, UiMode};
+    use crate::core::types::ConnectionState;
     use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
     use crate::ui::console::meter::side;
     use crate::ui::console::testing::{
@@ -407,16 +407,13 @@ mod tests {
     }
 
     #[test]
-    fn the_window_is_shared_with_classic_and_sends_nothing() {
+    fn the_window_items_set_the_window_and_send_nothing() {
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
         for (index, (seconds, _)) in WINDOWS.into_iter().enumerate() {
             bench.click_item("meter.trend.window", index);
             assert_eq!(bench.app.fnb58_trend_window_s, seconds);
         }
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
-        bench.app.set_ui_mode(UiMode::Classic);
-        bench.frame();
-        assert_eq!(bench.app.fnb58_trend_window_s, 600.0);
     }
 
     #[test]

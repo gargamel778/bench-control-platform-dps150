@@ -1,6 +1,19 @@
 # Changelog
 ## 2026-11-14
 
+### Classic interface removed
+
+- The Classic interface is gone: its movable cards, the layout presets and
+  profiles, its sidebar, and the "Classic UI" button of the status bar. The
+  fixed pages are the app's only interface.
+- `BCP_UI` is not read any more, and `BCP_TAB=overview` is an error. `HCP_UI`
+  still ends the start; its line names no new variable.
+- `settings.toml` has no `card_layouts`, `layout_profiles` and `ui_mode` any
+  more. In an older file they are ignored and dropped at the next save; a
+  stored Overview tab opens the oscilloscope page.
+- The latest log entry in the status bar has the room the button had.
+- `egui_plot` is no longer a dependency.
+
 ### Renamed to benchControlPlatform
 
 - The project is called benchControlPlatform, was homeControlPlatform. The

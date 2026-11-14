@@ -78,7 +78,7 @@ pub struct DeviceRow {
     pub cut: bool,
 }
 
-/// The rows of the Device section, in Classic's formats.
+/// The rows of the Device section; a value the supply has not reported reads "--".
 pub fn device_rows(app: &BenchControlApp, kind: SupplyKind) -> Vec<DeviceRow> {
     let row = |label, value, cut| DeviceRow { label, value, cut };
     match kind {
@@ -255,7 +255,7 @@ fn connection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &m
         .vertical_align(Align::Center);
     let mut changed = child.add_sized(field.size(), edit).changed();
 
-    // Baud, Slave and Timeout with Classic's ranges.
+    // Baud, Slave and Timeout as number fields, each held to its range.
     match kind {
         SupplyKind::Hanmatek => {
             let row = rows.next(FIELD_ROW);
@@ -517,7 +517,7 @@ mod tests {
     }
 
     #[test]
-    fn the_column_lists_what_the_classic_cards_listed() {
+    fn the_column_lists_the_device_and_protection_rows() {
         let hm = Bench::supply(HM, [1440.0, 900.0], &[]);
         assert_eq!(
             pairs(device_rows(&hm.app, HM)),
@@ -645,7 +645,7 @@ mod tests {
     }
 
     #[test]
-    fn number_fields_keep_the_ranges_of_classic() {
+    fn number_fields_hold_their_values_to_their_ranges() {
         type NumberCase = (&'static str, &'static str, fn(&Bench) -> u64, u64);
         let hm_cases: [NumberCase; 6] = [
             (

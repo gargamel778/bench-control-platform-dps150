@@ -1,15 +1,15 @@
-//! Status bar of the new interface: the latest log entry, the shortcuts of
-//! the oscilloscope page, the switch back to the Classic UI and the version.
+//! Status bar of the interface: the latest log entry, the shortcuts of the
+//! oscilloscope page and the version.
 
 use eframe::egui::{
     self, Align, Color32, Context, CornerRadius, CursorIcon, Frame, Layout, Margin, RichText,
     Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 
-use super::theme::{self, MONO, UI, UI_MEDIUM, palette};
+use super::theme::{self, MONO, UI, palette};
 use crate::app::BenchControlApp;
 use crate::core::logging::{LogEntry, LogLevel, LogStore};
-use crate::core::types::{AppTab, UiMode};
+use crate::core::types::AppTab;
 
 pub const STATUS_BAR_HEIGHT: f32 = 24.0;
 
@@ -45,7 +45,6 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     let p = palette();
     let on_scope = app.settings.selected_tab == AppTab::Rigol;
     let mut open_logs = false;
-    let mut to_classic = false;
 
     egui::TopBottomPanel::bottom("console_status_bar")
         .exact_height(STATUS_BAR_HEIGHT)
@@ -68,21 +67,6 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
                         .font(theme::font(UI, 11.0))
                         .color(p.text3),
                 );
-                ui.spacing_mut().button_padding = Vec2::new(8.0, 1.0);
-                let classic = egui::Button::new(
-                    RichText::new("Classic UI")
-                        .font(theme::font(UI_MEDIUM, 11.0))
-                        .color(p.text2),
-                )
-                .min_size(Vec2::new(0.0, 18.0))
-                .sense(Sense::CLICK);
-                if ui
-                    .add(classic)
-                    .on_hover_text("Switch to the interface with movable cards")
-                    .clicked()
-                {
-                    to_classic = true;
-                }
                 if on_scope && ui.available_width() >= hints_width(ui) + MIN_LOG_WIDTH {
                     hints(ui);
                 }
@@ -93,9 +77,6 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
             });
         });
 
-    if to_classic {
-        app.set_ui_mode(UiMode::Classic);
-    }
     if open_logs && app.settings.selected_tab != AppTab::Logs {
         app.settings.selected_tab = AppTab::Logs;
         app.mark_settings_dirty();

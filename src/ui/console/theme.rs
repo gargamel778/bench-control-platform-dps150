@@ -161,9 +161,9 @@ pub fn font(family: &str, size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(family.into()))
 }
 
-/// All fonts of the app: egui's defaults and the Material icons, as the
-/// Classic interface uses them, plus the named families of the new one with
-/// their bundled fonts.
+/// All fonts of the app: egui's default families with the Material icons
+/// added where `egui_material_icons` adds them, plus the named families, each
+/// led by its bundled font and falling back to the defaults and the icons.
 pub fn font_definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
 
@@ -288,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn fonts_keep_the_classic_families_and_add_named_ones() {
+    fn fonts_keep_the_default_families_and_add_named_ones() {
         let defaults = FontDefinitions::default();
         let defs = font_definitions();
 

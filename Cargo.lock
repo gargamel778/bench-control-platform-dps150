@@ -440,7 +440,6 @@ dependencies = [
  "eframe",
  "egui",
  "egui_material_icons",
- "egui_plot",
  "hidapi",
  "image",
  "rfd",
@@ -1022,17 +1021,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a8fbdd1ecd47e2308795f3a79fc3b61456191b9276766b0009d9bcff72330ad"
 dependencies = [
  "egui",
-]
-
-[[package]]
-name = "egui_plot"
-version = "0.31.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1794c66fb727dac28dffed2e4b548e5118d1cccc331d368a35411d68725dde71"
-dependencies = [
- "ahash",
- "egui",
- "emath",
 ]
 
 [[package]]

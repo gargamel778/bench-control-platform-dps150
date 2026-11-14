@@ -312,7 +312,7 @@ mod tests {
     use crate::app::capture::DemoState;
     use crate::app::supplies::{SupplyField, SupplyKind};
     use crate::core::logging::LogLevel;
-    use crate::core::types::{AppTab, ConnectionState, UiMode};
+    use crate::core::types::{AppTab, ConnectionState};
     use crate::devices::fnirsi::runtime::FnirsiEvent;
     use crate::devices::hanmatek::runtime::HanmatekEvent;
     use crate::ui::console::controls;
@@ -729,14 +729,6 @@ mod tests {
             bench.app.settings.selected_tab = kind.tab();
             bench.frame();
             assert_left(&mut bench, kind, &format!("{} after Logs", kind.name()));
-
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            step_both_and_send_ocp(&mut bench, kind);
-            bench.app.set_ui_mode(UiMode::Classic);
-            bench.frame();
-            bench.app.set_ui_mode(UiMode::New);
-            bench.frame();
-            assert_left(&mut bench, kind, &format!("{} after Classic", kind.name()));
         }
     }
 
@@ -1019,7 +1011,6 @@ mod tests {
                     let what = format!("{} at {}x{} {states:?}", kind.name(), size[0], size[1]);
                     let mut bench = Bench::supply(kind, size, states);
                     let tab_before = bench.app.settings.selected_tab;
-                    let mode_before = bench.app.settings.ui_mode;
                     let start = bench.ctx().input(|input| input.time);
                     let mut seen: Vec<Id> = Vec::new();
                     for press in 0..24 {
@@ -1046,7 +1037,6 @@ mod tests {
                     assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{what}");
                     assert_eq!(bench.sent_to(other(kind)), Vec::<String>::new(), "{what}");
                     assert_eq!(bench.app.settings.selected_tab, tab_before, "{what}");
-                    assert_eq!(bench.app.settings.ui_mode, mode_before, "{what}");
                 }
             }
         }

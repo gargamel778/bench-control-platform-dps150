@@ -131,7 +131,8 @@ const CONNECTION_FIELDS_WIDTH: f32 = 248.0;
 /// Height of the connection fields: two rows of 26 px, 6 px apart.
 pub(super) const CONNECTION_FIELDS_HEIGHT: f32 = 26.0 + 6.0 + 26.0;
 
-/// Host, port and timeout, with the field types of the Classic Connection card.
+/// Host as a text field, port (1 to 65535) and timeout (100 to 20000 ms) as
+/// number fields.
 /// The host field has the id `controls::id("<prefix>.host")`.
 pub(super) fn connection_fields(app: &mut BenchControlApp, ui: &mut Ui, prefix: &str) {
     // Label widths: "Host" and "Port", and "Timeout".
@@ -509,7 +510,6 @@ mod tests {
                 bench.frames(SETTLE);
                 let _ = bench.sent();
                 let tab = bench.app.settings.selected_tab;
-                let mode = bench.app.settings.ui_mode;
                 let log = bench.app.logs.to_plain_text();
                 for _ in 0..stop {
                     bench.key(Key::Tab);
@@ -538,7 +538,6 @@ mod tests {
                     let what = format!("{size:?} {states:?}: {key:?} at Tab {stop}");
                     assert_eq!(bench.sent(), Vec::new(), "{what}");
                     assert_eq!(bench.app.settings.selected_tab, tab, "{what}");
-                    assert_eq!(bench.app.settings.ui_mode, mode, "{what}");
                     assert_eq!(bench.app.logs.to_plain_text(), log, "{what}");
                 }
             }

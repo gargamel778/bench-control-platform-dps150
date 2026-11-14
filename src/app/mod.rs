@@ -9,9 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{
-    self, CentralPanel, ComboBox, Context, Layout, RichText, SidePanel, TopBottomPanel,
-};
+use eframe::egui::{self, Context};
 use image::ImageReader;
 use rfd::FileDialog;
 use time::{OffsetDateTime, macros::format_description};
@@ -20,7 +18,7 @@ use crate::core::logging::{LogEntry, LogLevel, LogStore};
 use crate::core::settings::{
     AppSettings, copy_settings_once, load_settings, old_settings_path, save_settings, settings_path,
 };
-use crate::core::types::{AppTab, ConnectionState, UiMode};
+use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::model::Fnb58Reading;
 use crate::devices::fnb58::recorder::RecordingStatus;
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
@@ -31,15 +29,12 @@ use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, Hanmatek
 use crate::devices::rigol::model::{
     AcquireType, BandwidthLimit, ChannelCoupling, MAX_SECONDS_PER_DIV, MAX_VOLTS_PER_DIV,
     MIN_SECONDS_PER_DIV, MIN_VOLTS_PER_DIV, MeasurementSlotConfig, MemoryDepth, RigolConfig,
-    RigolSnapshot, RigolWaveform, TriggerSlope, TriggerSource, TriggerSweep, format_compact_number,
-    step_scale_125, step_trigger_level,
+    RigolSnapshot, RigolWaveform, TriggerSlope, TriggerSource, TriggerSweep, step_scale_125,
+    step_trigger_level,
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
 use crate::transport::hid::HidDeviceSummary;
 use crate::ui;
-use crate::ui::card_layout::{CardLayouts, LayoutPreset};
-use crate::ui::fnb58::TrendQuantity;
-use crate::ui::theme;
 
 pub(crate) mod capture;
 pub(crate) mod consoles;
@@ -52,10 +47,6 @@ const MAX_CONSOLE_HISTORY: usize = 80;
 
 /// FNB58 trend history: 10 minutes of the 10 readings/s the worker emits.
 const MAX_FNB58_HISTORY: usize = 6_000;
-
-/// How long the startup preset keeps following window size changes (the OS
-/// may shrink the initial viewport to fit the display after the first frame).
-const STARTUP_LAYOUT_SETTLE_SECS: f64 = 1.0;
 
 /// A stepped setting is sent once stepping pauses this long. Every scope
 /// write reconnects and reads the whole state back, so each wheel notch or
@@ -135,17 +126,6 @@ impl WaveformCursorTarget {
 pub struct BenchControlApp {
     pub(crate) settings: AppSettings,
     pub(crate) settings_dirty: bool,
-    /// When `true`, the next frame will use `current_pos()` and disable
-    /// egui's window constraint to force cards to their stored positions.
-    /// Set on startup, Apply Preset, and Load Profile.
-    pub(crate) card_layout_force_reposition: bool,
-    /// Preset picked in the sidebar; built next frame for the real window size.
-    pub(crate) layout_preset_request: Option<LayoutPreset>,
-    /// Startup preset and the card area it was last built for.
-    startup_layout: Option<(LayoutPreset, egui::Rect)>,
-    /// `egui` time of the first frame that showed the Classic UI in this
-    /// session; the startup preset settles relative to it.
-    classic_since: Option<f64>,
     /// Demo mode (`BCP_DEMO`): sample data, settings neither read nor saved.
     demo: Option<capture::DemoVariant>,
     /// Pending one-shot capture of the window (`BCP_CAPTURE`).
@@ -154,16 +134,9 @@ pub struct BenchControlApp {
     /// Cancel. Taken by that call.
     #[cfg(test)]
     pub(crate) save_file_answer: Option<Option<PathBuf>>,
-    /// Style of the Classic interface, as `ui::theme::apply_theme` set it.
-    classic_style: Arc<egui::Style>,
-    /// Style of the new interface.
-    console_style: Arc<egui::Style>,
-    /// Interface whose style egui has at the moment.
-    styled_for: Option<UiMode>,
     /// Smallest window size last sent to the window, in egui points, with
     /// the zoom it was sent at (the window turns it into pixels with that zoom).
     pub(crate) min_size_sent: Option<(egui::Vec2, f32)>,
-    pub(crate) status: String,
     pub(crate) logs: LogStore,
     // Rigol
     pub(crate) rigol_runtime: RigolRuntimeHandle,
@@ -185,14 +158,6 @@ pub struct BenchControlApp {
     pub(crate) rigol_waveform_time_cursors: [Option<f64>; 2],
     pub(crate) rigol_waveform_voltage_cursors: [Option<f64>; 2],
     pub(crate) rigol_waveform_cursor_target: Option<WaveformCursorTarget>,
-    pub(crate) rigol_waveform_auto_fit: bool,
-    pub(crate) rigol_waveform_user_panned: bool,
-    pub(crate) rigol_channel_scale_inputs: [String; 4],
-    pub(crate) rigol_channel_offset_inputs: [String; 4],
-    pub(crate) rigol_timebase_scale_input: String,
-    pub(crate) rigol_timebase_offset_input: String,
-    pub(crate) rigol_trigger_source_channel: u8,
-    pub(crate) rigol_trigger_level_input: String,
     /// At most one entry per setting.
     rigol_pending_steps: Vec<PendingStep>,
     /// Scroll over the plot not yet turned into steps (x: timebase, y: V/div).
@@ -212,21 +177,11 @@ pub struct BenchControlApp {
     pub(crate) hanmatek_connection: ConnectionState,
     pub(crate) hanmatek_ports: Vec<String>,
     pub(crate) hanmatek_snapshot: Option<HanmatekSnapshot>,
-    pub(crate) hanmatek_voltage_input: String,
-    pub(crate) hanmatek_current_input: String,
-    pub(crate) hanmatek_ovp_input: String,
-    pub(crate) hanmatek_ocp_input: String,
-    pub(crate) hanmatek_opp_input: String,
     // FNIRSI IPS3608
     pub(crate) fnirsi_runtime: FnirsiRuntimeHandle,
     pub(crate) fnirsi_connection: ConnectionState,
     pub(crate) fnirsi_ports: Vec<String>,
     pub(crate) fnirsi_snapshot: Option<FnirsiSnapshot>,
-    pub(crate) fnirsi_voltage_input: String,
-    pub(crate) fnirsi_current_input: String,
-    pub(crate) fnirsi_ovp_input: String,
-    pub(crate) fnirsi_ocp_input: String,
-    pub(crate) fnirsi_opp_input: String,
     /// By `SupplyKind::index`: a snapshot arrived since this supply last connected.
     pub(crate) supply_fresh: [bool; 2],
     /// By `SupplyKind::index`: the last 15 minutes of readings, oldest first, for the trend.
@@ -238,11 +193,10 @@ pub struct BenchControlApp {
     pub(crate) fnb58_reading: Option<Fnb58Reading>,
     /// Readings since connect, oldest first, for the trend plot.
     pub(crate) fnb58_history: VecDeque<Fnb58Reading>,
-    pub(crate) fnb58_trend_quantity: TrendQuantity,
     pub(crate) fnb58_trend_window_s: f64,
     pub(crate) fnb58_recording: Option<RecordingStatus>,
     /// The last recording the worker ended, kept for the Recording section when `fnb58_recording`
-    /// becomes `None`; replaced when the next one ends. Classic does not read it.
+    /// becomes `None`; replaced when the next one ends.
     pub(crate) fnb58_last_recording: Option<RecordingStatus>,
     // New interface
     pub(crate) console: ui::console::ConsoleState,
@@ -250,8 +204,11 @@ pub struct BenchControlApp {
 
 impl BenchControlApp {
     pub fn new(cc: &eframe::CreationContext<'_>, dev: DevOptions) -> Self {
-        ui::theme::apply_theme(&cc.egui_ctx);
-        let classic_style = cc.egui_ctx.style();
+        // The style of the interface in both theme slots, so the look
+        // survives a light/dark switch of the system.
+        let style = Arc::new(ui::console::theme::console_style(&egui::Style::default()));
+        cc.egui_ctx.set_style_of(egui::Theme::Dark, style.clone());
+        cc.egui_ctx.set_style_of(egui::Theme::Light, style);
 
         // Demo mode never reads or writes the settings file, nor copies the old one.
         let mut startup_log = Vec::new();
@@ -282,9 +239,6 @@ impl BenchControlApp {
                 }
             }
         };
-        if let Some(ui_mode) = dev.ui {
-            settings.ui_mode = ui_mode;
-        }
         if let Some(tab) = dev.tab {
             settings.selected_tab = tab;
         }
@@ -312,19 +266,11 @@ impl BenchControlApp {
         let mut app = Self {
             settings,
             settings_dirty: false,
-            card_layout_force_reposition: true,
-            layout_preset_request: None,
-            startup_layout: None,
-            classic_since: None,
             demo: dev.demo,
             capture: dev.capture.map(capture::Capture::new),
             #[cfg(test)]
             save_file_answer: None,
-            classic_style,
-            console_style: Arc::new(ui::console::theme::console_style(&egui::Style::default())),
-            styled_for: None,
             min_size_sent: None,
-            status: "Ready".to_string(),
             logs: LogStore::default(),
             rigol_runtime,
             rigol_connection: ConnectionState::Disconnected,
@@ -345,14 +291,6 @@ impl BenchControlApp {
             rigol_waveform_time_cursors: [None, None],
             rigol_waveform_voltage_cursors: [None, None],
             rigol_waveform_cursor_target: None,
-            rigol_waveform_auto_fit: true,
-            rigol_waveform_user_panned: false,
-            rigol_channel_scale_inputs: std::array::from_fn(|_| String::new()),
-            rigol_channel_offset_inputs: std::array::from_fn(|_| String::new()),
-            rigol_timebase_scale_input: String::new(),
-            rigol_timebase_offset_input: String::new(),
-            rigol_trigger_source_channel: 1,
-            rigol_trigger_level_input: String::new(),
             rigol_pending_steps: Vec::new(),
             rigol_plot_scroll: egui::Vec2::ZERO,
             rigol_waveform_screen_view: true,
@@ -366,20 +304,10 @@ impl BenchControlApp {
             hanmatek_connection: ConnectionState::Disconnected,
             hanmatek_ports: Vec::new(),
             hanmatek_snapshot: None,
-            hanmatek_voltage_input: String::new(),
-            hanmatek_current_input: String::new(),
-            hanmatek_ovp_input: String::new(),
-            hanmatek_ocp_input: String::new(),
-            hanmatek_opp_input: String::new(),
             fnirsi_runtime,
             fnirsi_connection: ConnectionState::Disconnected,
             fnirsi_ports: Vec::new(),
             fnirsi_snapshot: None,
-            fnirsi_voltage_input: String::new(),
-            fnirsi_current_input: String::new(),
-            fnirsi_ovp_input: String::new(),
-            fnirsi_ocp_input: String::new(),
-            fnirsi_opp_input: String::new(),
             supply_fresh: [false; 2],
             supply_history: [VecDeque::new(), VecDeque::new()],
             fnb58_runtime,
@@ -387,26 +315,11 @@ impl BenchControlApp {
             fnb58_devices: Vec::new(),
             fnb58_reading: None,
             fnb58_history: VecDeque::new(),
-            fnb58_trend_quantity: TrendQuantity::Current,
             fnb58_trend_window_s: 60.0,
             fnb58_recording: None,
             fnb58_last_recording: None,
             console: Default::default(),
         };
-
-        // Always start with the standard preset, built for the real window
-        // size on the first frames. A startup profile overrides this if
-        // configured. The user's TOML positions are intentionally NOT reused
-        // for initial placement — they are only updated as the user
-        // drags/resizes during the session. This avoids stale positions from
-        // old app versions.
-        app.settings.card_layouts =
-            if let Some(layouts) = app.settings.layout_profiles.startup_layouts() {
-                layouts
-            } else {
-                app.startup_layout = Some((LayoutPreset::Standard, egui::Rect::NOTHING));
-                CardLayouts::factory_default()
-            };
 
         for (level, message) in startup_log {
             app.record("app", level, message);
@@ -454,27 +367,11 @@ impl BenchControlApp {
         }
     }
 
-    /// Give egui the style of the interface that is shown. Both theme slots
-    /// get it, so the look survives a light/dark switch of the system.
-    fn sync_style(&mut self, ctx: &Context) {
-        let mode = self.settings.ui_mode;
-        if self.styled_for == Some(mode) {
-            return;
-        }
-        let style = match mode {
-            UiMode::Classic => self.classic_style.clone(),
-            UiMode::New => self.console_style.clone(),
-        };
-        ctx.set_style_of(egui::Theme::Dark, style.clone());
-        ctx.set_style_of(egui::Theme::Light, style);
-        self.styled_for = Some(mode);
-    }
-
-    /// Keep the window's minimum size right for the interface that is shown
-    /// at the current zoom; sent again when the size or the zoom changes.
+    /// Keep the window's minimum size right at the current zoom; sent again
+    /// when the zoom changes.
     fn sync_min_size(&mut self, ctx: &Context) {
         let zoom = ctx.zoom_factor();
-        let size = consoles::min_window_size(self.settings.ui_mode, zoom);
+        let size = consoles::min_window_size();
         if self.min_size_sent != Some((size, zoom)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(size));
             self.min_size_sent = Some((size, zoom));
@@ -510,14 +407,6 @@ impl BenchControlApp {
         }
     }
 
-    /// Switch between the Classic and the new interface.
-    pub(crate) fn set_ui_mode(&mut self, mode: UiMode) {
-        if self.settings.ui_mode != mode {
-            self.settings.ui_mode = mode;
-            self.mark_settings_dirty();
-        }
-    }
-
     pub(crate) fn rigol_waveform_rate_hz(&self) -> u8 {
         sanitize_rigol_waveform_rate_hz(self.settings.rigol_waveform_rate_hz)
     }
@@ -539,9 +428,11 @@ impl BenchControlApp {
             timeout_ms: self.settings.rigol_timeout_ms,
         };
         if config.host.is_empty() {
-            self.status = "Enter a Rigol host or IP address first.".to_string();
-            let message = self.status.clone();
-            self.record("rigol", LogLevel::Warn, message);
+            self.record(
+                "rigol",
+                LogLevel::Warn,
+                "Enter a Rigol host or IP address first.",
+            );
             return;
         }
         self.rigol_runtime.send(RigolCommand::Connect(config));
@@ -567,7 +458,6 @@ impl BenchControlApp {
         if channels.is_empty() {
             self.rigol_waveform_status = WaveformStatus::Idle;
             self.rigol_waveform_error = None;
-            self.status = "No visible enabled waveform channels.".to_string();
             return;
         }
         self.rigol_waveform_status = WaveformStatus::Fetching;
@@ -669,51 +559,6 @@ impl BenchControlApp {
             .send(RigolCommand::SetChannelCoupling { channel, coupling });
     }
 
-    pub(crate) fn apply_rigol_channel_scale(&mut self, channel: u8) {
-        let Some(index) = rigol_channel_index(channel) else {
-            return;
-        };
-        match self.rigol_channel_scale_inputs[index].trim().parse::<f64>() {
-            Ok(value) => self
-                .rigol_runtime
-                .send(RigolCommand::SetChannelScale { channel, value }),
-            Err(error) => self.report_parse_error(&format!("CH{channel} scale"), error),
-        }
-    }
-
-    pub(crate) fn apply_rigol_channel_offset(&mut self, channel: u8) {
-        let Some(index) = rigol_channel_index(channel) else {
-            return;
-        };
-        match self.rigol_channel_offset_inputs[index]
-            .trim()
-            .parse::<f64>()
-        {
-            Ok(value) => self
-                .rigol_runtime
-                .send(RigolCommand::SetChannelOffset { channel, value }),
-            Err(error) => self.report_parse_error(&format!("CH{channel} offset"), error),
-        }
-    }
-
-    pub(crate) fn apply_rigol_timebase_scale(&mut self) {
-        match self.rigol_timebase_scale_input.trim().parse::<f64>() {
-            Ok(value) => self
-                .rigol_runtime
-                .send(RigolCommand::SetTimebaseScale(value)),
-            Err(error) => self.report_parse_error("timebase scale", error),
-        }
-    }
-
-    pub(crate) fn apply_rigol_timebase_offset(&mut self) {
-        match self.rigol_timebase_offset_input.trim().parse::<f64>() {
-            Ok(value) => self
-                .rigol_runtime
-                .send(RigolCommand::SetTimebaseOffset(value)),
-            Err(error) => self.report_parse_error("timebase offset", error),
-        }
-    }
-
     pub(crate) fn set_rigol_trigger_source(&mut self, source: TriggerSource) {
         self.rigol_runtime
             .send(RigolCommand::SetTriggerSource(source));
@@ -745,15 +590,6 @@ impl BenchControlApp {
 
     pub(crate) fn set_rigol_averages(&mut self, count: u32) {
         self.rigol_runtime.send(RigolCommand::SetAverages(count));
-    }
-
-    pub(crate) fn apply_rigol_trigger_level(&mut self) {
-        match self.rigol_trigger_level_input.trim().parse::<f64>() {
-            Ok(value) => self
-                .rigol_runtime
-                .send(RigolCommand::SetTriggerLevel(value)),
-            Err(error) => self.report_parse_error("trigger level", error),
-        }
     }
 
     pub(crate) fn update_rigol_measurement_slot(
@@ -852,7 +688,6 @@ impl BenchControlApp {
 
     pub(crate) fn save_screenshot_to_file(&mut self) {
         let Some(png_data) = self.screenshot_png_cache.clone() else {
-            self.status = "No screenshot to save. Fetch one first.".to_string();
             return;
         };
         let Some(path) = self.pick_save_file("rigol-screenshot.png") else {
@@ -860,7 +695,6 @@ impl BenchControlApp {
         };
         match std::fs::write(&path, &png_data) {
             Ok(()) => {
-                self.status = format!("Screenshot saved to {}", path.display());
                 self.record(
                     "rigol",
                     LogLevel::Info,
@@ -868,8 +702,11 @@ impl BenchControlApp {
                 );
             }
             Err(error) => {
-                self.status = format!("Failed to save screenshot: {error}");
-                self.record("rigol", LogLevel::Error, self.status.clone());
+                self.record(
+                    "rigol",
+                    LogLevel::Error,
+                    format!("Failed to save screenshot: {error}"),
+                );
             }
         }
     }
@@ -890,52 +727,6 @@ impl BenchControlApp {
             channel: self.rigol_waveform_channel,
             path,
         });
-    }
-
-    fn seed_rigol_inputs(&mut self, snapshot: &RigolSnapshot) {
-        for channel in &snapshot.channels {
-            if let Some(index) = rigol_channel_index(channel.channel) {
-                if self.rigol_channel_scale_inputs[index].is_empty()
-                    && let Some(value) = channel.scale_volts.value
-                {
-                    self.rigol_channel_scale_inputs[index] = format_compact_number(value);
-                }
-                if self.rigol_channel_offset_inputs[index].is_empty()
-                    && let Some(value) = channel.offset_volts.value
-                {
-                    self.rigol_channel_offset_inputs[index] = format_compact_number(value);
-                }
-            }
-        }
-
-        if self.rigol_timebase_scale_input.is_empty()
-            && let Some(value) = snapshot.timebase.scale_seconds.value
-        {
-            self.rigol_timebase_scale_input = format_compact_number(value);
-        }
-        if self.rigol_timebase_offset_input.is_empty()
-            && let Some(value) = snapshot.timebase.offset_seconds.value
-        {
-            self.rigol_timebase_offset_input = format_compact_number(value);
-        }
-        if self.rigol_trigger_level_input.is_empty()
-            && let Some(value) = snapshot.trigger.level_volts.value
-        {
-            self.rigol_trigger_level_input = format_compact_number(value);
-        }
-        if let Some(source) = snapshot.trigger.source.value.as_ref()
-            && let Some(channel) = parse_channel_token(&source.to_string())
-        {
-            self.rigol_trigger_source_channel = channel;
-        }
-    }
-
-    fn clear_rigol_inputs(&mut self) {
-        self.rigol_channel_scale_inputs.fill(String::new());
-        self.rigol_channel_offset_inputs.fill(String::new());
-        self.rigol_timebase_scale_input.clear();
-        self.rigol_timebase_offset_input.clear();
-        self.rigol_trigger_level_input.clear();
     }
 
     pub(crate) fn is_rigol_channel_enabled(&self, channel: u8) -> bool {
@@ -1088,9 +879,11 @@ impl BenchControlApp {
             timeout_ms: self.settings.hanmatek_timeout_ms,
         };
         if config.port.is_empty() {
-            self.status = "Choose a Hanmatek serial port first.".to_string();
-            let message = self.status.clone();
-            self.record("hanmatek", LogLevel::Warn, message);
+            self.record(
+                "hanmatek",
+                LogLevel::Warn,
+                "Choose a Hanmatek serial port first.",
+            );
             return;
         }
         self.hanmatek_runtime.send(HanmatekCommand::Connect(config));
@@ -1102,45 +895,6 @@ impl BenchControlApp {
 
     pub(crate) fn refresh_hanmatek(&mut self) {
         self.hanmatek_runtime.send(HanmatekCommand::RefreshNow);
-    }
-
-    pub(crate) fn apply_hanmatek_voltage(&mut self) {
-        match self.hanmatek_voltage_input.trim().parse::<f32>() {
-            Ok(value) => self
-                .hanmatek_runtime
-                .send(HanmatekCommand::SetVoltage(value)),
-            Err(error) => self.report_parse_error("voltage setpoint", error),
-        }
-    }
-
-    pub(crate) fn apply_hanmatek_current(&mut self) {
-        match self.hanmatek_current_input.trim().parse::<f32>() {
-            Ok(value) => self
-                .hanmatek_runtime
-                .send(HanmatekCommand::SetCurrent(value)),
-            Err(error) => self.report_parse_error("current setpoint", error),
-        }
-    }
-
-    pub(crate) fn apply_hanmatek_ovp(&mut self) {
-        match self.hanmatek_ovp_input.trim().parse::<f32>() {
-            Ok(value) => self.hanmatek_runtime.send(HanmatekCommand::SetOvp(value)),
-            Err(error) => self.report_parse_error("OVP", error),
-        }
-    }
-
-    pub(crate) fn apply_hanmatek_ocp(&mut self) {
-        match self.hanmatek_ocp_input.trim().parse::<f32>() {
-            Ok(value) => self.hanmatek_runtime.send(HanmatekCommand::SetOcp(value)),
-            Err(error) => self.report_parse_error("OCP", error),
-        }
-    }
-
-    pub(crate) fn apply_hanmatek_opp(&mut self) {
-        match self.hanmatek_opp_input.trim().parse::<f32>() {
-            Ok(value) => self.hanmatek_runtime.send(HanmatekCommand::SetOpp(value)),
-            Err(error) => self.report_parse_error("OPP", error),
-        }
     }
 
     pub(crate) fn set_hanmatek_output(&mut self, enabled: bool) {
@@ -1181,9 +935,11 @@ impl BenchControlApp {
             timeout_ms: self.settings.fnirsi_timeout_ms,
         };
         if config.port.is_empty() {
-            self.status = "Choose an IPS3608 serial port first.".to_string();
-            let message = self.status.clone();
-            self.record("fnirsi", LogLevel::Warn, message);
+            self.record(
+                "fnirsi",
+                LogLevel::Warn,
+                "Choose an IPS3608 serial port first.",
+            );
             return;
         }
         self.fnirsi_runtime.send(FnirsiCommand::Connect(config));
@@ -1195,41 +951,6 @@ impl BenchControlApp {
 
     pub(crate) fn refresh_fnirsi(&mut self) {
         self.fnirsi_runtime.send(FnirsiCommand::RefreshNow);
-    }
-
-    pub(crate) fn apply_fnirsi_voltage(&mut self) {
-        match self.fnirsi_voltage_input.trim().parse::<f32>() {
-            Ok(value) => self.fnirsi_runtime.send(FnirsiCommand::SetVoltage(value)),
-            Err(error) => self.report_parse_error("voltage setpoint", error),
-        }
-    }
-
-    pub(crate) fn apply_fnirsi_current(&mut self) {
-        match self.fnirsi_current_input.trim().parse::<f32>() {
-            Ok(value) => self.fnirsi_runtime.send(FnirsiCommand::SetCurrent(value)),
-            Err(error) => self.report_parse_error("current setpoint", error),
-        }
-    }
-
-    pub(crate) fn apply_fnirsi_ovp(&mut self) {
-        match self.fnirsi_ovp_input.trim().parse::<f32>() {
-            Ok(value) => self.fnirsi_runtime.send(FnirsiCommand::SetOvp(value)),
-            Err(error) => self.report_parse_error("OVP", error),
-        }
-    }
-
-    pub(crate) fn apply_fnirsi_ocp(&mut self) {
-        match self.fnirsi_ocp_input.trim().parse::<f32>() {
-            Ok(value) => self.fnirsi_runtime.send(FnirsiCommand::SetOcp(value)),
-            Err(error) => self.report_parse_error("OCP", error),
-        }
-    }
-
-    pub(crate) fn apply_fnirsi_opp(&mut self) {
-        match self.fnirsi_opp_input.trim().parse::<f32>() {
-            Ok(value) => self.fnirsi_runtime.send(FnirsiCommand::SetOpp(value)),
-            Err(error) => self.report_parse_error("OPP", error),
-        }
     }
 
     pub(crate) fn set_fnirsi_output(&mut self, enabled: bool) {
@@ -1249,24 +970,6 @@ impl BenchControlApp {
 
     pub(crate) fn recall_fnirsi_preset(&mut self, slot: u8) {
         self.fnirsi_runtime.send(FnirsiCommand::RecallPreset(slot));
-    }
-
-    fn seed_fnirsi_inputs(&mut self, snapshot: &FnirsiSnapshot) {
-        if self.fnirsi_voltage_input.is_empty() {
-            self.fnirsi_voltage_input = format!("{:.2}", snapshot.voltage_setpoint);
-        }
-        if self.fnirsi_current_input.is_empty() {
-            self.fnirsi_current_input = format!("{:.3}", snapshot.current_setpoint);
-        }
-        if self.fnirsi_ovp_input.is_empty() {
-            self.fnirsi_ovp_input = format!("{:.2}", snapshot.ovp);
-        }
-        if self.fnirsi_ocp_input.is_empty() {
-            self.fnirsi_ocp_input = format!("{:.3}", snapshot.ocp);
-        }
-        if self.fnirsi_opp_input.is_empty() {
-            self.fnirsi_opp_input = format!("{:.1}", snapshot.opp);
-        }
     }
 
     // --- FNIRSI FNB58 ---
@@ -1297,30 +1000,6 @@ impl BenchControlApp {
 
     pub(crate) fn stop_fnb58_recording(&mut self) {
         self.fnb58_runtime.send(Fnb58Command::StopRecording);
-    }
-
-    fn report_parse_error(&mut self, label: &str, error: impl std::fmt::Display) {
-        self.status = format!("Invalid {label}: {error}");
-        let message = self.status.clone();
-        self.record("app", LogLevel::Warn, message);
-    }
-
-    fn seed_hanmatek_inputs(&mut self, snapshot: &HanmatekSnapshot) {
-        if self.hanmatek_voltage_input.is_empty() {
-            self.hanmatek_voltage_input = format!("{:.2}", snapshot.voltage_setpoint);
-        }
-        if self.hanmatek_current_input.is_empty() {
-            self.hanmatek_current_input = format!("{:.3}", snapshot.current_setpoint);
-        }
-        if self.hanmatek_ovp_input.is_empty() {
-            self.hanmatek_ovp_input = format!("{:.2}", snapshot.ovp);
-        }
-        if self.hanmatek_ocp_input.is_empty() {
-            self.hanmatek_ocp_input = format!("{:.2}", snapshot.ocp);
-        }
-        if self.hanmatek_opp_input.is_empty() {
-            self.hanmatek_opp_input = format!("{:.2}", snapshot.opp);
-        }
     }
 
     fn pick_save_file(&mut self, suggested_name: &str) -> Option<PathBuf> {
@@ -1365,7 +1044,6 @@ impl BenchControlApp {
         while let Ok(event) = self.rigol_runtime.receiver().try_recv() {
             match event {
                 RigolEvent::ConnectionStateChanged(state) => {
-                    self.status = format!("Rigol {}", state.label().to_lowercase());
                     match &state {
                         ConnectionState::Error(message) => {
                             self.record("rigol", LogLevel::Error, message);
@@ -1386,7 +1064,6 @@ impl BenchControlApp {
                             self.rigol_waveform_voltage_cursors = [None, None];
                             self.rigol_waveform_cursor_target = None;
                             self.rigol_snapshot = None;
-                            self.clear_rigol_inputs();
                         }
                         ConnectionState::Connecting => {
                             self.record("rigol", LogLevel::Info, "Connecting");
@@ -1397,8 +1074,6 @@ impl BenchControlApp {
                 RigolEvent::SnapshotUpdated(snapshot) => {
                     // The readback after a sent step replaces it.
                     self.rigol_pending_steps.retain(|pending| !pending.sent);
-                    self.seed_rigol_inputs(&snapshot);
-                    self.status = "Rigol status refreshed.".to_string();
                     for channel in 1..=4 {
                         if !self.snapshot_channel_enabled(&snapshot, channel)
                             && let Some(index) = rigol_channel_index(channel)
@@ -1415,15 +1090,11 @@ impl BenchControlApp {
                 }
                 RigolEvent::WaveformsUpdated(waveforms) => {
                     for waveform in waveforms {
-                        self.status = format!("Rigol waveform updated for CH{}", waveform.channel);
                         if let Some(index) = rigol_channel_index(waveform.channel) {
                             self.rigol_waveforms[index] = Some(waveform);
                         }
                     }
                     self.sync_rigol_waveform_cursors();
-                    if !self.rigol_waveform_user_panned {
-                        self.rigol_waveform_auto_fit = true;
-                    }
                     self.rigol_waveform_status = WaveformStatus::Ready;
                     self.rigol_waveform_error = None;
                     self.rigol_waveform_last_fetch = Some(Instant::now());
@@ -1431,11 +1102,9 @@ impl BenchControlApp {
                 RigolEvent::WaveformError(message) => {
                     self.rigol_waveform_status = WaveformStatus::Error;
                     self.rigol_waveform_error = Some(message.clone());
-                    self.status = message.clone();
                     self.record("rigol", LogLevel::Error, message);
                 }
                 RigolEvent::ScreenshotFetched(data) => {
-                    self.status = "Screenshot fetched.".to_string();
                     self.record(
                         "rigol",
                         LogLevel::Info,
@@ -1446,7 +1115,6 @@ impl BenchControlApp {
                 RigolEvent::ScreenshotError(message) => {
                     self.screenshot_status = ScreenshotStatus::Error;
                     self.screenshot_error = Some(message.clone());
-                    self.status = message.clone();
                     self.record("rigol", LogLevel::Error, message);
                 }
                 RigolEvent::ConsoleResult {
@@ -1456,15 +1124,12 @@ impl BenchControlApp {
                 } => {
                     self.push_console_entry(command.clone(), response.clone(), error.clone());
                     if let Some(error) = error {
-                        self.status = format!("Rigol command failed: {error}");
                         self.record("rigol", LogLevel::Error, format!("{command}: {error}"));
                     } else if let Some(response) = response {
-                        self.status = "Rigol command completed.".to_string();
                         self.record("rigol", LogLevel::Info, format!("{command} -> {response}"));
                     }
                 }
                 RigolEvent::FileSaved { kind, path } => {
-                    self.status = format!("{kind} saved.");
                     self.record(
                         "rigol",
                         LogLevel::Info,
@@ -1472,7 +1137,6 @@ impl BenchControlApp {
                     );
                 }
                 RigolEvent::Notice(message) => {
-                    self.status = message.clone();
                     self.record("rigol", LogLevel::Info, message);
                 }
             }
@@ -1483,7 +1147,6 @@ impl BenchControlApp {
         while let Ok(event) = self.hanmatek_runtime.receiver().try_recv() {
             match event {
                 HanmatekEvent::ConnectionStateChanged(state) => {
-                    self.status = format!("Hanmatek {}", state.label().to_lowercase());
                     match &state {
                         ConnectionState::Error(message) => {
                             self.record("hanmatek", LogLevel::Error, message);
@@ -1505,19 +1168,13 @@ impl BenchControlApp {
                 }
                 HanmatekEvent::PortsUpdated(ports) => {
                     self.hanmatek_ports = ports;
-                    self.status = "Serial port list refreshed.".to_string();
                 }
                 HanmatekEvent::SnapshotUpdated(snapshot) => {
-                    if self.hanmatek_snapshot.is_none() {
-                        self.seed_hanmatek_inputs(&snapshot);
-                    }
                     self.hanmatek_snapshot = Some(snapshot);
                     self.supply_fresh[supplies::SupplyKind::Hanmatek.index()] = true;
                     hanmatek_sampled = true;
-                    self.status = "Hanmatek status updated.".to_string();
                 }
                 HanmatekEvent::Notice(message) => {
-                    self.status = message.clone();
                     self.record("hanmatek", LogLevel::Info, message);
                 }
             }
@@ -1531,7 +1188,6 @@ impl BenchControlApp {
         while let Ok(event) = self.fnirsi_runtime.receiver().try_recv() {
             match event {
                 FnirsiEvent::ConnectionStateChanged(state) => {
-                    self.status = format!("IPS3608 {}", state.label().to_lowercase());
                     match &state {
                         ConnectionState::Error(message) => {
                             self.record("fnirsi", LogLevel::Error, message);
@@ -1553,7 +1209,6 @@ impl BenchControlApp {
                 }
                 FnirsiEvent::PortsUpdated { ports, detected } => {
                     self.fnirsi_ports = ports;
-                    self.status = "Serial port list refreshed.".to_string();
                     if let Some(port) = detected
                         && self.settings.fnirsi_port.trim().is_empty()
                     {
@@ -1567,16 +1222,11 @@ impl BenchControlApp {
                     }
                 }
                 FnirsiEvent::SnapshotUpdated(snapshot) => {
-                    if self.fnirsi_snapshot.is_none() {
-                        self.seed_fnirsi_inputs(&snapshot);
-                    }
                     self.fnirsi_snapshot = Some(snapshot);
                     self.supply_fresh[supplies::SupplyKind::Fnirsi.index()] = true;
                     fnirsi_sampled = true;
-                    self.status = "IPS3608 status updated.".to_string();
                 }
                 FnirsiEvent::Notice(message) => {
-                    self.status = message.clone();
                     self.record("fnirsi", LogLevel::Info, message);
                 }
             }
@@ -1589,7 +1239,6 @@ impl BenchControlApp {
         while let Ok(event) = self.fnb58_runtime.receiver().try_recv() {
             match event {
                 Fnb58Event::ConnectionStateChanged(state) => {
-                    self.status = format!("FNB58 {}", state.label().to_lowercase());
                     match &state {
                         ConnectionState::Error(message) => {
                             self.record("fnb58", LogLevel::Error, message);
@@ -1615,7 +1264,6 @@ impl BenchControlApp {
                             self.record("fnb58", LogLevel::Info, message);
                         }
                     }
-                    self.status = format!("Found {} FNB58 meter(s).", devices.len());
                     self.fnb58_devices = devices;
                 }
                 Fnb58Event::Reading(reading) => {
@@ -1633,7 +1281,6 @@ impl BenchControlApp {
                     self.fnb58_recording = status;
                 }
                 Fnb58Event::Notice(message) => {
-                    self.status = message.clone();
                     self.record("fnb58", LogLevel::Info, message);
                 }
             }
@@ -1695,31 +1342,6 @@ impl BenchControlApp {
             self.fetch_screenshot();
             ctx.request_repaint_after(std::time::Duration::from_secs(2));
         }
-    }
-
-    /// Build a pending layout preset for `card_area`, the window region left
-    /// free by the sidebar and status bar. `classic_since` is the time of the
-    /// first Classic frame; the app may have started in the new UI.
-    fn apply_layout_preset(&mut self, ctx: &Context, card_area: egui::Rect, classic_since: f64) {
-        let preset = if let Some(preset) = self.layout_preset_request.take() {
-            self.startup_layout = None;
-            preset
-        } else if let Some((preset, built_for)) = self.startup_layout {
-            if startup_layout_settled(ctx.input(|i| i.time), classic_since) {
-                self.startup_layout = None;
-                return;
-            }
-            if built_for == card_area {
-                return;
-            }
-            self.startup_layout = Some((preset, card_area));
-            preset
-        } else {
-            return;
-        };
-        self.settings.card_layouts = CardLayouts::preset(preset, card_area);
-        self.card_layout_force_reposition = true;
-        ui::card_layout::reset_card_windows(ctx);
     }
 
     /// Current value of a stepped setting, including a step that the scope
@@ -1849,23 +1471,6 @@ impl BenchControlApp {
             Some(existing) => *existing = pending,
             None => self.rigol_pending_steps.push(pending),
         }
-
-        let input = format_compact_number(next);
-        match setting {
-            SteppedSetting::ChannelScale(channel) => {
-                if let Some(index) = rigol_channel_index(channel) {
-                    self.rigol_channel_scale_inputs[index] = input;
-                }
-            }
-            SteppedSetting::ChannelOffset(channel) => {
-                if let Some(index) = rigol_channel_index(channel) {
-                    self.rigol_channel_offset_inputs[index] = input;
-                }
-            }
-            SteppedSetting::TimebaseScale => self.rigol_timebase_scale_input = input,
-            SteppedSetting::TimebaseOffset => self.rigol_timebase_offset_input = input,
-            SteppedSetting::TriggerLevel => self.rigol_trigger_level_input = input,
-        }
     }
 
     fn send_rigol_step(&mut self, setting: SteppedSetting, value: f64) {
@@ -1958,262 +1563,8 @@ impl eframe::App for BenchControlApp {
         self.settle_supply_values(ctx);
         self.rigol_waveform_plot_hovered = false;
 
-        self.sync_style(ctx);
         self.sync_min_size(ctx);
-        if self.settings.ui_mode == UiMode::New {
-            ui::console::show(self, ctx);
-            self.persist_settings_if_needed();
-            self.step_capture(ctx);
-            return;
-        }
-        let now = ctx.input(|i| i.time);
-        let classic_since = *self.classic_since.get_or_insert(now);
-
-        // ── Sidebar navigation ──
-        SidePanel::left("nav_panel")
-            .exact_width(180.0)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.add_space(12.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        RichText::new("benchControlPlatform")
-                            .strong()
-                            .size(13.0)
-                            .color(theme::ACCENT),
-                    );
-                });
-                ui.add_space(4.0);
-                ui.vertical_centered(|ui| {
-                    theme::muted(ui, "Bench Control v0.5");
-                });
-                ui.add_space(16.0);
-                ui.separator();
-                ui.add_space(8.0);
-
-                for tab in AppTab::ALL {
-                    let is_selected = self.settings.selected_tab == tab;
-                    let label =
-                        RichText::new(format!("  {}  {}", tab.icon(), tab.label())).size(13.0);
-                    let label = if is_selected {
-                        label.color(theme::ACCENT).strong()
-                    } else {
-                        label.color(theme::MUTED)
-                    };
-
-                    let response = ui.add(
-                        egui::Button::new(label)
-                            .fill(if is_selected {
-                                egui::Color32::from_rgb(40, 30, 24)
-                            } else {
-                                egui::Color32::TRANSPARENT
-                            })
-                            .stroke(egui::Stroke::NONE)
-                            .min_size(egui::vec2(160.0, 32.0)),
-                    );
-                    if response.clicked() {
-                        self.settings.selected_tab = tab;
-                        self.mark_settings_dirty();
-                    }
-                }
-
-                ui.add_space(16.0);
-                ui.separator();
-                ui.add_space(8.0);
-
-                // Connection indicators in sidebar
-                theme::connection_indicator(ui, "Rigol", &self.rigol_connection);
-                ui.add_space(4.0);
-                theme::connection_indicator(ui, "Hanmatek", &self.hanmatek_connection);
-                ui.add_space(4.0);
-                theme::connection_indicator(ui, "IPS3608", &self.fnirsi_connection);
-                ui.add_space(4.0);
-                theme::connection_indicator(ui, "FNB58", &self.fnb58_connection);
-
-                // ── Layout profiles ──
-                ui.add_space(16.0);
-                ui.separator();
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new("Layout Profiles")
-                        .size(11.0)
-                        .color(theme::MUTED),
-                );
-                ui.add_space(4.0);
-
-                ComboBox::from_id_salt("layout_preset")
-                    .selected_text(RichText::new("Apply preset").size(11.0).color(theme::WARN))
-                    .width(150.0)
-                    .show_ui(ui, |ui| {
-                        for preset in LayoutPreset::ALL {
-                            if ui
-                                .selectable_label(false, preset.label())
-                                .on_hover_text(preset.description())
-                                .clicked()
-                            {
-                                self.layout_preset_request = Some(preset);
-                                self.mark_settings_dirty();
-                                ui.close_menu();
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text("Rearrange all cards for the current window size");
-
-                ui.add_space(6.0);
-
-                let profile_count = self.settings.layout_profiles.slots.len();
-                for slot in 0..profile_count {
-                    let has_data = self.settings.layout_profiles.slots[slot].layouts.is_some();
-                    let is_startup = self.settings.layout_profiles.startup_profile == Some(slot);
-                    let name = self.settings.layout_profiles.slots[slot].name.clone();
-                    ui.horizontal(|ui| {
-                        ui.set_min_width(150.0);
-
-                        // Star icon: toggle startup default
-                        let star_color = if is_startup {
-                            theme::ACCENT
-                        } else {
-                            theme::MUTED
-                        };
-                        let star_text = if is_startup { "\u{2605}" } else { "\u{2606}" };
-                        let star_tip = if is_startup {
-                            "This profile loads on startup. Click to unset."
-                        } else if has_data {
-                            "Set as startup default"
-                        } else {
-                            "Save a layout first to set as default"
-                        };
-                        if ui
-                            .add_enabled(
-                                has_data || is_startup,
-                                egui::Button::new(
-                                    RichText::new(star_text).size(12.0).color(star_color),
-                                )
-                                .frame(false),
-                            )
-                            .on_hover_text(star_tip)
-                            .clicked()
-                        {
-                            self.settings.layout_profiles.toggle_startup(slot);
-                            self.mark_settings_dirty();
-                        }
-
-                        ui.label(RichText::new(&name).size(11.0).color(if has_data {
-                            theme::TEXT_SECONDARY
-                        } else {
-                            theme::MUTED
-                        }));
-
-                        ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                            // Delete
-                            if ui
-                                .add_enabled(
-                                    has_data,
-                                    egui::Button::new(
-                                        RichText::new("\u{00D7}").size(12.0).color(theme::ERROR),
-                                    )
-                                    .frame(false),
-                                )
-                                .on_hover_text("Delete this profile")
-                                .clicked()
-                            {
-                                self.settings.layout_profiles.delete_slot(slot);
-                                self.mark_settings_dirty();
-                            }
-                            // Save
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("Save").size(10.0).color(theme::ACCENT),
-                                    )
-                                    .frame(false),
-                                )
-                                .on_hover_text("Save current layout to this slot")
-                                .clicked()
-                            {
-                                self.settings
-                                    .layout_profiles
-                                    .save_to_slot(slot, &self.settings.card_layouts);
-                                self.mark_settings_dirty();
-                            }
-                            // Load
-                            if ui
-                                .add_enabled(
-                                    has_data,
-                                    egui::Button::new(
-                                        RichText::new("Load").size(10.0).color(theme::OK),
-                                    )
-                                    .frame(false),
-                                )
-                                .on_hover_text("Restore layout from this profile")
-                                .clicked()
-                                && let Some(layouts) =
-                                    self.settings.layout_profiles.load_from_slot(slot).cloned()
-                            {
-                                self.settings.card_layouts = layouts;
-                                self.card_layout_force_reposition = true;
-                                self.startup_layout = None;
-                                ui::card_layout::reset_card_windows(ui.ctx());
-                                self.mark_settings_dirty();
-                            }
-                        });
-                    });
-                }
-
-                // Bottom spacer
-                ui.with_layout(Layout::bottom_up(egui::Align::Center), |ui| {
-                    ui.add_space(8.0);
-                    if ui
-                        .button(RichText::new("New UI").size(11.0))
-                        .on_hover_text("Switch to the interface with fixed pages")
-                        .clicked()
-                    {
-                        self.set_ui_mode(UiMode::New);
-                    }
-                });
-            });
-
-        // ── Bottom status bar ──
-        // Added before the central panel so cards are laid out above it.
-        TopBottomPanel::bottom("status_bar")
-            .exact_height(28.0)
-            .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(&self.status).small().color(theme::MUTED));
-                });
-            });
-
-        self.apply_layout_preset(ctx, ctx.available_rect(), classic_since);
-
-        // Added after the preset is built for the full card area; presets
-        // reserve the bar height on the oscilloscope page themselves.
-        if self.settings.selected_tab == AppTab::Rigol {
-            ui::console::scope::shortcuts::handle_shortcuts(self, ctx);
-            ui::rigol::show_control_bar(self, ctx);
-        }
-
-        // ── Central content ──
-        CentralPanel::default().show(ctx, |ui| {
-            // Logs is the only tab that renders inline; others use floating card windows.
-            if self.settings.selected_tab == AppTab::Logs {
-                ui::logs::show(self, ui);
-            }
-        });
-
-        match self.settings.selected_tab {
-            AppTab::Overview => ui::overview::show(self, ctx),
-            AppTab::Rigol => ui::rigol::show(self, ctx),
-            AppTab::Hanmatek => ui::hanmatek::show(self, ctx),
-            AppTab::Fnirsi => ui::fnirsi::show(self, ctx),
-            AppTab::Fnb58 => ui::fnb58::show(self, ctx),
-            AppTab::Logs => {} // rendered inline above
-        };
-
-        // Clear after one frame — positions have been applied.
-        self.card_layout_force_reposition = false;
-
+        ui::console::show(self, ctx);
         self.persist_settings_if_needed();
         self.step_capture(ctx);
     }
@@ -2223,12 +1574,6 @@ impl eframe::App for BenchControlApp {
 /// snapshot left over from before a disconnect says nothing about it.
 pub(crate) fn output_is_live(connection: &ConnectionState, output_enabled: Option<bool>) -> bool {
     connection.is_connected() && output_enabled == Some(true)
-}
-
-/// The startup preset follows window size changes during the first
-/// `STARTUP_LAYOUT_SETTLE_SECS` seconds in which the Classic UI is shown.
-fn startup_layout_settled(now: f64, classic_since: f64) -> bool {
-    now - classic_since > STARTUP_LAYOUT_SETTLE_SECS
 }
 
 fn timestamp_string() -> String {
@@ -2253,14 +1598,6 @@ fn rigol_channel_index(channel: u8) -> Option<usize> {
         .checked_sub(1)
         .map(usize::from)
         .filter(|index| *index < 4)
-}
-
-fn parse_channel_token(raw: &str) -> Option<u8> {
-    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
-    digits
-        .parse::<u8>()
-        .ok()
-        .filter(|channel| (1..=4).contains(channel))
 }
 
 fn sanitize_rigol_waveform_rate_hz(rate_hz: u8) -> u8 {
@@ -2468,16 +1805,6 @@ mod tests {
         bench.frame();
         assert_eq!(bench.app.fnb58_recording, None);
         assert_eq!(bench.app.fnb58_last_recording, last);
-    }
-
-    #[test]
-    fn startup_preset_follows_the_window_for_one_second_of_classic_time() {
-        use super::startup_layout_settled;
-        assert!(!startup_layout_settled(0.5, 0.0));
-        assert!(startup_layout_settled(1.5, 0.0));
-        // Started in the new UI; Classic first shown after 20 s.
-        assert!(!startup_layout_settled(20.4, 20.0));
-        assert!(startup_layout_settled(21.1, 20.0));
     }
 
     #[test]

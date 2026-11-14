@@ -7,11 +7,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::types::{AppTab, UiMode};
+use crate::core::types::AppTab;
 use crate::devices::rigol::model::{
     MeasurementSlotConfig, default_measurement_slots, normalize_measurement_slots,
 };
-use crate::ui::card_layout::{CardLayouts, LayoutProfiles};
 
 const SETTINGS_FILE_NAME: &str = "settings.toml";
 
@@ -42,12 +41,6 @@ pub struct AppSettings {
     pub fnirsi_timeout_ms: u64,
     pub selected_tab: AppTab,
     pub export_dir: Option<PathBuf>,
-    #[serde(default = "CardLayouts::factory_default")]
-    pub card_layouts: CardLayouts,
-    #[serde(default)]
-    pub layout_profiles: LayoutProfiles,
-    #[serde(default)]
-    pub ui_mode: UiMode,
 }
 
 impl Default for AppSettings {
@@ -64,11 +57,8 @@ impl Default for AppSettings {
             hanmatek_timeout_ms: 400,
             fnirsi_port: String::new(),
             fnirsi_timeout_ms: default_fnirsi_timeout_ms(),
-            selected_tab: AppTab::Overview,
+            selected_tab: AppTab::Rigol,
             export_dir: None,
-            card_layouts: CardLayouts::factory_default(),
-            layout_profiles: LayoutProfiles::default(),
-            ui_mode: UiMode::default(),
         }
     }
 }
@@ -217,9 +207,8 @@ mod tests {
         AppSettings, copy_settings_once, deserialize_settings, old_settings_path,
         serialize_settings, settings_path,
     };
-    use crate::core::types::{AppTab, UiMode};
+    use crate::core::types::AppTab;
     use crate::devices::rigol::model::{MeasurementKind, MeasurementSlotConfig};
-    use crate::ui::card_layout::{CardLayouts, LayoutProfiles};
 
     /// A directory `<system temp>/bcp-test-<process id>-settings-<name>`, created empty (removed
     /// first if a crashed run left it), removed with its content on drop, also when the test
@@ -354,73 +343,12 @@ mod tests {
             fnirsi_timeout_ms: 800,
             selected_tab: AppTab::Fnirsi,
             export_dir: Some("/tmp".into()),
-            card_layouts: CardLayouts::factory_default(),
-            layout_profiles: LayoutProfiles::default(),
-            ui_mode: UiMode::New,
         };
 
         let encoded = serialize_settings(&settings).unwrap();
         let decoded = deserialize_settings(&encoded).unwrap();
 
         assert_eq!(decoded, settings);
-    }
-
-    #[test]
-    fn ui_mode_defaults_when_missing_and_round_trips() {
-        let old_file = r#"
-rigol_host = "192.0.2.10"
-rigol_port = 5555
-rigol_timeout_ms = 2800
-hanmatek_port = "/dev/cu.usbserial-XXXX"
-hanmatek_baud = 9600
-hanmatek_slave = 1
-hanmatek_timeout_ms = 450
-selected_tab = "Hanmatek"
-"#;
-        assert_eq!(
-            deserialize_settings(old_file).unwrap().ui_mode,
-            UiMode::default()
-        );
-        assert_eq!(UiMode::default(), UiMode::New);
-
-        let mut settings = AppSettings::default();
-        for mode in [UiMode::Classic, UiMode::New] {
-            settings.ui_mode = mode;
-            let text = serialize_settings(&settings).unwrap();
-            assert_eq!(deserialize_settings(&text).unwrap().ui_mode, mode);
-        }
-        settings.ui_mode = UiMode::Classic;
-        assert!(
-            serialize_settings(&settings)
-                .unwrap()
-                .contains("ui_mode = \"Classic\"")
-        );
-    }
-
-    #[test]
-    fn ui_mode_reads_the_lowercase_spellings_of_the_start_option() {
-        // `BCP_UI` takes `classic` and `new`; a hand-edited file may use them.
-        let file = |ui_mode: &str| {
-            format!(
-                r#"
-rigol_host = "192.0.2.10"
-rigol_port = 5555
-rigol_timeout_ms = 2800
-hanmatek_port = "/dev/cu.usbserial-XXXX"
-hanmatek_baud = 9600
-hanmatek_slave = 1
-hanmatek_timeout_ms = 450
-selected_tab = "Hanmatek"
-ui_mode = "{ui_mode}"
-"#
-            )
-        };
-        let read = |ui_mode: &str| deserialize_settings(&file(ui_mode)).map(|s| s.ui_mode);
-
-        assert_eq!(read("classic"), Ok(UiMode::Classic));
-        assert_eq!(read("new"), Ok(UiMode::New));
-        assert_eq!(read("Classic"), Ok(UiMode::Classic));
-        assert_eq!(read("New"), Ok(UiMode::New));
     }
 
     #[test]
@@ -498,5 +426,80 @@ selected_tab = "Rigol"
         assert_eq!(decoded.rigol_waveform_rate_hz, 4);
         assert_eq!(decoded.fnirsi_port, "");
         assert_eq!(decoded.fnirsi_timeout_ms, 1000);
+    }
+
+    #[test]
+    fn a_stored_overview_tab_opens_the_oscilloscope() {
+        let file = r#"
+rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 2800
+hanmatek_port = "/dev/cu.usbserial-XXXX"
+hanmatek_baud = 9600
+hanmatek_slave = 1
+hanmatek_timeout_ms = 450
+selected_tab = "Overview"
+"#;
+        assert_eq!(
+            deserialize_settings(file).unwrap().selected_tab,
+            AppTab::Rigol
+        );
+    }
+
+    #[test]
+    fn a_settings_file_with_the_old_layout_keys_still_loads() {
+        // Cut down from a file that `serialize_settings` wrote while the settings still had
+        // the layout keys and `ui_mode`; the file loaded there.
+        let file = r#"
+rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 3000
+hanmatek_port = ""
+hanmatek_baud = 9600
+hanmatek_slave = 1
+hanmatek_timeout_ms = 400
+selected_tab = "Fnb58"
+ui_mode = "Classic"
+
+[card_layouts.rigol.cards.rigol_trigger]
+x = 1060.0
+y = 180.0
+w = 360.0
+h = 160.0
+collapsed = false
+
+[layout_profiles]
+active = 0
+
+[[layout_profiles.slots]]
+name = "Profile 1"
+"#;
+        let settings = deserialize_settings(file).unwrap();
+        assert_eq!(settings.rigol_host, "192.0.2.10");
+        assert_eq!(settings.selected_tab, AppTab::Fnb58);
+    }
+
+    #[test]
+    fn a_file_written_now_has_every_key_an_older_build_needs() {
+        // A build from between the rename and this task reads the same folder (design 7.5).
+        let text = serialize_settings(&AppSettings::default()).unwrap();
+        let table: toml::Table = text.parse().unwrap();
+        for key in [
+            "rigol_host",
+            "rigol_port",
+            "rigol_timeout_ms",
+            "hanmatek_port",
+            "hanmatek_baud",
+            "hanmatek_slave",
+            "hanmatek_timeout_ms",
+            "selected_tab",
+        ] {
+            assert!(table.contains_key(key), "{key}");
+        }
+        let tab = table["selected_tab"].as_str().unwrap();
+        assert!(
+            ["Overview", "Rigol", "Hanmatek", "Fnirsi", "Fnb58", "Logs"].contains(&tab),
+            "{tab}"
+        );
     }
 }

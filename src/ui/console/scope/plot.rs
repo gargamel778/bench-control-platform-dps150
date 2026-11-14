@@ -1053,6 +1053,32 @@ mod tests {
         assert!(!drawn.x_labels.is_empty() && !drawn.y_labels.is_empty());
     }
 
+    /// The painted texts that read as a time: a number, a space and a unit
+    /// of seconds, as the plot's time axis labels its ticks.
+    fn time_labels(texts: &[String]) -> Vec<String> {
+        texts
+            .iter()
+            .filter(|text| {
+                text.rsplit_once(' ').is_some_and(|(number, unit)| {
+                    number.parse::<f64>().is_ok() && ["s", "ms", "us", "ns"].contains(&unit)
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn the_fit_view_keeps_its_time_axis_and_draws_the_trigger_label() {
+        // Fit view, the trigger channel CH1 shown: the "T" label is drawn.
+        let mut bench = Bench::scope([1440.0, 900.0], &[DemoState::Fit]);
+        bench.frames(18);
+        let early = time_labels(&bench.painted_texts());
+        assert!(!early.is_empty());
+        bench.frames(40);
+        assert_eq!(time_labels(&bench.painted_texts()), early);
+        assert!(bench.painted_texts().iter().any(|text| text == "T"));
+    }
+
     #[test]
     fn a_channel_without_a_known_scale_is_left_out_of_the_screen_view() {
         let mut app = demo(&[]);

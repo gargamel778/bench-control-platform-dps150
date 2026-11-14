@@ -152,7 +152,7 @@ mod tests {
     use super::*;
     use crate::app::capture::DemoState;
     use crate::app::supplies::SupplyKind;
-    use crate::core::types::{AppTab, UiMode};
+    use crate::core::types::AppTab;
     use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::ui::console::controls;
@@ -213,10 +213,6 @@ mod tests {
             bench.frame();
             assert_eq!(bench.shown("meter.region.header"), shown, "{tab:?}");
         }
-        bench.app.settings.selected_tab = AppTab::Fnb58;
-        bench.app.set_ui_mode(UiMode::Classic);
-        bench.frame();
-        assert!(!bench.shown("meter.region.header"), "Classic");
     }
 
     #[test]
@@ -400,7 +396,6 @@ mod tests {
                 let what = format!("{}x{} {states:?}", size[0], size[1]);
                 let mut bench = Bench::meter(size, states);
                 let tab_before = bench.app.settings.selected_tab;
-                let mode_before = bench.app.settings.ui_mode;
                 let armed = bench.app.console.meter.reset_armed;
                 for press in 1..=8 {
                     tab(&mut bench);
@@ -408,7 +403,6 @@ mod tests {
                 }
                 assert_nothing_sent(&mut bench, &what);
                 assert_eq!(bench.app.settings.selected_tab, tab_before, "{what}");
-                assert_eq!(bench.app.settings.ui_mode, mode_before, "{what}");
                 assert_eq!(bench.app.console.meter.reset_armed, armed, "{what}");
             }
         }
@@ -632,7 +626,7 @@ mod tests {
 
     #[test]
     fn a_pointer_over_the_strips_shows_no_values() {
-        // Deviation 13: no time or value under the pointer, as Classic's trend shows them.
+        // Deviation 13: no time or value under the pointer.
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
         let trend = bench.rect("meter.region.trend");
         let texts = |bench: &Bench| -> Vec<String> {
