@@ -1,0 +1,150 @@
+# AGENTS.md
+
+benchControlPlatform is a desktop app (Rust 2024, eframe and egui 0.31, wgpu) that controls bench
+instruments: a Rigol DHO924S oscilloscope, the power supplies Hanmatek HM310T and FNIRSI IPS3608
+and the FNIRSI FNB58 USB meter, each on a fixed page. The binary is `bench-control-platform`.
+
+## Commands
+
+```bash
+cargo build --locked
+cargo test --locked parses_dev_options   # only the tests whose name contains the text
+# The four checks of the pipeline (.gitlab-ci.yml); each has to pass:
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked                      # every test except the three hardware tests
+cargo deny check licenses                # cargo-deny: cargo install cargo-deny --locked
+```
+
+Demo mode fills the app with fixed sample data and reaches no instrument; `BCP_DEMO=mixed` shows a
+disconnected, a failed and a missing instrument. Add `BCP_CAPTURE`, so that the app quits by itself:
+
+```bash
+mkdir -p target/captures
+BCP_DEMO=1 BCP_TAB=fnirsi BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/fnirsi.png cargo run
+scripts/screenshots.sh                        # remakes the four images in docs/images/
+scripts/screenshots.sh --verify docs/images   # only checks their pixel size
+```
+
+- The capture cannot create its folder: without the `mkdir` the app prints
+  `BCP_CAPTURE: cannot write ...` and exits with 1. It saves the window 1.5 s after the start and
+  quits. Look at the PNG (read it as an image) before you say a page is right.
+- `BCP_TAB` is `rigol`, `hanmatek`, `fnirsi`, `fnb58` or `logs`. `BCP_STATE` takes comma-separated
+  demo states (`DemoState::ALL` in `src/app/capture.rs`), for example `BCP_STATE=supply-trip`.
+  Without `BCP_DEMO` these variables end the start with exit code 2.
+- The pixel size follows the scale of the display the window opens on: `BCP_WINDOW=1440x900` gives a
+  1440 x 900 PNG at scale 1 and 2880 x 1800 at scale 2. Check it (`file x.png`) before you compare.
+- `scripts/screenshots.sh` needs an active display with scale 1 and at least 1440 x 900 points; it
+  checks all four captures before it copies any of them.
+
+## Map
+
+`src/main.rs` reads the `BCP_` variables (`DevOptions`) and opens the window. Details, the imports
+between the layers and the threads: [docs/architecture.md](docs/architecture.md).
+
+| Folder | Contents |
+|---|---|
+| `src/transport/` | `tcp.rs` (`TcpConnection`), `serial.rs` (`SerialTransport`, the `Transport` trait, `open_port`), `hid.rs` (`HidPort`, the `ReportPort` trait) |
+| `src/protocol/` | `scpi.rs` (`ScpiClient`), `modbus.rs` (`ModbusClient`, `FakeTransport` in test builds), `fnirsi.rs` (IPS3608 frames), `fnb58.rs` (FNB58 reports) |
+| `src/devices/` | a folder per instrument (`rigol`, `hanmatek`, `fnirsi` is the IPS3608, `fnb58`): `model.rs`, `driver.rs`, `runtime.rs` (its worker thread); the FNB58 also has `recorder.rs` |
+| `src/app/` | `mod.rs`: the state `BenchControlApp`, the commands to the workers, the event draining, the settings save; `supplies.rs` (`SupplyKind`), `demo.rs`, `capture.rs`, `consoles.rs` |
+| `src/ui/console/` | the pages (`scope/`, `supply/`, `meter/`, `logs.rs`), `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`, helpers; `testing.rs` in test builds |
+| `src/core/` | `settings.rs` (`settings.toml`), `logging.rs` (`LogStore`), `types.rs` (`AppTab`, `ConnectionState`) |
+
+## Hard rules
+
+- The UI thread never talks to an instrument. All instrument I/O runs on the instrument's worker
+  thread (`runtime.rs`); the app sends it commands over a channel and drains its events every frame
+  with `try_recv`. The UI thread does local file work itself (it copies, loads and saves
+  `settings.toml`, writes a fetched screenshot on "Save PNG" and, in demo mode, the `BCP_CAPTURE`
+  PNG) and blocks in the native save dialog (`pick_save_file`). Add no other blocking call to it.
+- Protocol details (frames, registers, SCPI commands) stay in `src/protocol/` and `src/devices/`.
+  `src/app/`, `src/ui/` and `src/core/` import nothing from `crate::protocol`; they send typed
+  commands (`RigolCommand`, `HanmatekCommand`, `FnirsiCommand`, `Fnb58Command`). The SCPI console
+  sends the text the user typed.
+- Pages draw from the app's state, which `drain_runtime_events` fills from the workers' events, and
+  act through the app's methods (`connect_fnirsi`, `supply_act`). No page holds a worker handle.
+- Colours come from `theme::palette()` and `theme::channel_color`, fonts from `theme::font` with the
+  families of `theme.rs`; no `Color32::from_rgb` outside `theme.rs`. Controls come from
+  `controls.rs` (fixed size, named: `controls::id(name)`), shared pieces from `widgets.rs`. A page's
+  regions and breakpoints are in its `layout.rs`.
+- Demo mode never reaches a device: `BenchControlApp::new` gives every instrument an idle handle
+  (`RigolRuntimeHandle::idle()` and the like: no worker thread). It neither reads nor writes the
+  settings and opens no file dialog.
+- Nothing switches an output without a user action. `SetOutput` is sent only by a click on a
+  supply's output switch and by "All outputs off"; a memory recall sets voltage and current only.
+- Hardware tests are `#[ignore]` (three today) and only read or restore what they change: the
+  IPS3608 test refuses to run with the output on and restores the voltage it nudges; the two FNB58
+  tests only read from the meter. Never run `--ignored` without the instrument and its owner; the
+  commands are in [the manual](docs/manual/README.md#hardware-tests).
+- Tests reach neither the real settings nor the save dialog: test builds keep `settings.toml` under
+  the temporary directory; a test answers the dialog with `save_file_answer`, and a test build that
+  would open it panics.
+- Start the app only in demo mode. A normal start loads the owner's `settings.toml`, saves it when
+  a setting changes, and starts the four workers.
+
+## Reuse before you write
+
+- Transports: `Transport` (`src/transport/serial.rs`) with `FakeTransport`
+  (`src/protocol/modbus.rs`, test builds); `open_port` for a raw serial port; `ReportPort`
+  (`src/transport/hid.rs`); `TcpConnection` (`src/transport/tcp.rs`). The IPS3608 and FNB58 driver
+  tests have fake ports of their own; a Rigol driver test talks to a fake scope on a local TCP port.
+- Protocol clients: `ScpiClient` (`src/protocol/scpi.rs`), `ModbusClient` (`src/protocol/modbus.rs`).
+- Controls (`src/ui/console/controls.rs`): `button`, `switch`, `toggle`, `stepper`, `value_field`,
+  `dropdown`, `segmented`, `tabs`, `menu` and more. Widgets (`src/ui/console/widgets.rs`): `chip`,
+  `dot`, `region`, `kv_row`, `connection_box` and more.
+- `src/ui/console/format.rs`: number formats and `parse_value` for typed values.
+  `src/ui/console/axis.rs`: value axes of trends; `src/ui/console/plotting.rs`: the trend plots.
+- `src/ui/console/arming.rs`: the click hold and the two-click arming of an action without undo.
+- The supply page: `supply::show(app, ctx, kind)` serves every `SupplyKind` (`src/app/supplies.rs`:
+  name, limits, `SupplyData`, a command per `SupplyAction`).
+- `src/ui/console/testing.rs`: `Bench` runs the whole app on a page without a window; a test clicks
+  a control by its name and reads what went to a worker.
+
+## You want to add a device
+
+Today that means changes in central files, not only a folder of its own. A guide and a simpler way
+are planned. For a supply, the IPS3608 shows where; its own files are `src/protocol/fnirsi.rs` and
+`src/devices/fnirsi/`, and this command lists the others:
+
+```bash
+rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src | rg -v '^src/(devices/fnirsi/|protocol/fnirsi\.rs)' | sort
+```
+
+| File | What the IPS3608 has there |
+|---|---|
+| `src/core/types.rs` | its page, `AppTab::Fnirsi` |
+| `src/core/settings.rs` | the keys `fnirsi_port` and `fnirsi_timeout_ms` |
+| `src/app/mod.rs` | handle, connection, ports, snapshot; spawn or idle handle; `connect_fnirsi` and the other commands; its events |
+| `src/app/supplies.rs` | `SupplyKind::Fnirsi`: name, limits from the driver, `SupplyData::from_fnirsi`, a `FnirsiCommand` per `SupplyAction` |
+| `src/app/capture.rs` | `BCP_TAB=fnirsi` |
+| `src/app/demo.rs` | its demo data and states |
+| `src/devices/mod.rs` | its entry in `supported_devices()`, which no code calls |
+| `src/ui/console/mod.rs` | its page: `supply::show(app, ctx, SupplyKind::Fnirsi)` |
+| `src/ui/console/tab_bar.rs` | its tab: `fnirsi_summary` and Connect |
+| `src/ui/console/supply/readouts.rs` | the CV and CC lamps, energy and charge |
+| `src/ui/console/supply/side.rs` | OTP and LVP, its Device rows, the port and timeout fields |
+| `src/ui/console/supply/header.rs` | the header without data, the saved port |
+| `src/ui/console/supply/values.rs` | the steps and decimals of its OCP and OPP |
+| `src/ui/console/supply/mod.rs` | the module comment, and tests |
+| `src/ui/console/testing.rs` | the test bench's handle and events (test builds) |
+| `src/ui/console/meter/mod.rs`, `src/ui/console/scope/mod.rs`, `src/ui/console/supply/memory.rs`, `src/ui/console/supply/setpoint.rs`, `src/ui/console/supply/trend.rs` | tests only |
+
+A device of another kind also needs a page of its own: `src/ui/console/mod.rs` picks the page by
+`AppTab`. Then the docs: its row in the README table, its page in `docs/devices/`, the manual and
+`CHANGELOG.md`. The rules for devices are in [CONTRIBUTING.md](CONTRIBUTING.md#devices).
+
+## Definition of done
+
+- The four checks pass.
+- A capture of every page the change touches, in the demo states it changes, looked at.
+- `README.md`, `docs/manual/`, `docs/devices/` and `CHANGELOG.md` are true for the change.
+- New text is English with ASCII punctuation (`-`, `->`, straight quotes); only the degree sign
+  stays where the app shows it. A commit message is one plain sentence without prefix or trailer.
+
+## What an agent cannot do
+
+An agent cannot confirm that a device works. The person with the instrument does, in the merge
+request, with the `Device` template (`.gitlab/merge_request_templates/Device.md`): what was tried on
+the hardware, a capture with the real device, the source of the protocol knowledge and the test from
+captured bytes. Without all of it the device is `experimental`.

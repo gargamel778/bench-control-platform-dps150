@@ -103,6 +103,8 @@ follows one supply through every file that names it. Please send your
 instrument back as a merge request, also when it is not finished: it is
 welcome as `experimental`, and nobody has to integrate it a second time.
 
+Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
+
 ## How it is built
 
 Rust 2024 with eframe and egui 0.31, drawn with wgpu. Six layers:

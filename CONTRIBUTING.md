@@ -27,7 +27,8 @@ cargo deny check licenses
 The pipeline runs the same four, and each of them has to pass.
 
 Contributions made with an AI agent are welcome. The rule is the same for
-everybody: a new device needs somebody who ran it on the hardware.
+everybody: a new device needs somebody who ran it on the hardware. An agent
+starts at [AGENTS.md](AGENTS.md).
 
 ## Devices
 
