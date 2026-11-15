@@ -1,6 +1,6 @@
 [package]
 name = "bench-control-platform"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 description = "Desktop app that controls bench instruments: an oscilloscope, power supplies and a USB power meter"
 license = "MIT OR Apache-2.0"

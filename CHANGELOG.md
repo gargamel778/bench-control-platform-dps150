@@ -1,9 +1,9 @@
 # Changelog
 ## 2026-11-15
 
-### Version 0.7.0
+### Version 0.8.0
 
-- The version is 0.7.0, was 0.6.0.
+- The version is 0.8.0, was 0.7.0.
 
 ### The profile reference
 
@@ -94,6 +94,10 @@
   chip.
   Nothing is sent for a field or a slot the supply lacks. No supply of the
   list lacks anything, so their pages stay as they were.
+
+### Version 0.7.0
+
+- The version is 0.7.0, was 0.6.0.
 
 ### Merge requests for an instrument
 
