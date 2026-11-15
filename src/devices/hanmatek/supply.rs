@@ -631,6 +631,55 @@ mod contract {
         );
     }
 
+    /// The writes Task 3's sequence leaves out: the output on and off, then current, OVP and
+    /// OCP, once through the contract and once through the driver's own methods, each on a
+    /// fake with the same registers and without a read. Each value goes to a register and
+    /// a number of its own (current /1000, OVP and OCP /100), so a swapped field or a wrong
+    /// output value changes the requests.
+    #[test]
+    fn the_hm310t_contract_writes_what_the_driver_methods_write() {
+        let fake = FakeModbusDevice::new(1, DEMO_REGISTERS);
+        let contract_log = Arc::clone(&fake.log);
+        let device = HanmatekHm310t::new(fake, 1, TIMEOUT);
+        let mut supply: Box<dyn SupplyDriver> = Box::new(Hm310tSupply::new(device));
+        for write in [
+            Write::Output(true),
+            Write::Output(false),
+            Write::Set(SupplyField::Current, 1.234),
+            Write::Set(SupplyField::Ovp, 14.5),
+            Write::Set(SupplyField::Ocp, 2.75),
+        ] {
+            supply.write(write).unwrap();
+        }
+
+        let fake = FakeModbusDevice::new(1, DEMO_REGISTERS);
+        let driver_log = Arc::clone(&fake.log);
+        let mut device = HanmatekHm310t::new(fake, 1, TIMEOUT);
+        device.set_output_enabled(true).unwrap();
+        device.set_output_enabled(false).unwrap();
+        device.set_current_setpoint(1.234).unwrap();
+        device.set_ovp(14.5).unwrap();
+        device.set_ocp(2.75).unwrap();
+
+        let requests = contract_log.lock().unwrap();
+        assert_eq!(*requests, *driver_log.lock().unwrap());
+        // Five single-register writes (function code 0x06), so that two empty logs cannot pass.
+        let writes: Vec<_> = requests
+            .iter()
+            .map(|request| (request[1], u16::from_be_bytes([request[2], request[3]])))
+            .collect();
+        assert_eq!(
+            writes,
+            [
+                (0x06, 0x0001),
+                (0x06, 0x0001),
+                (0x06, 0x0031),
+                (0x06, 0x0020),
+                (0x06, 0x0021),
+            ]
+        );
+    }
+
     #[test]
     fn the_hm310t_reads_what_the_page_got_before() {
         let (mut supply, _) = connected();

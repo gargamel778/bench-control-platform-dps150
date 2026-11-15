@@ -402,6 +402,47 @@ mod contract {
         );
     }
 
+    /// The writes Task 3's sequence leaves out: the output on and off, then current, OVP and
+    /// OCP, once through the contract and once through the driver's own methods, each over a
+    /// port of its own. Writes are not acknowledged, so neither port has anything to answer.
+    #[test]
+    fn the_ips3608_contract_writes_what_the_driver_methods_write() {
+        let (device, contract_bytes) = fake_device(Vec::new());
+        let mut supply: Box<dyn SupplyDriver> = Box::new(device);
+        for write in [
+            Write::Output(true),
+            Write::Output(false),
+            Write::Set(SupplyField::Current, 1.234),
+            Write::Set(SupplyField::Ovp, 14.5),
+            Write::Set(SupplyField::Ocp, 2.75),
+        ] {
+            supply.write(write).unwrap();
+        }
+
+        let (mut device, driver_bytes) = fake_device(Vec::new());
+        device.set_output_enabled(true).unwrap();
+        device.set_output_enabled(false).unwrap();
+        device.set_current_setpoint(1.234).unwrap();
+        device.set_ovp(14.5).unwrap();
+        device.set_ocp(2.75).unwrap();
+
+        // Taken before either driver drops and so closes its session, and copied, so that a
+        // failed assert holds no lock the drop of a driver needs.
+        let bytes = contract_bytes.borrow().clone();
+        let driver = driver_bytes.borrow().clone();
+        assert_eq!(bytes, driver);
+        // Five write frames (0xF1 0xB1, register, length, data, checksum), so that two empty
+        // streams cannot pass.
+        let mut registers = Vec::new();
+        let mut rest = bytes.as_slice();
+        while let &[0xF1, 0xB1, register, length, ..] = rest {
+            registers.push(register);
+            rest = rest.get(5 + usize::from(length)..).expect("a whole frame");
+        }
+        assert!(rest.is_empty(), "not a write frame: {rest:02X?}");
+        assert_eq!(registers, [0xDB, 0xDB, 0xC2, 0xD1, 0xD2]);
+    }
+
     #[test]
     fn the_ips3608_reads_what_the_page_got_before() {
         let snapshot = demo::fnirsi_snapshot();
