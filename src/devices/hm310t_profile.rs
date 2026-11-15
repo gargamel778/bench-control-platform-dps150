@@ -1,8 +1,9 @@
 //! Test only: the HM310T as the device list runs it, from its profile
 //! (`profiles/hanmatek-hm310t.toml`) through the profile engine, against what its hand-written
 //! driver did before the profile replaced it, pinned here in constants and literal values: what
-//! it is, every write byte for byte, the reads with the differences the profile accepts, what the
-//! page gets, every value the page can send, and the demo.
+//! it is, every write byte for byte, the reads with the differences the profile accepts, the
+//! pinned sequence through the supply worker, what the page gets, every value the page can send,
+//! and the demo.
 
 #[cfg(test)]
 mod tests {
@@ -15,9 +16,12 @@ mod tests {
     use crate::kinds::supply::demo::history;
     use crate::kinds::supply::profile::Profile;
     use crate::kinds::supply::profile::engine::ProfileSupply;
+    use crate::kinds::supply::worker::{
+        Connector, SupplyCommand, SupplyEvent, SupplyHandle, until_data,
+    };
     use crate::kinds::supply::{
-        Depth, FieldFormat, InfoRow, Limits, Param, ParamKind, SupplyData, SupplyDriver,
-        SupplyError, SupplyField, SupplyInfo, Write, Written,
+        ConnectionValues, Depth, FieldFormat, InfoRow, Limits, Param, ParamKind, SupplyData,
+        SupplyDriver, SupplyError, SupplyField, SupplyInfo, Write, Written,
     };
     use crate::protocol::modbus::{
         FakeModbusDevice, build_read_request, build_write_single_request,
@@ -512,6 +516,65 @@ mod tests {
         let accepted = accepted(HM310T_REQUESTS);
         assert_eq!(accepted.len(), 119 - 1 - 7 + 4);
         assert_eq!(profile_requests(), accepted);
+    }
+
+    /// The pinned sequence through the one supply worker, as the app runs the HM310T: Connect,
+    /// one poll, then each write right after the last event of the command before it. A command
+    /// restarts the 500 ms wait, so no other poll falls between them.
+    #[test]
+    fn the_hm310t_sends_the_pinned_requests_through_the_worker() {
+        let fake = FakeModbusDevice::new(SLAVE, DEMO_REGISTERS);
+        let log = Arc::clone(&fake.log);
+        let fake = Mutex::new(Some(fake));
+        let connector: Connector = Box::new(move |_: &ConnectionValues| {
+            let fake = fake.lock().unwrap().take().expect("one connect");
+            let supply = ProfileSupply::connect(profile(), fake, SLAVE, TIMEOUT)?;
+            Ok(Box::new(supply) as Box<dyn SupplyDriver>)
+        });
+        let info = profile().info();
+        let handle = SupplyHandle::spawn("HM310T", info, connector, Arc::new(|| {}));
+
+        handle.send(SupplyCommand::Connect(info.defaults()));
+        let connected = until_data(&handle);
+        assert_eq!(connected.len(), 3, "{connected:?}");
+        // The poll.
+        assert_eq!(until_data(&handle).len(), 1);
+        let store = Write::Store {
+            slot: 3,
+            voltage: 12.0,
+            current: 2.0,
+        };
+        let mut notices = Vec::new();
+        for write in [
+            Write::Set(SupplyField::Voltage, 12.1),
+            Write::Set(SupplyField::Opp, 61.0),
+            store,
+            Write::Recall(2),
+            Write::Buzzer(false),
+        ] {
+            handle.send(SupplyCommand::Write(write));
+            notices.extend(until_data(&handle));
+        }
+        drop(handle);
+
+        let requests = log.lock().unwrap().clone();
+        assert_eq!(requests.len(), 115);
+        assert_eq!(requests, accepted(HM310T_REQUESTS));
+        let notice = |text: &str| SupplyEvent::Notice(text.to_string());
+        let notices: Vec<_> = notices
+            .into_iter()
+            .filter(|event| matches!(event, SupplyEvent::Notice(_)))
+            .collect();
+        assert_eq!(
+            notices,
+            [
+                notice("Voltage setpoint applied: 12.10 V"),
+                notice("OPP applied: 61.00 W"),
+                notice("Preset M4 saved: 12.00 V / 2.000 A"),
+                notice("Preset M3 recalled: 9.00 V / 1.000 A"),
+                notice("Buzzer disabled"),
+            ]
+        );
     }
 
     #[test]

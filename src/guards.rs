@@ -248,7 +248,7 @@ fn the_shell_names_no_supply_device() {
         .filter_map(|entry| Some((entry, entry.kind.supply()?)));
     let mut names = Vec::new();
     for (entry, supply) in supplies {
-        names.extend([entry.id, entry.name].map(str::to_lowercase));
+        names.extend([entry.id, entry.name, entry.maker].map(str::to_lowercase));
         // A driver's folder too; a profile has none.
         if let Source::Driver { .. } = supply.source {
             let folder = folders.iter().find(|(_, id)| id == entry.id);
@@ -257,8 +257,6 @@ fn the_shell_names_no_supply_device() {
         }
     }
     assert!(!names.is_empty(), "the list has no supply");
-    // The maker of two devices of the list, one of them a supply.
-    names.push("fnirsi".to_string());
     names.sort();
     names.dedup();
 

@@ -43,7 +43,7 @@ later.
 | Line | 8N1, no flow control | `open_port` in `src/transport/serial.rs` |
 | Timeout | 400 ms by default (100 to 5000 ms on the page), for each exchange | `[serial] timeout_ms` of the profile, `src/core/settings.rs` |
 | Exchange | clear both buffers, write, read until the expected length or the timeout; a timeout after some bytes ends the frame, and the CRC decides | `src/transport/serial.rs` |
-| Connect check | none: connect opens the port and sends nothing; the first exchange is the full read | `ProfileSupply::connect` in `src/kinds/supply/profile/engine.rs` |
+| Connect check | none: `Profile::open` opens the port, then `ProfileSupply::connect` sends nothing (no info row has `expect`); the first exchange is the full read | `Profile::open` in `src/kinds/supply/profile/mod.rs`, `ProfileSupply::connect` in `src/kinds/supply/profile/engine.rs` |
 | Polling | after 500 ms without a command while connected, by the shared supply worker | `src/kinds/supply/worker.rs` |
 
 ## Protocol
