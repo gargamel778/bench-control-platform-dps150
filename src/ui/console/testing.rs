@@ -362,6 +362,13 @@ impl Bench {
         Self::open(size, &[], 1.0, AppTab::Device(METER), mixed)
     }
 
+    /// The new interface on the Logs page, all instruments connected, on a display with `scale`
+    /// native pixels per point.
+    pub fn logs_at(size: [f32; 2], scale: f32) -> Self {
+        let connected = DemoVariant::Connected;
+        Self::open(size, &[], scale, AppTab::Logs, connected)
+    }
+
     fn open(
         size: [f32; 2],
         states: &[DemoState],
