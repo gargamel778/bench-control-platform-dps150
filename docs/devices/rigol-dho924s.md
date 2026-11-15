@@ -2,6 +2,10 @@
 
 [README](../../README.md)
 
+| Maker | Model | Kind | Status | Transport |
+|---|---|---|---|---|
+| Rigol | DHO924S | oscilloscope | `verified` | LAN, SCPI over TCP |
+
 Oscilloscope over LAN with SCPI. The driver is `Dho900` in
 `src/devices/rigol/driver.rs`, named after the DHO900 series; it uses the
 SCPI client `src/protocol/scpi.rs` on the TCP transport

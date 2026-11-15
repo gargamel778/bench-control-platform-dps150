@@ -301,6 +301,7 @@ mod tests {
     use crate::core::logging::LogLevel;
     use crate::core::types::{AppTab, ConnectionState};
     use crate::devices::{fnb58, rigol};
+    use crate::guards::{production_part, rust_files};
     use crate::kinds::supply::{ParamKind, SupplyField, SupplyInfo};
     use crate::ui::console::controls;
     use crate::ui::console::testing::{
@@ -308,34 +309,6 @@ mod tests {
         supply_benches, supply_ids, tab,
     };
     use eframe::egui::{Id, Pos2, Rect, TextEdit};
-
-    /// The text of a source file above its test module (the line `mod tests {` after
-    /// `#[cfg(test)]`); the whole text if it has none.
-    fn production_part(text: &str) -> &str {
-        let mut start = 0;
-        let mut previous = "";
-        for line in text.split_inclusive('\n') {
-            if line.trim() == "mod tests {" && previous.trim() == "#[cfg(test)]" {
-                return &text[..start];
-            }
-            previous = line;
-            start += line.len();
-        }
-        text
-    }
-
-    /// The Rust files under `dir`, in all its folders.
-    fn rust_files(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
-        let entries = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir:?}: {e}"));
-        for entry in entries {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                rust_files(&path, files);
-            } else if path.extension().is_some_and(|extension| extension == "rs") {
-                files.push(path);
-            }
-        }
-    }
 
     #[test]
     fn the_supply_page_and_the_supply_code_name_no_device() {

@@ -2136,6 +2136,223 @@ mod tests {
         assert!(!bench.app.any_output_live());
     }
 
+    /// What every supply of `bench` was sent since the last call, as `sent_to` writes it, each
+    /// with its supply's id; panics, with `what`, if one of them is an output write.
+    fn sent_without_output(
+        bench: &mut crate::ui::console::testing::Bench,
+        what: &str,
+    ) -> Vec<(&'static str, String)> {
+        use crate::ui::console::testing::supply_ids;
+        let mut sent = Vec::new();
+        for id in supply_ids() {
+            sent.extend(bench.sent_to(id).into_iter().map(|text| (id, text)));
+        }
+        let writes: Vec<_> = sent
+            .iter()
+            .filter(|(_, text)| text.starts_with("SetOutput("))
+            .collect();
+        assert!(writes.is_empty(), "{what}: {writes:?}");
+        sent
+    }
+
+    /// The rect of the text `text` painted in the tab bar, the only one there.
+    fn in_the_tab_bar(
+        bench: &crate::ui::console::testing::Bench,
+        text: impl Fn(&str) -> bool,
+    ) -> eframe::egui::Rect {
+        use crate::ui::console::tab_bar::TAB_BAR_HEIGHT;
+        let painted = bench.painted_rects().into_iter();
+        let found: Vec<_> = painted
+            .filter(|(painted, rect)| rect.max.y <= TAB_BAR_HEIGHT && text(painted))
+            .collect();
+        assert_eq!(found.len(), 1, "{found:?}");
+        found[0].1
+    }
+
+    #[test]
+    fn only_the_switch_and_all_outputs_off_send_an_output_write() {
+        use super::capture::{DemoState, DemoVariant};
+        use super::demo;
+        use crate::core::types::ConnectionState;
+        use crate::kinds::supply::{SupplyAction, SupplyField};
+        use crate::ui::console::testing::{Bench, Driver, supply_ids};
+
+        let size = [1440.0, 900.0];
+        for id in supply_ids() {
+            // Every demo variant and state, put in after the bench's probes, so that whatever
+            // they sent would show.
+            for variant in [DemoVariant::Connected, DemoVariant::Mixed] {
+                let mut bench = Bench::supply(id, size, &[]);
+                demo::apply(&mut bench.app, variant);
+                bench.frames(2);
+                sent_without_output(&mut bench, &format!("{id}: {variant:?}"));
+            }
+            for (token, state) in DemoState::ALL {
+                let mut bench = Bench::supply(id, size, &[]);
+                demo::apply_states(&mut bench.app, &[state]);
+                bench.frames(2);
+                sent_without_output(&mut bench, &format!("{id}: {token}"));
+            }
+
+            // Every action but `Output` through the instrument, with the output on.
+            let mut bench = Bench::supply(id, size, &[]);
+            let inst = bench.inst(id);
+            let (slots, data) = (inst.info().slots as u8, inst.data.clone().unwrap());
+            let mut actions = vec![
+                SupplyAction::ScanPorts,
+                SupplyAction::Connect,
+                SupplyAction::Disconnect,
+                SupplyAction::Refresh,
+                SupplyAction::Buzzer(true),
+                SupplyAction::Buzzer(false),
+            ];
+            for field in SupplyField::ALL {
+                actions.push(SupplyAction::Set(field, data.value(field)));
+            }
+            for slot in 0..slots {
+                actions.extend([SupplyAction::Recall(slot), SupplyAction::Store(slot)]);
+            }
+            let mut acted = Vec::new();
+            for action in actions {
+                // An action this test does not know fails to compile here.
+                match action {
+                    SupplyAction::ScanPorts
+                    | SupplyAction::Connect
+                    | SupplyAction::Disconnect
+                    | SupplyAction::Refresh
+                    | SupplyAction::Output(_)
+                    | SupplyAction::Set(..)
+                    | SupplyAction::Recall(_)
+                    | SupplyAction::Store(_)
+                    | SupplyAction::Buzzer(_) => {}
+                }
+                bench.with_supply(id, |inst, shell| inst.act(shell, action));
+                bench.frames(2);
+                let what = format!("{id}: {action:?}");
+                acted.extend(sent_without_output(&mut bench, &what));
+            }
+            let reached = |sent: &[(&str, String)]| sent.iter().any(|(to, _)| *to == id);
+            assert!(reached(&acted), "{id}: the actions sent nothing");
+
+            // Clicks: every tile (armed, then recalled) and its store, Refresh, Disconnect in
+            // the header and in the column, then Connect there and in the tab.
+            let mut bench = Bench::supply(id, size, &[]);
+            for n in 1..=slots {
+                let tile = format!("supply.memory.{n}");
+                bench.click(&tile);
+                bench.wait(0.6);
+                bench.click(&tile);
+                bench.wait(0.6);
+                bench.click(&format!("{tile}.store"));
+                bench.wait(0.6);
+            }
+            let sent = sent_without_output(&mut bench, &format!("{id}: the tiles"));
+            assert!(reached(&sent), "{id}: the tiles sent nothing");
+            for name in ["supply.refresh", "supply.connect", "supply.side.connect"] {
+                bench.click(name);
+                let sent = sent_without_output(&mut bench, &format!("{id}: {name}"));
+                assert!(reached(&sent), "{id}: {name} sent nothing");
+            }
+            bench.deliver_connection(id, ConnectionState::Disconnected);
+            bench.frames(2);
+            for name in ["supply.connect", "supply.side.connect"] {
+                bench.click(name);
+                let sent = sent_without_output(&mut bench, &format!("{id}: {name} off"));
+                assert!(reached(&sent), "{id}: {name} sent nothing");
+            }
+            let connect = in_the_tab_bar(&bench, |text| text == "Connect");
+            bench.click_at(connect.center());
+            let sent = sent_without_output(&mut bench, &format!("{id}: the tab's Connect"));
+            assert!(reached(&sent), "{id}: the tab's Connect sent nothing");
+
+            // The switch: one write, to this supply.
+            let mut bench = Bench::supply(id, size, &[]);
+            bench.click("supply.output");
+            let mut sent = Vec::new();
+            for supply in supply_ids() {
+                sent.extend(bench.sent_to(supply).into_iter().map(|text| (supply, text)));
+            }
+            assert_eq!(sent, [(id, "SetOutput(false)".to_string())], "{id}");
+
+            // "All outputs off": one write to each supply whose output is live.
+            let mut bench = Bench::supply(id, size, &[]);
+            let mut live: Vec<(&str, String)> = bench
+                .app
+                .instruments
+                .iter()
+                .filter(|instrument| instrument.output_live())
+                .map(|instrument| (instrument.entry().id, "SetOutput(false)".to_string()))
+                .collect();
+            assert!(live.iter().any(|(to, _)| *to == id), "{id} is not live");
+            let all_off = in_the_tab_bar(&bench, |text| text.ends_with("All outputs off"));
+            bench.click_at(all_off.center());
+            let mut sent = Vec::new();
+            for supply in supply_ids() {
+                sent.extend(bench.sent_to(supply).into_iter().map(|text| (supply, text)));
+            }
+            live.sort();
+            sent.sort();
+            assert_eq!(sent, live, "{id}: All outputs off");
+        }
+    }
+
+    #[test]
+    fn an_inactive_device_starts_no_worker() {
+        use super::{BenchControlApp, DevOptions};
+        use crate::core::settings::{old_settings_path, settings_path};
+        use crate::devices::Status;
+        use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, next_event};
+        use crate::ui::console::testing::{settings_files, supply_ids};
+        use crossbeam_channel::TryRecvError;
+        const SIM: &str = "sim-psu";
+
+        // The one test that starts the app outside demo mode. First the list it starts, through
+        // the parser of `BCP_DEVICES`: the simulated supply alone, which reaches no instrument.
+        let get = |key: &str| (key == "BCP_DEVICES").then(|| SIM.to_string());
+        let dev = DevOptions::parse(get).unwrap();
+        assert!(dev.demo.is_none());
+        let parsed = dev.devices.as_deref().unwrap_or_default();
+        assert_eq!(ids(parsed), [SIM]);
+        assert_eq!(parsed[0].status, Status::Simulated);
+
+        // Test builds keep both settings files under the temporary directory. A start outside
+        // demo mode copies the old one to the new one; the lock keeps it from the one test that
+        // writes an old one.
+        let temp = std::env::temp_dir();
+        assert!(settings_path().unwrap().starts_with(&temp));
+        assert!(old_settings_path().unwrap().starts_with(&temp));
+        let _files = settings_files();
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let app = BenchControlApp::new(&cc, dev);
+        assert!(!app.is_demo());
+        assert_eq!(ids(&app.active), [SIM]);
+
+        // The scope and the meter: idle handles, whose event channels nobody holds.
+        let closed = Some(TryRecvError::Disconnected);
+        assert!(app.rigol_runtime.is_idle());
+        assert_eq!(app.rigol_runtime.receiver().try_recv().err(), closed);
+        assert_eq!(app.fnb58_runtime.receiver().try_recv().err(), closed);
+        // Every other supply: no instrument, so no handle.
+        for id in supply_ids().into_iter().filter(|id| *id != SIM) {
+            assert!(app.supply(id).is_none(), "{id}");
+        }
+        let instruments: Vec<&str> = app
+            .instruments
+            .iter()
+            .map(|instrument| instrument.entry().id)
+            .collect();
+        assert_eq!(instruments, [SIM]);
+
+        // The Sim PSU's worker answers.
+        let sim = app.supply(SIM).unwrap();
+        sim.handle.send(SupplyCommand::Refresh);
+        let answer = next_event(&sim.handle);
+        let expected = SupplyEvent::Notice("Sim PSU is not connected".to_string());
+        assert_eq!(answer, expected);
+        // Dropping the app sends `Shutdown` and joins the worker.
+        drop(app);
+    }
+
     #[test]
     fn the_settings_of_an_inactive_supply_are_kept() {
         use super::BenchControlApp;

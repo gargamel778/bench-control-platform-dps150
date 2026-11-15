@@ -2,6 +2,10 @@
 
 [README](../../README.md)
 
+| Maker | Model | Kind | Status | Transport |
+|---|---|---|---|---|
+| Hanmatek | HM310T | power supply | `verified` | USB serial, Modbus RTU |
+
 Bench power supply over a USB serial port with Modbus RTU. The driver is
 `HanmatekHm310t` in `src/devices/hanmatek/driver.rs`; it uses the Modbus
 client `src/protocol/modbus.rs` on the serial transport

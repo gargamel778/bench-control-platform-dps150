@@ -2,6 +2,10 @@
 
 [README](../../README.md)
 
+| Maker | Model | Kind | Status | Transport |
+|---|---|---|---|---|
+| FNIRSI | FNB58 | USB power meter | `verified` | USB HID |
+
 USB power meter over USB HID. The driver is `Fnb58` in
 `src/devices/fnb58/driver.rs`; it uses the report codec
 `src/protocol/fnb58.rs` on the HID transport `src/transport/hid.rs`

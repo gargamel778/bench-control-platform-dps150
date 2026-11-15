@@ -2,6 +2,10 @@
 
 [README](../../README.md)
 
+| Maker | Model | Kind | Status | Transport |
+|---|---|---|---|---|
+| FNIRSI | IPS3608 | power supply | `verified` | USB CDC serial, FNIRSI binary protocol |
+
 Bench power supply over USB CDC with FNIRSI's binary protocol, the one of
 the DPS-150. The driver is `FnirsiIps3608` in
 `src/devices/fnirsi/driver.rs`; it uses the frame codec

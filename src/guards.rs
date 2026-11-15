@@ -1,0 +1,591 @@
+//! Test only: the guard rails of the device list. What a contributor must not get wrong when
+//! adding a device fails here instead of waiting for a review: the ids, the doc pages and their
+//! heads, the README rows, the names the shell may not mention, the imports between the layers
+//! and the contract checks of every supply. Each scan asserts that what it looks for is not
+//! empty, so that a broken source of names or paths cannot let it pass.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use crate::devices::{DeviceEntry, STARTER, devices, find};
+use crate::kinds::supply::{MAX_SLOTS, ParamKind};
+
+/// The checkout, the folder of `Cargo.toml`.
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The text of the file `relative` (from the checkout); panics with its path if it cannot be read.
+fn read(relative: impl AsRef<Path>) -> String {
+    let path = root().join(relative);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The text of a source file above its test module (the line `mod tests {` after
+/// `#[cfg(test)]`); the whole text if it has none.
+pub(crate) fn production_part(text: &str) -> &str {
+    let mut start = 0;
+    let mut previous = "";
+    for line in text.split_inclusive('\n') {
+        if line.trim() == "mod tests {" && previous.trim() == "#[cfg(test)]" {
+            return &text[..start];
+        }
+        previous = line;
+        start += line.len();
+    }
+    text
+}
+
+/// The Rust files under `dir`, in all its folders.
+pub(crate) fn rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
+    let entries = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir:?}: {e}"));
+    for entry in entries {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_files(&path, files);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            files.push(path);
+        }
+    }
+}
+
+/// Every folder under `src/devices/`, by name, with the id its `mod.rs` gives its `ENTRY` (the
+/// line `id: "...",`).
+fn device_folders() -> Vec<(String, String)> {
+    let dir = root().join("src/devices");
+    let entries = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{dir:?}: {e}"));
+    let mut folders = Vec::new();
+    for entry in entries {
+        let path = entry.unwrap().path();
+        if !path.is_dir() {
+            continue;
+        }
+        let folder = path.file_name().unwrap().to_string_lossy().into_owned();
+        let text = read(path.join("mod.rs"));
+        let id = text.lines().find_map(|line| {
+            let line = line.trim().strip_prefix("id: \"")?;
+            line.strip_suffix("\",")
+        });
+        let id = id.unwrap_or_else(|| panic!("src/devices/{folder}/mod.rs gives no id"));
+        folders.push((folder, id.to_string()));
+    }
+    folders.sort();
+    folders
+}
+
+/// Lower-case letters and digits in parts joined by single `-`: `^[a-z0-9]+(-[a-z0-9]+)*$`.
+fn is_kebab_case(id: &str) -> bool {
+    id.split('-').all(|part| {
+        let lower = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+        !part.is_empty() && part.bytes().all(lower)
+    })
+}
+
+#[test]
+fn ids_are_unique_kebab_case_and_sorted() {
+    let ids: Vec<&str> = devices().iter().map(|entry| entry.id).collect();
+    assert!(!ids.is_empty(), "the device list is empty");
+    let wrong: Vec<&str> = ids
+        .iter()
+        .copied()
+        .filter(|id| !is_kebab_case(id))
+        .collect();
+    assert!(wrong.is_empty(), "ids that are not kebab case: {wrong:?}");
+    let mut sorted = ids.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(ids, sorted, "the ids, each once, in their order");
+}
+
+/// The lines under a device page's README link: a blank line and a table of one row, the device
+/// as the list has it.
+fn doc_head(entry: &DeviceEntry) -> [String; 4] {
+    let row = format!(
+        "| {} | {} | {} | `{}` | {} |",
+        entry.maker,
+        entry.name,
+        entry.kind.label(),
+        entry.status.label(),
+        entry.transport
+    );
+    [
+        String::new(),
+        "| Maker | Model | Kind | Status | Transport |".to_string(),
+        "|---|---|---|---|---|".to_string(),
+        row,
+    ]
+}
+
+#[test]
+fn every_device_has_its_doc_page_with_a_head_that_agrees() {
+    const LINK: &str = "[README](../../README.md)";
+    assert!(!devices().is_empty(), "the device list is empty");
+    let mut wrong = Vec::new();
+    for entry in devices() {
+        let page = format!("docs/devices/{}.md", entry.id);
+        let Ok(text) = std::fs::read_to_string(root().join(&page)) else {
+            wrong.push(format!("{page}: missing"));
+            continue;
+        };
+        let lines: Vec<&str> = text.lines().collect();
+        let Some(link) = lines.iter().position(|line| *line == LINK) else {
+            wrong.push(format!("{page}: no line {LINK}"));
+            continue;
+        };
+        let head: Vec<&str> = lines.iter().skip(link + 1).take(4).copied().collect();
+        let expected = doc_head(entry);
+        if head != expected {
+            wrong.push(format!(
+                "{page}: under the README link\n    {head:?}\n  expected\n    {expected:?}"
+            ));
+        }
+    }
+    // Every page belongs to a device of the list.
+    let dir = root().join("docs/devices");
+    let entries = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{dir:?}: {e}"));
+    let mut pages = 0;
+    for entry in entries {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        let Some(id) = name.strip_suffix(".md") else {
+            continue;
+        };
+        pages += 1;
+        if find(id).is_none() {
+            wrong.push(format!(
+                "docs/devices/{name}: no device of the list has the id {id}"
+            ));
+        }
+    }
+    assert!(pages > 0, "docs/devices has no page");
+    assert!(wrong.is_empty(), "device pages:\n{}", wrong.join("\n"));
+}
+
+/// The cells of a row of a Markdown table, trimmed.
+fn cells(row: &str) -> Vec<&str> {
+    let inner = row.trim().trim_start_matches('|').trim_end_matches('|');
+    inner.split('|').map(str::trim).collect()
+}
+
+#[test]
+fn every_starter_device_has_its_readme_row() {
+    const HEADER: &str = "| Device | Kind | Transport | Status | Tested on |";
+    let text = read("README.md");
+    let mut lines = text.lines().skip_while(|line| *line != HEADER);
+    assert_eq!(
+        lines.next(),
+        Some(HEADER),
+        "README.md has no table of devices"
+    );
+    let rows: Vec<Vec<&str>> = lines
+        .skip(1)
+        .take_while(|line| line.starts_with('|'))
+        .map(cells)
+        .collect();
+    assert!(
+        !rows.is_empty(),
+        "the table of devices in README.md has no row"
+    );
+    let mut wrong = Vec::new();
+    for id in STARTER {
+        let entry = find(id).unwrap_or_else(|| panic!("{id} of STARTER is not in the list"));
+        let target = format!("(docs/devices/{id}.md)");
+        let row = rows.iter().find(|row| row[0].ends_with(target.as_str()));
+        let Some(row) = row else {
+            wrong.push(format!("{id}: no row links docs/devices/{id}.md"));
+            continue;
+        };
+        let link = format!("[{} {}]{target}", entry.maker, entry.name);
+        let status = format!("`{}`", entry.status.label());
+        let expected = [
+            link.as_str(),
+            entry.kind.label(),
+            entry.transport,
+            status.as_str(),
+        ];
+        let shown: Vec<&str> = row.iter().take(expected.len()).copied().collect();
+        if shown != expected {
+            wrong.push(format!(
+                "{id}: the row has {shown:?}, the list {expected:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "README rows:\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn the_shell_names_no_supply_device() {
+    // Not `src/core/settings.rs`: its flat keys of the supplies stay for the builds of before the
+    // device list.
+    const FILES: [&str; 7] = [
+        "src/app/mod.rs",
+        "src/app/demo.rs",
+        "src/app/capture.rs",
+        "src/ui/console/mod.rs",
+        "src/ui/console/tab_bar.rs",
+        "src/ui/console/status_bar.rs",
+        "src/core/types.rs",
+    ];
+    let folders = device_folders();
+    let supplies = devices()
+        .iter()
+        .filter(|entry| entry.kind.supply().is_some());
+    let mut names = Vec::new();
+    for entry in supplies {
+        let folder = folders.iter().find(|(_, id)| id == entry.id);
+        let (folder, _) = folder.unwrap_or_else(|| panic!("{} has no folder", entry.id));
+        names.extend([entry.id, entry.name, folder.as_str()].map(str::to_lowercase));
+    }
+    assert!(!names.is_empty(), "the list has no supply");
+    // The maker of two devices of the list, one of them a supply.
+    names.push("fnirsi".to_string());
+    names.sort();
+    names.dedup();
+
+    let mut found = Vec::new();
+    for file in FILES {
+        let text = read(file);
+        for (index, line) in production_part(&text).lines().enumerate() {
+            let lower = line.to_lowercase();
+            for name in names.iter().filter(|name| lower.contains(name.as_str())) {
+                found.push(format!("{file}:{}: {name}: {}", index + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "names of supplies in the shell:\n{}",
+        found.join("\n")
+    );
+}
+
+/// The module of the source file `relative` (from the checkout), by its parts:
+/// `src/devices/rigol/mod.rs` is `crate::devices::rigol`, `src/devices/rigol/driver.rs` is
+/// `crate::devices::rigol::driver`.
+fn module_of(relative: &Path) -> Vec<String> {
+    let mut module = vec!["crate".to_string()];
+    for part in relative.strip_prefix("src").unwrap_or(relative) {
+        let part = part.to_string_lossy();
+        module.push(part.strip_suffix(".rs").unwrap_or(&part).to_string());
+    }
+    if module
+        .last()
+        .is_some_and(|last| last == "mod" || last == "main")
+    {
+        module.pop();
+    }
+    module
+}
+
+/// The name of the module the line `mod name {` opens, also with `pub` or `pub(crate)`.
+fn opened_module(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let line = ["pub(crate) ", "pub(super) ", "pub "]
+        .iter()
+        .find_map(|visibility| line.strip_prefix(visibility))
+        .unwrap_or(line);
+    line.strip_prefix("mod ")?.strip_suffix(" {")
+}
+
+/// The paths of the use tree at the start of `text` and the bytes it takes: `a::b::{c, d::e}`
+/// gives `a::b::c` and `a::b::d::e`; in `a::B { x }` or `a::f(x)` the path ends before the blank
+/// or the bracket.
+fn use_tree(text: &str) -> (Vec<String>, usize) {
+    let bytes = text.as_bytes();
+    let blank = |mut at: usize| {
+        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        at
+    };
+    let mut prefix = String::new();
+    let mut at = 0;
+    loop {
+        let start = at;
+        let name = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_' || *byte == b'*';
+        while bytes.get(at).is_some_and(name) {
+            at += 1;
+        }
+        prefix.push_str(&text[start..at]);
+        if !text[at..].starts_with("::") {
+            return (vec![prefix], at);
+        }
+        prefix.push_str("::");
+        at += 2;
+        if bytes.get(at) != Some(&b'{') {
+            continue;
+        }
+        // A group: each of its trees after the prefix.
+        at += 1;
+        let mut paths = Vec::new();
+        loop {
+            at = blank(at);
+            match bytes.get(at) {
+                None => return (paths, at),
+                Some(b'}') => return (paths, at + 1),
+                Some(b',') => at += 1,
+                Some(_) => {
+                    let (inner, used) = use_tree(&text[at..]);
+                    paths.extend(inner.into_iter().map(|path| format!("{prefix}{path}")));
+                    at += used;
+                    // `x as y` and the like: on to the next tree or the end of the group.
+                    while bytes
+                        .get(at)
+                        .is_some_and(|byte| *byte != b',' && *byte != b'}')
+                    {
+                        at += 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `path`, which starts with `crate`, `super` or `self`, written from `crate` as seen from the
+/// module `module`; `None` for a `super` above the crate.
+fn resolve(path: &str, module: &[String]) -> Option<String> {
+    let mut parts = path.trim_end_matches("::").split("::").peekable();
+    let mut resolved = match parts.peek() {
+        Some(&"crate") => {
+            parts.next();
+            vec!["crate".to_string()]
+        }
+        _ => module.to_vec(),
+    };
+    for part in parts {
+        match part {
+            "self" => {}
+            "super" if resolved.len() > 1 => {
+                resolved.pop();
+            }
+            "super" => return None,
+            _ => resolved.push(part.to_string()),
+        }
+    }
+    Some(resolved.join("::"))
+}
+
+/// Every path the Rust source `text` of the module `module` names from `crate`, `super` or
+/// `self`, written from `crate`, with the number of the line it starts on; comments are left
+/// out. A group stands for each of its paths: `use super::{model::X, driver};` in
+/// `crate::devices::rigol` gives `crate::devices::rigol::model::X` and
+/// `crate::devices::rigol::driver`. A `mod name {` block is a module of its own, which ends at
+/// the `}` of its indentation, as rustfmt lays it out.
+fn crate_paths(text: &str, module: &[String]) -> Vec<(usize, String)> {
+    // The code without comments, and where each line starts in it with its module.
+    let mut code = String::new();
+    let mut lines: Vec<(usize, Vec<String>)> = Vec::new();
+    let mut inner: Vec<(usize, String)> = Vec::new();
+    for line in text.lines() {
+        let indent = line.len() - line.trim_start().len();
+        if line.trim() == "}" && inner.last().is_some_and(|(at, _)| *at == indent) {
+            inner.pop();
+        }
+        let mut current = module.to_vec();
+        current.extend(inner.iter().map(|(_, name)| name.clone()));
+        lines.push((code.len(), current));
+        code.push_str(line.split("//").next().unwrap_or_default());
+        code.push('\n');
+        if let Some(name) = opened_module(line) {
+            inner.push((indent, name.to_string()));
+        }
+    }
+
+    let bytes = code.as_bytes();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < code.len() {
+        let rest = &code[at..];
+        let starts = ["crate::", "super::", "self::"]
+            .iter()
+            .any(|start| rest.starts_with(start));
+        let joined = at > 0 && {
+            let before = bytes[at - 1];
+            before.is_ascii_alphanumeric() || before == b'_' || before == b':'
+        };
+        if !starts || joined {
+            at += rest.chars().next().map_or(1, char::len_utf8);
+            continue;
+        }
+        let (paths, used) = use_tree(rest);
+        let line = lines.partition_point(|(start, _)| *start <= at) - 1;
+        for path in paths {
+            if let Some(path) = resolve(&path, &lines[line].1) {
+                found.push((line + 1, path));
+            }
+        }
+        at += used.max(1);
+    }
+    found
+}
+
+/// Every path the Rust files under `dir` (from the checkout) name from the crate, as
+/// `(file, line, path)`; see `crate_paths`.
+fn paths_under(dir: &str) -> Vec<(String, usize, String)> {
+    let mut files = Vec::new();
+    rust_files(&root().join(dir), &mut files);
+    assert!(!files.is_empty(), "{dir} has no Rust file");
+    files.sort();
+    let mut paths = Vec::new();
+    for file in files {
+        let relative = file.strip_prefix(root()).unwrap_or(&file);
+        let text = read(relative);
+        let shown = relative.display().to_string();
+        for (line, path) in crate_paths(&text, &module_of(relative)) {
+            paths.push((shown.clone(), line, path));
+        }
+    }
+    paths
+}
+
+#[test]
+fn no_device_folder_imports_another() {
+    let folders: Vec<String> = device_folders()
+        .into_iter()
+        .map(|(folder, _)| folder)
+        .collect();
+    assert!(!folders.is_empty(), "src/devices has no device folder");
+    let mut wrong = Vec::new();
+
+    // A device folder takes its own modules and the types of the list, no other device, and no
+    // way to all of them (`crate::devices` itself or `*` of it).
+    let mut into_the_list = 0;
+    for folder in &folders {
+        for (file, line, path) in paths_under(&format!("src/devices/{folder}")) {
+            let parts: Vec<&str> = path.split("::").collect();
+            if parts.get(1) != Some(&"devices") {
+                continue;
+            }
+            let device = |name: &str| folders.iter().any(|other| other == name);
+            match parts.get(2).copied() {
+                Some(next) if next == folder.as_str() => {}
+                Some(next) if next != "*" && !device(next) => into_the_list += 1,
+                _ => wrong.push(format!("{file}:{line}: {path}")),
+            }
+        }
+    }
+    // Every folder's `mod.rs` takes `DeviceEntry` and the like from the list: a scan that finds
+    // none of them could not find another device either.
+    assert!(into_the_list > 0, "no path into the device list was found");
+
+    // The kinds know no device; the protocols and the transports know neither.
+    for (dir, banned) in [
+        ("src/kinds", &["devices"][..]),
+        ("src/protocol", &["devices", "kinds"][..]),
+        ("src/transport", &["devices", "kinds"][..]),
+    ] {
+        for (file, line, path) in paths_under(dir) {
+            if path
+                .split("::")
+                .nth(1)
+                .is_some_and(|layer| banned.contains(&layer))
+            {
+                wrong.push(format!("{file}:{line}: {path}"));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "imports across the layers:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn ui_imports_neither_protocol_nor_transport_but_the_meter_page() {
+    // The FNB58 page lists the meters it found, as `transport::hid` describes them. When the meter
+    // gets an instrument of its own, this goes: the test fails once the file stops using it.
+    const EXCEPTION: (&str, &str) = ("src/ui/console/meter/side.rs", "crate::transport::hid::");
+    let mut excepted = 0;
+    let mut wrong = Vec::new();
+    for (file, line, path) in paths_under("src/ui") {
+        let layer = path.split("::").nth(1);
+        if !matches!(layer, Some("protocol" | "transport")) {
+            continue;
+        }
+        if file == EXCEPTION.0 && path.starts_with(EXCEPTION.1) {
+            excepted += 1;
+        } else {
+            wrong.push(format!("{file}:{line}: {path}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the interface reaches into protocol or transport:\n{}",
+        wrong.join("\n")
+    );
+    assert!(
+        excepted > 0,
+        "{} no longer uses {}: remove the exception",
+        EXCEPTION.0,
+        EXCEPTION.1.trim_end_matches(':')
+    );
+}
+
+#[test]
+fn every_supply_entry_passes_the_contract_checks() {
+    let supplies: Vec<_> = devices()
+        .iter()
+        .filter_map(|entry| Some((entry.id, entry.kind.supply()?)))
+        .collect();
+    assert!(!supplies.is_empty(), "the list has no supply");
+    let mut wrong = Vec::new();
+    for (id, supply) in supplies {
+        let info = supply.info;
+        if info.slots > MAX_SLOTS {
+            let slots = info.slots;
+            wrong.push(format!(
+                "{id}: {slots} slots, the page has {MAX_SLOTS} tiles"
+            ));
+        }
+        let mut keys = BTreeSet::new();
+        for (index, param) in info.connection.iter().enumerate() {
+            let key = param.key;
+            if !keys.insert(key) {
+                wrong.push(format!("{id}: the key {key} twice"));
+            }
+            // The settings keep the port under `port`; nothing else may take that key.
+            if (param.kind == ParamKind::Port) != (key == "port") {
+                wrong.push(format!(
+                    "{id}: {key}: `port` is the key of the port and only its"
+                ));
+            }
+            // The page draws one number beside the number before it, in that one's row.
+            if param.beside {
+                match index.checked_sub(1).map(|before| &info.connection[before]) {
+                    None => wrong.push(format!("{id}: {key} is beside, but the first")),
+                    Some(before) if before.kind == ParamKind::Port => {
+                        wrong.push(format!("{id}: {key} is beside the port"));
+                    }
+                    Some(before) if before.beside => {
+                        let other = before.key;
+                        wrong.push(format!("{id}: {key} is beside {other}, itself beside"));
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        let demo = (supply.demo)();
+        for (what, data) in [("data", &demo.data), ("wide data", &demo.wide)] {
+            for (values, has, rows) in [
+                ("presets", data.presets.len(), info.slots),
+                (
+                    "protection values",
+                    data.protection_values.len(),
+                    info.protection_rows.len(),
+                ),
+                (
+                    "device values",
+                    data.device_values.len(),
+                    info.device_rows.len(),
+                ),
+            ] {
+                if has != rows {
+                    wrong.push(format!(
+                        "{id}: the demo's {what} has {has} {values}, not {rows}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "supply contract:\n{}", wrong.join("\n"));
+}

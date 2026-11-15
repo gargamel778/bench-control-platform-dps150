@@ -19,15 +19,11 @@ pub enum Status {
     #[expect(dead_code, reason = "no device of the list is experimental")]
     Experimental,
     /// No instrument: it runs in memory.
-    #[allow(
-        dead_code,
-        reason = "the first simulated device uses it; the guard-rail task removes this attribute"
-    )]
     Simulated,
 }
 
 impl Status {
-    #[expect(dead_code, reason = "nothing shows the status yet")]
+    #[cfg_attr(not(test), expect(dead_code, reason = "nothing shows the status yet"))]
     pub fn label(self) -> &'static str {
         match self {
             Self::Verified => "verified",
@@ -54,7 +50,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    #[expect(dead_code, reason = "nothing shows the kind yet")]
+    #[cfg_attr(not(test), expect(dead_code, reason = "nothing shows the kind yet"))]
     pub fn label(&self) -> &'static str {
         match self {
             Self::Scope => "oscilloscope",
@@ -109,9 +105,12 @@ pub struct DeviceEntry {
     pub maker: &'static str,
     pub kind: Kind,
     /// The link and the protocol, as the README's device table says them.
-    #[expect(dead_code, reason = "nothing shows the transport yet")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "nothing shows the transport yet")
+    )]
     pub transport: &'static str,
-    #[expect(dead_code, reason = "nothing shows the status yet")]
+    #[cfg_attr(not(test), expect(dead_code, reason = "nothing shows the status yet"))]
     pub status: Status,
     /// `None` for a device that came with the list or after it.
     pub legacy: Option<Legacy>,

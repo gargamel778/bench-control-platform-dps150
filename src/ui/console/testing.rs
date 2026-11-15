@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crossbeam_channel::{Receiver, Sender};
 use eframe::App as _;
@@ -299,8 +300,7 @@ pub(crate) static TEST_PSU: DeviceEntry = DeviceEntry {
         demo: test_demo,
     }),
     transport: "none",
-    // Nothing reads the status yet; `Simulated` would expect no use and fail in test builds.
-    status: Status::Verified,
+    status: Status::Simulated,
     legacy: None,
 };
 
@@ -852,6 +852,17 @@ pub(crate) fn meter_benches(states: &[DemoState]) -> Vec<(String, Bench)> {
     benches
 }
 
+/// Held by the one test that builds the app outside demo mode and by the one that puts an old
+/// settings file into the test process's folder: a start outside demo mode copies that file.
+static SETTINGS_FILES: Mutex<()> = Mutex::new(());
+
+/// `SETTINGS_FILES`, also after a test that held it failed.
+pub(crate) fn settings_files() -> MutexGuard<'static, ()> {
+    SETTINGS_FILES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
 /// A directory `<system temp>/bcp-test-<process id>-<number>-<name>`, created empty (removed first
 /// if a crashed run left it), removed with its content on drop; errors on removal are ignored.
 /// `number` counts the directories of the process, so two tests that pick the same `name` never
@@ -1091,8 +1102,8 @@ mod tests {
     use eframe::egui::Modifiers;
 
     use super::{
-        Bench, Driver, HM, IPS, METER, REAL_SUPPLIES, SCALES, SIZES, STARTER, Stage, TempDir,
-        devices, id, meter_benches, others, supply_benches, supply_ids, supply_tab,
+        Bench, Driver, HM, IPS, Kind, METER, REAL_SUPPLIES, SCALES, SIZES, STARTER, Stage, TempDir,
+        devices, id, meter_benches, others, settings_files, supply_benches, supply_ids, supply_tab,
     };
     use crate::app::WaveformStatus;
     use crate::core::types::{AppTab, ConnectionState};
@@ -1145,6 +1156,18 @@ mod tests {
             supply_benches(&[]).len(),
             supply_ids().len() * SIZES.len() * SCALES.len()
         );
+    }
+
+    #[test]
+    fn the_supply_benches_cover_every_supply_of_the_list() {
+        // Read from the list here, not through `supply_ids`, which the generic tests run over.
+        let listed: Vec<&str> = devices()
+            .iter()
+            .filter(|entry| matches!(entry.kind, Kind::Supply(_)))
+            .map(|entry| entry.id)
+            .collect();
+        assert!(!listed.is_empty(), "the list has no supply");
+        assert_eq!(supply_ids(), listed);
     }
 
     #[test]
@@ -1296,6 +1319,7 @@ mod tests {
 
     #[test]
     fn demo_mode_copies_no_settings() {
+        let _files = settings_files();
         let old = crate::core::settings::old_settings_path().unwrap();
         let new = crate::core::settings::settings_path().unwrap();
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
