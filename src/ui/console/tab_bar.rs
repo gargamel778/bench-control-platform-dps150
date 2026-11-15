@@ -586,9 +586,9 @@ mod tests {
     use super::*;
     use crate::app::demo;
     use crate::devices::fnirsi::model::ProtectionState;
-    use crate::devices::hanmatek::model::ProtectionStatus;
     use crate::devices::rigol::model::Field;
-    use crate::devices::{fnirsi, hanmatek};
+    use crate::devices::{find, fnirsi};
+    use crate::ui::console::testing::{HM, hm_read_with_trips, supply_entry};
     use eframe::egui::Pos2;
 
     fn chip(text: &str, kind: ChipKind) -> Chip {
@@ -631,7 +631,8 @@ mod tests {
 
     /// The tab of the HM310T for `connection` and `data`.
     fn hm_summary(connection: &ConnectionState, data: Option<&SupplyData>) -> TabSummary {
-        supply_summary(&hanmatek::ENTRY, &hanmatek::INFO, connection, data)
+        let entry = find(HM).expect("the HM310T is in the list");
+        supply_summary(entry, supply_entry(HM).info, connection, data)
     }
 
     /// The tab of the IPS3608 for `connection` and `data`.
@@ -641,7 +642,7 @@ mod tests {
 
     #[test]
     fn supply_tabs_show_readings_output_and_mode() {
-        let hm = hm_summary(&ON, Some(&hanmatek::demo::demo().data));
+        let hm = hm_summary(&ON, Some(&supply_entry(HM).demo().data));
         assert_eq!(
             (hm.tab, hm.name, hm.role, hm.units),
             (AppTab::Device("hanmatek-hm310t"), "HM310T", "Supply", true)
@@ -675,10 +676,8 @@ mod tests {
             ]
         );
 
-        let mut hm = hanmatek::demo::snapshot();
-        hm.protection_status = ProtectionStatus::new(0b11);
         assert_eq!(
-            hm_summary(&ON, Some(&hanmatek::supply::supply_data(&hm))).chips,
+            hm_summary(&ON, Some(&hm_read_with_trips(0b11))).chips,
             vec![
                 chip("OVP | OCP", ChipKind::Bad),
                 chip("ON", ChipKind::OkSolid)
@@ -688,7 +687,7 @@ mod tests {
 
     #[test]
     fn tabs_reflect_the_connection_not_a_stale_snapshot() {
-        let stale = hanmatek::demo::demo().data;
+        let stale = supply_entry(HM).demo().data;
         let s = hm_summary(&ConnectionState::Disconnected, Some(&stale));
         assert_eq!(s.dot, Dot::Off);
         assert!(s.chips.is_empty());

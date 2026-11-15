@@ -1,15 +1,16 @@
-//! The device list: one entry per device folder (its `ENTRY`), in the order of
-//! the ids, and `STARTER`, the devices that get a tab, in tab order, when neither
-//! `BCP_DEVICES` nor `active_devices` in the settings names a device of the list.
+//! The device list: one entry per driver folder (its `ENTRY`) and one per profile of
+//! `profiles/`, in the order of the ids, and `STARTER`, the devices that get a tab, in tab order,
+//! when neither `BCP_DEVICES` nor `active_devices` in the settings names a device of the list.
+
+use std::sync::LazyLock;
 
 use crate::kinds::supply::demo::SupplyDemo;
-use crate::kinds::supply::profile::Profile;
+use crate::kinds::supply::profile::{Profile, profiles};
 use crate::kinds::supply::worker::Connector;
 use crate::kinds::supply::{Connect, SupplyInfo};
 
 pub mod fnb58;
 pub mod fnirsi;
-pub mod hanmatek;
 #[cfg(test)]
 mod hm310t_profile;
 pub mod rigol;
@@ -171,19 +172,43 @@ pub struct DeviceEntry {
     pub legacy: Option<Legacy>,
 }
 
-// One entry per line, which rustfmt would join: a new device adds its line and its `pub mod`.
+// One entry per line, which rustfmt would join: a new driver adds its line and its `pub mod`.
 #[rustfmt::skip]
-static DEVICES: &[DeviceEntry] = &[
+static DRIVERS: &[DeviceEntry] = &[
     fnb58::ENTRY,
     fnirsi::ENTRY,
-    hanmatek::ENTRY,
     rigol::ENTRY,
     sim_psu::ENTRY,
 ];
 
-/// Every device the app knows, in the order of the ids.
+/// What builds before the device list knew a profile's supply by, by the profile's id.
+const PROFILE_LEGACY: &[(&str, Legacy)] = &[(
+    "hanmatek-hm310t",
+    Legacy {
+        tabs: &["Hanmatek"],
+        alias: "hanmatek",
+        keys: &[
+            ("port", "hanmatek_port"),
+            ("baud", "hanmatek_baud"),
+            ("slave", "hanmatek_slave"),
+            ("timeout_ms", "hanmatek_timeout_ms"),
+        ],
+    },
+)];
+
+/// Every device the app knows: the drivers and an entry per profile, in the order of the ids.
 pub fn devices() -> &'static [DeviceEntry] {
-    DEVICES
+    static DEVICES: LazyLock<Vec<DeviceEntry>> = LazyLock::new(|| {
+        let mut devices = DRIVERS.to_vec();
+        devices.extend(profiles().iter().map(|&profile| {
+            let id = profile.file.id.as_str();
+            let legacy = PROFILE_LEGACY.iter().find(|(named, _)| *named == id);
+            profile_entry(profile, legacy.map(|&(_, legacy)| legacy))
+        }));
+        devices.sort_by_key(|entry| entry.id);
+        devices
+    });
+    &DEVICES
 }
 
 /// The device `id` of the list.
@@ -193,13 +218,6 @@ pub fn find(id: &str) -> Option<&'static DeviceEntry> {
 
 /// The entry of the supply run from `profile`: the texts and the `SupplyInfo` the profile keeps,
 /// and `legacy`, what builds before the device list knew the supply by.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the device list takes an entry per profile once the build finds the profiles"
-    )
-)]
 pub fn profile_entry(profile: &'static Profile, legacy: Option<Legacy>) -> DeviceEntry {
     let file = &profile.file;
     let status = match file.status.as_str() {
@@ -232,11 +250,12 @@ pub const STARTER: [&str; 4] = [
 #[cfg(test)]
 mod tests {
     use super::{
-        Kind, STARTER, Source, Status, SupplyEntry, devices, find, fnirsi, hanmatek, profile_entry,
+        DRIVERS, Kind, Legacy, PROFILE_LEGACY, STARTER, Source, Status, SupplyEntry, devices, find,
+        fnirsi, profile_entry,
     };
     use crate::kinds::supply::ConnectionValues;
-    use crate::kinds::supply::profile::Profile;
     use crate::kinds::supply::profile::tests::{ACME_PS3005, ACME_PS6010};
+    use crate::kinds::supply::profile::{Profile, profiles};
 
     #[test]
     fn the_list_holds_the_starter_devices_in_id_order() {
@@ -253,8 +272,12 @@ mod tests {
 
     #[test]
     fn every_supply_entry_points_at_its_info() {
+        let hm310t = profiles()
+            .iter()
+            .find(|profile| profile.file.id == "hanmatek-hm310t")
+            .expect("the HM310T's profile");
         for (id, info) in [
-            ("hanmatek-hm310t", &hanmatek::INFO),
+            ("hanmatek-hm310t", hm310t.info()),
             ("fnirsi-ips3608", &fnirsi::INFO),
         ] {
             let entry = find(id).unwrap_or_else(|| panic!("{id} is not in the list"));
@@ -298,8 +321,61 @@ mod tests {
     }
 
     #[test]
+    fn the_list_holds_the_drivers_and_the_profiles_in_id_order() {
+        assert_eq!(devices().len(), DRIVERS.len() + profiles().len());
+        for driver in DRIVERS {
+            let id = driver.id;
+            let entry = find(id).unwrap_or_else(|| panic!("{id} is not in the list"));
+            let source = entry.kind.supply().map(|supply| supply.source);
+            assert!(!matches!(source, Some(Source::Profile(_))), "{id}");
+        }
+        assert!(!profiles().is_empty(), "no profile");
+        for &profile in profiles() {
+            let id = profile.file.id.as_str();
+            let entry = find(id).unwrap_or_else(|| panic!("{id} is not in the list"));
+            let Some(supply) = entry.kind.supply() else {
+                panic!("{id} is no supply");
+            };
+            let source = supply.source;
+            assert!(
+                matches!(source, Source::Profile(source) if std::ptr::eq(source, profile)),
+                "{id}"
+            );
+            assert!(std::ptr::eq(supply.info, profile.info()), "{id}");
+            assert_eq!(supply.mark(), profile.mark(), "{id}");
+        }
+        let ids: Vec<&str> = devices().iter().map(|entry| entry.id).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(ids, sorted, "in the order of the ids, each once");
+    }
+
+    #[test]
+    fn every_profile_legacy_names_a_profile() {
+        assert!(!PROFILE_LEGACY.is_empty());
+        for (id, legacy) in PROFILE_LEGACY {
+            let named = profiles().iter().any(|profile| profile.file.id == *id);
+            assert!(named, "{id} names no profile");
+            let entry = find(id).unwrap_or_else(|| panic!("{id} is not in the list"));
+            let carried = entry
+                .legacy
+                .unwrap_or_else(|| panic!("{id} carries no legacy"));
+            let parts = |legacy: &Legacy| (legacy.tabs, legacy.alias, legacy.keys);
+            assert_eq!(parts(&carried), parts(legacy), "{id}");
+        }
+        // A profile without one carries none.
+        for &profile in profiles() {
+            let id = profile.file.id.as_str();
+            if PROFILE_LEGACY.iter().all(|(named, _)| *named != id) {
+                assert!(find(id).unwrap().legacy.is_none(), "{id}");
+            }
+        }
+    }
+
+    #[test]
     fn the_mark_of_a_driver_is_its_revision() {
-        for id in ["sim-psu", "fnirsi-ips3608", "hanmatek-hm310t"] {
+        for id in ["sim-psu", "fnirsi-ips3608"] {
             let supply = find(id).and_then(|entry| entry.kind.supply());
             let supply = supply.unwrap_or_else(|| panic!("{id} is no supply of the list"));
             assert!(matches!(supply.source, Source::Driver { .. }), "{id}");

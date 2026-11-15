@@ -30,13 +30,12 @@ scripts/screenshots.sh --verify docs/images   # only checks their pixel size
 - The capture cannot create its folder: without the `mkdir` the app prints
   `BCP_CAPTURE: cannot write ...` and exits with 1. It saves the window 1.5 s after the start and
   quits. Look at the PNG (read it as an image) before you say a page is right.
-- `BCP_DEVICES` takes 1 to 5 device ids (`devices()` in `src/devices/mod.rs`), also without
-  `BCP_DEMO`; without it the tabs come from `active_devices` in the settings, else `STARTER`.
-  `BCP_TAB` is an active device's id, its old name (`rigol`, `hanmatek`, `fnirsi`, `fnb58`) or
-  `logs`. `BCP_STATE` takes comma-separated demo states (`DemoState::ALL` in
-  `src/app/capture.rs`), for example `BCP_STATE=supply-trip`, each for an active device. Without
-  `BCP_DEMO` these two, `BCP_WINDOW` and `BCP_CAPTURE` end the start with exit code 2; so does a
-  wrong value of any of them, with one line.
+- `BCP_DEVICES` takes 1 to 5 device ids (`devices()`), also without `BCP_DEMO`; without it the tabs
+  come from `active_devices` in the settings, else `STARTER`. `BCP_TAB` is an active device's id,
+  its old name (`rigol`, `hanmatek`, `fnirsi`, `fnb58`) or `logs`. `BCP_STATE` takes comma-separated
+  demo states (`DemoState::ALL` in `src/app/capture.rs`), for example `BCP_STATE=supply-trip`, each
+  for an active device. Without `BCP_DEMO` these two, `BCP_WINDOW` and `BCP_CAPTURE` end the start
+  with exit code 2; so does a wrong value of any of them, with one line.
 - The pixel size follows the scale of the display the window opens on: `BCP_WINDOW=1440x900` gives a
   1440 x 900 PNG at scale 1, 2880 x 1800 at scale 2. Check `file target/captures/fnirsi.png` first.
 - `scripts/screenshots.sh` needs an active display with scale 1 and at least 1440 x 900 points; it
@@ -51,9 +50,10 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 |---|---|
 | `src/transport/` | `tcp.rs` (`TcpConnection`), `serial.rs` (`SerialTransport`, the `Transport` trait, `open_port`), `hid.rs` (`HidPort`, the `ReportPort` trait) |
 | `src/protocol/` | `scpi.rs` (`ScpiClient`), `modbus.rs` (`ModbusClient`; `FakeTransport` and `FakeModbusDevice` in test builds), `fnirsi.rs` (IPS3608 frames), `fnb58.rs` (FNB58 reports) |
-| `src/devices/` | `mod.rs`: the device list (`devices()`, `find(id)`; `STARTER`, the tabs, in order, when neither `BCP_DEVICES` nor `active_devices` names a device); a folder per device (`rigol`, `hanmatek`, `fnirsi` is the IPS3608, `fnb58`, `sim_psu` the simulated supply `sim-psu`): `mod.rs` (its `ENTRY`, a `DeviceEntry`; a supply's names its driver: `connect`, `demo` and the `revision`, raised when the driver's writes change), `model.rs`, `driver.rs`; the scope and the meter `runtime.rs` (their worker thread), the FNB58 also `recorder.rs`; the two real supplies `supply.rs` (`INFO`, `connect`, the driver behind the supply contract) and `demo.rs` (`SupplyDemo`); `sim_psu` has that contract code in `driver.rs`, the supply in memory in `model.rs`, and `demo.rs` |
+| `src/devices/` | `mod.rs`: the device list (`devices()`: the `DRIVERS` and an entry per profile, by id; `find(id)`; `PROFILE_LEGACY`, the HM310T's old names; `STARTER`, the tabs, in order, when neither `BCP_DEVICES` nor `active_devices` names a device); a folder per driver (`rigol`, `fnirsi` is the IPS3608, `fnb58`, `sim_psu` the simulated supply `sim-psu`): `mod.rs` (its `ENTRY`, a `DeviceEntry`; a supply's names its driver: `connect`, `demo` and the `revision`, raised when the driver's writes change), `model.rs`, `driver.rs`; the scope and the meter `runtime.rs` (their worker thread), the FNB58 also `recorder.rs`; the IPS3608 `supply.rs` (`INFO`, `connect`, the driver behind the supply contract) and `demo.rs` (`SupplyDemo`); `sim_psu` has that contract code in `driver.rs`, the supply in memory in `model.rs`, and `demo.rs`; `hm310t_profile.rs` (tests) pins the HM310T's bytes of before |
+| `profiles/`, `build.rs` | a supply profile per file, `<id>.toml` (the HM310T's); `build.rs` checks each with `src/kinds/supply/profile/format.rs` (a broken one fails the build) and writes the list the app includes (`profiles()`) |
 | `src/guards.rs` | test builds: the guard rails of the device list (see the definition of done) |
-| `src/kinds/` | `supply/`: the supply kind; `mod.rs` the contract `SupplyDriver`, `model.rs` `SupplyInfo`, `SupplyData` and the other shared types, `worker.rs` the one worker of every supply (`SupplyHandle`), `demo.rs` (`SupplyDemo`, `history`), `profile/` the profile format and its checks (`format.rs`) and `Profile` (`mod.rs`) |
+| `src/kinds/` | `supply/`: the supply kind; `mod.rs` the contract `SupplyDriver`, `model.rs` `SupplyInfo`, `SupplyData` and the other shared types, `worker.rs` the one worker of every supply (`SupplyHandle`), `demo.rs` (`SupplyDemo`, `history`), `profile/` the profile format and its checks (`format.rs`), `Profile` and `profiles()` (`mod.rs`) and the profile engine (`engine.rs`, `ProfileSupply`) |
 | `src/app/` | `mod.rs`: the shell `BenchControlApp` (`instruments`: one per active supply; the scope's and meter's own fields), the event draining, the settings save; `instrument.rs` (the `Instrument` trait, the `Shell` it lends), `supply.rs` (`SupplyInstrument`: a supply's handle, data, history, page state, settings), `demo.rs`, `capture.rs`, `consoles.rs` |
 | `src/ui/console/` | the pages (`scope/`, `supply/`, `meter/`, `logs.rs`), `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`, helpers; `testing.rs` in test builds |
 | `src/core/` | `settings.rs` (`settings.toml`), `logging.rs` (`LogStore`), `types.rs` (`AppTab`: `Device(id)` or `Logs`; `ConnectionState`) |
@@ -65,9 +65,9 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   copies, loads and saves `settings.toml`, writes a fetched screenshot on "Save PNG" and, in demo
   mode, the `BCP_CAPTURE` PNG) and blocks in the native save dialog (`pick_save_file`). Add no other
   blocking call to it.
-- Protocol details (frames, registers, SCPI commands) stay in `src/protocol/` and `src/devices/`.
-  `src/app/`, `src/ui/` and `src/core/` import nothing from `crate::protocol`; they send typed
-  commands (`RigolCommand`, `SupplyCommand`, `Fnb58Command`). The SCPI console sends typed text.
+- Protocol details (frames, registers, SCPI commands) stay in `src/protocol/`, `src/devices/`,
+  `profiles/` and the profile engine; `src/{app,ui,core}/` import nothing from `crate::protocol`
+  and send typed commands (`RigolCommand`, `SupplyCommand`, `Fnb58Command`), the SCPI console text.
 - Pages draw from the app's state, which `drain_runtime_events` fills from the workers' events, and
   write fields of it directly (settings, inputs, view flags). Only the app sends to a worker
   (`connect_rigol`, a supply instrument's `act` and the like); no page holds a worker handle.
@@ -118,8 +118,8 @@ A supply needs no central file but the device list. Copy `src/devices/sim_psu/`,
 supply `sim-psu`: `mod.rs` holds its `ENTRY` (a `DeviceEntry` of `Kind::Supply`) and a test through
 the worker, `model.rs` the supply in memory (yours: its device's state), `driver.rs` its `INFO`
 (`SupplyInfo`), `connect` and the `SupplyDriver` impl (`src/kinds/supply/mod.rs`), `demo.rs` its
-`SupplyDemo`. The HM310T and IPS3608 keep that contract code in `supply.rs`, next to a `driver.rs`
-with their protocol; a protocol goes into the folder or uses `ModbusClient` or `ScpiClient`. Yours
+`SupplyDemo`. The IPS3608 keeps that contract code in `supply.rs`, next to a `driver.rs` with its
+protocol; a protocol goes into the folder or uses `ModbusClient` or `ScpiClient`. Yours
 starts as `Status::Experimental`. Then two lines in `src/devices/mod.rs` (`pub mod <folder>;`,
 `<folder>::ENTRY,` in the list's id order) and `docs/devices/<id>.md` with the head table under its
 README link, as in `docs/devices/sim-psu.md`; no README row (only the starter devices have one), and

@@ -116,12 +116,17 @@ pub fn metered(value: f64, unit: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::devices::{fnirsi, hanmatek};
+    use crate::devices::fnirsi;
     use crate::kinds::supply::{SupplyField, SupplyInfo};
     use crate::ui::console::format::digit_size;
+    use crate::ui::console::testing::{self, supply_entry};
 
-    const HM: &SupplyInfo = &hanmatek::INFO;
     const IPS: &SupplyInfo = &fnirsi::INFO;
+
+    /// The HM310T's info, as its profile gives it.
+    fn hm() -> &'static SupplyInfo {
+        supply_entry(testing::HM).info
+    }
 
     /// The spec of `field` with the limits of `info`.
     fn spec(info: &SupplyInfo, field: SupplyField) -> FieldSpec {
@@ -134,11 +139,11 @@ mod tests {
         let ips_a = f64::from(8.2_f32);
         let ips_w = f64::from(36.0_f32 * 8.2_f32);
         let rows = [
-            ("HM310T", HM, Voltage, 0.01, 0.1, 30.0, 2, "V"),
-            ("HM310T", HM, Current, 0.001, 0.01, 10.0, 3, "A"),
-            ("HM310T", HM, Ovp, 0.01, 0.1, 30.0, 2, "V"),
-            ("HM310T", HM, Ocp, 0.01, 0.01, 10.0, 2, "A"),
-            ("HM310T", HM, Opp, 0.01, 1.0, 300.0, 2, "W"),
+            ("HM310T", hm(), Voltage, 0.01, 0.1, 30.0, 2, "V"),
+            ("HM310T", hm(), Current, 0.001, 0.01, 10.0, 3, "A"),
+            ("HM310T", hm(), Ovp, 0.01, 0.1, 30.0, 2, "V"),
+            ("HM310T", hm(), Ocp, 0.01, 0.01, 10.0, 2, "A"),
+            ("HM310T", hm(), Opp, 0.01, 1.0, 300.0, 2, "W"),
             ("IPS3608", IPS, Voltage, 0.01, 0.1, 36.0, 2, "V"),
             ("IPS3608", IPS, Current, 0.001, 0.01, ips_a, 3, "A"),
             ("IPS3608", IPS, Ovp, 0.01, 0.1, 36.0, 2, "V"),
@@ -160,7 +165,7 @@ mod tests {
     #[test]
     fn steps_round_to_the_resolution_and_stop_at_the_limits() {
         use StepSize::*;
-        let v = spec(HM, SupplyField::Voltage);
+        let v = spec(hm(), SupplyField::Voltage);
         // What is sent is the f32 the driver encodes.
         assert_eq!(stepped(12.0, 1, Normal, &v) as f32, 12.1_f32);
         assert_eq!(stepped(12.0, -1, Normal, &v) as f32, 11.9_f32);
@@ -184,7 +189,7 @@ mod tests {
             assert_eq!(stepped(garbage, -1, Coarse, &v), 0.0, "{garbage}");
         }
 
-        let a = spec(HM, SupplyField::Current);
+        let a = spec(hm(), SupplyField::Current);
         assert_eq!(stepped(2.0, 1, Normal, &a) as f32, 2.01_f32);
         assert_eq!(stepped(2.0, 1, Coarse, &a) as f32, 2.1_f32);
         assert_eq!(stepped(2.0, 1, Fine, &a) as f32, 2.001_f32);
@@ -198,7 +203,7 @@ mod tests {
         assert_eq!(text(stepped(295.0, 1, Normal, &opp), &opp), "295.2 W");
 
         // The HM310T's OCP has a step of one resolution step: Alt changes nothing there.
-        let ocp = spec(HM, SupplyField::Ocp);
+        let ocp = spec(hm(), SupplyField::Ocp);
         assert_eq!(stepped(2.5, 1, Normal, &ocp) as f32, 2.51_f32);
         assert_eq!(stepped(2.5, 1, Fine, &ocp) as f32, 2.51_f32);
 
@@ -226,22 +231,22 @@ mod tests {
     #[test]
     fn texts_have_the_decimals_of_the_field() {
         use SupplyField::*;
-        let v = spec(HM, Voltage);
+        let v = spec(hm(), Voltage);
         assert_eq!(
             (text(12.0, &v), number(12.0, &v)),
             ("12.00 V".to_string(), "12.00".to_string())
         );
         assert_eq!(text(f64::NAN, &v), "--");
-        assert_eq!(text(2.0, &spec(HM, Current)), "2.000 A");
-        assert_eq!(text(2.5, &spec(HM, Ocp)), "2.50 A");
+        assert_eq!(text(2.0, &spec(hm(), Current)), "2.000 A");
+        assert_eq!(text(2.5, &spec(hm(), Ocp)), "2.50 A");
         assert_eq!(text(1.5, &spec(IPS, Ocp)), "1.500 A");
-        assert_eq!(text(60.0, &spec(HM, Opp)), "60.00 W");
+        assert_eq!(text(60.0, &spec(hm(), Opp)), "60.00 W");
         assert_eq!(text(50.0, &spec(IPS, Opp)), "50.0 W");
     }
 
     #[test]
     fn typed_values_reject_what_is_not_a_value_in_range() {
-        let v = spec(HM, SupplyField::Voltage);
+        let v = spec(hm(), SupplyField::Voltage);
         for (input, expected) in [
             ("12", 12.0_f32),
             ("12.5", 12.5),

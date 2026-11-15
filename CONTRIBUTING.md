@@ -72,9 +72,9 @@ simulated supply in `src/devices/sim_psu/`, as
 [AGENTS.md](AGENTS.md#you-want-to-add-a-supply) says. Its `mod.rs` holds
 its entry in the device list, `model.rs` the supply in memory, `driver.rs`
 its `INFO`, its `connect` and its implementation of the supply contract
-`SupplyDriver`, and `demo.rs` its demo data. The HM310T and the IPS3608
-keep that contract code in `supply.rs`, next to a `driver.rs` that speaks
-their protocol.
+`SupplyDriver`, and `demo.rs` its demo data. The IPS3608 keeps that
+contract code in `supply.rs`, next to a `driver.rs` that speaks its
+protocol; the HM310T runs from its profile `profiles/hanmatek-hm310t.toml`.
 
 To be honest about the rest: a new kind of instrument needs a page of its
 own and changes in several central files. Another oscilloscope or meter

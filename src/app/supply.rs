@@ -473,12 +473,12 @@ mod tests {
     use crate::core::settings::frozen::{SettingsAt20a0397, TabAt20a0397};
     use crate::core::settings::{deserialize_settings, serialize_settings};
     use crate::devices::fnirsi::model::ProtectionState;
-    use crate::devices::hanmatek::model::ProtectionStatus;
     use crate::devices::rigol::model::{MeasurementKind, MeasurementSlotConfig};
-    use crate::devices::{find, fnirsi, hanmatek};
+    use crate::devices::{find, fnirsi};
     use crate::kinds::supply::Regulation;
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PSU, others, supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PSU, hm_read_with_trips, others,
+        supply_entry, supply_ids,
     };
 
     /// Hands `action` to the supply `id` of `bench`, as the page does.
@@ -526,7 +526,7 @@ mod tests {
             (12.0, 0.482, 5.784)
         );
         assert_eq!(hm.presets[3], (12.0, 2.0));
-        assert_eq!(hm.limits, hanmatek::INFO.limits);
+        assert_eq!(hm.limits, supply_entry(HM).info.limits);
 
         let ips = bench.inst(IPS).data.clone().unwrap();
         assert_eq!(ips.values.map(|v| v as f32), [5.0, 1.2, 6.0, 1.5, 50.0]);
@@ -537,9 +537,7 @@ mod tests {
 
     #[test]
     fn trips_and_missing_data() {
-        let mut hm = hanmatek::demo::snapshot();
-        hm.protection_status = ProtectionStatus::new(0b101);
-        assert_eq!(hanmatek::supply::supply_data(&hm).trips, ["OVP", "OPP"]);
+        assert_eq!(hm_read_with_trips(0b101).trips, ["OVP", "OPP"]);
         let mut ips = fnirsi::demo::snapshot();
         ips.protection = ProtectionState::new(2);
         assert_eq!(fnirsi::supply::supply_data(&ips).trips, ["OCP"]);

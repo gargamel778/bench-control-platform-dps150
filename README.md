@@ -32,18 +32,18 @@ to build on:
   that runs the whole app on a page without a window.
 
 A power supply needs no central file but the device list. The one to copy is
-`src/devices/sim_psu/`, the simulated supply `sim-psu`, which runs in
-memory without hardware: `mod.rs` holds its entry in the device list,
-`model.rs` the supply in memory, `driver.rs` its `INFO`, its `connect` and
-its implementation of the supply contract `SupplyDriver`, and `demo.rs` its
-demo data. The two real supplies keep that contract code in `supply.rs`,
-next to a `driver.rs` that speaks their protocol. Besides its folder, a new
-supply needs its page in `docs/devices/`, like
-[the one of sim-psu](docs/devices/sim-psu.md), and two lines in
-`src/devices/mod.rs`, its module and its entry in the device list.
-`BCP_DEVICES` or `active_devices` in the settings give it a tab, and the
-tests that run for every supply of the list run for it too. To see the
-simulated one: `BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run`.
+`src/devices/sim_psu/`, the simulated supply `sim-psu`, which runs in memory
+without hardware: `mod.rs` holds its entry in the device list, `model.rs`
+the supply in memory, `driver.rs` its `INFO`, its `connect` and its
+implementation of the supply contract `SupplyDriver`, and `demo.rs` its demo
+data. The IPS3608 keeps that contract code in `supply.rs`, next to a
+`driver.rs` that speaks its protocol; the HM310T runs from its profile
+`profiles/hanmatek-hm310t.toml`. Besides its folder, a new supply needs its
+page in `docs/devices/`, like [the one of sim-psu](docs/devices/sim-psu.md),
+and two lines in `src/devices/mod.rs`, its module and its entry in the
+device list. `BCP_DEVICES` or `active_devices` in the settings give it a
+tab, and the tests that run for every supply of the list run for it too. To
+see the simulated one: `BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run`.
 
 To be honest about the rest: a new kind of instrument needs a page of its
 own and changes in several central files. Another oscilloscope or USB meter
@@ -164,8 +164,8 @@ Rust 2024 with eframe and egui 0.31, drawn with wgpu. Seven layers:
 
 - `src/transport/`: TCP, serial ports and USB HID.
 - `src/protocol/`: SCPI, Modbus RTU and the two FNIRSI formats.
-- `src/devices/<device>/`: model and driver of each instrument, the worker
-  thread of the scope and the meter.
+- `src/devices/<device>/`: model and driver of each instrument (the HM310T's
+  profile is in `profiles/`), the worker thread of the scope and the meter.
 - `src/kinds/`: the supply contract, which every supply driver implements,
   and the supply worker, one thread per supply.
 - `src/app/`: the app state, the commands to the workers, demo mode.

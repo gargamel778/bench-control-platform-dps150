@@ -47,7 +47,7 @@ with Protection, Connection and Device.
 - A click on - or + steps a value: Shift steps ten times as far, Alt one
   resolution step. A stepped value is amber with an apply and a discard
   button; nothing is sent until apply or Enter. Discard or Esc drops it.
-  Set, Limit and the protection values go up to the HM310T driver's 30 V,
+  Set, Limit and the protection values go up to the HM310T profile's 30 V,
   10 A and 300 W; on the IPS3608 up to what it reports, at most its
   driver's 36 V and 8.2 A (OPP 295.2 W). The same limits hold for typed
   values.

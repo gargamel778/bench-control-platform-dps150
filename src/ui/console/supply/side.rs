@@ -443,7 +443,7 @@ mod tests {
     use crate::ui::console::supply::tests::{buzzer_shown, connection_controls, pending, warnings};
     use crate::ui::console::testing::{
         Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PSU, assert_region_fits,
-        supply_benches, supply_ids,
+        supply_benches, supply_entry, supply_ids,
     };
 
     const DT: f64 = 1.0 / 60.0;
@@ -657,6 +657,9 @@ mod tests {
         let size = [1440.0, 900.0];
         let hm = Bench::supply(HM, size, &[]);
         let bench = Bench::with_extra(&TEST_BARE, size, &[]);
+        // The made-up supply has the HM310T's connection params.
+        let bare = TEST_BARE.kind.supply().expect("a supply");
+        assert_eq!(bare.info.connection, supply_entry(HM).info.connection);
         // No control for the OVP and the OPP the supply lacks.
         for name in ["supply.set.ovp", "supply.set.opp"] {
             assert!(!bench.shown(name), "{name}");

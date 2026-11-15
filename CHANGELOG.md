@@ -5,6 +5,21 @@
 
 - The version is 0.7.0, was 0.6.0.
 
+### The HM310T runs from its profile
+
+- The HM310T runs from its profile `profiles/hanmatek-hm310t.toml` through
+  the profile engine; its hand-written driver (`src/devices/hanmatek/`) is
+  gone. The build finds each file in `profiles/` and checks it: a profile
+  that fails a check fails the build with its file and key. Every write is
+  the same as before, byte for byte; its settings, its tab names and its
+  `BCP_TAB` name `hanmatek` stay.
+- Its poll no longer reads the comm address. The full read (on connect, on
+  Refresh and after a buzzer or preset command) reads it right after the
+  model, and the Device section shows it as read, also above 255, where the
+  driver failed the read.
+- Connect no longer reads the output register first: the first exchange is
+  the full read.
+
 ### Supplies that lack a part
 
 - A supply's contract (`SupplyInfo`) can say that the supply lacks OVP, OCP

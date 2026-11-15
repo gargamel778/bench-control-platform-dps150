@@ -1,7 +1,8 @@
 //! The profile format, version 1: one TOML file per supply that names its registers, and the
 //! checks a file has to pass (`read`). Each problem is one line that starts with the key path it
-//! is about. Only `std`, `serde` and `toml`: the build script compiles this file as well, so that
-//! a profile that fails a check fails the build.
+//! is about. Only `std`, `serde` and `toml`: the build script (`build.rs`) compiles this file as
+//! well and runs `read` on each file of `profiles/`, so that a profile that fails a check fails
+//! the build.
 
 use std::collections::BTreeMap;
 use std::fmt::Display;

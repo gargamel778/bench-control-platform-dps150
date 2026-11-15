@@ -154,10 +154,10 @@ mod tests {
     use crate::core::types::AppTab;
     use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
     use crate::devices::rigol::runtime::RigolCommand;
-    use crate::devices::{fnb58, fnirsi, hanmatek, rigol};
+    use crate::devices::{fnb58, fnirsi, rigol};
     use crate::ui::console::controls;
     use crate::ui::console::testing::{
-        Bench, Driver, FRAME_DT, SIZES, TempDir, focused, meter_benches, supply_ids, tab,
+        Bench, Driver, FRAME_DT, HM, SIZES, TempDir, focused, meter_benches, supply_ids, tab,
     };
     use eframe::egui::{Event, Key, Modifiers, Pos2, Rect, vec2};
 
@@ -206,7 +206,7 @@ mod tests {
         for tab in [
             meter,
             AppTab::Device(rigol::ENTRY.id),
-            AppTab::Device(hanmatek::ENTRY.id),
+            AppTab::Device(HM),
             AppTab::Device(fnirsi::ENTRY.id),
             AppTab::Logs,
         ] {

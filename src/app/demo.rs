@@ -1,8 +1,8 @@
 //! Fixed sample data for the demo mode (`BCP_DEMO`): what the pages show
 //! without any instrument. The values follow the UI mockups in
 //! `docs/research/ui-redesign-mockups.html`. Here the scope and the meter; each
-//! supply's demo comes from its device folder (`SupplyEntry::demo`) through its
-//! instrument.
+//! supply's demo comes from its driver's folder or its profile (`SupplyEntry::demo`)
+//! through its instrument.
 
 use std::f64::consts::PI;
 use std::path::PathBuf;
@@ -778,7 +778,8 @@ mod tests {
 
     #[test]
     fn demo_data_matches_the_mockup() {
-        // The supplies' values are pinned in their device folders (`the_demo_data_is_todays`).
+        // The supplies' values are pinned in their device folders (`the_demo_data_is_todays`),
+        // the HM310T's in `src/devices/hm310t_profile.rs` (`the_demo_is_todays`).
         let scope = rigol_snapshot();
         assert_eq!(scope.run_state.value, Some(RunState::Run));
         assert_eq!(scope.timebase.scale_seconds.value, Some(200e-6));

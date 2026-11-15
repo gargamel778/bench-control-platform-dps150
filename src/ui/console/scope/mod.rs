@@ -275,9 +275,9 @@ mod tests {
     use crate::app::SteppedSetting;
     use crate::app::capture::DemoState;
     use crate::core::types::{AppTab, ConnectionState};
-    use crate::devices::{fnb58, fnirsi, hanmatek};
+    use crate::devices::{fnb58, fnirsi};
     use crate::ui::console::controls;
-    use crate::ui::console::testing::{Bench, Driver, SCALES};
+    use crate::ui::console::testing::{Bench, Driver, HM, SCALES};
 
     fn near(a: Rect, b: Rect) -> bool {
         (a.min - b.min).length() < 0.5 && (a.max - b.max).length() < 0.5
@@ -595,7 +595,7 @@ mod tests {
     fn supply_meter_and_log_pages_are_untouched() {
         let mut bench = Bench::scope([1440.0, 900.0], &[]);
         for tab in [
-            AppTab::Device(hanmatek::ENTRY.id),
+            AppTab::Device(HM),
             AppTab::Device(fnirsi::ENTRY.id),
             AppTab::Device(fnb58::ENTRY.id),
             AppTab::Logs,

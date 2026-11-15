@@ -23,10 +23,11 @@ use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
 use crate::devices::{
-    DeviceEntry, Kind, STARTER, Source, Status, SupplyEntry, devices, find, hanmatek, profile_entry,
+    DeviceEntry, Kind, STARTER, Source, Status, SupplyEntry, devices, find, profile_entry,
 };
 use crate::kinds::supply::demo::{SupplyDemo, history};
 use crate::kinds::supply::profile::Profile;
+use crate::kinds::supply::profile::engine::decode;
 use crate::kinds::supply::profile::tests::ACME_PS3005;
 use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, SupplyHandle};
 use crate::kinds::supply::{
@@ -266,6 +267,30 @@ pub(crate) const IPS: &str = "fnirsi-ips3608";
 /// The owner's two supplies: the tests whose expectations differ per device run over these.
 pub(crate) const REAL_SUPPLIES: [&str; 2] = [HM, IPS];
 
+/// The supply `id` of the device list.
+pub(crate) fn supply_entry(id: &str) -> &'static SupplyEntry {
+    let supply = find(id).and_then(|entry| entry.kind.supply());
+    supply.unwrap_or_else(|| panic!("{id} is no supply of the list"))
+}
+
+/// The profile the device list runs the HM310T from.
+pub(crate) fn hm_profile() -> &'static Profile {
+    match supply_entry(HM).source {
+        Source::Profile(profile) => profile,
+        source => panic!("{HM} runs from no profile: {source:?}"),
+    }
+}
+
+/// What a read of the HM310T gives with its output on and `trips` in its protection register,
+/// every other register at 0.
+pub(crate) fn hm_read_with_trips(trips: u16) -> SupplyData {
+    let profile = hm_profile();
+    let file = &profile.file;
+    let protection = file.protection.as_ref().expect("the HM310T has trips");
+    let registers = [(file.output.register, 1), (protection.register, trips)];
+    decode(profile, &registers.into_iter().collect())
+}
+
 /// The device id of the oscilloscope.
 const SCOPE: &str = "rigol-dho924s";
 /// The device id of the FNB58.
@@ -467,11 +492,46 @@ static BARE_INFO: SupplyInfo = SupplyInfo {
         label: "Model",
         cut: false,
     }],
-    connection: hanmatek::INFO.connection,
+    connection: &[
+        Param {
+            key: "port",
+            label: "Port",
+            kind: ParamKind::Port,
+            beside: false,
+        },
+        Param {
+            key: "baud",
+            label: "Baud",
+            kind: number(9_600, 1_200, 115_200, 1.0, ""),
+            beside: false,
+        },
+        Param {
+            key: "slave",
+            label: "Slave",
+            kind: number(1, 1, 247, 1.0, ""),
+            beside: true,
+        },
+        Param {
+            key: "timeout_ms",
+            label: "Timeout",
+            kind: number(400, 100, 5_000, 10.0, " ms"),
+            beside: false,
+        },
+    ],
     usb_ids: None,
     connection_hint: None,
     note: None,
 };
+
+const fn number(default: u64, min: u64, max: u64, speed: f64, suffix: &'static str) -> ParamKind {
+    ParamKind::Number {
+        default,
+        min,
+        max,
+        speed,
+        suffix,
+    }
+}
 
 /// 12 V at 0.5 A with the output on; no presets, no trips, no buzzer, and nothing for the OVP and
 /// the OPP it lacks.

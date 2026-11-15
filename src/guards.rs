@@ -67,7 +67,7 @@ pub(crate) fn rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
 }
 
 /// Every folder under `src/devices/`, by name, with the id its `mod.rs` gives its `ENTRY` (the
-/// line `id: "...",`).
+/// line `id: "...",`). A device run from a profile has no folder.
 fn device_folders() -> Vec<(String, String)> {
     let dir = root().join("src/devices");
     let entries = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{dir:?}: {e}"));
@@ -245,12 +245,16 @@ fn the_shell_names_no_supply_device() {
     let folders = device_folders();
     let supplies = devices()
         .iter()
-        .filter(|entry| entry.kind.supply().is_some());
+        .filter_map(|entry| Some((entry, entry.kind.supply()?)));
     let mut names = Vec::new();
-    for entry in supplies {
-        let folder = folders.iter().find(|(_, id)| id == entry.id);
-        let (folder, _) = folder.unwrap_or_else(|| panic!("{} has no folder", entry.id));
-        names.extend([entry.id, entry.name, folder.as_str()].map(str::to_lowercase));
+    for (entry, supply) in supplies {
+        names.extend([entry.id, entry.name].map(str::to_lowercase));
+        // A driver's folder too; a profile has none.
+        if let Source::Driver { .. } = supply.source {
+            let folder = folders.iter().find(|(_, id)| id == entry.id);
+            let (folder, _) = folder.unwrap_or_else(|| panic!("{} has no folder", entry.id));
+            names.push(folder.to_lowercase());
+        }
     }
     assert!(!names.is_empty(), "the list has no supply");
     // The maker of two devices of the list, one of them a supply.

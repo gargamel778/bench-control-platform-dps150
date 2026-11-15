@@ -1,10 +1,12 @@
 //! A supply profile: a file of the profile format (`format.rs`) that passed every check, the
-//! `SupplyInfo` that follows from it and its mark, a checksum of its values.
+//! `SupplyInfo` that follows from it and its mark, a checksum of its values. `profiles()` holds
+//! the profiles of `profiles/`, which the build script found and checked.
 
 mod demo;
 pub mod engine;
 pub mod format;
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use engine::ProfileSupply;
@@ -25,13 +27,28 @@ pub struct Profile {
     mark: String,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the device list takes the profiles once the build finds them"
-    )
-)]
+// `FILES`, written by `build.rs`: the id and the text of each file of `profiles/`, each of which
+// passed every check of `format.rs` at build time.
+include!(concat!(env!("OUT_DIR"), "/profiles.rs"));
+
+/// The profiles of `profiles/`, loaded at the first call, in the order of their ids.
+pub fn profiles() -> &'static [&'static Profile] {
+    static PROFILES: LazyLock<Vec<&'static Profile>> = LazyLock::new(|| {
+        let mut profiles: Vec<&'static Profile> = FILES
+            .iter()
+            .map(|&(id, text)| {
+                Profile::load(id, text).unwrap_or_else(|problems| {
+                    // The build ran the same checks on the same text.
+                    unreachable!("profiles/{id}.toml: {}", problems.join("; "))
+                })
+            })
+            .collect();
+        profiles.sort_by(|a, b| a.file.id.cmp(&b.file.id));
+        profiles
+    });
+    &PROFILES
+}
+
 impl Profile {
     /// Reads the profile `id` (its file name without `.toml`) from `text`, checks it and derives
     /// its `SupplyInfo` and its mark; the profile stays for the rest of the run.
@@ -743,6 +760,55 @@ pub(crate) mod tests {
     fn the_test_profiles_run_through_the_worker() {
         for (id, text) in [("acme-ps6010", ACME_PS6010), ("acme-ps3005", ACME_PS3005)] {
             run_through_the_worker(Profile::load(id, text).unwrap());
+        }
+    }
+
+    #[test]
+    fn the_profiles_of_the_tree_are_found_and_load() {
+        let ids: Vec<&str> = profiles()
+            .iter()
+            .map(|profile| profile.file.id.as_str())
+            .collect();
+        assert!(ids.contains(&"hanmatek-hm310t"), "{ids:?}");
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(ids, sorted, "in the order of the ids, each once");
+
+        // The files of `profiles/` as the disk holds them now: the ones the build found, with the
+        // same text, and each loads.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("profiles");
+        let entries = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{dir:?}: {e}"));
+        let mut on_disk = Vec::new();
+        for entry in entries {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let id = name.strip_suffix(".toml");
+            let id = id.unwrap_or_else(|| panic!("profiles/{name} is no .toml file"));
+            let text = std::fs::read_to_string(dir.join(&name));
+            let text = text.unwrap_or_else(|e| panic!("profiles/{name}: {e}"));
+            on_disk.push((id.to_string(), text));
+        }
+        on_disk.sort();
+        let mut found: Vec<(String, String)> = FILES
+            .iter()
+            .map(|&(id, text)| (id.to_string(), text.to_string()))
+            .collect();
+        found.sort();
+        assert_eq!(found, on_disk);
+        for &(id, text) in FILES {
+            Profile::load(id, text).unwrap_or_else(|problems| panic!("{id}: {problems:#?}"));
+        }
+        assert_eq!(profiles().len(), FILES.len());
+    }
+
+    #[test]
+    fn every_profile_runs_through_the_worker() {
+        assert!(!profiles().is_empty(), "no profile");
+        for &profile in profiles() {
+            run_through_the_worker(profile);
         }
     }
 }

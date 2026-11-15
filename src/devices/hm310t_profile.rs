@@ -1,7 +1,8 @@
-//! Test only: the HM310T as a profile (`profiles/hanmatek-hm310t.toml`), run by the profile
-//! engine, against its hand-written driver (`src/devices/hanmatek/`): what it is, every write
-//! byte for byte, the reads with the differences the profile accepts, what the page gets, every
-//! value the page can send, and the demo.
+//! Test only: the HM310T as the device list runs it, from its profile
+//! (`profiles/hanmatek-hm310t.toml`) through the profile engine, against what its hand-written
+//! driver did before the profile replaced it, pinned here in constants and literal values: what
+//! it is, every write byte for byte, the reads with the differences the profile accepts, what the
+//! page gets, every value the page can send, and the demo.
 
 #[cfg(test)]
 mod tests {
@@ -9,19 +10,187 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use crate::devices::hanmatek::driver::HanmatekHm310t;
-    use crate::devices::hanmatek::supply::Hm310tSupply;
-    use crate::devices::hanmatek::supply::tests::{DEMO_REGISTERS, HM310T_REQUESTS};
-    use crate::devices::{DeviceEntry, hanmatek, profile_entry};
+    use crate::core::settings::AppSettings;
+    use crate::devices::{Source, Status, SupplyEntry, find};
+    use crate::kinds::supply::demo::history;
     use crate::kinds::supply::profile::Profile;
     use crate::kinds::supply::profile::engine::ProfileSupply;
-    use crate::kinds::supply::{Depth, SupplyDriver, SupplyField, Write};
-    use crate::protocol::modbus::{FakeModbusDevice, build_read_request};
+    use crate::kinds::supply::{
+        Depth, FieldFormat, InfoRow, Limits, Param, ParamKind, SupplyData, SupplyDriver,
+        SupplyError, SupplyField, SupplyInfo, Write, Written,
+    };
+    use crate::protocol::modbus::{
+        FakeModbusDevice, build_read_request, build_write_single_request,
+    };
 
-    /// The HM310T's profile, as the app will read it.
-    const PROFILE: &str = include_str!("../../profiles/hanmatek-hm310t.toml");
+    /// The HM310T's id in the device list.
+    const ID: &str = "hanmatek-hm310t";
     const SLAVE: u8 = 1;
     const TIMEOUT: Duration = Duration::from_millis(250);
+
+    /// The demo of the hand-written driver as the contents of the HM310T's registers, as its
+    /// register map had them.
+    const DEMO_REGISTERS: &[(u16, u16)] = &[
+        (0x0001, 1),    // output on
+        (0x0002, 0),    // protection status OK
+        (0x0003, 3010), // model
+        (0x0010, 1200), // voltage display 12.00 V
+        (0x0011, 482),  // current display 0.482 A
+        (0x0012, 0),    // power display, high word
+        (0x0013, 5784), // power display, low word: 5.784 W
+        (0x0020, 1300), // OVP 13.00 V
+        (0x0021, 250),  // OCP 2.50 A
+        (0x0022, 0),    // OPP, high word
+        (0x0023, 6000), // OPP, low word: 60.00 W
+        (0x0030, 1200), // voltage setpoint 12.00 V
+        (0x0031, 2000), // current setpoint 2.000 A
+        (0x1000, 330),  // M1 3.30 V
+        (0x1001, 1000), // M1 1.000 A
+        (0x1010, 500),  // M2 5.00 V
+        (0x1011, 2000), // M2 2.000 A
+        (0x1020, 900),  // M3 9.00 V
+        (0x1021, 1000), // M3 1.000 A
+        (0x1030, 1200), // M4 12.00 V
+        (0x1031, 2000), // M4 2.000 A
+        (0x1040, 1500), // M5 15.00 V
+        (0x1041, 1500), // M5 1.500 A
+        (0x1050, 2400), // M6 24.00 V
+        (0x1051, 1000), // M6 1.000 A
+        (0x8804, 1),    // buzzer on
+        (0x9999, 1),    // communication address
+    ];
+
+    /// The requests the hand-written driver sent for the sequence of `pinned_sequence`, with the
+    /// probe of its connect first (pasted from its first run, checked against its register map).
+    const HM310T_REQUESTS: &[&[u8]] = &[
+        // Connect: the probe of `HanmatekHm310t::connect`
+        &[0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0xD5, 0xCA], // read output
+        // The full read: model, buzzer, M1 to M6, then the snapshot
+        &[0x01, 0x03, 0x00, 0x03, 0x00, 0x01, 0x74, 0x0A], // read model
+        &[0x01, 0x03, 0x88, 0x04, 0x00, 0x01, 0xEE, 0x6B], // read buzzer
+        &[0x01, 0x03, 0x10, 0x00, 0x00, 0x02, 0xC0, 0xCB], // read M1, 2 words
+        &[0x01, 0x03, 0x10, 0x10, 0x00, 0x02, 0xC1, 0x0E], // read M2, 2 words
+        &[0x01, 0x03, 0x10, 0x20, 0x00, 0x02, 0xC1, 0x01], // read M3, 2 words
+        &[0x01, 0x03, 0x10, 0x30, 0x00, 0x02, 0xC0, 0xC4], // read M4, 2 words
+        &[0x01, 0x03, 0x10, 0x40, 0x00, 0x02, 0xC1, 0x1F], // read M5, 2 words
+        &[0x01, 0x03, 0x10, 0x50, 0x00, 0x02, 0xC0, 0xDA], // read M6, 2 words
+        &[0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0xD5, 0xCA], // read output
+        &[0x01, 0x03, 0x00, 0x30, 0x00, 0x01, 0x84, 0x05], // read voltage setpoint
+        &[0x01, 0x03, 0x00, 0x31, 0x00, 0x01, 0xD5, 0xC5], // read current setpoint
+        &[0x01, 0x03, 0x00, 0x10, 0x00, 0x01, 0x85, 0xCF], // read voltage display
+        &[0x01, 0x03, 0x00, 0x11, 0x00, 0x01, 0xD4, 0x0F], // read current display
+        &[0x01, 0x03, 0x00, 0x12, 0x00, 0x02, 0x64, 0x0E], // read power display, 2 words
+        &[0x01, 0x03, 0x00, 0x02, 0x00, 0x01, 0x25, 0xCA], // read protection status
+        &[0x01, 0x03, 0x99, 0x99, 0x00, 0x01, 0x7A, 0xB9], // read comm address
+        &[0x01, 0x03, 0x00, 0x20, 0x00, 0x01, 0x85, 0xC0], // read OVP
+        &[0x01, 0x03, 0x00, 0x21, 0x00, 0x01, 0xD4, 0x00], // read OCP
+        &[0x01, 0x03, 0x00, 0x22, 0x00, 0x02, 0x64, 0x01], // read OPP, 2 words
+        // One poll: the snapshot
+        &[0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0xD5, 0xCA], // read output
+        &[0x01, 0x03, 0x00, 0x30, 0x00, 0x01, 0x84, 0x05], // read voltage setpoint
+        &[0x01, 0x03, 0x00, 0x31, 0x00, 0x01, 0xD5, 0xC5], // read current setpoint
+        &[0x01, 0x03, 0x00, 0x10, 0x00, 0x01, 0x85, 0xCF], // read voltage display
+        &[0x01, 0x03, 0x00, 0x11, 0x00, 0x01, 0xD4, 0x0F], // read current display
+        &[0x01, 0x03, 0x00, 0x12, 0x00, 0x02, 0x64, 0x0E], // read power display, 2 words
+        &[0x01, 0x03, 0x00, 0x02, 0x00, 0x01, 0x25, 0xCA], // read protection status
+        &[0x01, 0x03, 0x99, 0x99, 0x00, 0x01, 0x7A, 0xB9], // read comm address
+        &[0x01, 0x03, 0x00, 0x20, 0x00, 0x01, 0x85, 0xC0], // read OVP
+        &[0x01, 0x03, 0x00, 0x21, 0x00, 0x01, 0xD4, 0x00], // read OCP
+        &[0x01, 0x03, 0x00, 0x22, 0x00, 0x02, 0x64, 0x01], // read OPP, 2 words
+        // SetVoltage(12.1), then the snapshot
+        &[0x01, 0x06, 0x00, 0x30, 0x04, 0xBA, 0x0A, 0xB6], // write voltage setpoint = 1210
+        &[0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0xD5, 0xCA], // read output
+        &[0x01, 0x03, 0x00, 0x30, 0x00, 0x01, 0x84, 0x05], // read voltage setpoint
+        &[0x01, 0x03, 0x00, 0x31, 0x00, 0x01, 0xD5, 0xC5], // read current setpoint
+        &[0x01, 0x03, 0x00, 0x10, 0x00, 0x01, 0x85, 0xCF], // read voltage display
+        &[0x01, 0x03, 0x00, 0x11, 0x00, 0x01, 0xD4, 0x0F], // read current display
+        &[0x01, 0x03, 0x00, 0x12, 0x00, 0x02, 0x64, 0x0E], // read power display, 2 words
+        &[0x01, 0x03, 0x00, 0x02, 0x00, 0x01, 0x25, 0xCA], // read protection status
+        &[0x01, 0x03, 0x99, 0x99, 0x00, 0x01, 0x7A, 0xB9], // read comm address
+        &[0x01, 0x03, 0x00, 0x20, 0x00, 0x01, 0x85, 0xC0], // read OVP
+        &[0x01, 0x03, 0x00, 0x21, 0x00, 0x01, 0xD4, 0x00], // read OCP
+        &[0x01, 0x03, 0x00, 0x22, 0x00, 0x02, 0x64, 0x01], // read OPP, 2 words
+        // SetOpp(61.0): high word, low word, then the snapshot
+        &[0x01, 0x06, 0x00, 0x22, 0x00, 0x00, 0x29, 0xC0], // write OPP high word = 0
+        &[0x01, 0x06, 0x00, 0x23, 0x17, 0xD4, 0x77, 0xAF], // write OPP low word = 6100
+        &[0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0xD5, 0xCA], // read output
+        &[0x01, 0x03, 0x00, 0x30, 0x00, 0x01, 0x84, 0x05], // read voltage setpoint
+        &[0x01, 0x03, 0x00, 0x31, 0x00, 0x01, 0xD5, 0xC5], // read current setpoint
+        &[0x01, 0x03, 0x00, 0x10, 0x00, 0x01, 0x85, 0xCF], // read voltage display
+        &[0x01, 0x03, 0x00, 0x11, 0x00, 0x01, 0xD4, 0x0F], // read current display
+        &[0x01, 0x03, 0x00, 0x12, 0x00, 0x02, 0x64, 0x0E], // read power display, 2 words
+        &[0x01, 0x03, 0x00, 0x02, 0x00, 0x01, 0x25, 0xCA], // read protection status
+        &[0x01, 0x03, 0x99, 0x99, 0x00, 0x01, 0x7A, 0xB9], // read comm address
+        &[0x01, 0x03, 0x00, 0x20, 0x00, 0x01, 0x85, 0xC0], // read OVP
+        &[0x01, 0x03, 0x00, 0x21, 0x00, 0x01, 0xD4, 0x00], // read OCP
+        &[0x01, 0x03, 0x00, 0x22, 0x00, 0x02, 0x64, 0x01], // read OPP, 2 words
+        // SavePreset(M4, 12.0 V / 2.0 A), then the full read
+        &[0x01, 0x06, 0x10, 0x30, 0x04, 0xB0, 0x8E, 0x71], // write M4 voltage = 1200
+        &[0x01, 0x06, 0x10, 0x31, 0x07, 0xD0, 0xDF, 0x69], // write M4 current = 2000
+        &[0x01, 0x03, 0x00, 0x03, 0x00, 0x01, 0x74, 0x0A], // read model
+        &[0x01, 0x03, 0x88, 0x04, 0x00, 0x01, 0xEE, 0x6B], // read buzzer
+        &[0x01, 0x03, 0x10, 0x00, 0x00, 0x02, 0xC0, 0xCB], // read M1, 2 words
+        &[0x01, 0x03, 0x10, 0x10, 0x00, 0x02, 0xC1, 0x0E], // read M2, 2 words
+        &[0x01, 0x03, 0x10, 0x20, 0x00, 0x02, 0xC1, 0x01], // read M3, 2 words
+        &[0x01, 0x03, 0x10, 0x30, 0x00, 0x02, 0xC0, 0xC4], // read M4, 2 words
+        &[0x01, 0x03, 0x10, 0x40, 0x00, 0x02, 0xC1, 0x1F], // read M5, 2 words
+        &[0x01, 0x03, 0x10, 0x50, 0x00, 0x02, 0xC0, 0xDA], // read M6, 2 words
+        &[0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0xD5, 0xCA], // read output
+        &[0x01, 0x03, 0x00, 0x30, 0x00, 0x01, 0x84, 0x05], // read voltage setpoint
+        &[0x01, 0x03, 0x00, 0x31, 0x00, 0x01, 0xD5, 0xC5], // read current setpoint
+        &[0x01, 0x03, 0x00, 0x10, 0x00, 0x01, 0x85, 0xCF], // read voltage display
+        &[0x01, 0x03, 0x00, 0x11, 0x00, 0x01, 0xD4, 0x0F], // read current display
+        &[0x01, 0x03, 0x00, 0x12, 0x00, 0x02, 0x64, 0x0E], // read power display, 2 words
+        &[0x01, 0x03, 0x00, 0x02, 0x00, 0x01, 0x25, 0xCA], // read protection status
+        &[0x01, 0x03, 0x99, 0x99, 0x00, 0x01, 0x7A, 0xB9], // read comm address
+        &[0x01, 0x03, 0x00, 0x20, 0x00, 0x01, 0x85, 0xC0], // read OVP
+        &[0x01, 0x03, 0x00, 0x21, 0x00, 0x01, 0xD4, 0x00], // read OCP
+        &[0x01, 0x03, 0x00, 0x22, 0x00, 0x02, 0x64, 0x01], // read OPP, 2 words
+        // RecallPreset(M3): read M3, set V and I, then the full read
+        &[0x01, 0x03, 0x10, 0x20, 0x00, 0x02, 0xC1, 0x01], // read M3, 2 words
+        &[0x01, 0x06, 0x00, 0x30, 0x03, 0x84, 0x89, 0x56], // write voltage setpoint = 900
+        &[0x01, 0x06, 0x00, 0x31, 0x03, 0xE8, 0xD8, 0xBB], // write current setpoint = 1000
+        &[0x01, 0x03, 0x00, 0x03, 0x00, 0x01, 0x74, 0x0A], // read model
+        &[0x01, 0x03, 0x88, 0x04, 0x00, 0x01, 0xEE, 0x6B], // read buzzer
+        &[0x01, 0x03, 0x10, 0x00, 0x00, 0x02, 0xC0, 0xCB], // read M1, 2 words
+        &[0x01, 0x03, 0x10, 0x10, 0x00, 0x02, 0xC1, 0x0E], // read M2, 2 words
+        &[0x01, 0x03, 0x10, 0x20, 0x00, 0x02, 0xC1, 0x01], // read M3, 2 words
+        &[0x01, 0x03, 0x10, 0x30, 0x00, 0x02, 0xC0, 0xC4], // read M4, 2 words
+        &[0x01, 0x03, 0x10, 0x40, 0x00, 0x02, 0xC1, 0x1F], // read M5, 2 words
+        &[0x01, 0x03, 0x10, 0x50, 0x00, 0x02, 0xC0, 0xDA], // read M6, 2 words
+        &[0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0xD5, 0xCA], // read output
+        &[0x01, 0x03, 0x00, 0x30, 0x00, 0x01, 0x84, 0x05], // read voltage setpoint
+        &[0x01, 0x03, 0x00, 0x31, 0x00, 0x01, 0xD5, 0xC5], // read current setpoint
+        &[0x01, 0x03, 0x00, 0x10, 0x00, 0x01, 0x85, 0xCF], // read voltage display
+        &[0x01, 0x03, 0x00, 0x11, 0x00, 0x01, 0xD4, 0x0F], // read current display
+        &[0x01, 0x03, 0x00, 0x12, 0x00, 0x02, 0x64, 0x0E], // read power display, 2 words
+        &[0x01, 0x03, 0x00, 0x02, 0x00, 0x01, 0x25, 0xCA], // read protection status
+        &[0x01, 0x03, 0x99, 0x99, 0x00, 0x01, 0x7A, 0xB9], // read comm address
+        &[0x01, 0x03, 0x00, 0x20, 0x00, 0x01, 0x85, 0xC0], // read OVP
+        &[0x01, 0x03, 0x00, 0x21, 0x00, 0x01, 0xD4, 0x00], // read OCP
+        &[0x01, 0x03, 0x00, 0x22, 0x00, 0x02, 0x64, 0x01], // read OPP, 2 words
+        // SetBuzzer(false), then the full read
+        &[0x01, 0x06, 0x88, 0x04, 0x00, 0x00, 0xE3, 0xAB], // write buzzer = 0
+        &[0x01, 0x03, 0x00, 0x03, 0x00, 0x01, 0x74, 0x0A], // read model
+        &[0x01, 0x03, 0x88, 0x04, 0x00, 0x01, 0xEE, 0x6B], // read buzzer
+        &[0x01, 0x03, 0x10, 0x00, 0x00, 0x02, 0xC0, 0xCB], // read M1, 2 words
+        &[0x01, 0x03, 0x10, 0x10, 0x00, 0x02, 0xC1, 0x0E], // read M2, 2 words
+        &[0x01, 0x03, 0x10, 0x20, 0x00, 0x02, 0xC1, 0x01], // read M3, 2 words
+        &[0x01, 0x03, 0x10, 0x30, 0x00, 0x02, 0xC0, 0xC4], // read M4, 2 words
+        &[0x01, 0x03, 0x10, 0x40, 0x00, 0x02, 0xC1, 0x1F], // read M5, 2 words
+        &[0x01, 0x03, 0x10, 0x50, 0x00, 0x02, 0xC0, 0xDA], // read M6, 2 words
+        &[0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0xD5, 0xCA], // read output
+        &[0x01, 0x03, 0x00, 0x30, 0x00, 0x01, 0x84, 0x05], // read voltage setpoint
+        &[0x01, 0x03, 0x00, 0x31, 0x00, 0x01, 0xD5, 0xC5], // read current setpoint
+        &[0x01, 0x03, 0x00, 0x10, 0x00, 0x01, 0x85, 0xCF], // read voltage display
+        &[0x01, 0x03, 0x00, 0x11, 0x00, 0x01, 0xD4, 0x0F], // read current display
+        &[0x01, 0x03, 0x00, 0x12, 0x00, 0x02, 0x64, 0x0E], // read power display, 2 words
+        &[0x01, 0x03, 0x00, 0x02, 0x00, 0x01, 0x25, 0xCA], // read protection status
+        &[0x01, 0x03, 0x99, 0x99, 0x00, 0x01, 0x7A, 0xB9], // read comm address
+        &[0x01, 0x03, 0x00, 0x20, 0x00, 0x01, 0x85, 0xC0], // read OVP
+        &[0x01, 0x03, 0x00, 0x21, 0x00, 0x01, 0xD4, 0x00], // read OCP
+        &[0x01, 0x03, 0x00, 0x22, 0x00, 0x02, 0x64, 0x01], // read OPP, 2 words
+    ];
 
     /// The driver's requests for the five writes the pinned sequence leaves out: the output on
     /// and off, the current 1.234 A, OVP 14.5 V and OCP 2.75 A (pasted from their first run).
@@ -33,11 +202,155 @@ mod tests {
         &[0x01, 0x06, 0x00, 0x21, 0x01, 0x13, 0x99, 0x9D], // write OCP = 275
     ];
 
+    const fn format(resolution: f64, step: f64, decimals: usize) -> FieldFormat {
+        FieldFormat {
+            resolution,
+            step,
+            decimals,
+        }
+    }
+
+    const fn number(
+        default: u64,
+        min: u64,
+        max: u64,
+        speed: f64,
+        suffix: &'static str,
+    ) -> ParamKind {
+        ParamKind::Number {
+            default,
+            min,
+            max,
+            speed,
+            suffix,
+        }
+    }
+
+    /// The `INFO` of the hand-written driver, value by value.
+    const HM310T_INFO: SupplyInfo = SupplyInfo {
+        limits: Limits {
+            voltage: 30.0,
+            current: 10.0,
+            power: 300.0,
+        },
+        limits_reported: false,
+        fields: [
+            format(0.01, 0.1, 2),
+            format(0.001, 0.01, 3),
+            format(0.01, 0.1, 2),
+            format(0.01, 0.01, 2),
+            format(0.01, 1.0, 2),
+        ],
+        missing: &[],
+        readout_decimals: [2, 3, 3],
+        slots: 6,
+        has_regulation: false,
+        has_totals: false,
+        has_buzzer: true,
+        has_trips: true,
+        protection_rows: &[],
+        device_rows: &[
+            InfoRow {
+                label: "Model",
+                cut: false,
+            },
+            InfoRow {
+                label: "Comm address",
+                cut: false,
+            },
+        ],
+        connection: &[
+            Param {
+                key: "port",
+                label: "Port",
+                kind: ParamKind::Port,
+                beside: false,
+            },
+            Param {
+                key: "baud",
+                label: "Baud",
+                kind: number(9_600, 1_200, 115_200, 1.0, ""),
+                beside: false,
+            },
+            Param {
+                key: "slave",
+                label: "Slave",
+                kind: number(1, 1, 247, 1.0, ""),
+                beside: true,
+            },
+            Param {
+                key: "timeout_ms",
+                label: "Timeout",
+                kind: number(400, 100, 5_000, 10.0, " ms"),
+                beside: false,
+            },
+        ],
+        usb_ids: None,
+        connection_hint: None,
+        note: Some("HM310T: OPP and protection decoding are provisional"),
+    };
+
+    /// A copy of `clamp_and_encode` of the hand-written driver, with its `validate_and_clamp`:
+    /// the register value it wrote for `value`, `None` where it refused the value.
+    fn todays_encode(value: f32, limit: f32, scale: f32) -> Option<u16> {
+        if !value.is_finite() || value.is_sign_negative() {
+            return None;
+        }
+        let clamped = value.min(limit);
+        let encoded = (clamped * scale).round();
+        if encoded < 0.0 || encoded > u16::MAX as f32 {
+            return None;
+        }
+        Some(encoded as u16)
+    }
+
+    /// What the page got from a read of `DEMO_REGISTERS` through the hand-written driver: its demo
+    /// snapshot, as the `f32` the driver read.
+    fn todays_page() -> SupplyData {
+        let f = f64::from;
+        let presets = [
+            (3.3_f32, 1.0_f32),
+            (5.0, 2.0),
+            (9.0, 1.0),
+            (12.0, 2.0),
+            (15.0, 1.5),
+            (24.0, 1.0),
+        ];
+        SupplyData {
+            output_on: true,
+            voltage: f(12.0_f32),
+            current: f(0.482_f32),
+            power: f(5.784_f32),
+            values: [12.0_f32, 2.0, 13.0, 2.5, 60.0].map(f64::from),
+            presets: presets.map(|(volts, amps)| (f(volts), f(amps))).to_vec(),
+            trips: Vec::new(),
+            regulation: None,
+            limits: Limits {
+                voltage: 30.0,
+                current: 10.0,
+                power: 300.0,
+            },
+            totals: None,
+            buzzer: Some(true),
+            protection_values: Vec::new(),
+            device_values: vec!["3010".to_string(), "1".to_string()],
+        }
+    }
+
     type Log = Arc<Mutex<Vec<Vec<u8>>>>;
 
+    /// The HM310T's entry in the device list.
+    fn supply() -> &'static SupplyEntry {
+        let supply = find(ID).and_then(|entry| entry.kind.supply());
+        supply.unwrap_or_else(|| panic!("{ID} is no supply of the list"))
+    }
+
+    /// The profile the device list runs the HM310T from.
     fn profile() -> &'static Profile {
-        let profile = Profile::load("hanmatek-hm310t", PROFILE);
-        profile.unwrap_or_else(|problems| panic!("{problems:#?}"))
+        match supply().source {
+            Source::Profile(profile) => profile,
+            source => panic!("{ID} runs from no profile: {source:?}"),
+        }
     }
 
     /// What `log` holds since the last call, which empties it.
@@ -53,14 +366,6 @@ mod tests {
         (Box::new(supply), log)
     }
 
-    /// The driver behind the supply contract over `device`, without the probe of its connect,
-    /// and the log of its requests.
-    fn by_driver(device: FakeModbusDevice) -> (Box<dyn SupplyDriver>, Log) {
-        let log = Arc::clone(&device.log);
-        let device = HanmatekHm310t::new(device, SLAVE, TIMEOUT);
-        (Box::new(Hm310tSupply::new(device)), log)
-    }
-
     /// `DEMO_REGISTERS` with `changes`.
     fn registers(changes: &[(u16, u16)]) -> Vec<(u16, u16)> {
         let mut registers: BTreeMap<u16, u16> = DEMO_REGISTERS.iter().copied().collect();
@@ -68,9 +373,8 @@ mod tests {
         registers.into_iter().collect()
     }
 
-    /// The sequence of `the_hm310t_contract_sends_the_pinned_requests`: the full read after
-    /// connect, one poll, two values with a fast read back, then store, recall and buzzer with a
-    /// full one.
+    /// The sequence of `HM310T_REQUESTS` after the probe: the full read after connect, one poll,
+    /// two values with a fast read back, then store, recall and buzzer with a full one.
     fn pinned_sequence(supply: &mut dyn SupplyDriver) {
         supply.read(Depth::Full).unwrap();
         supply.read(Depth::Fast).unwrap();
@@ -107,10 +411,18 @@ mod tests {
         writes.map(<[u8]>::to_vec).collect()
     }
 
-    /// `requests`, today's requests of the pinned sequence, as the profile sends them: without
-    /// the first, the probe of `HanmatekHm310t::connect` (a read of the output); without the read
-    /// of the comm address in each fast part; with that read right after each read of the model,
-    /// the first info row of a full read.
+    /// The requests of single-register writes of each `(register, value)`, in order.
+    fn write_requests(writes: &[(u16, u16)]) -> Vec<Vec<u8>> {
+        let requests = writes
+            .iter()
+            .map(|&(register, value)| build_write_single_request(SLAVE, register, value));
+        requests.collect()
+    }
+
+    /// `requests`, the driver's requests of the pinned sequence, as the profile sends them:
+    /// without the first, the probe of the driver's connect (a read of the output); without the
+    /// read of the comm address in each fast part; with that read right after each read of the
+    /// model, the first info row of a full read.
     fn accepted(requests: &[&[u8]]) -> Vec<Vec<u8>> {
         let probe = build_read_request(SLAVE, 0x0001, 1);
         let model = build_read_request(SLAVE, 0x0003, 1);
@@ -131,15 +443,37 @@ mod tests {
     }
 
     #[test]
-    fn the_profile_describes_what_the_driver_is() {
-        let profile = profile();
-        assert_eq!(*profile.info(), hanmatek::INFO);
-        let texts = |entry: &DeviceEntry| {
-            let status = entry.status;
-            (entry.id, entry.name, entry.maker, entry.transport, status)
-        };
-        let entry = profile_entry(profile, None);
-        assert_eq!(texts(&entry), texts(&hanmatek::ENTRY));
+    fn the_profile_describes_what_the_driver_was() {
+        let entry = find(ID).unwrap();
+        let texts = (entry.id, entry.name, entry.maker, entry.transport);
+        assert_eq!(texts, (ID, "HM310T", "Hanmatek", "USB serial, Modbus RTU"));
+        assert_eq!(entry.status, Status::Verified);
+        assert_eq!(*profile().info(), HM310T_INFO);
+        assert!(std::ptr::eq(supply().info, profile().info()));
+        // What builds before the device list knew it by.
+        let legacy = entry.legacy.expect("the HM310T's legacy");
+        assert_eq!((legacy.tabs, legacy.alias), (&["Hanmatek"][..], "hanmatek"));
+        assert_eq!(
+            legacy.keys,
+            [
+                ("port", "hanmatek_port"),
+                ("baud", "hanmatek_baud"),
+                ("slave", "hanmatek_slave"),
+                ("timeout_ms", "hanmatek_timeout_ms"),
+            ]
+        );
+        // The defaults are those of today's settings.
+        let settings = AppSettings::default();
+        let defaults = profile().info().defaults();
+        assert_eq!(defaults.port, settings.hanmatek_port);
+        let numbers = [
+            ("baud", u64::from(settings.hanmatek_baud)),
+            ("slave", u64::from(settings.hanmatek_slave)),
+            ("timeout_ms", settings.hanmatek_timeout_ms),
+        ];
+        for (key, value) in numbers {
+            assert_eq!(defaults.number(key), Some(value), "{key}");
+        }
     }
 
     #[test]
@@ -148,9 +482,8 @@ mod tests {
         assert_eq!(today.len(), 8);
         assert_eq!(writes(&profile_requests()), today);
 
-        // The five writes the sequence leaves out, through the profile and through the driver's
-        // own methods, each on a fake of its own.
-        let (mut supply, profile_log) = by_profile(FakeModbusDevice::new(SLAVE, DEMO_REGISTERS));
+        // The five writes the sequence leaves out.
+        let (mut supply, log) = by_profile(FakeModbusDevice::new(SLAVE, DEMO_REGISTERS));
         for write in [
             Write::Output(true),
             Write::Output(false),
@@ -160,27 +493,16 @@ mod tests {
         ] {
             supply.write(write).unwrap();
         }
-        let device = FakeModbusDevice::new(SLAVE, DEMO_REGISTERS);
-        let driver_log = Arc::clone(&device.log);
-        let mut device = HanmatekHm310t::new(device, SLAVE, TIMEOUT);
-        device.set_output_enabled(true).unwrap();
-        device.set_output_enabled(false).unwrap();
-        device.set_current_setpoint(1.234).unwrap();
-        device.set_ovp(14.5).unwrap();
-        device.set_ocp(2.75).unwrap();
-
-        let (by_profile, by_driver) = (taken(&profile_log), taken(&driver_log));
-        assert_eq!(by_profile, by_driver);
-        assert_eq!(by_driver, HM310T_WRITES);
+        assert_eq!(taken(&log), HM310T_WRITES);
     }
 
     #[test]
     fn the_reads_differ_only_as_accepted() {
         let probe = build_read_request(SLAVE, 0x0001, 1);
         assert_eq!(probe, [0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0xD5, 0xCA]);
-        // Today's requests: the probe, then 7 fast parts (the 3 fast reads and the end of the 4
-        // full reads), each with one read of the comm address, and one read of the model in
-        // each full read.
+        // The driver's requests: the probe, then 7 fast parts (the 3 fast reads and the end of
+        // the 4 full reads), each with one read of the comm address, and one read of the model
+        // in each full read.
         let comm_address = build_read_request(SLAVE, 0x9999, 1);
         let model = build_read_request(SLAVE, 0x0003, 1);
         let count = |request: &[u8]| HM310T_REQUESTS.iter().filter(|&&r| r == request).count();
@@ -211,59 +533,82 @@ mod tests {
             let base = 0x1000 + 0x10 * slot;
             at_limits.extend([(base, 3_000), (base + 1, 10_000)]);
         }
-        // Each case: its registers and the one the fake refuses, if any.
+        let page = todays_page();
+        let labels = |labels: &[&str]| labels.iter().map(|label| label.to_string()).collect();
+        // Each case: its registers, the one the fake refuses, if any, and what the page got.
         let cases = [
-            ("the demo", registers(&[]), None),
-            ("the output off", registers(&[(0x0001, 0)]), None),
-            ("every trip", registers(&[(0x0002, 0b1_1111)]), None),
-            ("bit 5", registers(&[(0x0002, 0b10_0000)]), None),
-            ("at the limits", registers(&at_limits), None),
-            ("the buzzer refused", registers(&[]), Some(0x8804)),
+            ("the demo", registers(&[]), None, page.clone()),
+            (
+                "the output off",
+                registers(&[(0x0001, 0)]),
+                None,
+                SupplyData {
+                    output_on: false,
+                    ..page.clone()
+                },
+            ),
+            (
+                "every trip",
+                registers(&[(0x0002, 0b1_1111)]),
+                None,
+                SupplyData {
+                    trips: labels(&["OVP", "OCP", "OPP", "OTP", "SCP"]),
+                    ..page.clone()
+                },
+            ),
+            (
+                "bit 5",
+                registers(&[(0x0002, 0b10_0000)]),
+                None,
+                SupplyData {
+                    trips: labels(&["UNKNOWN"]),
+                    ..page.clone()
+                },
+            ),
+            (
+                "at the limits",
+                registers(&at_limits),
+                None,
+                SupplyData {
+                    voltage: 30.0,
+                    current: 10.0,
+                    power: 300.0,
+                    values: [30.0, 10.0, 30.0, 10.0, 300.0],
+                    presets: vec![(30.0, 10.0); 6],
+                    ..page.clone()
+                },
+            ),
+            (
+                "the buzzer refused",
+                registers(&[]),
+                Some(0x8804),
+                SupplyData {
+                    buzzer: None,
+                    ..page.clone()
+                },
+            ),
         ];
         let info = profile().info();
-        for (case, registers, refused) in cases {
-            let refused = refused.as_slice();
-            let device = || FakeModbusDevice::new(SLAVE, &registers).refusing(refused);
-            let (mut driver, _) = by_driver(device());
-            let (mut supply, _) = by_profile(device());
+        for (case, registers, refused, expected) in cases {
+            let device = FakeModbusDevice::new(SLAVE, &registers).refusing(refused.as_slice());
+            let (mut supply, _) = by_profile(device);
 
             let full = supply.read(Depth::Full).unwrap();
-            assert_eq!(full, driver.read(Depth::Full).unwrap(), "{case}: full");
+            assert_eq!(full, expected, "{case}: full");
             let fast = supply.read(Depth::Fast).unwrap();
-            assert_eq!(fast, driver.read(Depth::Fast).unwrap(), "{case}: fast");
+            assert_eq!(fast, expected, "{case}: fast");
             for field in SupplyField::ALL {
                 let spec = info.field_spec(field, full.limits);
-                let today = hanmatek::INFO.field_spec(field, full.limits);
+                let today = HM310T_INFO.field_spec(field, full.limits);
                 assert_eq!(spec, today, "{case}: {field:?}");
             }
-
-            // What makes the case, so that two reads that both missed it cannot pass.
-            let made = match case {
-                "the output off" => !full.output_on,
-                "every trip" => full.trips == ["OVP", "OCP", "OPP", "OTP", "SCP"],
-                "bit 5" => full.trips == ["UNKNOWN"],
-                "at the limits" => {
-                    (full.voltage, full.current, full.power) == (30.0, 10.0, 300.0)
-                        && full.values == [30.0, 10.0, 30.0, 10.0, 300.0]
-                        && full.presets == [(30.0, 10.0); 6]
-                }
-                "the buzzer refused" => (full.buzzer, fast.buzzer) == (None, None),
-                _ => full.output_on && full.trips.is_empty() && full.buzzer == Some(true),
-            };
-            assert!(made, "{case}: {full:?}");
         }
     }
 
     #[test]
     fn the_comm_address_above_255_is_shown_now() {
+        // The driver refused this read: "unsupported communication address value 300".
         let registers = registers(&[(0x9999, 300)]);
-        let (mut driver, _) = by_driver(FakeModbusDevice::new(SLAVE, &registers));
-        let error = driver.read(Depth::Full).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "unsupported communication address value 300"
-        );
-
         let (mut supply, _) = by_profile(FakeModbusDevice::new(SLAVE, &registers));
         let data = supply.read(Depth::Full).unwrap();
         assert_eq!(data.device_values, ["3010", "300"]);
@@ -281,84 +626,144 @@ mod tests {
         values
     }
 
+    /// The refusal of `value` for the field `key`, as the driver worded it.
+    fn refusal(key: &str, value: f64) -> SupplyError {
+        let value = value as f32;
+        SupplyError(format!(
+            "invalid {key} value {value}: expected a finite, non-negative number"
+        ))
+    }
+
     #[test]
     fn every_value_the_page_can_send_encodes_as_before() {
-        let file = &profile().file;
-        let info = &hanmatek::INFO;
-        let (mut driver, driver_log) = by_driver(FakeModbusDevice::new(SLAVE, DEMO_REGISTERS));
-        let (mut supply, profile_log) = by_profile(FakeModbusDevice::new(SLAVE, DEMO_REGISTERS));
-        // Sends `write` to both: the same requests and the same answer, a value or a refusal.
-        // True if both refused.
-        let mut refused = |write: Write| {
-            let today = driver.write(write);
-            let sent = taken(&driver_log);
-            let answer = supply.write(write);
-            assert_eq!(taken(&profile_log), sent, "{write:?}");
-            assert_eq!(answer, today, "{write:?}");
-            answer.is_err()
-        };
+        let (mut supply, log) = by_profile(FakeModbusDevice::new(SLAVE, DEMO_REGISTERS));
 
-        let scales = file
-            .set
-            .values()
-            .map(|(_, value)| value.map(|value| value.scale));
-        for (field, size) in SupplyField::ALL
-            .into_iter()
-            .zip([36_008, 20_007, 6_007, 2_007, 60_007])
-        {
-            let spec = info.field_spec(field, info.limits);
-            let scale = scales[field.index()].unwrap();
-            let mut values = sweep(spec.max, scale, spec.resolution);
+        // Each field: its register (the high word's if it has two), its words, the driver's limit
+        // and scale, the resolution the page steps in, and the number of values swept.
+        let fields = [
+            (SupplyField::Voltage, 0x0030, 1, 30.0_f32, 100, 0.01, 36_008),
+            (SupplyField::Current, 0x0031, 1, 10.0, 1_000, 0.001, 20_007),
+            (SupplyField::Ovp, 0x0020, 1, 30.0, 100, 0.01, 6_007),
+            (SupplyField::Ocp, 0x0021, 1, 10.0, 100, 0.01, 2_007),
+            (SupplyField::Opp, 0x0022, 2, 300.0, 100, 0.01, 60_007),
+        ];
+        for (field, register, words, limit, scale, resolution, size) in fields {
+            let mut values = sweep(f64::from(limit), scale, resolution);
             if field == SupplyField::Voltage {
                 values.extend((0..=30_000).map(|k| f64::from(k) / 1_000.0));
             }
             assert_eq!(values.len(), size, "{field:?}");
-            let refusals = values
-                .iter()
-                .filter(|&&value| refused(Write::Set(field, value)))
-                .count();
+            let mut refusals = 0;
+            for value in values {
+                let answer = supply.write(Write::Set(field, value));
+                let sent = taken(&log);
+                match todays_encode(value as f32, limit, scale as f32) {
+                    Some(counts) => {
+                        // The OPP's counts fit its low word (300 W is 30000): the driver wrote
+                        // the high word 0, then them.
+                        let writes = match words {
+                            2 => vec![(register, 0), (register + 1, counts)],
+                            _ => vec![(register, counts)],
+                        };
+                        assert_eq!(sent, write_requests(&writes), "{field:?} {value}");
+                        // The value written, at most the limit.
+                        let written = f64::from(value as f32).min(f64::from(limit));
+                        let answer = answer.unwrap_or_else(|e| panic!("{field:?} {value}: {e}"));
+                        assert_eq!(answer, Written::Value(written), "{field:?} {value}");
+                    }
+                    None => {
+                        refusals += 1;
+                        assert!(sent.is_empty(), "{field:?} {value}: {sent:02X?}");
+                        let refused = refusal(field.key(), value);
+                        assert_eq!(answer, Err(refused), "{field:?} {value}");
+                    }
+                }
+            }
             // -0, -0.01 and NaN.
             assert_eq!(refusals, 3, "{field:?}");
         }
 
-        let presets = file.presets.as_ref().unwrap();
-        let fields = [SupplyField::Voltage, SupplyField::Current];
-        let preset_values = [&presets.voltage, &presets.current];
-        for ((field, value), size) in fields.into_iter().zip(preset_values).zip([6_007, 20_007]) {
-            let spec = info.field_spec(field, info.limits);
-            let values = sweep(spec.max, value.scale, spec.resolution);
+        // Each value of a preset: the driver's limit and scale, the resolution and the number of
+        // values swept; each slot in turn, the slot's other value one within the limits.
+        let presets = [
+            (SupplyField::Voltage, 30.0_f32, 100, 0.01, 6_007),
+            (SupplyField::Current, 10.0, 1_000, 0.001, 20_007),
+        ];
+        for (field, limit, scale, resolution, size) in presets {
+            let values = sweep(f64::from(limit), scale, resolution);
             assert_eq!(values.len(), size, "preset {field:?}");
-            // Each slot in turn; the other value of the slot is one within the limits.
-            let refusals = values.into_iter().enumerate().filter(|&(index, value)| {
+            let mut refusals = 0;
+            for (index, value) in values.into_iter().enumerate() {
                 let slot = u8::try_from(index % 6).unwrap();
-                let store = match field {
-                    SupplyField::Voltage => Write::Store {
-                        slot,
-                        voltage: value,
-                        current: 1.0,
-                    },
-                    _ => Write::Store {
-                        slot,
-                        voltage: 5.0,
-                        current: value,
-                    },
+                let (voltage, current, key) = match field {
+                    SupplyField::Voltage => (value, 1.0, "preset_voltage"),
+                    _ => (5.0, value, "preset_current"),
                 };
-                refused(store)
-            });
-            assert_eq!(refusals.count(), 3, "preset {field:?}");
+                let store = Write::Store {
+                    slot,
+                    voltage,
+                    current,
+                };
+                let answer = supply.write(store);
+                let sent = taken(&log);
+                let counts = (
+                    todays_encode(voltage as f32, 30.0, 100.0),
+                    todays_encode(current as f32, 10.0, 1_000.0),
+                );
+                match counts {
+                    (Some(voltage), Some(current)) => {
+                        let base = 0x1000 + 0x10 * u16::from(slot);
+                        let writes = [(base, voltage), (base + 1, current)];
+                        assert_eq!(sent, write_requests(&writes), "{store:?}");
+                        assert_eq!(answer, Ok(Written::Done), "{store:?}");
+                    }
+                    _ => {
+                        refusals += 1;
+                        assert!(sent.is_empty(), "{store:?}: {sent:02X?}");
+                        assert_eq!(answer, Err(refusal(key, value)), "{store:?}");
+                    }
+                }
+            }
+            assert_eq!(refusals, 3, "preset {field:?}");
         }
     }
 
     #[test]
     fn the_demo_is_todays() {
-        let demo = profile().demo();
-        let today = hanmatek::demo::demo();
-        assert_eq!((demo.port, demo.wide_port), (today.port, today.wide_port));
-        assert_eq!(demo.data, today.data);
-        assert_eq!(demo.wide, today.wide);
-        assert_eq!(demo.trip, today.trip);
-        assert_eq!(demo.mixed, today.mixed);
+        let demo = supply().demo();
+        assert_eq!(
+            (demo.port, demo.wide_port),
+            ("/dev/cu.usbserial-1420", "/dev/cu.usbserial-A50285BI")
+        );
+        let page = todays_page();
+        assert_eq!(demo.data, page);
+        // Every reading, set value and preset at its limit; the trips as in the demo, none.
+        let wide = SupplyData {
+            voltage: 30.0,
+            current: 10.0,
+            power: 300.0,
+            values: [30.0, 10.0, 30.0, 10.0, 300.0],
+            presets: vec![(30.0, 10.0); 6],
+            ..page
+        };
+        assert_eq!(demo.wide, wide);
+        assert_eq!(demo.trip, ["OVP", "OCP", "OPP", "OTP", "SCP"]);
+        assert_eq!(demo.mixed, None, "disconnected in the mixed demo");
+
+        // The curve of the trend: 12 V; 0.3 A, then 0.482 A from 40 % of the 15 minutes on.
+        let today = |share: f64, n: f64| {
+            let load = if share < 0.4 { 0.300 } else { 0.482 };
+            (
+                12.0 + 0.002 * (n * 1.3).sin(),
+                load + 0.003 * (n * 0.7).sin(),
+            )
+        };
         assert_eq!(demo.history.len(), 1_800);
-        assert_eq!(demo.history, today.history);
+        for n in [0.0_f64, 1.0, 718.0, 719.0, 720.0, 1799.0] {
+            let sample = demo.history[n as usize];
+            let shown = (sample.voltage, sample.current);
+            assert_eq!(shown, today(n / 1799.0, n), "{n}");
+        }
+        assert_eq!(demo.history, history(today));
     }
 }
