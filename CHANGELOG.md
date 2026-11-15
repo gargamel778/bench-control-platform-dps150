@@ -1,6 +1,20 @@
 # Changelog
 ## 2026-11-15
 
+### One supply instrument per supply
+
+- The Logs page and the status bar name a supply by its device id,
+  `hanmatek-hm310t` and `fnirsi-ips3608`, were `hanmatek` and `fnirsi`; the
+  oscilloscope keeps `rigol`, the FNB58 `fnb58`. The Logs page cuts no
+  source: the space for it grows with the widest one.
+- Connect without a port logs "Choose a serial port for the HM310T first."
+  and "Choose a serial port for the IPS3608 first.", were "Choose a Hanmatek
+  serial port first." and "Choose an IPS3608 serial port first.".
+- The app keeps each supply's state, worker handle and connection settings in
+  one supply instrument (`src/app/supply.rs`), and each supply's demo data
+  comes from its device folder (`demo.rs`). `settings.toml` keeps its keys
+  and values.
+
 ### The device list
 
 - `src/devices/mod.rs` lists the devices, one entry per device folder. The

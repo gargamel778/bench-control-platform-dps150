@@ -9,12 +9,12 @@ use eframe::egui::{
     UiBuilder, pos2, vec2,
 };
 
+use super::kind::SupplyKind;
 use super::layout::{self, Size};
 use super::setpoint;
 use super::values;
-use super::{NOT_CONNECTED, ui_of};
+use super::{NOT_CONNECTED, act, inst, ui_of};
 use crate::app::BenchControlApp;
-use crate::app::supplies::SupplyKind;
 use crate::kinds::supply::{Regulation, SupplyAction, SupplyData, SupplyField};
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, DigitSlot, tip};
@@ -94,8 +94,9 @@ struct Measure {
 }
 
 pub fn model(app: &BenchControlApp, kind: SupplyKind) -> ReadoutsModel {
-    let data = app.supply_data(kind);
-    let live = app.supply_live(kind);
+    let supply = inst(app, kind);
+    let data = supply.data.clone();
+    let live = supply.live();
     // Lamps and the amber bar only while the output of a live supply is on (deviation 13).
     let mode = data
         .as_ref()
@@ -463,7 +464,7 @@ fn output_switch(
     model: &ReadoutsModel,
 ) {
     let p = palette();
-    let live = app.supply_live(kind);
+    let live = inst(app, kind).live();
     let rect = column.shrink(OUTPUT_INSET);
     let name = "supply.output";
     let mut response = ui.interact(rect, controls::id(name), Sense::CLICK);
@@ -512,18 +513,18 @@ fn output_switch(
     if !response.clicked() || !live {
         return;
     }
-    let Some(data) = app.supply_data(kind) else {
+    let Some(output_on) = inst(app, kind).data.as_ref().map(|data| data.output_on) else {
         return;
     };
     let now = ui.input(|input| input.time);
     let state = ui_of(app, kind);
-    let send = output_click(data.output_on, state.output_clicked, now);
+    let send = output_click(output_on, state.output_clicked, now);
     state.output_clicked = Some(now);
     if let Some(on) = send {
         if on {
             state.switched_on = Some(now);
         }
-        app.supply_act(kind, SupplyAction::Output(on));
+        act(app, kind, SupplyAction::Output(on));
     }
 }
 
@@ -643,12 +644,12 @@ mod tests {
     fn garbage(bench: &mut Bench, id: &str) {
         match id {
             HM => {
-                let hm = bench.app.hanmatek_data.as_mut().unwrap();
+                let hm = bench.inst_mut(HM).data.as_mut().unwrap();
                 hm.voltage = f64::from(655.35_f32);
                 hm.power = f64::from(123_456.79_f32);
             }
             IPS => {
-                let ips = bench.app.fnirsi_data.as_mut().unwrap();
+                let ips = bench.inst_mut(IPS).data.as_mut().unwrap();
                 ips.current = f64::from(-0.002_f32);
                 ips.voltage = f64::NAN;
                 ips.power = f64::INFINITY;
@@ -706,7 +707,7 @@ mod tests {
     }
 
     fn switched_on(bench: &Bench, id: &str) -> Option<f64> {
-        bench.app.console.supplies[kind_of(id).index()].switched_on
+        bench.inst(id).ui.switched_on
     }
 
     fn now(bench: &Bench) -> f64 {

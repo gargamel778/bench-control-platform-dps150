@@ -11,15 +11,14 @@ use egui_material_icons::icons::{ICON_POWER_SETTINGS_NEW, ICON_RECEIPT_LONG};
 use super::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_MEDIUM, UI_SEMIBOLD, palette};
 use super::widgets::{self, Chip, ChipKind, Dot};
 use crate::app::BenchControlApp;
-use crate::app::supplies::SupplyKind;
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::model::Fnb58Reading;
 use crate::devices::fnb58::recorder::RecordingStatus;
 use crate::devices::rigol::model::{
     MeasurementKind, RigolSnapshot, RunState, format_measurement_value, format_sample_rate,
 };
-use crate::devices::{self, DeviceEntry, Kind, fnb58, fnirsi, hanmatek, rigol};
-use crate::kinds::supply::{Regulation, SupplyAction, SupplyData};
+use crate::devices::{self, DeviceEntry, Kind, fnb58, rigol};
+use crate::kinds::supply::{Regulation, SupplyData, SupplyInfo};
 use crate::ui::console::format::compact_time;
 
 pub const TAB_BAR_HEIGHT: f32 = 52.0;
@@ -198,20 +197,17 @@ fn supply_values(data: &SupplyData, decimals: [usize; 3]) -> (Vec<Chip>, Vec<Str
     )
 }
 
-pub fn hanmatek_summary(connection: &ConnectionState, data: Option<&SupplyData>) -> TabSummary {
-    let decimals = SupplyKind::Hanmatek.info().readout_decimals;
+/// The tab of the supply `entry`: its trips, regulation mode and output, and its readings with
+/// the decimals of `info`.
+pub fn supply_summary(
+    entry: &'static DeviceEntry,
+    info: &SupplyInfo,
+    connection: &ConnectionState,
+    data: Option<&SupplyData>,
+) -> TabSummary {
+    let decimals = info.readout_decimals;
     summary(
-        &hanmatek::ENTRY,
-        connection,
-        NOT_CONNECTED,
-        data.map(|data| supply_values(data, decimals)),
-    )
-}
-
-pub fn fnirsi_summary(connection: &ConnectionState, data: Option<&SupplyData>) -> TabSummary {
-    let decimals = SupplyKind::Fnirsi.info().readout_decimals;
-    summary(
-        &fnirsi::ENTRY,
+        entry,
         connection,
         NOT_CONNECTED,
         data.map(|data| supply_values(data, decimals)),
@@ -274,7 +270,7 @@ enum Click {
     Act(AppTab, TabAction),
 }
 
-/// The summary of the tab of `entry`; `None` for a supply that has no page.
+/// The summary of the tab of `entry`; `None` for a supply without an instrument.
 fn entry_summary(app: &BenchControlApp, entry: &DeviceEntry) -> Option<TabSummary> {
     let summary = match &entry.kind {
         Kind::Scope => rigol_summary(&app.rigol_connection, app.rigol_snapshot.as_ref()),
@@ -284,27 +280,26 @@ fn entry_summary(app: &BenchControlApp, entry: &DeviceEntry) -> Option<TabSummar
             app.fnb58_reading.as_ref(),
             app.fnb58_recording.as_ref(),
         ),
-        Kind::Supply(_) => match SupplyKind::from_id(entry.id)? {
-            SupplyKind::Hanmatek => {
-                hanmatek_summary(&app.hanmatek_connection, app.hanmatek_data.as_ref())
-            }
-            SupplyKind::Fnirsi => fnirsi_summary(&app.fnirsi_connection, app.fnirsi_data.as_ref()),
-        },
+        Kind::Supply(_) => {
+            let mut instruments = app.instruments.iter();
+            let instrument = instruments.find(|instrument| instrument.entry().id == entry.id)?;
+            instrument.summary()
+        }
     };
     Some(summary)
 }
 
-/// Connect of the tab of the device `id`.
-fn connect(app: &mut BenchControlApp, id: &str) {
+/// The button of the tab of the device `id`: Connect, or the meter's Scan.
+fn act(app: &mut BenchControlApp, id: &str, action: TabAction) {
     let Some(entry) = devices::find(id) else {
         return;
     };
-    if entry.kind.is_scope() {
-        app.connect_rigol();
-    } else if entry.kind.is_meter() {
-        app.connect_fnb58();
-    } else if let Some(kind) = SupplyKind::from_id(id) {
-        app.supply_act(kind, SupplyAction::Connect);
+    match (&entry.kind, action) {
+        (Kind::Scope, TabAction::Connect) => app.connect_rigol(),
+        (Kind::Meter, TabAction::Connect) => app.connect_fnb58(),
+        (Kind::Meter, TabAction::Scan) => app.refresh_fnb58_devices(),
+        (Kind::Supply(_), action) => app.tab_action(id, action),
+        (Kind::Scope, TabAction::Scan) => {}
     }
 }
 
@@ -350,9 +345,8 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
 
     match click {
         Some(Click::Select(tab)) => app.select(tab),
-        Some(Click::Act(_, TabAction::Scan)) => app.refresh_fnb58_devices(),
-        Some(Click::Act(AppTab::Device(id), TabAction::Connect)) => connect(app, id),
-        Some(Click::Act(AppTab::Logs, TabAction::Connect)) | None => {}
+        Some(Click::Act(AppTab::Device(id), action)) => act(app, id, action),
+        Some(Click::Act(AppTab::Logs, _)) | None => {}
     }
 }
 
@@ -591,10 +585,9 @@ mod tests {
     use super::*;
     use crate::app::demo;
     use crate::devices::fnirsi::model::ProtectionState;
-    use crate::devices::fnirsi::supply::supply_data as fnirsi_data;
     use crate::devices::hanmatek::model::ProtectionStatus;
-    use crate::devices::hanmatek::supply::supply_data as hanmatek_data;
     use crate::devices::rigol::model::Field;
+    use crate::devices::{fnirsi, hanmatek};
     use eframe::egui::Pos2;
 
     fn chip(text: &str, kind: ChipKind) -> Chip {
@@ -635,9 +628,19 @@ mod tests {
         assert_eq!(s.line, values(&["200 us/div", "T 1.65 V", "--"]));
     }
 
+    /// The tab of the HM310T for `connection` and `data`.
+    fn hm_summary(connection: &ConnectionState, data: Option<&SupplyData>) -> TabSummary {
+        supply_summary(&hanmatek::ENTRY, &hanmatek::INFO, connection, data)
+    }
+
+    /// The tab of the IPS3608 for `connection` and `data`.
+    fn ips_summary(connection: &ConnectionState, data: Option<&SupplyData>) -> TabSummary {
+        supply_summary(&fnirsi::ENTRY, &fnirsi::INFO, connection, data)
+    }
+
     #[test]
     fn supply_tabs_show_readings_output_and_mode() {
-        let hm = hanmatek_summary(&ON, Some(&demo::hanmatek_data()));
+        let hm = hm_summary(&ON, Some(&hanmatek::demo::demo().data));
         assert_eq!(
             (hm.tab, hm.name, hm.role, hm.units),
             (AppTab::Device("hanmatek-hm310t"), "HM310T", "Supply", true)
@@ -645,7 +648,7 @@ mod tests {
         assert_eq!(hm.chips, vec![chip("ON", ChipKind::OkSolid)]);
         assert_eq!(hm.line, values(&["12.00 V", "0.482 A", "5.784 W"]));
 
-        let ips = fnirsi_summary(&ON, Some(&demo::fnirsi_data()));
+        let ips = ips_summary(&ON, Some(&fnirsi::demo::demo().data));
         assert_eq!(
             (ips.tab, ips.name, ips.role, ips.units),
             (AppTab::Device("fnirsi-ips3608"), "IPS3608", "Supply", true)
@@ -659,11 +662,11 @@ mod tests {
 
     #[test]
     fn supply_tabs_show_a_protection_trip_and_output_off() {
-        let mut ips = demo::fnirsi_snapshot();
+        let mut ips = fnirsi::demo::snapshot();
         ips.output_enabled = false;
         ips.protection = ProtectionState::new(2);
         assert_eq!(
-            fnirsi_summary(&ON, Some(&fnirsi_data(&ips))).chips,
+            ips_summary(&ON, Some(&fnirsi::supply::supply_data(&ips))).chips,
             vec![
                 chip("OCP", ChipKind::Bad),
                 chip("CC", ChipKind::Warn),
@@ -671,10 +674,10 @@ mod tests {
             ]
         );
 
-        let mut hm = demo::hanmatek_snapshot();
+        let mut hm = hanmatek::demo::snapshot();
         hm.protection_status = ProtectionStatus::new(0b11);
         assert_eq!(
-            hanmatek_summary(&ON, Some(&hanmatek_data(&hm))).chips,
+            hm_summary(&ON, Some(&hanmatek::supply::supply_data(&hm))).chips,
             vec![
                 chip("OVP | OCP", ChipKind::Bad),
                 chip("ON", ChipKind::OkSolid)
@@ -684,8 +687,8 @@ mod tests {
 
     #[test]
     fn tabs_reflect_the_connection_not_a_stale_snapshot() {
-        let stale = demo::hanmatek_data();
-        let s = hanmatek_summary(&ConnectionState::Disconnected, Some(&stale));
+        let stale = hanmatek::demo::demo().data;
+        let s = hm_summary(&ConnectionState::Disconnected, Some(&stale));
         assert_eq!(s.dot, Dot::Off);
         assert!(s.chips.is_empty());
         assert_eq!(
@@ -696,19 +699,19 @@ mod tests {
             }
         );
 
-        let s = hanmatek_summary(&ConnectionState::Connecting, None);
+        let s = hm_summary(&ConnectionState::Connecting, None);
         assert_eq!(
             (s.dot, s.line),
             (Dot::Busy, TabLine::Note("Connecting...".into()))
         );
 
-        let s = hanmatek_summary(&ON, None);
+        let s = hm_summary(&ON, None);
         assert_eq!(
             (s.dot, s.line),
             (Dot::Ok, TabLine::Note("Waiting for data...".into()))
         );
 
-        let s = fnirsi_summary(
+        let s = ips_summary(
             &ConnectionState::Error("No such file or directory".into()),
             None,
         );
@@ -813,8 +816,8 @@ mod tests {
         // Name, role, chips, values and notes are all part of the tab.
         for summary in [
             rigol_summary(&ON, Some(&demo::rigol_snapshot())),
-            fnirsi_summary(&ON, Some(&demo::fnirsi_data())),
-            hanmatek_summary(&ConnectionState::Connecting, None),
+            ips_summary(&ON, Some(&fnirsi::demo::demo().data)),
+            hm_summary(&ConnectionState::Connecting, None),
         ] {
             let missed: Vec<Pos2> = click_all_over(&summary)
                 .into_iter()
@@ -840,14 +843,14 @@ mod tests {
         );
         for (summary, action) in [
             (
-                hanmatek_summary(&ConnectionState::Disconnected, None),
+                hm_summary(&ConnectionState::Disconnected, None),
                 TabAction::Connect,
             ),
             (
                 fnb58_summary(&ConnectionState::Disconnected, false, None, None),
                 TabAction::Scan,
             ),
-            (fnirsi_summary(&busy, None), TabAction::Connect),
+            (ips_summary(&busy, None), TabAction::Connect),
         ] {
             let clicks = click_all_over(&summary);
             let pressed = clicks

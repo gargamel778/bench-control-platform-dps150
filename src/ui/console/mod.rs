@@ -21,7 +21,7 @@ pub mod widgets;
 use eframe::egui::{self, Context};
 
 use crate::app::BenchControlApp;
-use crate::app::supplies::SupplyKind;
+use supply::kind::SupplyKind;
 
 /// Frames after a Tab press in which the oscilloscope shortcuts are skipped,
 /// besides the frame of the press. egui hands the focus to the next widget
@@ -34,8 +34,6 @@ pub(crate) const TAB_SETTLE_FRAMES: usize = 1;
 #[derive(Debug, Default)]
 pub struct ConsoleState {
     pub scope: scope::ScopeUi,
-    /// The supply pages, by `SupplyKind::index`.
-    pub supplies: [supply::SupplyUi; 2],
     pub meter: meter::MeterUi,
     /// Frames in which the oscilloscope shortcuts are still skipped after a
     /// Tab press.

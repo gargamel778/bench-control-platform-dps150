@@ -116,14 +116,13 @@ pub fn metered(value: f64, unit: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::supplies::supply_limits;
     use crate::kinds::supply::SupplyField;
     use crate::ui::console::format::digit_size;
     use crate::ui::console::testing::{HM, IPS, kind_of};
 
     fn spec(id: &str, field: SupplyField) -> FieldSpec {
-        let kind = kind_of(id);
-        kind.info().field_spec(field, supply_limits(kind, None))
+        let info = kind_of(id).info();
+        info.field_spec(field, info.limits)
     }
 
     #[test]

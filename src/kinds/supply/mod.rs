@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+pub mod demo;
 mod model;
 pub mod worker;
 

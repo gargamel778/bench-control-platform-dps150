@@ -7,9 +7,9 @@ use std::collections::VecDeque;
 
 use eframe::egui::{Align, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2};
 
-use super::ui_of;
+use super::kind::SupplyKind;
+use super::{inst, ui_of};
 use crate::app::BenchControlApp;
-use crate::app::supplies::SupplyKind;
 use crate::kinds::supply::{SupplyField, SupplySample};
 use crate::ui::console::axis;
 pub use crate::ui::console::axis::Axis;
@@ -304,10 +304,12 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
         pos2(plot_box.left() + LABELS_LEFT, plot_box.top() + LABELS_TOP),
         pos2(plot_box.right() - right, plot_box.bottom() - LABELS_BOTTOM),
     );
-    let limit = app
-        .supply_data(kind)
+    let supply = inst(app, kind);
+    let limit = supply
+        .data
+        .as_ref()
         .map(|data| data.value(SupplyField::Current));
-    let scene = scene(app.supply_history(kind), mode, window, limit, plot);
+    let scene = scene(&supply.history, mode, window, limit, plot);
     paint(ui, plot_box, plot, &scene, mode, window);
 }
 
@@ -388,8 +390,9 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
+    use crate::core::types::AppTab;
     use crate::ui::console::testing::{
-        Bench, Driver, assert_labels_apart, assert_region_fits, kind_of, supply_benches, supply_ids,
+        Bench, Driver, assert_labels_apart, assert_region_fits, others, supply_benches, supply_ids,
     };
 
     const HINT: &str = "No trend data yet";
@@ -683,21 +686,15 @@ mod tests {
     }
 
     fn selection(bench: &Bench, id: &str) -> (TrendMode, TrendWindow) {
-        let ui = &bench.app.console.supplies[kind_of(id).index()];
+        let ui = &bench.inst(id).ui;
         (ui.trend, ui.window)
-    }
-
-    /// A supply other than `id`.
-    fn other(id: &str) -> &'static str {
-        supply_ids().into_iter().find(|other| *other != id).unwrap()
     }
 
     #[test]
     fn the_trend_controls_work_without_a_connection() {
         for id in supply_ids() {
-            let kind = kind_of(id);
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[DemoState::SupplyOff]);
-            assert!(!bench.app.supply_live(kind));
+            assert!(!bench.inst(id).live());
             bench.click_item("supply.trend.mode", 1);
             bench.click_item("supply.trend.window", 0);
             assert_eq!(
@@ -708,7 +705,7 @@ mod tests {
             for each in supply_ids() {
                 assert_eq!(bench.sent_to(each), Vec::<String>::new(), "{id}");
             }
-            assert_eq!(bench.app.supply_history(kind).len(), 1800, "{id}");
+            assert_eq!(bench.inst(id).history.len(), 1800, "{id}");
             assert!(
                 !bench.painted_texts().iter().any(|text| text == HINT),
                 "{id}"
@@ -719,7 +716,6 @@ mod tests {
     #[test]
     fn mode_and_window_are_session_state_and_send_nothing() {
         for id in supply_ids() {
-            let kind = kind_of(id);
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             assert_eq!(
                 selection(&bench, id),
@@ -732,26 +728,32 @@ mod tests {
             for each in supply_ids() {
                 assert_eq!(bench.sent_to(each), Vec::<String>::new(), "{id}");
             }
-            assert_eq!(
-                selection(&bench, other(id)),
-                (TrendMode::VoltsAmps, TrendWindow::Min5),
-                "{id}"
-            );
-            // A frame on the other page keeps both selections.
-            bench.app.selected = kind_of(other(id)).tab();
-            bench.frames(2);
-            bench.app.selected = kind.tab();
+            for other in others(id) {
+                assert_eq!(
+                    selection(&bench, other),
+                    (TrendMode::VoltsAmps, TrendWindow::Min5),
+                    "{id}: {other}"
+                );
+            }
+            // A frame on another supply's page keeps every selection.
+            for other in others(id) {
+                bench.app.selected = AppTab::Device(other);
+                bench.frames(2);
+            }
+            bench.app.selected = AppTab::Device(id);
             bench.frames(2);
             assert_eq!(
                 selection(&bench, id),
                 (TrendMode::Power, TrendWindow::Min15),
                 "{id}"
             );
-            assert_eq!(
-                selection(&bench, other(id)),
-                (TrendMode::VoltsAmps, TrendWindow::Min5),
-                "{id}"
-            );
+            for other in others(id) {
+                assert_eq!(
+                    selection(&bench, other),
+                    (TrendMode::VoltsAmps, TrendWindow::Min5),
+                    "{id}: {other}"
+                );
+            }
         }
     }
 
@@ -777,7 +779,7 @@ mod tests {
                 let what = format!("{label} {states:?}");
                 assert_region_fits(&mut bench, region, &names, &what);
                 for window in TrendWindow::ALL {
-                    bench.app.console.supplies[kind_of(id).index()].window = window;
+                    bench.inst_mut(id).ui.window = window;
                     bench.frame();
                     let at = format!("{what} {window:?}");
                     assert_labels_apart(&bench, &["supply.trend.plot"], &times, &[HINT], &at);

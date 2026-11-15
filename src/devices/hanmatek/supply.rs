@@ -283,7 +283,7 @@ mod tests {
 
     type Device = HanmatekHm310t<FakeModbusDevice>;
 
-    /// Today's demo snapshot (`hanmatek_snapshot` in `src/app/demo.rs`) as the
+    /// Today's demo snapshot (`snapshot` in `src/devices/hanmatek/demo.rs`) as the
     /// contents of the HM310T's registers (`driver.rs`).
     pub(super) const DEMO_REGISTERS: &[(u16, u16)] = &[
         (0x0001, 1),    // output on
@@ -686,7 +686,7 @@ mod contract {
         let data = supply.read(Depth::Full).unwrap();
 
         // What the page showed of `DEMO_REGISTERS`: the demo snapshot of
-        // `src/app/demo.rs` (`hanmatek_snapshot`), as the f32 the driver reads.
+        // `src/devices/hanmatek/demo.rs` (`snapshot`), as the f32 the driver reads.
         let f = f64::from;
         let presets = [
             (3.3_f32, 1.0_f32),

@@ -15,14 +15,16 @@ use eframe::egui::{
 };
 
 use crate::app::capture::{DemoState, DemoVariant};
-use crate::app::supplies::SupplyKind;
+use crate::app::supply::SupplyInstrument;
 use crate::app::{BenchControlApp, DevOptions};
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
+use crate::devices::{devices, find};
 use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, SupplyHandle};
 use crate::kinds::supply::{SupplyData, SupplyField, Write};
 use crate::ui::console::controls::{self, id};
+use crate::ui::console::supply::kind::SupplyKind;
 use crate::ui::console::theme;
 
 /// Length of a frame unless a helper says otherwise.
@@ -260,17 +262,32 @@ const SCOPE: &str = "rigol-dho924s";
 /// The device id of the FNB58.
 const METER: &str = "fnirsi-fnb58";
 
-/// Every supply the app has: the tests of a property every supply has run over these.
+/// Every supply of the device list, in the order of the ids: the tests of a property every
+/// supply has run over these.
 pub(crate) fn supply_ids() -> Vec<&'static str> {
-    REAL_SUPPLIES.to_vec()
+    let supplies = devices()
+        .iter()
+        .filter(|entry| entry.kind.supply().is_some());
+    supplies.map(|entry| entry.id).collect()
 }
 
-/// The `SupplyKind` of the supply `id`, for the calls into the app and the pages that still take
-/// one; panics "unknown supply <id>" for an id that names no supply.
+/// Every supply of `supply_ids()` but `id`: those to which nothing may go when `id` is used.
+pub(crate) fn others(id: &str) -> Vec<&'static str> {
+    let mut others = supply_ids();
+    others.retain(|other| *other != id);
+    others
+}
+
+/// The `SupplyKind` of the supply `id`, for the calls into the pages that still take one; panics
+/// "unknown supply <id>" for an id that names no supply.
 pub(crate) fn kind_of(id: &str) -> SupplyKind {
-    match id {
-        HM => SupplyKind::Hanmatek,
-        IPS => SupplyKind::Fnirsi,
+    SupplyKind::from_id(id).unwrap_or_else(|| panic!("unknown supply {id}"))
+}
+
+/// The tab of the supply `id`; panics "unknown supply <id>" for an id that names no supply.
+fn supply_tab(id: &str) -> AppTab {
+    match find(id) {
+        Some(entry) if entry.kind.supply().is_some() => AppTab::Device(entry.id),
         _ => panic!("unknown supply {id}"),
     }
 }
@@ -291,8 +308,8 @@ enum Probe {
 }
 
 /// The whole app, headless: demo mode, the interface on one page, `states`
-/// applied, and handles for the scope, both supplies and the meter that
-/// record commands and have no worker. Every frame runs
+/// applied, and handles for the scope, every supply instrument and the meter
+/// that record commands and have no worker. Every frame runs
 /// `BenchControlApp::update`.
 pub(crate) struct Bench {
     pub app: BenchControlApp,
@@ -336,13 +353,13 @@ impl Bench {
     /// `supply` on a display with `scale` native pixels per point.
     pub fn supply_at(id: &str, size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
         let connected = DemoVariant::Connected;
-        Self::open(size, states, scale, kind_of(id).tab(), connected)
+        Self::open(size, states, scale, supply_tab(id), connected)
     }
 
     /// `DemoVariant::Mixed`: HM310T disconnected without data, IPS3608 failed to connect.
     pub fn supply_mixed(id: &str, size: [f32; 2]) -> Self {
         let mixed = DemoVariant::Mixed;
-        Self::open(size, &[], 1.0, kind_of(id).tab(), mixed)
+        Self::open(size, &[], 1.0, supply_tab(id), mixed)
     }
 
     /// The new interface on the FNB58 page, all instruments connected, at scale 1.
@@ -390,28 +407,26 @@ impl Bench {
         );
         let (handle, commands) = RigolRuntimeHandle::probe();
         app.rigol_runtime = handle;
-        let scope = Probe::Rigol { commands };
-        let (handle, commands, events) = SupplyHandle::probe();
-        app.hanmatek_runtime = handle;
-        let hanmatek = Probe::Supply { commands, events };
-        let (handle, commands, events) = SupplyHandle::probe();
-        app.fnirsi_runtime = handle;
-        let fnirsi = Probe::Supply { commands, events };
+        let mut probes = vec![(SCOPE, Probe::Rigol { commands })];
+        let supplies = app.active.clone().into_iter();
+        for entry in supplies.filter(|entry| entry.kind.supply().is_some()) {
+            let (handle, commands, events) = SupplyHandle::probe();
+            match app.supply_mut(entry.id) {
+                Some(supply) => supply.handle = handle,
+                None => panic!("{} has no instrument", entry.id),
+            }
+            probes.push((entry.id, Probe::Supply { commands, events }));
+        }
         let (handle, commands, meter_events) = Fnb58RuntimeHandle::probe();
         app.fnb58_runtime = handle;
-        let meter = Probe::Fnb58 { commands };
+        probes.push((METER, Probe::Fnb58 { commands }));
 
         let mut bench = Self {
             app,
             meter_events,
             ctx,
             frame: eframe::Frame::_new_kittest(),
-            probes: vec![
-                (SCOPE, scope),
-                (HM, hanmatek),
-                (IPS, fnirsi),
-                (METER, meter),
-            ],
+            probes,
             size: Vec2::from(size),
             scale,
             modifiers: Modifiers::NONE,
@@ -474,10 +489,23 @@ impl Bench {
         self.deliver(id, SupplyEvent::DataUpdated(Box::new(data)));
     }
 
+    /// The instrument of the supply `id` (`BenchControlApp::supply`); panics "unknown supply
+    /// <id>" if the app has none.
+    pub fn inst(&self, id: &str) -> &SupplyInstrument {
+        let supply = self.app.supply(id);
+        supply.unwrap_or_else(|| panic!("unknown supply {id}"))
+    }
+
+    /// `inst` to change.
+    pub fn inst_mut(&mut self, id: &str) -> &mut SupplyInstrument {
+        let supply = self.app.supply_mut(id);
+        supply.unwrap_or_else(|| panic!("unknown supply {id}"))
+    }
+
     /// Deliver the current data of the supply `id` to the app again, as a new report of its
     /// worker.
     pub fn deliver_same_data(&mut self, id: &str) {
-        let data = self.app.supply_data(kind_of(id));
+        let data = self.inst(id).data.clone();
         let data = data.unwrap_or_else(|| panic!("{id} has no data"));
         self.deliver_data(id, data);
     }
@@ -485,14 +513,14 @@ impl Bench {
     /// Change what the supply `id` reported last (its data in the app), as the `f32` the drivers
     /// read.
     pub fn report(&mut self, id: &str, field: SupplyField, value: f64) {
-        let data = self.app.supply_data_mut(kind_of(id)).as_mut();
+        let data = self.inst_mut(id).data.as_mut();
         let data = data.unwrap_or_else(|| panic!("{id} has no data"));
         data.values[field.index()] = f64::from(value as f32);
     }
 
     /// Change the output state the supply `id` reported last.
     pub fn report_output(&mut self, id: &str, on: bool) {
-        let data = self.app.supply_data_mut(kind_of(id)).as_mut();
+        let data = self.inst_mut(id).data.as_mut();
         data.unwrap_or_else(|| panic!("{id} has no data")).output_on = on;
     }
 
@@ -558,7 +586,7 @@ impl Driver for Bench {
 pub(crate) fn supply_benches(states: &[DemoState]) -> Vec<(String, &'static str, Bench)> {
     let mut benches = Vec::new();
     for id in supply_ids() {
-        let name = kind_of(id).name();
+        let name = find(id).map_or(id, |entry| entry.name);
         for size in SIZES {
             for scale in SCALES {
                 let label = format!("{name} at {}x{}, scale {scale}", size[0], size[1]);
@@ -820,8 +848,8 @@ mod tests {
     use eframe::egui::Modifiers;
 
     use super::{
-        Bench, Driver, METER, SCALES, SIZES, Stage, TempDir, id, kind_of, meter_benches,
-        supply_benches, supply_ids,
+        Bench, Driver, METER, REAL_SUPPLIES, SCALES, SIZES, Stage, TempDir, devices, id,
+        meter_benches, others, supply_benches, supply_ids, supply_tab,
     };
     use crate::app::WaveformStatus;
     use crate::core::types::{AppTab, ConnectionState};
@@ -831,24 +859,43 @@ mod tests {
 
     #[test]
     fn the_bench_names_supplies_by_id_and_keeps_them_apart() {
+        // Every supply of the list, the owner's two among them.
+        let ids = supply_ids();
+        for id in REAL_SUPPLIES {
+            assert!(ids.contains(&id), "{id} is not in {ids:?}");
+        }
+        let listed = devices()
+            .iter()
+            .filter(|entry| entry.kind.supply().is_some());
+        assert_eq!(ids.len(), listed.count());
         for id in supply_ids() {
-            let other = supply_ids().into_iter().find(|other| *other != id).unwrap();
+            let mut expected = supply_ids();
+            expected.retain(|other| *other != id);
+            assert_eq!(others(id), expected, "{id}");
             let mut bench = Bench::supply(id, [1200.0, 740.0], &[]);
             assert_eq!(bench.sent_to(id), Vec::<String>::new());
             bench.report(id, SupplyField::Voltage, 7.5);
             bench.report_output(id, false);
-            let data = bench.app.supply_data(kind_of(id)).unwrap();
+            let data = bench.inst(id).data.clone().unwrap();
             assert_eq!(
                 (data.value(SupplyField::Voltage), data.output_on),
                 (7.5, false)
             );
-            assert!(bench.app.supply_data(kind_of(other)).unwrap().output_on);
+            for other in others(id) {
+                assert!(
+                    bench.inst(other).data.as_ref().unwrap().output_on,
+                    "{other}"
+                );
+            }
             bench.deliver_connection(id, ConnectionState::Connected);
             bench.frame();
-            assert!(!bench.app.supply_live(kind_of(id)));
+            assert!(!bench.inst(id).live());
             bench.deliver_same_data(id);
             bench.frame();
-            assert!(bench.app.supply_live(kind_of(id)) && bench.app.supply_live(kind_of(other)));
+            assert!(bench.inst(id).live());
+            for other in others(id) {
+                assert!(bench.inst(other).live(), "{other}");
+            }
         }
         assert_eq!(
             supply_benches(&[]).len(),
@@ -866,7 +913,7 @@ mod tests {
     fn the_supply_bench_opens_on_its_page_and_holds_modifiers() {
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1200.0, 740.0], &[]);
-            assert_eq!(bench.app.selected, kind_of(id).tab());
+            assert_eq!(bench.app.selected, supply_tab(id));
             bench.hold_modifiers(Modifiers::SHIFT);
             bench.frame();
             assert!(bench.ctx().input(|input| input.modifiers.shift));

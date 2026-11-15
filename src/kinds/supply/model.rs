@@ -313,7 +313,6 @@ impl SupplyInfo {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "only tests ask it so far"))]
     pub fn has_port(&self) -> bool {
         self.connection
             .iter()
@@ -321,7 +320,6 @@ impl SupplyInfo {
     }
 
     /// No port, and the default of every number.
-    #[cfg_attr(not(test), expect(dead_code, reason = "only tests ask it so far"))]
     pub fn defaults(&self) -> ConnectionValues {
         let numbers = self
             .connection

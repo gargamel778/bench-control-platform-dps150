@@ -46,9 +46,9 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 |---|---|
 | `src/transport/` | `tcp.rs` (`TcpConnection`), `serial.rs` (`SerialTransport`, the `Transport` trait, `open_port`), `hid.rs` (`HidPort`, the `ReportPort` trait) |
 | `src/protocol/` | `scpi.rs` (`ScpiClient`), `modbus.rs` (`ModbusClient`; `FakeTransport` and `FakeModbusDevice` in test builds), `fnirsi.rs` (IPS3608 frames), `fnb58.rs` (FNB58 reports) |
-| `src/devices/` | `mod.rs`: the device list (`devices()`, `find(id)`, `STARTER` in tab order); a folder per instrument (`rigol`, `hanmatek`, `fnirsi` is the IPS3608, `fnb58`): `mod.rs` (its `ENTRY`, a `DeviceEntry`), `model.rs`, `driver.rs`; the scope and the meter `runtime.rs` (their worker thread), the FNB58 also `recorder.rs`; the two supplies `supply.rs` (`INFO`, `connect`, the driver behind the supply contract) |
-| `src/kinds/` | `supply/`: the supply kind; `mod.rs` the contract `SupplyDriver`, `model.rs` `SupplyInfo`, `SupplyData` and the other shared types, `worker.rs` the one worker of every supply (`SupplyHandle`) |
-| `src/app/` | `mod.rs`: the state `BenchControlApp`, the commands to the workers, the event draining, the settings save; `supplies.rs` (`SupplyKind`), `demo.rs`, `capture.rs`, `consoles.rs` |
+| `src/devices/` | `mod.rs`: the device list (`devices()`, `find(id)`, `STARTER` in tab order); a folder per instrument (`rigol`, `hanmatek`, `fnirsi` is the IPS3608, `fnb58`): `mod.rs` (its `ENTRY`, a `DeviceEntry`), `model.rs`, `driver.rs`; the scope and the meter `runtime.rs` (their worker thread), the FNB58 also `recorder.rs`; the two supplies `supply.rs` (`INFO`, `connect`, the driver behind the supply contract) and `demo.rs` (`SupplyDemo`) |
+| `src/kinds/` | `supply/`: the supply kind; `mod.rs` the contract `SupplyDriver`, `model.rs` `SupplyInfo`, `SupplyData` and the other shared types, `worker.rs` the one worker of every supply (`SupplyHandle`), `demo.rs` (`SupplyDemo`, `history`) |
+| `src/app/` | `mod.rs`: the shell `BenchControlApp` (`instruments`: one per active supply; the scope's and meter's own fields), the event draining, the settings save; `instrument.rs` (the `Instrument` trait, the `Shell` it lends), `supply.rs` (`SupplyInstrument`: a supply's handle, data, history, page state, settings), `demo.rs`, `capture.rs`, `consoles.rs` |
 | `src/ui/console/` | the pages (`scope/`, `supply/`, `meter/`, `logs.rs`), `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`, helpers; `testing.rs` in test builds |
 | `src/core/` | `settings.rs` (`settings.toml`), `logging.rs` (`LogStore`), `types.rs` (`AppTab`: `Device(id)` or `Logs`; `ConnectionState`) |
 
@@ -64,7 +64,7 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   commands (`RigolCommand`, `SupplyCommand`, `Fnb58Command`). The SCPI console sends typed text.
 - Pages draw from the app's state, which `drain_runtime_events` fills from the workers' events, and
   write fields of it directly (settings, inputs, view flags). Only the app sends to a worker
-  (`connect_fnirsi`, `supply_act` and the like); no page holds a worker handle.
+  (`connect_rigol`, a supply instrument's `act` and the like); no page holds a worker handle.
 - Colours and fonts come from `theme.rs` (`palette()`, `channel_color`, `font`, the egui style); add
   no colour literal outside it (the one drawn today: the white knob of `controls::switch`). New
   controls come from `controls.rs` (fixed size, named: `controls::id(name)`) and `widgets.rs`;
@@ -72,8 +72,8 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   page (Clear, Copy All), in the connection fields of the scope and supply pages and in the SCPI
   input. The scope, supply and meter pages keep their regions and breakpoints in their `layout.rs`.
 - Demo mode never reaches a device: `BenchControlApp::new` gives every instrument an idle handle
-  (`RigolRuntimeHandle::idle()` and the like: no worker thread). It neither reads nor writes the
-  settings and opens no file dialog.
+  (`RigolRuntimeHandle::idle()`, `SupplyHandle::idle()` and the like: no worker thread). It neither
+  reads nor writes the settings and opens no file dialog.
 - Nothing switches an output without a user action. `Write::Output` is sent only by a click on a
   supply's output switch and by "All outputs off"; a memory recall sets voltage and current only.
 - Hardware tests are `#[ignore]` (three today) and only read or restore what they change: the
@@ -98,8 +98,9 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 - `src/ui/console/format.rs`: number formats and `parse_value` for typed values.
   `src/ui/console/axis.rs`: value axes of trends; `src/ui/console/plotting.rs`: the trend plots.
 - `src/ui/console/arming.rs`: the click hold and the two-click arming of an action without undo.
-- The supply page: `supply::show(app, ctx, kind)` serves every `SupplyKind` (`src/app/supplies.rs`:
-  name, `info()`, data, a command per `SupplyAction`); its `SupplyDriver` runs on `SupplyHandle`.
+- The supply page: `supply::show(app, ctx, kind)` serves every `SupplyKind` (the bridge to its id,
+  `supply/kind.rs`); its `SupplyInstrument` (`app.supply(id)`) holds the state and sends a command
+  per `SupplyAction`; its `SupplyDriver` runs on `SupplyHandle`.
 - `src/ui/console/testing.rs`: `Bench` runs the whole app on a page without a window; a test clicks
   a control by its name and reads what went to a worker.
 
@@ -107,8 +108,8 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 
 Today that means changes in central files, not only a folder of its own. A guide and a simpler way
 are planned. For a supply, the IPS3608 shows where. Besides its own `src/protocol/fnirsi.rs` and
-`src/devices/fnirsi/` (its `ENTRY` in `mod.rs`), this command lists other files that name it; the
-table adds two module lines:
+`src/devices/fnirsi/` (its `ENTRY` in `mod.rs`, its demo in `demo.rs`), this command lists other
+files that name it; the table adds two module lines:
 
 ```bash
 rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src | rg -v '^src/(devices/fnirsi/|protocol/fnirsi\.rs)' | sort
@@ -116,19 +117,15 @@ rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src |
 
 | File | What the IPS3608 has there |
 |---|---|
-| `src/core/settings.rs` | the keys `fnirsi_port` and `fnirsi_timeout_ms` |
-| `src/app/mod.rs` | handle, connection, ports, data; spawn or idle handle; `connect_fnirsi` (its settings as `ConnectionValues`) |
-| `src/app/supplies.rs` | `SupplyKind::Fnirsi`: its entry `fnirsi::ENTRY` (id, name, maker, `info()`, its connector), its limits rule, which of the app's fields are its own |
-| `src/app/capture.rs` | tests of `BCP_TAB=fnirsi`, the entry's `Legacy::alias` |
-| `src/app/demo.rs` | its demo data and states |
+| `src/core/settings.rs` | the keys `fnirsi_port` and `fnirsi_timeout_ms`, by name in `flat_value` and `set_flat_value` |
 | `src/devices/mod.rs`, `src/protocol/mod.rs` | `pub mod fnirsi;`; in devices also `fnirsi::ENTRY` in the list and its id in `STARTER` |
-| `src/ui/console/tab_bar.rs` | its tab: `fnirsi_summary` |
+| `src/ui/console/supply/kind.rs` | `SupplyKind::Fnirsi`, the page's bridge to its id and `INFO` |
 | `src/ui/console/supply/readouts.rs` | the CV and CC lamps, the third voltage decimal |
-| `src/ui/console/supply/side.rs` | the port and timeout fields, the hint below the buttons |
-| `src/ui/console/supply/header.rs` | the header without data, the saved port |
+| `src/ui/console/supply/side.rs` | the timeout field, the hint below the buttons |
+| `src/ui/console/supply/header.rs` | the header without data |
 | `src/ui/console/supply/mod.rs` | the module comment, and tests |
-| `src/ui/console/testing.rs` | the test bench's id and handle (test builds) |
-| `src/ui/console/supply/trend.rs` | tests only |
+| `src/ui/console/testing.rs` | the test bench's id (test builds) |
+| `src/app/{capture,demo,mod,supply}.rs`, `src/ui/console/tab_bar.rs`, `src/ui/console/supply/trend.rs` | tests only |
 
 A device of another kind also needs a `Kind` and a page of its own: `src/ui/console/mod.rs` picks
 the page by the selected entry's `Kind`. Then the docs: its row in the README table, its page in

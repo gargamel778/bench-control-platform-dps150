@@ -1,6 +1,7 @@
 //! The device list: one entry per device folder (its `ENTRY`), in the order of
 //! the ids, and `STARTER`, the devices the app shows and their tab order.
 
+use crate::kinds::supply::demo::SupplyDemo;
 use crate::kinds::supply::{Connect, SupplyInfo};
 
 pub mod fnb58;
@@ -32,11 +33,12 @@ impl Status {
     }
 }
 
-/// What the app needs of a supply: what it is and how to open it.
+/// What the app needs of a supply: what it is, how to open it and what it shows in demo mode.
 #[derive(Debug, Clone, Copy)]
 pub struct SupplyEntry {
     pub info: &'static SupplyInfo,
     pub connect: Connect,
+    pub demo: fn() -> SupplyDemo,
 }
 
 /// The kind of a device, which decides its page.
@@ -90,7 +92,6 @@ pub struct Legacy {
     /// Its `BCP_TAB` token.
     pub alias: &'static str,
     /// Each connection key with the flat settings key that held it.
-    #[expect(dead_code, reason = "the settings have no device tables yet")]
     pub keys: &'static [(&'static str, &'static str)],
 }
 
@@ -112,11 +113,18 @@ pub struct DeviceEntry {
     pub legacy: Option<Legacy>,
 }
 
-static DEVICES: [DeviceEntry; 4] = [fnb58::ENTRY, fnirsi::ENTRY, hanmatek::ENTRY, rigol::ENTRY];
+// One entry per line, which rustfmt would join: a new device adds its line and its `pub mod`.
+#[rustfmt::skip]
+static DEVICES: &[DeviceEntry] = &[
+    fnb58::ENTRY,
+    fnirsi::ENTRY,
+    hanmatek::ENTRY,
+    rigol::ENTRY,
+];
 
 /// Every device the app knows, in the order of the ids.
 pub fn devices() -> &'static [DeviceEntry] {
-    &DEVICES
+    DEVICES
 }
 
 /// The device `id` of the list.

@@ -75,6 +75,54 @@ impl AppSettings {
         self.rigol_measurement_slots = normalize_measurement_slots(&self.rigol_measurement_slots);
         self
     }
+
+    /// The value of the flat supply key `key` (`hanmatek_port`, `hanmatek_baud`,
+    /// `hanmatek_slave`, `hanmatek_timeout_ms`, `fnirsi_port`, `fnirsi_timeout_ms`); `None` for
+    /// any other key. A device entry maps its connection keys onto these (`Legacy::keys`).
+    pub fn flat_value(&self, key: &str) -> Option<toml::Value> {
+        let text = |text: &str| Some(toml::Value::String(text.to_string()));
+        let number = |number: u64| i64::try_from(number).ok().map(toml::Value::Integer);
+        match key {
+            "hanmatek_port" => text(&self.hanmatek_port),
+            "hanmatek_baud" => number(u64::from(self.hanmatek_baud)),
+            "hanmatek_slave" => number(u64::from(self.hanmatek_slave)),
+            "hanmatek_timeout_ms" => number(self.hanmatek_timeout_ms),
+            "fnirsi_port" => text(&self.fnirsi_port),
+            "fnirsi_timeout_ms" => number(self.fnirsi_timeout_ms),
+            _ => None,
+        }
+    }
+
+    /// Writes `value` into the flat supply key `key` (those of `flat_value`) if it fits the
+    /// key's type; returns whether it did. Any other key or value leaves the settings as they are.
+    pub fn set_flat_value(&mut self, key: &str, value: &toml::Value) -> bool {
+        fn text(field: &mut String, value: &toml::Value) -> bool {
+            let Some(text) = value.as_str() else {
+                return false;
+            };
+            *field = text.to_string();
+            true
+        }
+        fn number<N: TryFrom<i64>>(field: &mut N, value: &toml::Value) -> bool {
+            let Some(number) = value
+                .as_integer()
+                .and_then(|number| N::try_from(number).ok())
+            else {
+                return false;
+            };
+            *field = number;
+            true
+        }
+        match key {
+            "hanmatek_port" => text(&mut self.hanmatek_port, value),
+            "hanmatek_baud" => number(&mut self.hanmatek_baud, value),
+            "hanmatek_slave" => number(&mut self.hanmatek_slave, value),
+            "hanmatek_timeout_ms" => number(&mut self.hanmatek_timeout_ms, value),
+            "fnirsi_port" => text(&mut self.fnirsi_port, value),
+            "fnirsi_timeout_ms" => number(&mut self.fnirsi_timeout_ms, value),
+            _ => false,
+        }
+    }
 }
 
 /// The settings folder in the system's configuration directory.
@@ -500,6 +548,65 @@ name = "Profile 1"
         let settings = deserialize_settings(file).unwrap();
         assert_eq!(settings.rigol_host, "192.0.2.10");
         assert_eq!(settings.selected_tab, "Fnb58");
+    }
+
+    #[test]
+    fn the_six_flat_supply_keys_are_read_and_written_by_name() {
+        use toml::Value;
+        let text = |text: &str| Value::String(text.to_string());
+        let mut settings = AppSettings::default();
+        let defaults = [
+            ("hanmatek_port", text("")),
+            ("hanmatek_baud", Value::Integer(9_600)),
+            ("hanmatek_slave", Value::Integer(1)),
+            ("hanmatek_timeout_ms", Value::Integer(400)),
+            ("fnirsi_port", text("")),
+            ("fnirsi_timeout_ms", Value::Integer(1_000)),
+        ];
+        for (key, value) in &defaults {
+            assert_eq!(settings.flat_value(key).as_ref(), Some(value), "{key}");
+        }
+        assert_eq!(settings.flat_value("rigol_host"), None);
+        assert_eq!(settings.flat_value("baud"), None);
+
+        let changed = [
+            ("hanmatek_port", text("/dev/cu.usbserial-77")),
+            ("hanmatek_baud", Value::Integer(19_200)),
+            ("hanmatek_slave", Value::Integer(247)),
+            ("hanmatek_timeout_ms", Value::Integer(650)),
+            ("fnirsi_port", text("/dev/cu.usbmodem99")),
+            ("fnirsi_timeout_ms", Value::Integer(1_500)),
+        ];
+        for (key, value) in &changed {
+            assert!(settings.set_flat_value(key, value), "{key}");
+            assert_eq!(settings.flat_value(key).as_ref(), Some(value), "{key}");
+        }
+        let expected = AppSettings {
+            hanmatek_port: "/dev/cu.usbserial-77".to_string(),
+            hanmatek_baud: 19_200,
+            hanmatek_slave: 247,
+            hanmatek_timeout_ms: 650,
+            fnirsi_port: "/dev/cu.usbmodem99".to_string(),
+            fnirsi_timeout_ms: 1_500,
+            ..AppSettings::default()
+        };
+        assert_eq!(settings, expected);
+
+        // A value that does not fit the key's type leaves it as it is, and so does another key.
+        for (key, value) in [
+            ("hanmatek_slave", Value::Integer(300)),
+            ("hanmatek_baud", Value::Integer(-1)),
+            ("hanmatek_baud", text("fast")),
+            ("hanmatek_timeout_ms", Value::Integer(-650)),
+            ("fnirsi_timeout_ms", Value::Float(1.5)),
+            ("hanmatek_port", Value::Integer(5)),
+            ("fnirsi_port", Value::Boolean(true)),
+            ("rigol_host", text("192.0.2.10")),
+            ("rigol_port", Value::Integer(5025)),
+        ] {
+            assert!(!settings.set_flat_value(key, &value), "{key} {value}");
+        }
+        assert_eq!(settings, expected);
     }
 
     #[test]

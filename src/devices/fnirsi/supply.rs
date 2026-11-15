@@ -306,8 +306,8 @@ mod contract {
 
     use super::tests::{IPS3608_FRAMES, replies};
     use super::{INFO, supply_data};
-    use crate::app::demo;
     use crate::core::settings::AppSettings;
+    use crate::devices::fnirsi::demo;
     use crate::devices::fnirsi::fake::fake_device;
     use crate::kinds::supply::worker::{
         Connector, SupplyCommand, SupplyEvent, SupplyHandle, until_data,
@@ -445,7 +445,7 @@ mod contract {
 
     #[test]
     fn the_ips3608_reads_what_the_page_got_before() {
-        let snapshot = demo::fnirsi_snapshot();
+        let snapshot = demo::snapshot();
         let data = supply_data(&snapshot);
 
         // What the page read of the snapshot before (`SupplyData::from_fnirsi`).
@@ -466,7 +466,7 @@ mod contract {
 
         // The rows of the page, drawn from the data the demo keeps.
         let bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
-        assert_eq!(bench.app.fnirsi_data.as_ref(), Some(&data));
+        assert_eq!(bench.inst(IPS).data.as_ref(), Some(&data));
         let (labels, values): (Vec<_>, Vec<_>) = side::protection_rows(&bench.app, kind_of(IPS))
             .into_iter()
             .unzip();
@@ -482,6 +482,19 @@ mod contract {
         assert_eq!(info, labels);
         let values: Vec<_> = rows.into_iter().map(|row| row.value).collect();
         assert_eq!(data.device_values, values);
+    }
+
+    #[test]
+    fn the_limits_are_what_the_supply_reports_but_never_more_than_the_driver_writes() {
+        let driver = super::limits(None);
+        assert_eq!(driver, INFO.limits);
+        assert_eq!(driver.voltage, 36.0);
+        assert_eq!(driver.current, f64::from(8.2_f32));
+        assert_eq!(driver.power, f64::from(36.0_f32 * 8.2_f32));
+        assert_eq!(super::limits(Some((36.0, 8.0))).current, 8.0);
+        assert_eq!(super::limits(Some((60.0, 15.0))), driver);
+        // A report of zero or not a number counts as none.
+        assert_eq!(super::limits(Some((0.0, f32::NAN))), driver);
     }
 
     #[test]

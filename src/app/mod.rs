@@ -4,6 +4,7 @@
 //! commands to device worker threads, and translates runtime events back into
 //! UI-ready state.
 
+use std::any::Any;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -30,15 +31,18 @@ use crate::devices::rigol::model::{
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
 use crate::devices::{self, DeviceEntry};
-use crate::kinds::supply::worker::{SupplyCommand, SupplyHandle};
-use crate::kinds::supply::{ConnectionValues, SupplyAction, SupplyData, SupplySample};
+use crate::kinds::supply::worker::Wake;
 use crate::transport::hid::HidDeviceSummary;
 use crate::ui;
+use crate::ui::console::tab_bar::TabAction;
+use instrument::{Instrument, Shell};
+use supply::SupplyInstrument;
 
 pub(crate) mod capture;
 pub(crate) mod consoles;
 pub(crate) mod demo;
-pub(crate) mod supplies;
+pub(crate) mod instrument;
+pub(crate) mod supply;
 
 pub use capture::DevOptions;
 
@@ -178,21 +182,9 @@ pub struct BenchControlApp {
     pub(crate) screenshot_last_fetch: Option<Instant>,
     pub(crate) screenshot_auto_refresh: bool,
     pub(crate) screenshot_png_cache: Option<Vec<u8>>,
-    // Hanmatek
-    pub(crate) hanmatek_runtime: SupplyHandle,
-    pub(crate) hanmatek_connection: ConnectionState,
-    pub(crate) hanmatek_ports: Vec<String>,
-    pub(crate) hanmatek_data: Option<SupplyData>,
-    // FNIRSI IPS3608
-    pub(crate) fnirsi_runtime: SupplyHandle,
-    pub(crate) fnirsi_connection: ConnectionState,
-    pub(crate) fnirsi_ports: Vec<String>,
-    pub(crate) fnirsi_data: Option<SupplyData>,
-    /// By `SupplyKind::index`: data arrived since this supply last connected.
-    pub(crate) supply_fresh: [bool; 2],
-    /// By `SupplyKind::index`: the last 15 minutes of readings, oldest first, for the trend.
-    pub(crate) supply_history: [VecDeque<SupplySample>; 2],
-    // FNIRSI FNB58
+    /// The instrument of every active supply, in tab order.
+    pub(crate) instruments: Vec<Box<dyn Instrument>>,
+    // USB meter
     pub(crate) fnb58_runtime: Fnb58RuntimeHandle,
     pub(crate) fnb58_connection: ConnectionState,
     pub(crate) fnb58_devices: Vec<HidDeviceSummary>,
@@ -262,21 +254,27 @@ impl BenchControlApp {
         // it (Connect, Scan, an output control) can reach an instrument.
         let ctx = &cc.egui_ctx;
         let demo = dev.demo.is_some();
-        let (rigol_runtime, hanmatek_runtime, fnirsi_runtime, fnb58_runtime) = if demo {
-            (
-                RigolRuntimeHandle::idle(),
-                SupplyHandle::idle(),
-                SupplyHandle::idle(),
-                Fnb58RuntimeHandle::idle(),
-            )
+        let (rigol_runtime, fnb58_runtime) = if demo {
+            (RigolRuntimeHandle::idle(), Fnb58RuntimeHandle::idle())
         } else {
             (
                 RigolRuntimeHandle::spawn(ctx.clone()),
-                supplies::SupplyKind::Hanmatek.spawn(ctx),
-                supplies::SupplyKind::Fnirsi.spawn(ctx),
                 Fnb58RuntimeHandle::spawn(ctx.clone()),
             )
         };
+        // Every active supply gets its instrument, with its values from the settings; in demo
+        // mode without a worker. A worker wakes the UI with each of its events.
+        let wake = (!demo).then(|| {
+            let ctx = ctx.clone();
+            let wake: Wake = Arc::new(move || ctx.request_repaint());
+            wake
+        });
+        let mut instruments: Vec<Box<dyn Instrument>> = Vec::new();
+        for entry in active.iter().filter(|entry| entry.kind.supply().is_some()) {
+            let mut supply = SupplyInstrument::new(entry, wake.clone());
+            supply.load_settings(&settings);
+            instruments.push(Box::new(supply));
+        }
 
         let mut app = Self {
             settings,
@@ -317,16 +315,7 @@ impl BenchControlApp {
             screenshot_last_fetch: None,
             screenshot_auto_refresh: false,
             screenshot_png_cache: None,
-            hanmatek_runtime,
-            hanmatek_connection: ConnectionState::Disconnected,
-            hanmatek_ports: Vec::new(),
-            hanmatek_data: None,
-            fnirsi_runtime,
-            fnirsi_connection: ConnectionState::Disconnected,
-            fnirsi_ports: Vec::new(),
-            fnirsi_data: None,
-            supply_fresh: [false; 2],
-            supply_history: [VecDeque::new(), VecDeque::new()],
+            instruments,
             fnb58_runtime,
             fnb58_connection: ConnectionState::Disconnected,
             fnb58_devices: Vec::new(),
@@ -352,8 +341,9 @@ impl BenchControlApp {
                 app.rigol_runtime.send(RigolCommand::SetMeasurementSlots(
                     app.settings.rigol_measurement_slots.clone(),
                 ));
-                app.hanmatek_runtime.send(SupplyCommand::RefreshPorts);
-                app.fnirsi_runtime.send(SupplyCommand::RefreshPorts);
+                for instrument in &mut app.instruments {
+                    instrument.start();
+                }
                 app.fnb58_runtime.send(Fnb58Command::RefreshDevices);
             }
         }
@@ -415,32 +405,95 @@ impl BenchControlApp {
         }
     }
 
-    fn hanmatek_output_live(&self) -> bool {
-        let output = self.hanmatek_data.as_ref().map(|data| data.output_on);
-        output_is_live(&self.hanmatek_connection, output)
+    // --- Instruments ---
+
+    /// The instruments and a shell, borrowed apart, so that an instrument and the shell can be
+    /// handed to one call.
+    fn split(&mut self) -> (&mut [Box<dyn Instrument>], Shell<'_>) {
+        let shell = Shell {
+            logs: &mut self.logs,
+            settings_changed: &mut self.settings_dirty,
+            keys_paused: self.console.keys_paused,
+            demo: self.demo.is_some(),
+        };
+        (&mut self.instruments, shell)
     }
 
-    fn fnirsi_output_live(&self) -> bool {
-        let output = self.fnirsi_data.as_ref().map(|data| data.output_on);
-        output_is_live(&self.fnirsi_connection, output)
+    /// Calls `f` with the instrument of the device `id` and the shell; `None` if no instrument
+    /// has that id.
+    pub(crate) fn with_instrument<R>(
+        &mut self,
+        id: &str,
+        f: impl FnOnce(&mut dyn Instrument, &mut Shell<'_>) -> R,
+    ) -> Option<R> {
+        let (instruments, mut shell) = self.split();
+        let instrument = instruments
+            .iter_mut()
+            .find(|instrument| instrument.entry().id == id)?;
+        Some(f(instrument.as_mut(), &mut shell))
+    }
+
+    /// The instrument of the device `id` as a `T`; `None` if it has none or another type.
+    pub(crate) fn instrument<T: Instrument>(&mut self, id: &str) -> Option<&mut T> {
+        let instrument = self
+            .instruments
+            .iter_mut()
+            .find(|instrument| instrument.entry().id == id)?;
+        let any: &mut dyn Any = instrument.as_mut();
+        any.downcast_mut()
+    }
+
+    /// The active supply `id`; `None` for any other id.
+    pub(crate) fn supply(&self, id: &str) -> Option<&SupplyInstrument> {
+        let instrument = self
+            .instruments
+            .iter()
+            .find(|instrument| instrument.entry().id == id)?;
+        let any: &dyn Any = instrument.as_ref();
+        any.downcast_ref()
+    }
+
+    pub(crate) fn supply_mut(&mut self, id: &str) -> Option<&mut SupplyInstrument> {
+        self.instrument(id)
+    }
+
+    /// Calls `f` with the active supply `id` and the shell; `None` for any other id.
+    pub(crate) fn with_supply<R>(
+        &mut self,
+        id: &str,
+        f: impl FnOnce(&mut SupplyInstrument, &mut Shell<'_>) -> R,
+    ) -> Option<R> {
+        self.with_instrument(id, |instrument, shell| {
+            let any: &mut dyn Any = instrument;
+            any.downcast_mut().map(|supply| f(supply, shell))
+        })
+        .flatten()
+    }
+
+    /// A click on the button of the tab of the instrument `id`.
+    pub(crate) fn tab_action(&mut self, id: &str, action: TabAction) {
+        self.with_instrument(id, |instrument, shell| {
+            instrument.tab_action(shell, action);
+        });
     }
 
     /// Whether "All outputs off" has anything to switch off.
     pub(crate) fn any_output_live(&self) -> bool {
-        self.hanmatek_output_live() || self.fnirsi_output_live()
+        self.instruments
+            .iter()
+            .any(|instrument| instrument.output_live())
     }
 
     /// Switch off the output of every connected supply that has it on.
     pub(crate) fn all_outputs_off(&mut self) {
-        let (hanmatek, fnirsi) = (self.hanmatek_output_live(), self.fnirsi_output_live());
-        let off = SupplyAction::Output(false);
-        if hanmatek {
-            self.supply_act(supplies::SupplyKind::Hanmatek, off);
+        let mut switched = false;
+        for instrument in &mut self.instruments {
+            if instrument.output_live() {
+                instrument.switch_output_off();
+                switched = true;
+            }
         }
-        if fnirsi {
-            self.supply_act(supplies::SupplyKind::Fnirsi, off);
-        }
-        if hanmatek || fnirsi {
+        if switched {
             self.record("app", LogLevel::Info, "All outputs off");
         }
     }
@@ -903,49 +956,7 @@ impl BenchControlApp {
         }
     }
 
-    // --- Supplies ---
-
-    /// Connects the HM310T with the port, baud rate, slave address and timeout of the settings.
-    pub(crate) fn connect_hanmatek(&mut self) {
-        let settings = &self.settings;
-        let values = ConnectionValues {
-            port: settings.hanmatek_port.trim().to_string(),
-            numbers: [
-                ("baud", u64::from(settings.hanmatek_baud)),
-                ("slave", u64::from(settings.hanmatek_slave)),
-                ("timeout_ms", settings.hanmatek_timeout_ms),
-            ]
-            .into(),
-        };
-        if values.port.is_empty() {
-            self.record(
-                "hanmatek",
-                LogLevel::Warn,
-                "Choose a Hanmatek serial port first.",
-            );
-            return;
-        }
-        self.hanmatek_runtime.send(SupplyCommand::Connect(values));
-    }
-
-    /// Connects the IPS3608 with the port and timeout of the settings.
-    pub(crate) fn connect_fnirsi(&mut self) {
-        let values = ConnectionValues {
-            port: self.settings.fnirsi_port.trim().to_string(),
-            numbers: [("timeout_ms", self.settings.fnirsi_timeout_ms)].into(),
-        };
-        if values.port.is_empty() {
-            self.record(
-                "fnirsi",
-                LogLevel::Warn,
-                "Choose an IPS3608 serial port first.",
-            );
-            return;
-        }
-        self.fnirsi_runtime.send(SupplyCommand::Connect(values));
-    }
-
-    // --- FNIRSI FNB58 ---
+    // --- USB meter ---
 
     pub(crate) fn refresh_fnb58_devices(&mut self) {
         self.fnb58_runtime.send(Fnb58Command::RefreshDevices);
@@ -1115,8 +1126,9 @@ impl BenchControlApp {
             }
         }
 
-        for kind in supplies::SupplyKind::ALL {
-            self.drain_supply_events(kind, ctx);
+        let (instruments, mut shell) = self.split();
+        for instrument in instruments {
+            instrument.drain(&mut shell, ctx);
         }
 
         while let Ok(event) = self.fnb58_runtime.receiver().try_recv() {
@@ -1194,6 +1206,9 @@ impl BenchControlApp {
         if self.is_demo() {
             self.settings_dirty = false;
             return;
+        }
+        for instrument in &self.instruments {
+            instrument.store_settings(&mut self.settings);
         }
         match save_settings(&self.settings) {
             Ok(()) => self.settings_dirty = false,
@@ -1445,7 +1460,10 @@ impl eframe::App for BenchControlApp {
         self.handle_auto_refresh(ctx);
         self.handle_waveform_auto_refresh(ctx);
         self.handle_pending_rigol_steps(ctx);
-        self.settle_supply_values(ctx);
+        let (instruments, mut shell) = self.split();
+        for instrument in instruments {
+            instrument.tick(&mut shell, ctx);
+        }
         self.rigol_waveform_plot_hovered = false;
 
         self.sync_min_size(ctx);
@@ -1586,9 +1604,94 @@ mod tests {
         // a Scan or any other control could reach.
         let closed = Some(TryRecvError::Disconnected);
         assert_eq!(app.rigol_runtime.receiver().try_recv().err(), closed);
-        assert_eq!(app.hanmatek_runtime.receiver().try_recv().err(), closed);
-        assert_eq!(app.fnirsi_runtime.receiver().try_recv().err(), closed);
         assert_eq!(app.fnb58_runtime.receiver().try_recv().err(), closed);
+        assert_eq!(app.instruments.len(), 2);
+        for instrument in &app.instruments {
+            let id = instrument.entry().id;
+            let supply = app
+                .supply(id)
+                .unwrap_or_else(|| panic!("{id} is no supply"));
+            assert_eq!(supply.handle.receiver().try_recv().err(), closed, "{id}");
+        }
+    }
+
+    #[test]
+    fn the_app_holds_one_supply_instrument_per_active_supply_in_tab_order() {
+        use super::supply::SupplyInstrument;
+        use crate::ui::console::testing::{Bench, HM, IPS};
+
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        let ids: Vec<&str> = bench
+            .app
+            .instruments
+            .iter()
+            .map(|instrument| instrument.entry().id)
+            .collect();
+        assert_eq!(ids, [HM, IPS]);
+        for id in ids {
+            assert_eq!(bench.app.supply(id).map(|supply| supply.entry.id), Some(id));
+            let found = bench.app.instrument::<SupplyInstrument>(id);
+            assert_eq!(found.map(|supply| supply.entry.id), Some(id));
+            assert_eq!(
+                bench.app.supply_mut(id).map(|supply| supply.entry.id),
+                Some(id)
+            );
+        }
+        for id in ["rigol-dho924s", "fnirsi-fnb58", "nope"] {
+            assert!(bench.app.supply(id).is_none(), "{id}");
+            assert!(bench.app.supply_mut(id).is_none(), "{id}");
+        }
+    }
+
+    #[test]
+    fn all_outputs_off_switches_every_live_supply_and_logs_once() {
+        use crate::ui::console::testing::{Bench, REAL_SUPPLIES};
+
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        for id in REAL_SUPPLIES {
+            let supply = bench.app.supply(id).unwrap();
+            assert!(
+                supply.live() && supply.data.as_ref().unwrap().output_on,
+                "{id}"
+            );
+        }
+        assert!(bench.app.any_output_live());
+        let logged = bench.app.logs.entries().len();
+        bench.app.all_outputs_off();
+        for id in REAL_SUPPLIES {
+            assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id}");
+        }
+        let lines: Vec<(&str, &str)> = bench
+            .app
+            .logs
+            .entries()
+            .iter()
+            .skip(logged)
+            .map(|entry| (entry.source.as_str(), entry.message.as_str()))
+            .collect();
+        assert_eq!(lines, [("app", "All outputs off")]);
+    }
+
+    #[test]
+    fn all_outputs_off_leaves_a_supply_that_is_off_or_not_connected() {
+        use crate::core::types::ConnectionState;
+        use crate::ui::console::testing::{Bench, Driver, HM, IPS, REAL_SUPPLIES};
+
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        bench.report_output(HM, false);
+        bench.deliver_connection(IPS, ConnectionState::Disconnected);
+        bench.frame();
+        // The IPS3608 still has the data of before, with the output on.
+        let ips = bench.app.supply(IPS).unwrap();
+        assert!(ips.data.as_ref().unwrap().output_on && !ips.connection.is_connected());
+        assert!(!bench.app.any_output_live());
+
+        let logged = bench.app.logs.entries().len();
+        bench.app.all_outputs_off();
+        for id in REAL_SUPPLIES {
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
+        }
+        assert_eq!(bench.app.logs.entries().len(), logged);
     }
 
     #[test]

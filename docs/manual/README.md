@@ -6,7 +6,10 @@ The app has fixed pages with nothing to drag or resize. A tab bar shows
 the connection, state and key values of all four instruments on every page,
 offers Connect for an instrument that is not connected, and has "All outputs
 off" for the supplies. The status bar shows the latest log entry, and there
-is a Logs page. All four instruments have their own pages.
+is a Logs page: each entry with its time, level, source and message. A
+supply's entries have its device id as the source (`hanmatek-hm310t`,
+`fnirsi-ips3608`), the oscilloscope's `rigol`, the FNB58's `fnb58` and the
+app's own `app`. All four instruments have their own pages.
 
 - [Oscilloscope page](oscilloscope.md): Rigol DHO924S
 - [Supply pages](supplies.md): Hanmatek HM310T and FNIRSI IPS3608

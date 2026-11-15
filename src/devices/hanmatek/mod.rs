@@ -1,3 +1,4 @@
+pub mod demo;
 pub mod driver;
 pub mod model;
 pub mod supply;
@@ -14,6 +15,7 @@ pub const ENTRY: DeviceEntry = DeviceEntry {
     kind: Kind::Supply(SupplyEntry {
         info: &INFO,
         connect,
+        demo: demo::demo,
     }),
     transport: "USB serial, Modbus RTU",
     status: Status::Verified,

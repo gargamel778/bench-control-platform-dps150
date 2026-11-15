@@ -5,11 +5,13 @@
 use eframe::egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use egui_material_icons::icons::{ICON_CHECK, ICON_CLOSE};
 
+use super::kind::SupplyKind;
 use super::pending::{self, Pending};
 use super::values::{self, plain, step_size};
-use super::{NOT_CONNECTED, apply_field, discard_field, send_typed, spec_of, step_field, ui_of};
+use super::{
+    NOT_CONNECTED, apply_field, discard_field, inst, send_typed, spec_of, step_field, ui_of,
+};
 use crate::app::BenchControlApp;
-use crate::app::supplies::SupplyKind;
 use crate::kinds::supply::SupplyField;
 use crate::ui::console::controls::{self, Look, Stepped, ValueSpec, tip};
 use crate::ui::console::theme::{self, UI, palette};
@@ -50,17 +52,19 @@ pub struct RowModel {
 
 pub fn row_model(app: &BenchControlApp, kind: SupplyKind, field: SupplyField) -> RowModel {
     let spec = spec_of(app, kind, field);
-    let state = &app.console.supplies[kind.index()];
+    let supply = inst(app, kind);
+    let state = &supply.ui;
     let pending = state.pending[field.index()];
-    let reported = app
-        .supply_data(kind)
+    let reported = supply
+        .data
+        .as_ref()
         .map_or(f64::NAN, |data| data.value(field));
     let (value, amber) = pending::shown(pending, reported);
     let buttons = matches!(pending, Some(Pending::Edited(_)));
     let active = buttons && state.active == Some(field);
     let text = values::text(value, &spec);
 
-    let step_tip = if app.supply_live(kind) {
+    let step_tip = if supply.live() {
         let unit = spec.unit;
         format!(
             "Click {} {unit}, Shift {} {unit}, Alt {} {unit}",
@@ -108,9 +112,9 @@ pub fn row(
 ) {
     let p = palette();
     let name = format!("supply.set.{}", field.key());
-    let live = app.supply_live(kind);
+    let live = inst(app, kind).live();
     let is_open = |app: &BenchControlApp| {
-        let edit = &app.console.supplies[kind.index()].edit;
+        let edit = &inst(app, kind).ui.edit;
         edit.as_ref().is_some_and(|edit| edit.name == name)
     };
 
@@ -226,7 +230,7 @@ mod tests {
     use crate::ui::console::supply::pending::Pending;
     use crate::ui::console::supply::tests::{pending, up};
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, kind_of, supply_benches,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, kind_of, others, supply_benches,
         supply_ids,
     };
 
@@ -252,10 +256,7 @@ mod tests {
     }
 
     fn nothing_pending(bench: &Bench, id: &str) -> bool {
-        bench.app.console.supplies[kind_of(id).index()]
-            .pending
-            .iter()
-            .all(Option::is_none)
+        bench.inst(id).ui.pending.iter().all(Option::is_none)
     }
 
     fn edited(bench: &Bench, id: &str, field: SupplyField) -> bool {
@@ -343,7 +344,6 @@ mod tests {
     #[test]
     fn a_press_outside_drops_the_typed_text_and_cannot_apply_an_older_step() {
         for id in REAL_SUPPLIES {
-            let kind = kind_of(id);
             let (_, _, command) = up(id);
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click_part("supply.set.voltage", "plus");
@@ -357,7 +357,7 @@ mod tests {
             bench.wait(1.0);
             bench.click_at(apply);
             assert_eq!(bench.sent_to(id), Vec::<String>::new());
-            assert!(bench.app.console.supplies[kind.index()].edit.is_none());
+            assert!(bench.inst(id).ui.edit.is_none());
             assert!(matches!(
                 pending(&bench, id, SupplyField::Voltage),
                 Some(Pending::Edited(_))
@@ -404,15 +404,15 @@ mod tests {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.type_into("supply.set.voltage", "50");
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
-            let edit = &bench.app.console.supplies[kind.index()].edit;
+            let edit = &bench.inst(id).ui.edit;
             assert!(edit.as_ref().is_some_and(|edit| edit.invalid), "{edit:?}");
             bench.key(Key::Escape);
-            assert!(bench.app.console.supplies[kind.index()].edit.is_none());
+            assert!(bench.inst(id).ui.edit.is_none());
 
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.type_into("supply.set.current", "abc");
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
-            let edit = &bench.app.console.supplies[kind.index()].edit;
+            let edit = &bench.inst(id).ui.edit;
             assert!(edit.as_ref().is_some_and(|edit| edit.invalid), "{edit:?}");
         }
         let mut bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
@@ -423,7 +423,6 @@ mod tests {
     #[test]
     fn enter_on_unchanged_text_sends_nothing_and_keeps_the_step() {
         for id in REAL_SUPPLIES {
-            let kind = kind_of(id);
             let (_, _, command) = up(id);
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click_part("supply.set.voltage", "plus");
@@ -432,7 +431,7 @@ mod tests {
             bench.frame();
             bench.key(Key::Enter);
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
-            assert!(bench.app.console.supplies[kind.index()].edit.is_none());
+            assert!(bench.inst(id).ui.edit.is_none());
             assert!(edited(&bench, id, SupplyField::Voltage), "{id}");
 
             bench.step(vec![key_event(Key::Enter, false, false)], DT);
@@ -540,7 +539,7 @@ mod tests {
     }
 
     fn active(bench: &Bench, id: &str) -> Option<SupplyField> {
-        bench.app.console.supplies[kind_of(id).index()].active
+        bench.inst(id).ui.active
     }
 
     #[test]
@@ -606,13 +605,14 @@ mod tests {
             assert!(edited(&bench, id, SupplyField::Voltage), "{what}");
             bench.key(Key::Enter);
             assert_eq!(bench.sent_to(id), [command], "{what}");
-            assert_eq!(bench.sent_to(other(id)), Vec::<String>::new(), "{what}");
+            for other in others(id) {
+                assert_eq!(
+                    bench.sent_to(other),
+                    Vec::<String>::new(),
+                    "{what}: {other}"
+                );
+            }
         }
-    }
-
-    /// A supply other than `id`.
-    fn other(id: &str) -> &'static str {
-        supply_ids().into_iter().find(|other| *other != id).unwrap()
     }
 
     #[test]
@@ -785,7 +785,7 @@ mod tests {
             bench.click_part("supply.set.voltage", "value");
             bench.frame();
             assert!(nothing_pending(&bench, id), "{id}");
-            assert!(bench.app.console.supplies[kind.index()].edit.is_none());
+            assert!(bench.inst(id).ui.edit.is_none());
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
             assert_eq!(
                 row_model(&bench.app, kind, SupplyField::Voltage).text,

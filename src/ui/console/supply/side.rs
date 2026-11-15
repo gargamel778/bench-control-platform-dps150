@@ -4,11 +4,11 @@ use eframe::egui::{
     Align, Color32, DragValue, FontId, Layout, Rect, Sense, TextEdit, Ui, UiBuilder, pos2, vec2,
 };
 
+use super::kind::SupplyKind;
 use super::setpoint;
-use super::{NOT_CONNECTED, connect_or_disconnect, header, paint_from};
+use super::{NOT_CONNECTED, act, connect_or_disconnect, header, inst, inst_mut, paint_from};
 use crate::app::BenchControlApp;
-use crate::app::supplies::SupplyKind;
-use crate::kinds::supply::{SupplyAction, SupplyField};
+use crate::kinds::supply::{ConnectionValues, SupplyAction, SupplyField};
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, MONO, UI, UI_SEMIBOLD, palette};
 use crate::ui::console::widgets::{
@@ -51,8 +51,8 @@ const HINT: &str = "Disconnect hands control back to the front panel.";
 /// The read-only rows of Protection, as label and value: the supply's protection rows (OTP and
 /// LVP of the IPS3608) with the values it reported.
 pub fn protection_rows(app: &BenchControlApp, kind: SupplyKind) -> Vec<(&'static str, String)> {
-    let data = app.supply_data(kind);
-    let values = data.as_ref().map(|data| data.protection_values.as_slice());
+    let data = inst(app, kind).data.as_ref();
+    let values = data.map(|data| data.protection_values.as_slice());
     let labels = kind.info().protection_rows.iter();
     let rows = labels
         .enumerate()
@@ -72,8 +72,8 @@ pub struct DeviceRow {
 
 /// The rows of the Device section; a value the supply has not reported reads "--".
 pub fn device_rows(app: &BenchControlApp, kind: SupplyKind) -> Vec<DeviceRow> {
-    let data = app.supply_data(kind);
-    let values = data.as_ref().map(|data| data.device_values.as_slice());
+    let data = inst(app, kind).data.as_ref();
+    let values = data.map(|data| data.device_values.as_slice());
     let rows = kind.info().device_rows.iter().enumerate();
     rows.map(|(index, row)| DeviceRow {
         label: row.label,
@@ -91,7 +91,8 @@ fn value_at(values: Option<&[String]>, index: usize) -> String {
 
 /// HM310T with data: `Some(reported)`, or `None` if the supply does not expose the buzzer.
 pub fn buzzer(app: &BenchControlApp) -> Option<bool> {
-    app.hanmatek_data.as_ref().and_then(|data| data.buzzer)
+    let data = inst(app, SupplyKind::Hanmatek).data.as_ref();
+    data.and_then(|data| data.buzzer)
 }
 
 /// The column in `ui.max_rect()`: Protection, Connection and Device, one below the other.
@@ -110,7 +111,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
 
 fn protection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Rows) {
     let model = header::model(app, kind);
-    let live = app.supply_live(kind);
+    let live = inst(app, kind).live();
     let chip = model.protection.as_ref();
     let name = "supply.side.protection";
     section_header(
@@ -177,10 +178,7 @@ fn connection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &m
 
     // Port: the ports of the last scan; with none, one row that does nothing.
     let field = field_slot(ui, rows.next(FIELD_ROW), "Port", FIELD_LABEL, None);
-    let ports = match kind {
-        SupplyKind::Hanmatek => app.hanmatek_ports.clone(),
-        SupplyKind::Fnirsi => app.fnirsi_ports.clone(),
-    };
+    let ports = inst(app, kind).ports.clone();
     let saved = port_mut(app, kind).clone();
     let list = if ports.is_empty() {
         vec![NO_PORTS.to_string()]
@@ -217,15 +215,16 @@ fn connection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &m
     let mut changed = child.add_sized(field.size(), edit).changed();
 
     // Baud, Slave and Timeout as number fields, each held to its range.
+    let values = &mut inst_mut(app, kind).values;
     match kind {
         SupplyKind::Hanmatek => {
             let row = rows.next(FIELD_ROW);
             let baud = field_slot(ui, row, "Baud", FIELD_LABEL, Some(NUMBER_FIELD));
-            let value = DragValue::new(&mut app.settings.hanmatek_baud).range(1_200..=115_200);
+            let value = DragValue::new(number_mut(values, "baud")).range(1_200..=115_200);
             changed |= number(ui, baud, "supply.baud", value);
             let rest = Rect::from_x_y_ranges(baud.right() + SLAVE_GAP..=row.right(), row.y_range());
             let slave = field_slot(ui, rest, "Slave", SLAVE_LABEL, Some(SLAVE_FIELD));
-            let value = DragValue::new(&mut app.settings.hanmatek_slave).range(1..=247);
+            let value = DragValue::new(number_mut(values, "slave")).range(1..=247);
             changed |= number(ui, slave, "supply.slave", value);
 
             let field = field_slot(
@@ -235,7 +234,7 @@ fn connection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &m
                 FIELD_LABEL,
                 Some(NUMBER_FIELD),
             );
-            let value = DragValue::new(&mut app.settings.hanmatek_timeout_ms)
+            let value = DragValue::new(number_mut(values, "timeout_ms"))
                 .speed(10)
                 .range(100..=5_000)
                 .suffix(" ms");
@@ -249,7 +248,7 @@ fn connection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &m
                 FIELD_LABEL,
                 Some(NUMBER_FIELD),
             );
-            let value = DragValue::new(&mut app.settings.fnirsi_timeout_ms)
+            let value = DragValue::new(number_mut(values, "timeout_ms"))
                 .speed(10)
                 .range(200..=5_000)
                 .suffix(" ms");
@@ -272,7 +271,7 @@ fn connection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &m
     let connect = button(scan.right() + BUTTON_GAP);
     slot(ui, scan, "supply.side.scan", true, |ui| {
         if controls::button(ui, "supply.scan", "Scan ports", BUTTON_WIDTH, Look::Plain).clicked() {
-            app.supply_act(kind, SupplyAction::ScanPorts);
+            act(app, kind, SupplyAction::ScanPorts);
         }
     });
     slot(
@@ -300,11 +299,14 @@ fn connection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &m
     rows.next(SECTION_END);
 }
 
+/// The saved port of the supply: what the Port list picked or the Path field holds.
 fn port_mut(app: &mut BenchControlApp, kind: SupplyKind) -> &mut String {
-    match kind {
-        SupplyKind::Hanmatek => &mut app.settings.hanmatek_port,
-        SupplyKind::Fnirsi => &mut app.settings.fnirsi_port,
-    }
+    &mut inst_mut(app, kind).values.port
+}
+
+/// The saved number `key` of the supply; its values hold every number of its parameters.
+fn number_mut<'a>(values: &'a mut ConnectionValues, key: &'static str) -> &'a mut u64 {
+    values.numbers.entry(key).or_default()
 }
 
 /// The label of a field in `label_width` at the left of `row`, and the rect of its field: `width`
@@ -340,7 +342,7 @@ fn number(ui: &mut Ui, rect: Rect, name: &str, value: DragValue<'_>) -> bool {
 }
 
 fn device(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Rows) {
-    let live = app.supply_live(kind);
+    let live = inst(app, kind).live();
     let color = value_color(live);
     section_header(ui, rows.next(HEADER_ROW), "Device", None);
     for row in device_rows(app, kind) {
@@ -365,7 +367,7 @@ fn device(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut R
 fn buzzer_row(app: &mut BenchControlApp, ui: &mut Ui, rect: Rect, live: bool) {
     let p = palette();
     let Some(on) = buzzer(app) else {
-        let (value, font, color) = match app.hanmatek_data {
+        let (value, font, color) = match inst(app, SupplyKind::Hanmatek).data {
             Some(_) => ("not available", theme::font(UI, 12.0), p.text3),
             None => (NO_DATA, mono(), value_color(live)),
         };
@@ -378,7 +380,7 @@ fn buzzer_row(app: &mut BenchControlApp, ui: &mut Ui, rect: Rect, live: bool) {
     slot(ui, switch, "supply.side.buzzer", live, |ui| {
         let clicked = controls::switch(ui, "supply.buzzer", "", on).clicked();
         if clicked && live {
-            app.supply_act(SupplyKind::Hanmatek, SupplyAction::Buzzer(!on));
+            act(app, SupplyKind::Hanmatek, SupplyAction::Buzzer(!on));
         }
     });
     let off = (!live).then_some(NOT_CONNECTED);
@@ -432,37 +434,29 @@ mod tests {
             .collect()
     }
 
+    /// The saved port of the supply `id`.
     fn port(bench: &Bench, id: &str) -> String {
-        match id {
-            HM => bench.app.settings.hanmatek_port.clone(),
-            IPS => bench.app.settings.fnirsi_port.clone(),
-            _ => panic!("unknown supply {id}"),
-        }
+        bench.inst(id).values.port.clone()
     }
 
     fn set_port(bench: &mut Bench, id: &str, port: &str) {
-        match id {
-            HM => bench.app.settings.hanmatek_port = port.to_string(),
-            IPS => bench.app.settings.fnirsi_port = port.to_string(),
-            _ => panic!("unknown supply {id}"),
-        }
+        bench.inst_mut(id).values.port = port.to_string();
     }
 
+    /// The ports of the last scan of the supply `id`, then one frame.
     fn set_ports(bench: &mut Bench, id: &str, ports: Vec<String>) {
-        match id {
-            HM => bench.app.hanmatek_ports = ports,
-            IPS => bench.app.fnirsi_ports = ports,
-            _ => panic!("unknown supply {id}"),
-        }
+        bench.inst_mut(id).ports = ports;
         bench.frame();
     }
 
+    /// The saved number `key` of the supply `id`.
+    fn number_of(bench: &Bench, id: &str, key: &str) -> u64 {
+        let number = bench.inst(id).values.number(key);
+        number.unwrap_or_else(|| panic!("{id} has no {key}"))
+    }
+
     fn timeout(bench: &Bench, id: &str) -> u64 {
-        match id {
-            HM => bench.app.settings.hanmatek_timeout_ms,
-            IPS => bench.app.settings.fnirsi_timeout_ms,
-            _ => panic!("unknown supply {id}"),
-        }
+        number_of(bench, id, "timeout_ms")
     }
 
     fn edited(bench: &Bench, id: &str, field: SupplyField) -> bool {
@@ -585,8 +579,8 @@ mod tests {
             bench.click("supply.side.connect");
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
             let expected = match id {
-                HM => "Choose a Hanmatek serial port first.",
-                IPS => "Choose an IPS3608 serial port first.",
+                HM => "Choose a serial port for the HM310T first.",
+                IPS => "Choose a serial port for the IPS3608 first.",
                 _ => unreachable!("{id}"),
             };
             assert_eq!(warnings(&bench), [expected], "{id}");
@@ -620,39 +614,14 @@ mod tests {
             (
                 "supply.baud",
                 "999999",
-                |b| u64::from(b.app.settings.hanmatek_baud),
+                |b| number_of(b, HM, "baud"),
                 115_200,
             ),
-            (
-                "supply.baud",
-                "5",
-                |b| u64::from(b.app.settings.hanmatek_baud),
-                1_200,
-            ),
-            (
-                "supply.slave",
-                "300",
-                |b| u64::from(b.app.settings.hanmatek_slave),
-                247,
-            ),
-            (
-                "supply.slave",
-                "0",
-                |b| u64::from(b.app.settings.hanmatek_slave),
-                1,
-            ),
-            (
-                "supply.timeout",
-                "1",
-                |b| b.app.settings.hanmatek_timeout_ms,
-                100,
-            ),
-            (
-                "supply.timeout",
-                "99999",
-                |b| b.app.settings.hanmatek_timeout_ms,
-                5_000,
-            ),
+            ("supply.baud", "5", |b| number_of(b, HM, "baud"), 1_200),
+            ("supply.slave", "300", |b| number_of(b, HM, "slave"), 247),
+            ("supply.slave", "0", |b| number_of(b, HM, "slave"), 1),
+            ("supply.timeout", "1", |b| timeout(b, HM), 100),
+            ("supply.timeout", "99999", |b| timeout(b, HM), 5_000),
         ];
         for (name, text, read, expected) in hm_cases {
             let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
@@ -663,7 +632,7 @@ mod tests {
         for (text, expected) in [("1", 200), ("99999", 5_000)] {
             let mut bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
             type_number(&mut bench, "supply.timeout", text);
-            assert_eq!(bench.app.settings.fnirsi_timeout_ms, expected, "{text}");
+            assert_eq!(timeout(&bench, IPS), expected, "{text}");
             assert_eq!(bench.sent_to(IPS), Vec::<String>::new(), "{text}");
         }
     }
@@ -679,7 +648,7 @@ mod tests {
             !row_model(&bench.app, kind, SupplyField::Voltage).active,
             "{id}"
         );
-        bench.app.console.supplies[kind.index()].active = Some(SupplyField::Voltage);
+        bench.inst_mut(id).ui.active = Some(SupplyField::Voltage);
     }
 
     #[test]
@@ -737,7 +706,7 @@ mod tests {
         assert_eq!(bench.sent_to(HM), ["SetBuzzer(false)"]);
 
         let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
-        bench.app.hanmatek_data.as_mut().unwrap().buzzer = None;
+        bench.inst_mut(HM).data.as_mut().unwrap().buzzer = None;
         bench.frame();
         assert!(!bench.shown("supply.buzzer"));
 

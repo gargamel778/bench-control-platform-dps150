@@ -8,9 +8,9 @@ use eframe::egui::{
 };
 use egui_material_icons::icons::ICON_SAVE;
 
-use super::{NOT_CONNECTED, ui_of};
+use super::kind::SupplyKind;
+use super::{NOT_CONNECTED, act, inst, ui_of};
 use crate::app::BenchControlApp;
-use crate::app::supplies::SupplyKind;
 use crate::kinds::supply::{SupplyAction, SupplyField};
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, Look, tip};
@@ -105,18 +105,17 @@ fn amps(value: f64) -> String {
 
 /// Six tiles; without data their lines are "--".
 pub fn tiles(app: &BenchControlApp, kind: SupplyKind, now: f64) -> Vec<Tile> {
-    let data = app.supply_data(kind);
-    let live = app.supply_live(kind);
-    let state = &app.console.supplies[kind.index()];
+    let supply = inst(app, kind);
+    let data = supply.data.as_ref();
+    let live = supply.live();
+    let state = &supply.ui;
     let armed = still_armed(state.armed, now).map(|(slot, _)| slot);
-    let on = data
-        .as_ref()
-        .is_some_and(|data| counts_as_on(data.output_on, state.switched_on, now));
+    let on = data.is_some_and(|data| counts_as_on(data.output_on, state.switched_on, now));
     (0..6)
         .map(|slot| {
             let name = format!("M{}", slot + 1);
-            let preset = data.as_ref().map(|data| data.presets[slot]);
-            let set = data.as_ref().map(|data| {
+            let preset = data.map(|data| data.presets[slot]);
+            let set = data.map(|data| {
                 (
                     data.value(SupplyField::Voltage),
                     data.value(SupplyField::Current),
@@ -177,7 +176,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
         ui.ctx()
             .request_repaint_after(arming::repaint_after_end(at, now));
     }
-    let live = app.supply_live(kind);
+    let live = inst(app, kind).live();
 
     let row = Rect::from_x_y_ranges(
         area.left() + PAD_X..=area.right() - PAD_X,
@@ -210,7 +209,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
         return;
     }
     if let Some(slot) = stored {
-        app.supply_act(kind, SupplyAction::Store(slot as u8));
+        act(app, kind, SupplyAction::Store(slot as u8));
     }
     if let Some(slot) = recalled {
         click_tile(app, kind, slot, now);
@@ -222,11 +221,11 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
 /// drops the pending Set and Limit, `Edited` or `Sent`, without a warning, closes their text field
 /// and ends them as the active field (deviations 5 and 37); OVP, OCP and OPP stay.
 fn click_tile(app: &mut BenchControlApp, kind: SupplyKind, slot: usize, now: f64) {
-    let Some(data) = app.supply_data(kind) else {
+    let Some(output_on) = inst(app, kind).data.as_ref().map(|data| data.output_on) else {
         return;
     };
     let state = ui_of(app, kind);
-    let on = counts_as_on(data.output_on, state.switched_on, now);
+    let on = counts_as_on(output_on, state.switched_on, now);
     let (armed, recall) = recall_click(state.armed, slot, now, on);
     state.armed = armed;
     if !recall {
@@ -242,7 +241,7 @@ fn click_tile(app: &mut BenchControlApp, kind: SupplyKind, slot: usize, now: f64
             state.active = None;
         }
     }
-    app.supply_act(kind, SupplyAction::Recall(slot as u8));
+    act(app, kind, SupplyAction::Recall(slot as u8));
 }
 
 /// One tile in `rect`. Its click area is registered before the store button, so that the button,
@@ -376,7 +375,7 @@ mod tests {
     }
 
     fn armed(bench: &Bench, id: &str) -> Option<(usize, f64)> {
-        bench.app.console.supplies[kind_of(id).index()].armed
+        bench.inst(id).ui.armed
     }
 
     #[test]
@@ -474,12 +473,7 @@ mod tests {
             bench.wait(1.0);
             bench.click("supply.memory.5");
             assert_eq!(bench.sent_to(id), Vec::<String>::new());
-            assert_eq!(
-                bench.app.console.supplies[kind.index()]
-                    .armed
-                    .map(|(slot, _)| slot),
-                Some(4)
-            );
+            assert_eq!(bench.inst(id).ui.armed.map(|(slot, _)| slot), Some(4));
         }
     }
 
@@ -653,7 +647,7 @@ mod tests {
     }
 
     fn active(bench: &Bench, id: &str) -> Option<SupplyField> {
-        bench.app.console.supplies[kind_of(id).index()].active
+        bench.inst(id).ui.active
     }
 
     #[test]
@@ -702,7 +696,7 @@ mod tests {
                 bench.click_part(&name, "value");
                 bench.frame();
                 bench.step(vec![Event::Text("1".to_string())], 1.0 / 60.0);
-                let state = &bench.app.console.supplies[kind.index()];
+                let state = &bench.inst(id).ui;
                 assert!(
                     state.edit.as_ref().is_some_and(|edit| edit.name == name),
                     "{what}"
@@ -711,7 +705,7 @@ mod tests {
                 let at = now(&bench);
                 click_tile(&mut bench.app, kind, 0, at);
                 assert_eq!(bench.sent_to(id), ["RecallPreset(0)"], "{what}");
-                let state = &bench.app.console.supplies[kind.index()];
+                let state = &bench.inst(id).ui;
                 assert!(state.edit.is_none(), "{what}");
                 assert_eq!(state.active, None, "{what}");
                 assert_eq!(pending(&bench, id, field), None, "{what}");

@@ -3,10 +3,10 @@
 
 use eframe::egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
+use super::kind::SupplyKind;
 use super::values::plain;
-use super::{NOT_CONNECTED, connect_or_disconnect, paint_from};
+use super::{NOT_CONNECTED, act, connect_or_disconnect, inst, paint_from};
 use crate::app::BenchControlApp;
-use crate::app::supplies::{SupplyKind, supply_limits};
 use crate::core::types::ConnectionState;
 use crate::kinds::supply::{Regulation, SupplyAction};
 use crate::ui::console::controls::{self, Look, tip};
@@ -52,15 +52,16 @@ pub struct HeaderModel {
 }
 
 pub fn model(app: &BenchControlApp, kind: SupplyKind) -> HeaderModel {
-    let connection = app.supply_connection(kind);
+    let supply = inst(app, kind);
+    let connection = &supply.connection;
     let connected = *connection == ConnectionState::Connected;
-    let data = app.supply_data(kind);
+    let data = supply.data.clone();
     let sub = match (kind, &data) {
         (SupplyKind::Fnirsi, None) => kind.maker().to_string(),
         (_, data) => {
             let limits = data
                 .as_ref()
-                .map_or_else(|| supply_limits(kind, None), |data| data.limits);
+                .map_or(supply.info().limits, |data| data.limits);
             format!(
                 "{}, {} V / {} A",
                 kind.maker(),
@@ -70,13 +71,13 @@ pub fn model(app: &BenchControlApp, kind: SupplyKind) -> HeaderModel {
         }
     };
     let (dot, state, detail) = match connection {
-        ConnectionState::Connected => (Dot::Ok, "Connected", saved_port(app, kind)),
+        ConnectionState::Connected => (Dot::Ok, "Connected", supply.values.port.trim().to_string()),
         ConnectionState::Connecting => (Dot::Busy, "Connecting...", String::new()),
         ConnectionState::Disconnected => (Dot::Off, STATE_DISCONNECTED, String::new()),
         ConnectionState::Error(error) => (Dot::Error, "Error", error.clone()),
     };
     // The chips only for data of this connection (deviation 31).
-    let live = data.filter(|_| app.supply_live(kind));
+    let live = data.filter(|_| supply.live());
     let mode = live
         .as_ref()
         .and_then(|data| data.regulation.as_ref())
@@ -111,13 +112,6 @@ fn chip(text: &str, kind: ChipKind) -> Chip {
     Chip {
         text: text.to_string(),
         kind,
-    }
-}
-
-fn saved_port(app: &BenchControlApp, kind: SupplyKind) -> String {
-    match kind {
-        SupplyKind::Hanmatek => app.settings.hanmatek_port.trim().to_string(),
-        SupplyKind::Fnirsi => app.settings.fnirsi_port.trim().to_string(),
     }
 }
 
@@ -198,7 +192,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
                 controls::button(ui, "supply.refresh", "Refresh", REFRESH_WIDTH, Look::Plain)
                     .clicked();
             if clicked && model.refresh_enabled {
-                app.supply_act(kind, SupplyAction::Refresh);
+                act(app, kind, SupplyAction::Refresh);
             }
         },
     );
@@ -291,7 +285,7 @@ mod tests {
         let failed = model(&mixed.app, kind_of(IPS));
         assert_eq!(failed.state, "Error");
         assert_eq!(failed.dot, Dot::Error);
-        let ConnectionState::Error(error) = &mixed.app.fnirsi_connection else {
+        let ConnectionState::Error(error) = &mixed.inst(IPS).connection else {
             panic!("the IPS3608 of the mixed demo has no error");
         };
         assert_eq!(&failed.detail, error);
@@ -316,10 +310,9 @@ mod tests {
             // The worker announces a connection and no snapshot follows (deviation 31).
             bench.deliver_connection(id, ConnectionState::Connected);
             bench.frames(2);
-            let kind = kind_of(id);
-            assert!(bench.app.supply_data(kind).is_some(), "{id}");
-            assert!(!bench.app.supply_live(kind), "{id}");
-            let header = model(&bench.app, kind);
+            assert!(bench.inst(id).data.is_some(), "{id}");
+            assert!(!bench.inst(id).live(), "{id}");
+            let header = model(&bench.app, kind_of(id));
             assert_eq!(header.state, "Connected", "{id}");
             assert_eq!((header.mode, header.protection), (None, None), "{id}");
             assert!(!bench.shown("supply.header.mode"), "{id}");
@@ -353,16 +346,12 @@ mod tests {
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
 
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[DemoState::SupplyOff]);
-            match id {
-                HM => bench.app.settings.hanmatek_port = String::new(),
-                IPS => bench.app.settings.fnirsi_port = String::new(),
-                _ => unreachable!("{id}"),
-            }
+            bench.inst_mut(id).values.port.clear();
             bench.click("supply.connect");
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
             let expected = match id {
-                HM => "Choose a Hanmatek serial port first.",
-                IPS => "Choose an IPS3608 serial port first.",
+                HM => "Choose a serial port for the HM310T first.",
+                IPS => "Choose a serial port for the IPS3608 first.",
                 _ => unreachable!("{id}"),
             };
             assert_eq!(warnings(&bench), [expected], "{id}");
