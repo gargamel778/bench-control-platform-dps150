@@ -1,6 +1,10 @@
 # Changelog
 ## 2026-11-15
 
+### Version 0.7.0
+
+- The version is 0.7.0, was 0.6.0.
+
 ### The simulated supply sim-psu
 
 - `sim-psu` is a power supply in memory, with no instrument and no port:
