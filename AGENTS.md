@@ -114,31 +114,31 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 
 ## You want to add a supply
 
-A supply needs no central file. Copy `src/devices/sim_psu/`, the simulated supply `sim-psu`:
-`mod.rs` holds its `ENTRY` (a `DeviceEntry` of `Kind::Supply`) and a test through the worker,
-`model.rs` the supply in memory (yours: its device's state), `driver.rs` its `INFO` (`SupplyInfo`),
-`connect` and the `SupplyDriver` impl (`src/kinds/supply/mod.rs`), `demo.rs` its `SupplyDemo`. The
-HM310T and IPS3608 keep that contract code in `supply.rs`, next to a `driver.rs` with their
-protocol; a protocol goes into the folder or uses `ModbusClient` or `ScpiClient`. Yours starts as
-`Status::Experimental`. Then two lines in `src/devices/mod.rs` (`pub mod <folder>;`,
-`<folder>::ENTRY,` in the list's id order) and `docs/devices/<id>.md` with the head table under
-its README link, as in `docs/devices/sim-psu.md`; no README row (only the starter devices have
-one), and the maintainer adds the `CHANGELOG.md` line. `BCP_DEMO=1 BCP_DEVICES=<id> cargo run`
-shows it. For free, through `supply_ids()` and `src/guards.rs`: the page fit at every size and
-scale, the region checks, the name and import scans, the contract checks and the output-safety
-test.
+A supply needs no central file but the device list. Copy `src/devices/sim_psu/`, the simulated
+supply `sim-psu`: `mod.rs` holds its `ENTRY` (a `DeviceEntry` of `Kind::Supply`) and a test through
+the worker, `model.rs` the supply in memory (yours: its device's state), `driver.rs` its `INFO`
+(`SupplyInfo`), `connect` and the `SupplyDriver` impl (`src/kinds/supply/mod.rs`), `demo.rs` its
+`SupplyDemo`. The HM310T and IPS3608 keep that contract code in `supply.rs`, next to a `driver.rs`
+with their protocol; a protocol goes into the folder or uses `ModbusClient` or `ScpiClient`. Yours
+starts as `Status::Experimental`. Then two lines in `src/devices/mod.rs` (`pub mod <folder>;`,
+`<folder>::ENTRY,` in the list's id order) and `docs/devices/<id>.md` with the head table under its
+README link, as in `docs/devices/sim-psu.md`; no README row (only the starter devices have one), and
+the maintainer adds the `CHANGELOG.md` line. `BCP_DEMO=1 BCP_DEVICES=<id> cargo run` shows it. For
+free, through `supply_ids()` and `src/guards.rs`: the page fit at every size and scale, the region
+checks, the name and import scans, the contract checks and the output-safety test.
 
-Other kinds still mean central files: the shell wires the scope and the meter itself until
-milestone 5. The FNB58's: `src/app/mod.rs` (fields, commands, events), `src/app/{demo,capture}.rs`
-(demo data, states), `src/devices/mod.rs` (`Kind`), `src/ui/console/{mod,tab_bar,testing}.rs` (page
-by `Kind`, tab, probe) and its page `src/ui/console/meter/`. A new kind also needs a `Kind` and a
-page of its own. Rules for devices: [CONTRIBUTING.md](CONTRIBUTING.md#devices).
+Other kinds mean more central files: for now the shell wires the scope and the meter itself; moving
+them behind the device list is planned. The FNB58's: `src/app/mod.rs` (fields, commands, events),
+`src/app/{demo,capture}.rs` (demo data, states), `src/ui/console/{mod,tab_bar,testing}.rs` (page by
+`Kind`, tab, probe), `src/devices/mod.rs` (`Kind`) and its page `src/ui/console/meter/`. A new kind
+also needs a `Kind` and a page of its own. [Rules for devices](CONTRIBUTING.md#devices).
 
 ## Definition of done
 - The four checks pass, among them the guard rails of `src/guards.rs`: ids, the head tables of
   `docs/devices/`, the README rows, the name and import scans and the supply contract checks.
 - A capture of every page the change touches, in the demo states it changes, looked at.
-- `README.md`, `docs/manual/`, `docs/devices/` and `CHANGELOG.md` are true for the change.
+- `README.md`, `docs/manual/`, `docs/devices/` and `CHANGELOG.md` are true for the change (a new
+  device's `CHANGELOG.md` line is the maintainer's).
 - New text is English with ASCII punctuation (`-`, `->`, straight quotes); only the degree sign
   stays where the app shows it. A commit message is one plain sentence without prefix or trailer.
 

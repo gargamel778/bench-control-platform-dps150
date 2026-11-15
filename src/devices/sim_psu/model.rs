@@ -22,8 +22,8 @@ pub struct Reading {
     pub regulation: Regulation,
 }
 
-/// The supply's state. Every change goes through a method, which trips a protection the reading
-/// is above.
+/// The supply's state. The methods are the way to change it (the fields are public, so nothing
+/// enforces that): each one that changes the reading trips a protection the reading is above.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SimSupply {
     /// Voltage and current setpoint, OVP, OCP and OPP, by `SupplyField::index`.

@@ -38,7 +38,8 @@ pub struct SupplyUi {
     pub shown_in: Option<u64>,
     /// The egui time of the last click on the output switch, also of one that sent nothing.
     pub output_clicked: Option<f64>,
-    /// The egui time at which the page last sent `SetOutput(true)`.
+    /// The egui time at which the page last switched the output on: `SupplyAction::Output(true)`,
+    /// which goes to the worker as `Write::Output(true)`.
     pub switched_on: Option<f64>,
     /// The memory tile (counted from 0) armed by a first click, and the egui time of that click.
     pub armed: Option<(usize, f64)>,

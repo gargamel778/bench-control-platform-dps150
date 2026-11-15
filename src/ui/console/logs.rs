@@ -14,6 +14,11 @@ const ROW_HEIGHT: f32 = 22.0;
 /// The narrowest the source column gets: about ten mono characters.
 const MIN_SOURCE_WIDTH: f32 = 76.0;
 
+/// The font of the time, level and source columns: `MONO` 11.
+fn column_font() -> FontId {
+    theme::font(MONO, 11.0)
+}
+
 /// The width of the source column: the widest source of `entries` in `font`, rounded up to whole
 /// points, at least `MIN_SOURCE_WIDTH`, so no source is cut.
 fn source_width(ui: &Ui, entries: &VecDeque<LogEntry>, font: &FontId) -> f32 {
@@ -85,8 +90,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(12.0, 0.0);
-                    let source_width =
-                        source_width(ui, app.logs.entries(), &theme::font(MONO, 11.0));
+                    let source_width = source_width(ui, app.logs.entries(), &column_font());
                     let cell = |ui: &mut Ui, width: f32, text: RichText| {
                         ui.allocate_ui_with_layout(
                             Vec2::new(width, ROW_HEIGHT),
@@ -97,7 +101,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
                     for entry in app.logs.entries().iter().rev() {
                         ui.horizontal(|ui| {
                             ui.set_height(ROW_HEIGHT);
-                            let mono = theme::font(MONO, 11.0);
+                            let mono = column_font();
                             cell(
                                 ui,
                                 62.0,
@@ -171,7 +175,7 @@ mod tests {
                     found.unwrap_or_else(|| panic!("{what}: the page painted no {text:?}"))
                 };
                 let full = |source: &str| {
-                    let font = theme::font(MONO, 11.0);
+                    let font = column_font();
                     bench.ctx().fonts(|fonts| {
                         let galley = fonts.layout_no_wrap(source.to_owned(), font, palette().text2);
                         galley.size().x

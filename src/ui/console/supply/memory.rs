@@ -17,7 +17,7 @@ use crate::ui::console::arming;
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_SEMIBOLD, palette};
 
-/// For this long after the page sent `SetOutput(true)` the output counts as on (deviation 29).
+/// For this long after the page switched the output on, it counts as on (deviation 29).
 pub const ON_SETTLE: f64 = 2.0;
 
 /// Space left and right inside the strip.
@@ -77,7 +77,7 @@ pub fn preset_matches(preset: (f64, f64), voltage_setpoint: f64, current_setpoin
 }
 
 /// Whether the output counts as on for a recall (deviation 29): it is reported on, or the page
-/// sent `SetOutput(true)` less than `ON_SETTLE` ago (`SupplyUi::switched_on`, Task 7).
+/// switched it on less than `ON_SETTLE` ago (`SupplyUi::switched_on`, Task 7).
 pub fn counts_as_on(reported_on: bool, switched_on: Option<f64>, now: f64) -> bool {
     reported_on || switched_on.is_some_and(|at| now - at < ON_SETTLE)
 }

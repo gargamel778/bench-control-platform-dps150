@@ -54,13 +54,14 @@ pub struct AppSettings {
     pub tab: Option<String>,
     /// The devices that get a tab, by id, in tab order (at most five); without it the starter
     /// list. The app reads it and writes it back as read; one that is not a list of strings is
-    /// left out (`left_out`).
+    /// left out (`active_ids`), with a warning line from `left_out`.
     #[serde(default, deserialize_with = "active_ids")]
     pub active_devices: Option<Vec<String>>,
     pub export_dir: Option<PathBuf>,
     /// A table `[devices.<id>]` per supply, which its instrument reads and writes; the tables of
     /// other ids are kept as read. Not written while empty. An entry that is not a table is left
-    /// out, and so is a `devices` that is not one (`left_out`).
+    /// out, and so is a `devices` that is not one (`device_tables`), with a warning line from
+    /// `left_out`.
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",
@@ -322,8 +323,8 @@ pub fn save_settings_to_path(path: &Path, settings: &AppSettings) -> Result<(), 
 
 /// The settings of the file `contents` and a line for the Logs page for each value left out for
 /// its type: an `active_devices` that is not a list of strings, a `devices` that is not a table
-/// and each entry of `devices` that is not one. A value of the wrong type under any other key
-/// fails the whole file.
+/// and each entry of `devices` that is not one. A value of the wrong type under any other
+/// top-level key fails the whole file; inside a device table it loads.
 pub fn read_settings(contents: &str) -> Result<(AppSettings, Vec<String>), String> {
     let settings = deserialize_settings(contents)?;
     // The text once more as a table, for the lines: the settings themselves come from the text,

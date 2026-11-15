@@ -13,9 +13,11 @@ entries have its device id as the source (`hanmatek-hm310t`,
 app's own `app`. Each instrument has its own page.
 
 - [Oscilloscope page](oscilloscope.md): Rigol DHO924S
-- [Supply pages](supplies.md): Hanmatek HM310T and FNIRSI IPS3608, and the
-  simulated supply [sim-psu](../devices/sim-psu.md)
+- [Supply pages](supplies.md): Hanmatek HM310T, FNIRSI IPS3608 and every
+  other power supply
 - [FNB58 page](meter.md): FNIRSI FNB58
+
+Each device has a page of its own in [docs/devices/](../devices/).
 
 The window cannot be made smaller than 1200 x 740, at any zoom (Cmd and +
 or -).
@@ -72,9 +74,9 @@ in which order:
    as it is. An unknown or repeated id there is left out with a warning on
    the Logs page; of more than five, the first five get a tab, with another
    warning; if no id is left, the starter list. A value that is not a list
-   of device ids, such as `active_devices = "fnirsi-ips3608"`, counts as
-   unset: it is left out with a warning on the Logs page, the rest of the
-   file loads, and the next save does not write it back.
+   of strings (device ids), such as `active_devices = "fnirsi-ips3608"`,
+   counts as unset: it is left out with a warning on the Logs page, the rest
+   of the file loads, and the next save does not write it back.
 3. Else the starter list: `rigol-dho924s`, `hanmatek-hm310t`,
    `fnirsi-ips3608`, `fnirsi-fnb58`.
 
@@ -144,10 +146,10 @@ An entry of `devices` that is not a table, such as
 and so is a `devices` that is not a table; the rest of the file loads. The
 next save does not write a left-out value back: an active supply writes its
 own table in its place, with the values it uses, and any other is gone from
-the file. A value of the wrong type under any other key still costs the whole
-file: the app starts with the default settings and the warning
-`Using default settings: ...` on the Logs page, and its next save writes
-them over the file.
+the file. A value of the wrong type under any other top-level key, such as
+`rigol_port = "5025"`, still costs the whole file: the app starts with the
+default settings and the warning `Using default settings: ...` on the Logs
+page, and its next save writes them over the file.
 
 ## Hardware tests
 

@@ -31,23 +31,25 @@ to build on:
 - Demo mode, to look at a page without the instrument, and a test bench
   that runs the whole app on a page without a window.
 
-A power supply needs no central file. The one to copy is
+A power supply needs no central file but the device list. The one to copy is
 `src/devices/sim_psu/`, the simulated supply `sim-psu`, which runs in
 memory without hardware: `mod.rs` holds its entry in the device list,
 `model.rs` the supply in memory, `driver.rs` its `INFO`, its `connect` and
-the supply contract `SupplyDriver`, and `demo.rs` its demo data. The two
-real supplies keep that contract code in `supply.rs`, next to a `driver.rs`
-that speaks their protocol. Besides its folder, a new supply needs its page
-in `docs/devices/`, like [the one of sim-psu](docs/devices/sim-psu.md), and
-two lines in `src/devices/mod.rs`, its module and its entry in the device
-list. `BCP_DEVICES` or `active_devices` in the settings give it a tab, and
-the tests that run for every supply of the list run for it too. To see the
+its implementation of the supply contract `SupplyDriver`, and `demo.rs` its
+demo data. The two real supplies keep that contract code in `supply.rs`,
+next to a `driver.rs` that speaks their protocol. Besides its folder, a new
+supply needs its page in `docs/devices/`, like
+[the one of sim-psu](docs/devices/sim-psu.md), and two lines in
+`src/devices/mod.rs`, its module and its entry in the device list.
+`BCP_DEVICES` or `active_devices` in the settings give it a tab, and the
+tests that run for every supply of the list run for it too. To see the
 simulated one: `BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run`.
 
 To be honest about the rest: a new kind of instrument needs a page of its
 own and changes in several central files. Another oscilloscope or USB meter
-needs such changes too, because the app's shell wires these two kinds
-itself until milestone 5. A guide for them is planned. Until then:
+needs such changes too, because for now the app's shell wires these two
+kinds itself. Moving them behind the device list is planned, and so is a
+guide for them. Until then:
 
 - [CONTRIBUTING.md](CONTRIBUTING.md#devices) says what a device needs.
 - [docs/architecture.md](docs/architecture.md#how-a-supply-reaches-the-screen-the-ips3608)

@@ -101,9 +101,10 @@ the [manual](manual/README.md#settings-and-local-state)), then loads it. No
 file gives the defaults; a file that does not load gives the defaults and the
 warning `Using default settings: ...` on the Logs page. `read_settings` leaves
 out an `active_devices` that is not a list of strings, a `devices` that is not
-a table and each entry of it that is not one, with a warning line each; any
-other mistyped value fails the file. A changed setting is saved at the end of
-the frame, through `settings.toml.tmp` and a rename.
+a table and each entry of it that is not one, with a warning line each; a
+mistyped value under any other top-level key, such as `rigol_port = "5025"`,
+fails the file. A changed setting is saved at the end of the frame, through
+`settings.toml.tmp` and a rename.
 
 | Keys | Defaults | When the file lacks one |
 |---|---|---|
@@ -112,7 +113,7 @@ the frame, through `settings.toml.tmp` and a rename.
 | `hanmatek_port`, `hanmatek_baud`, `hanmatek_slave`, `hanmatek_timeout_ms` | empty, `9600`, `1`, `400` | the file does not load |
 | `fnirsi_port`, `fnirsi_timeout_ms` | empty, `1000` | its default |
 | `selected_tab`: an old name, `Rigol` (or `Overview`), `Hanmatek`, `Fnirsi`, `Fnb58` or `Logs`, the only values the app writes (`select`, `legacy_tab`), as a build before the device list drops the whole file on any other; read when `tab` names no active page; unknown values open the first page | `Rigol` | its default |
-| `tab`: the page's id or `logs`, written with `selected_tab` (`remember_tab`, also by `new` for the page that opens, which marks nothing as changed), one of a device that is not active falls back to `selected_tab`; `active_devices`: ids in tab order, kept as read | none, none | `selected_tab`, `STARTER` |
+| `tab`: the page's id or `logs`, written with `selected_tab` (`remember_tab`, also by `new` for the page that opens, which marks nothing as changed), one of a device that is not active falls back to `selected_tab`; `active_devices`: ids in tab order, kept as read if it is a list of strings, else left out with a warning | none, none | `selected_tab`, `STARTER` |
 | `[devices.<id>]`, a table per supply: `port` and its numbers (`baud`, `slave`, `timeout_ms`); the tables of other ids are kept as read | none | the flat key, then the default |
 
 A supply instrument reads each param from its table, a missing or mistyped one

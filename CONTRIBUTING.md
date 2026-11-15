@@ -51,24 +51,26 @@ starts at [AGENTS.md](AGENTS.md).
 - A new supply's merge request adds its folder in `src/devices/`, its page
   and two lines in `src/devices/mod.rs`, its `pub mod` and its `ENTRY` in
   the device list, which is kept in the order of the ids, and changes no
-  other shared file. The maintainer adds its line to `CHANGELOG.md` when merging, so that
-  two open merge requests do not conflict.
+  other central file. The maintainer adds its line to `CHANGELOG.md` when
+  merging, so that two open merge requests do not conflict.
 - Protocol knowledge taken from another project is credited in the device's
   page, in its section "Sources and licenses". Code is ported only from a
   source whose license allows its use under this project's license.
 
-A power supply needs no central file: copy the simulated supply in
-`src/devices/sim_psu/`, as [AGENTS.md](AGENTS.md#you-want-to-add-a-supply)
-says. Its `mod.rs` holds its entry in the device list, `model.rs` the supply
-in memory, `driver.rs` its `INFO`, its `connect` and the supply contract
-`SupplyDriver`, and `demo.rs` its demo data. The HM310T and the IPS3608 keep
-that contract code in `supply.rs`, next to a `driver.rs` that speaks their
-protocol.
+A power supply needs no central file but the device list: copy the
+simulated supply in `src/devices/sim_psu/`, as
+[AGENTS.md](AGENTS.md#you-want-to-add-a-supply) says. Its `mod.rs` holds
+its entry in the device list, `model.rs` the supply in memory, `driver.rs`
+its `INFO`, its `connect` and its implementation of the supply contract
+`SupplyDriver`, and `demo.rs` its demo data. The HM310T and the IPS3608
+keep that contract code in `supply.rs`, next to a `driver.rs` that speaks
+their protocol.
 
 To be honest about the rest: a new kind of instrument needs a page of its
 own and changes in several central files. Another oscilloscope or meter
-needs such changes too, because the app's shell wires these two kinds
-itself until milestone 5. A guide for them is planned.
+needs such changes too, because for now the app's shell wires these two
+kinds itself. Moving them behind the device list is planned, and so is a
+guide for them.
 
 ## Issues
 

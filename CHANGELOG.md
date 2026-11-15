@@ -36,11 +36,12 @@
   `BCP_DEVICES` counts as unset. In `active_devices` an unknown or
   repeated id, and any after the fifth, is left out with a warning on the
   Logs page.
-- A mistyped `active_devices` (anything but a list of device ids), an entry
-  of `devices` that is not a table, and a `devices` that is not one, no
-  longer cost the whole `settings.toml`: each is left out with a warning on
-  the Logs page and the rest of the file loads. The next save does not write
-  a left-out value back; an active supply writes its own table in its place.
+- A mistyped `active_devices` (anything but a list of strings, the device
+  ids), an entry of `devices` that is not a table, and a `devices` that is
+  not one, no longer cost the whole `settings.toml`: each is left out with a
+  warning on the Logs page and the rest of the file loads. The next save does
+  not write a left-out value back; an active supply writes its own table in
+  its place.
 - `BCP_TAB` takes a device id, and still the old names (`rigol`, `hanmatek`,
   `fnirsi`, `fnb58`) and `logs`. A page of a device that is not active ends
   the start with exit code 2, and so does a `BCP_STATE` state that no active
