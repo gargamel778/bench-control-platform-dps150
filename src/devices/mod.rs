@@ -18,7 +18,10 @@ pub enum Status {
     #[expect(dead_code, reason = "no device of the list is experimental")]
     Experimental,
     /// No instrument: it runs in memory.
-    #[expect(dead_code, reason = "no device of the list is simulated yet")]
+    #[allow(
+        dead_code,
+        reason = "the first simulated device uses it; the guard-rail task removes this attribute"
+    )]
     Simulated,
 }
 
