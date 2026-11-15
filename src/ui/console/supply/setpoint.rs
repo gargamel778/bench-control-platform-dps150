@@ -240,8 +240,8 @@ mod tests {
     use crate::ui::console::supply::pending::Pending;
     use crate::ui::console::supply::tests::{pending, up};
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, others, supply_benches,
-        supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, others, set_text,
+        supply_benches, supply_ids,
     };
     use crate::ui::console::widgets::NOT_CONNECTED;
 
@@ -311,7 +311,7 @@ mod tests {
     fn discard_drops_the_step_and_sends_nothing() {
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
-            bench.click_part("supply.set.current", "plus");
+            bench.click_step(id, SupplyField::Current, "plus");
             bench.wait(1.0);
             bench.click("supply.set.current.discard");
             assert_eq!(pending(&bench, id, SupplyField::Current), None);
@@ -326,9 +326,9 @@ mod tests {
     fn enter_applies_and_escape_discards_the_field_stepped_last() {
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
-            bench.click_part("supply.set.voltage", "plus");
+            bench.click_step(id, SupplyField::Voltage, "plus");
             bench.wait(1.0);
-            bench.click_part("supply.set.current", "plus");
+            bench.click_step(id, SupplyField::Current, "plus");
             assert!(row_model(bench.inst(id), SupplyField::Current).active);
             assert!(!row_model(bench.inst(id), SupplyField::Voltage).active);
             bench.key(Key::Enter);
@@ -341,7 +341,7 @@ mod tests {
             assert!(row_model(bench.inst(id), SupplyField::Voltage).buttons);
 
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
-            bench.click_part("supply.set.voltage", "minus");
+            bench.click_step(id, SupplyField::Voltage, "minus");
             bench.key(Key::Escape);
             assert_eq!(pending(&bench, id, SupplyField::Voltage), None);
             bench.key(Key::Enter); // on a fresh bench Enter is no repeat
@@ -402,10 +402,17 @@ mod tests {
     fn a_typed_value_is_sent_on_enter_rounded_and_only_inside_the_limits() {
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
-            bench.type_into("supply.set.voltage", "3.346");
-            assert_eq!(bench.sent_to(id), ["SetVoltage(3.35)"], "{id}");
-            let row = row_model(bench.inst(id), SupplyField::Voltage);
-            assert!(row.amber && !row.buttons, "{id}");
+            // 3.346 V goes out rounded to the resolution of the supply: 3.35 V at 0.01 V. A supply
+            // whose limit is below it leaves this part out.
+            let spec = bench.inst(id).spec(SupplyField::Voltage);
+            if spec.max >= 3.346 {
+                bench.type_into("supply.set.voltage", "3.346");
+                let rounded = (3.346 / spec.resolution).round() * spec.resolution;
+                let sent = [set_text(SupplyField::Voltage, rounded.min(spec.max))];
+                assert_eq!(bench.sent_to(id), sent, "{id}");
+                let row = row_model(bench.inst(id), SupplyField::Voltage);
+                assert!(row.amber && !row.buttons, "{id}");
+            }
 
             // A volt above the limit of the field.
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
@@ -452,9 +459,9 @@ mod tests {
     fn a_held_enter_applies_once() {
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
-            bench.click_part("supply.set.voltage", "plus");
+            bench.click_step(id, SupplyField::Voltage, "plus");
             bench.wait(1.0);
-            bench.click_part("supply.set.current", "plus");
+            bench.click_step(id, SupplyField::Current, "plus");
             bench.key(Key::Enter);
             for _ in 0..5 {
                 bench.step(vec![key_event(Key::Enter, true, true)], DT);
@@ -626,7 +633,7 @@ mod tests {
     fn a_press_right_of_the_discard_button_ends_what_enter_applies() {
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1920.0, 1080.0], &[]);
-            bench.click_part("supply.set.voltage", "plus");
+            bench.click_step(id, SupplyField::Voltage, "plus");
             bench.wait(1.0);
             let discard = bench.rect("supply.set.voltage.discard");
             let pos = pos2(
@@ -653,7 +660,7 @@ mod tests {
     fn enter_in_the_frame_of_a_tab_press_applies_nothing() {
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
-            bench.click_part("supply.set.voltage", "plus");
+            bench.click_step(id, SupplyField::Voltage, "plus");
             let both = vec![
                 key_event(Key::Tab, true, false),
                 key_event(Key::Enter, true, false),
@@ -662,7 +669,7 @@ mod tests {
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
 
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
-            bench.click_part("supply.set.voltage", "plus");
+            bench.click_step(id, SupplyField::Voltage, "plus");
             bench.key(Key::Tab);
             bench.key(Key::Enter);
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
@@ -674,7 +681,7 @@ mod tests {
     fn enter_after_the_page_was_left_sends_nothing() {
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
-            bench.click_part("supply.set.voltage", "plus");
+            bench.click_step(id, SupplyField::Voltage, "plus");
             bench.app.selected = AppTab::Logs;
             bench.frame();
             bench.app.selected = AppTab::Device(id);

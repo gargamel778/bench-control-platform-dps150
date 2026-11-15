@@ -779,6 +779,7 @@ mod tests {
     fn a_click_on_output_sends_the_opposite_of_what_the_supply_reports() {
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, true); // as its worker reports it; a demo may have it off
             bench.click("supply.output");
             assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id}");
             assert_eq!(switched_on(&bench, id), None, "{id}");
@@ -795,6 +796,7 @@ mod tests {
     fn two_clicks_before_the_readback_send_the_same_state_twice() {
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, true); // as its worker reports it; a demo may have it off
             bench.click("supply.output");
             bench.wait(0.6);
             bench.click("supply.output");
@@ -823,6 +825,7 @@ mod tests {
         for id in supply_ids() {
             // Reported on; the readback arrives between the clicks.
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, true); // as its worker reports it; a demo may have it off
             bench.click("supply.output");
             bench.report_output(id, false);
             bench.frame();
@@ -845,6 +848,7 @@ mod tests {
 
             // Two clicks without a readback, from on and from off.
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, true); // as its worker reports it; a demo may have it off
             bench.click("supply.output");
             click_soon(&mut bench);
             assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id}");
@@ -864,6 +868,7 @@ mod tests {
             // Reported on, no readback. A click is three frames (0.05 s): "x s after the click
             // before" is a wait of x - 0.05 s and a click.
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, true); // as its worker reports it; a demo may have it off
             bench.click("supply.output");
             assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id}");
             // 0.2 s after: ignored.

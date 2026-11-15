@@ -35,6 +35,7 @@ use crate::kinds::supply::{
     SupplyError, SupplyField, SupplyInfo, Totals, Write,
 };
 use crate::ui::console::controls::{self, id};
+use crate::ui::console::supply::values::{StepSize, same, stepped};
 use crate::ui::console::theme;
 
 /// Length of a frame unless a helper says otherwise.
@@ -313,6 +314,40 @@ pub(crate) fn others(id: &str) -> Vec<&'static str> {
     let mut others = supply_ids();
     others.retain(|other| *other != id && active.iter().any(|entry| entry.id == *other));
     others
+}
+
+/// `steps` (1 up, -1 down) if a step that way changes the value of `field` that the supply `inst`
+/// reports, else `-steps`: a step away from the limit or the zero it sits at. The tests of every
+/// supply step this way: a profile without demo values puts its protection values at their limits.
+pub(crate) fn toward_room(inst: &SupplyInstrument, field: SupplyField, steps: i32) -> i32 {
+    let data = inst.data.as_ref();
+    let reported = data.unwrap_or_else(|| panic!("{} has no data", inst.entry.id));
+    let (reported, spec) = (reported.value(field), inst.spec(field));
+    let next = stepped(reported, steps, StepSize::Normal, &spec);
+    if same(next, reported, &spec) {
+        -steps
+    } else {
+        steps
+    }
+}
+
+/// `wanted` where the supply `inst` takes it for `field` and it is not the value the supply
+/// reports; else one step from that value (`toward_room`). The tests of every supply send their
+/// values through this: a profile's limit may be below them.
+pub(crate) fn fitting(inst: &SupplyInstrument, field: SupplyField, wanted: f64) -> f64 {
+    let data = inst.data.as_ref();
+    let reported = data.unwrap_or_else(|| panic!("{} has no data", inst.entry.id));
+    let (reported, spec) = (reported.value(field), inst.spec(field));
+    if wanted <= spec.max && !same(wanted, reported, &spec) {
+        return wanted;
+    }
+    let steps = toward_room(inst, field, 1);
+    stepped(reported, steps, StepSize::Normal, &spec)
+}
+
+/// What `Bench::sent_to` shows for a write of `value` to `field`: "SetVoltage(3.3)".
+pub(crate) fn set_text(field: SupplyField, value: f64) -> String {
+    supply_text(SupplyCommand::Write(Write::Set(field, value)))
 }
 
 /// A made-up supply for the page tests, outside the device list (so the scans for the names of
@@ -922,6 +957,19 @@ impl Bench {
         data.values[field.index()] = f64::from(value as f32);
     }
 
+    /// A click on the `part` ("plus" or "minus") of the stepper of `field` of the supply `id`, or
+    /// on the other part where a step that way would not change the value the supply reports
+    /// (`toward_room`).
+    pub fn click_step(&mut self, id: &str, field: SupplyField, part: &str) {
+        let steps = if part == "plus" { 1 } else { -1 };
+        let part = if toward_room(self.inst(id), field, steps) > 0 {
+            "plus"
+        } else {
+            "minus"
+        };
+        self.click_part(&format!("supply.set.{}", field.key()), part);
+    }
+
     /// Change the output state the supply `id` reported last.
     pub fn report_output(&mut self, id: &str, on: bool) {
         let data = self.inst_mut(id).data.as_mut();
@@ -1300,9 +1348,10 @@ mod tests {
     use eframe::egui::Modifiers;
 
     use super::{
-        Bench, Driver, HM, IPS, Kind, METER, REAL_SUPPLIES, SCALES, SIZES, STARTER, Stage,
-        TEST_BARE, TEST_PROFILE, TempDir, assert_laid_out, devices, id, meter_benches, others,
-        settings_files, supply_benches, supply_ids, supply_tab,
+        Bench, Driver, HM, IPS, Kind, METER, REAL_SUPPLIES, SCALES, SIZES, STARTER, Stage, Status,
+        TEST_BARE, TEST_PROFILE, TempDir, assert_laid_out, devices, find, fitting, id,
+        meter_benches, others, settings_files, supply_benches, supply_entry, supply_ids,
+        supply_tab, toward_room,
     };
     use crate::app::WaveformStatus;
     use crate::core::types::{AppTab, ConnectionState};
@@ -1476,8 +1525,8 @@ mod tests {
         use crate::app::starter_devices;
         use crate::app::supply::Control;
 
-        // No supply of the list is experimental: the benches of `Bench::supply` open the test
-        // profile the way they open one.
+        // The benches of `Bench::supply` open the test profile the way they open an experimental
+        // supply of the list.
         let id = TEST_PROFILE.id;
         let mut devices = starter_devices();
         devices.push(&TEST_PROFILE);
@@ -1506,11 +1555,64 @@ mod tests {
             assert_eq!(bench.inst(id).control, Control::Free, "{id}");
         }
         for id in supply_ids() {
+            if find(id).unwrap().status == Status::Experimental {
+                // The bench unlocks it; the app makes it locked.
+                let control = Bench::supply(id, size, &[]).inst(id).control;
+                assert_eq!(control, Control::Unlocked, "{id}");
+                let made = Bench::with_devices(&[id], AppTab::Device(id), size, &[]);
+                assert_eq!(made.inst(id).control, Control::Locked, "{id}");
+                continue;
+            }
             assert_eq!(
                 Bench::supply(id, size, &[]).inst(id).control,
                 Control::Free,
                 "{id}"
             );
+        }
+    }
+
+    #[test]
+    fn the_generic_tests_run_unchanged_on_the_owners_supplies_and_the_simulated_one() {
+        // The tests over `supply_ids()` take what they expect from a supply's info, status, spec
+        // and data, and check a part only on a supply that has it: these three have every such
+        // part and the values those tests had before, so every one of those checks runs on them
+        // as it did.
+        for id in [HM, IPS, "sim-psu"] {
+            let entry = find(id).unwrap_or_else(|| panic!("{id} is not in the list"));
+            assert_ne!(entry.status, Status::Experimental, "{id}");
+            let info = supply_entry(id).info;
+            assert!(info.missing.is_empty(), "{id} lacks {:?}", info.missing);
+            // The most slots a test of the tiles needs.
+            assert!(info.slots >= 3, "{id}: {} slots", info.slots);
+            assert!(info.has_trips, "{id}");
+
+            // The demo has the output on and a buzzer it exposes on: switching them on changes
+            // nothing.
+            let bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            let inst = bench.inst(id);
+            let data = inst
+                .data
+                .as_ref()
+                .unwrap_or_else(|| panic!("{id} has no data"));
+            assert!(data.output_on, "{id}");
+            assert_ne!(data.buzzer, Some(false), "{id}");
+            // Every value has room both ways: a step goes where the test says.
+            for field in SupplyField::ALL {
+                let both = (toward_room(inst, field, 1), toward_room(inst, field, -1));
+                assert_eq!(both, (1, -1), "{id} {field:?}");
+            }
+            // The values the tests sent before fit.
+            for (field, value) in [
+                (SupplyField::Voltage, 3.3),
+                (SupplyField::Current, 0.5),
+                (SupplyField::Ovp, 13.3),
+            ] {
+                assert_eq!(fitting(inst, field, value), value, "{id} {field:?}");
+            }
+            // 3.346 V rounds to 3.35 V, a resolution step is 0.01 V and 99 V is above the limit.
+            let spec = inst.spec(SupplyField::Voltage);
+            assert_eq!(spec.resolution, 0.01, "{id}");
+            assert!((3.346..99.0).contains(&spec.max), "{id}: {}", spec.max);
         }
     }
 

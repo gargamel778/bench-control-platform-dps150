@@ -804,12 +804,18 @@ mod tests {
         let control = |entry: &'static DeviceEntry| SupplyInstrument::new(entry, None).control;
         assert_eq!(TEST_PROFILE.status, crate::devices::Status::Experimental);
         assert_eq!(control(&TEST_PROFILE), Control::Locked);
-        // Every supply of the list is free: the owner's two and the simulated one among them.
+        // Every supply of the list is free but an experimental one: the owner's two and the
+        // simulated one are free.
         let ids = supply_ids();
         for id in [HM, IPS, "sim-psu"] {
             assert!(ids.contains(&id), "{id} is not in {ids:?}");
+            assert_eq!(control(find(id).unwrap()), Control::Free, "{id}");
         }
         for id in ids {
+            if find(id).unwrap().status == Status::Experimental {
+                assert_eq!(control(find(id).unwrap()), Control::Locked, "{id}");
+                continue;
+            }
             assert_eq!(control(find(id).unwrap()), Control::Free, "{id}");
         }
         assert_eq!(control(&TEST_PSU), Control::Free);

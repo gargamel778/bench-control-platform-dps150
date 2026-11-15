@@ -795,6 +795,7 @@ mod tests {
     fn supply_locked_locks_every_active_supply() {
         use crate::app::instrument::Instrument;
         use crate::app::supply::Control;
+        use crate::ui::console::tab_bar::MAX_ACTIVE_DEVICES;
         use crate::ui::console::testing::{Bench, TEST_PROFILE, TEST_PSU, supply_ids};
 
         let size = [1440.0, 900.0];
@@ -807,14 +808,22 @@ mod tests {
                 .map(|instrument| instrument.entry().id);
             supplies.map(|id| (id, bench.inst(id).control)).collect()
         };
-        // Every supply of the list at once, and the starter devices with a free and an
-        // experimental extra one.
+        // Every supply of the list, at once where they fit the tab bar, else in as few groups as
+        // fit it, dealt out in turn so that each has two or more; and the starter devices with a
+        // free and an experimental extra one.
         let ids = supply_ids();
-        let all = Bench::with_devices(&ids, AppTab::Device(ids[0]), size, &locked);
+        let count = ids.len().div_ceil(MAX_ACTIVE_DEVICES);
+        let groups: Vec<Vec<&str>> = (0..count)
+            .map(|first| ids.iter().copied().skip(first).step_by(count).collect())
+            .collect();
+        let all: Vec<Bench> = groups
+            .iter()
+            .map(|group| Bench::with_devices(group, AppTab::Device(group[0]), size, &locked))
+            .collect();
         let starter = Bench::scope(size, &locked);
         let free = Bench::with_extra(&TEST_PSU, size, &locked);
         let experimental = Bench::with_extra(&TEST_PROFILE, size, &locked);
-        for bench in [&all, &starter, &free, &experimental] {
+        for bench in all.iter().chain([&starter, &free, &experimental]) {
             let controls = controls(bench);
             assert!(controls.len() >= 2, "{controls:?}");
             for (id, control) in controls {
@@ -822,7 +831,13 @@ mod tests {
                 assert!(bench.inst(id).readings_only(), "{id}");
             }
         }
-        assert_eq!(all.app.instruments.len(), ids.len());
+        for (all, group) in all.iter().zip(&groups) {
+            assert_eq!(all.app.instruments.len(), group.len());
+        }
+        // Each supply of the list in one group.
+        let mut grouped = groups.concat();
+        grouped.sort_unstable();
+        assert_eq!(grouped, ids);
         // Without the state the list's supplies and the made-up free one are free.
         let free = Bench::with_extra(&TEST_PSU, size, &[]);
         for (id, control) in controls(&free) {

@@ -2412,6 +2412,7 @@ port = "/dev/cu.usbserial-88"
         use super::{demo, starter_devices};
         use crate::app::supply::Control;
         use crate::core::types::{AppTab, ConnectionState};
+        use crate::devices::{Status, find};
         use crate::kinds::supply::worker::SupplyEvent;
         use crate::kinds::supply::{SupplyAction, SupplyField};
         use crate::ui::console::testing::{Bench, Driver, TEST_PROFILE, supply_ids};
@@ -2437,11 +2438,23 @@ port = "/dev/cu.usbserial-88"
             }
             bench
         };
+        // `bench` with the output of the supply `id` on, as its worker would report it: a profile's
+        // demo may have it off.
+        let output_on = |mut bench: Bench, id: &str| -> Bench {
+            bench.report_output(id, true);
+            bench
+        };
         let mut cases = supply_ids();
         cases.push(TEST_PROFILE.id);
         for id in cases {
             let made = open(id).inst(id).control;
-            assert_eq!(made == Control::Locked, id == TEST_PROFILE.id, "{id}");
+            // An experimental supply of the list starts locked too.
+            let experimental = find(id).is_some_and(|entry| entry.status == Status::Experimental);
+            assert_eq!(
+                made == Control::Locked,
+                id == TEST_PROFILE.id || experimental,
+                "{id}"
+            );
 
             // Every demo variant and state, put in after the bench's probes, so that whatever
             // they sent would show.
@@ -2507,7 +2520,7 @@ port = "/dev/cu.usbserial-88"
                 assert_eq!(bench.inst(id).control, control, "{id} {as_made}");
 
                 // Every action but `Output` through the instrument, with the output on.
-                let mut bench = unlocked(open(id), id, unlock);
+                let mut bench = output_on(unlocked(open(id), id, unlock), id);
                 let inst = bench.inst(id);
                 let (slots, data) = (inst.info().slots as u8, inst.data.clone().unwrap());
                 let mut actions = vec![
@@ -2549,7 +2562,7 @@ port = "/dev/cu.usbserial-88"
                 // Clicks: every tile (armed, then recalled) and its store, Refresh, Disconnect in
                 // the header and in the column, then Connect there and in the tab. Locked, also
                 // the switch, the buzzer and Unlock, once (it only arms).
-                let mut bench = unlocked(open(id), id, unlock);
+                let mut bench = output_on(unlocked(open(id), id, unlock), id);
                 let locked = bench.inst(id).control == Control::Locked;
                 for n in 1..=slots {
                     let tile = format!("supply.memory.{n}");
@@ -2606,7 +2619,7 @@ port = "/dev/cu.usbserial-88"
                 assert_eq!(reached(&sent), listed, "{what}");
 
                 // The switch: one write, to this supply, unless it is locked.
-                let mut bench = unlocked(open(id), id, unlock);
+                let mut bench = output_on(unlocked(open(id), id, unlock), id);
                 bench.click("supply.output");
                 let expected = if locked {
                     Vec::new()
@@ -2617,7 +2630,7 @@ port = "/dev/cu.usbserial-88"
 
                 // "All outputs off": one write to each supply whose output is live and that is
                 // not locked.
-                let mut bench = unlocked(open(id), id, unlock);
+                let mut bench = output_on(unlocked(open(id), id, unlock), id);
                 let mut live: Vec<(&str, String)> = bench
                     .app
                     .instruments

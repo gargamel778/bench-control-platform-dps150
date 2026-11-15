@@ -496,13 +496,15 @@ mod tests {
     use crate::app::capture::DemoState;
     use crate::app::supply::Control;
     use crate::core::types::ConnectionState;
+    use crate::devices::{Status, find};
     use crate::kinds::supply::SupplyField;
     use crate::ui::console::controls;
     use crate::ui::console::supply::pending::Pending;
     use crate::ui::console::supply::readouts;
     use crate::ui::console::supply::setpoint::row_model;
     use crate::ui::console::supply::tests::{
-        all_controls, buzzer_shown, connection_controls, pending, warnings,
+        all_controls, assert_lacking_rows, buzzer_shown, connection_controls, lacking, pending,
+        warnings,
     };
     use crate::ui::console::testing::{
         Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PROFILE, TEST_PSU,
@@ -864,9 +866,9 @@ mod tests {
         }
     }
 
-    /// Plus on the voltage, then a click on the Port list and one frame.
+    /// Plus on the voltage (`Bench::click_step`), then a click on the Port list and one frame.
     fn step_and_open_the_list(bench: &mut Bench, id: &str) {
-        bench.click_part("supply.set.voltage", "plus");
+        bench.click_step(id, SupplyField::Voltage, "plus");
         bench.click("supply.port");
         bench.frame();
         assert!(list_open(bench), "{id}");
@@ -910,7 +912,7 @@ mod tests {
             }
             let saved = port(&bench, id);
             set_ports(&mut bench, id, twelve.clone());
-            bench.click_part("supply.set.voltage", "plus");
+            bench.click_step(id, SupplyField::Voltage, "plus");
             bench.click("supply.port");
             bench.frame();
             bench.key(Key::Tab);
@@ -960,7 +962,7 @@ mod tests {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             let info = bench.inst(id).info();
             if info.has_port() {
-                bench.click_part("supply.set.voltage", "plus");
+                bench.click_step(id, SupplyField::Voltage, "plus");
                 bench.click("supply.path");
                 bench.frame();
                 bench.step(vec![Event::Text("x".to_string())], DT);
@@ -979,7 +981,7 @@ mod tests {
                 let (key, value) = (param.key, min + (max - min) / 2);
                 let what = format!("{id} {key}");
                 let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
-                bench.click_part("supply.set.voltage", "plus");
+                bench.click_step(id, SupplyField::Voltage, "plus");
                 bench.click(&format!("supply.{key}"));
                 bench.frame();
                 bench.step(vec![Event::Text(value.to_string())], DT);
@@ -1015,6 +1017,10 @@ mod tests {
                 ]
                 .map(String::from)
                 .to_vec();
+                // No control for a protection field the supply lacks (`assert_lacking_rows`).
+                let lacks = lacking(bench.inst(id).info());
+                let lacked = |key: &str| lacks.iter().any(|field| field.key() == key);
+                names.retain(|name| !name.strip_prefix("supply.set.").is_some_and(lacked));
                 // The controls of its connection parameters, Unlock, and the buzzer it exposes.
                 names.extend(connection_controls(bench.inst(id).info()));
                 if bench.inst(id).control != Control::Free {
@@ -1025,12 +1031,16 @@ mod tests {
                 }
                 if states.contains(&DemoState::SupplyPending) {
                     for field in ["ovp", "opp"] {
+                        if lacked(field) {
+                            continue;
+                        }
                         names.push(format!("supply.set.{field}.apply"));
                         names.push(format!("supply.set.{field}.discard"));
                     }
                 }
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 assert_region_fits(&mut bench, region, &names, &what);
+                assert_lacking_rows(&bench, id, &what);
                 let screen = bench.ctx().screen_rect();
                 if screen.width() == 1200.0 && screen.height() == 740.0 {
                     let bottom = bench.rect(region).bottom();
@@ -1200,6 +1210,15 @@ mod tests {
     fn a_free_supply_has_no_line_and_no_unlock() {
         for id in supply_ids() {
             let bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            if find(id).unwrap().status == Status::Experimental {
+                // Not free: the bench unlocks it, so it has Unlock and the line that says so.
+                assert_eq!(bench.inst(id).control, Control::Unlocked, "{id}");
+                assert_eq!(unlock_label(&bench), ["Unlocked"], "{id}");
+                in_side(&bench, UNLOCKED_LINE);
+                let texts = bench.painted_texts();
+                assert!(!texts.iter().any(|text| text == LOCKED_LINE), "{id}");
+                continue;
+            }
             assert_eq!(bench.inst(id).control, Control::Free, "{id}");
             assert!(!bench.shown("supply.unlock"), "{id}");
             let texts = bench.painted_texts();

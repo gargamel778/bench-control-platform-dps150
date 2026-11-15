@@ -379,14 +379,39 @@ mod tests {
     use crate::ui::console::supply::pending::Pending;
     use crate::ui::console::supply::send_typed;
     use crate::ui::console::supply::setpoint::row_model;
-    use crate::ui::console::supply::tests::{pending, warnings};
+    use crate::ui::console::supply::tests::{assert_lacking_rows, pending, warnings};
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PSU, assert_region_fits,
-        supply_benches, supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PSU, assert_region_fits, fitting,
+        set_text, supply_benches, supply_entry, supply_ids,
     };
 
     fn now(bench: &Bench) -> f64 {
         bench.ctx().input(|input| input.time)
+    }
+
+    /// The supplies of the list with at least `slots` slots, which a test of the tile `slots` runs
+    /// over; each other one shows no such tile.
+    fn with_slots(slots: usize) -> Vec<&'static str> {
+        let mut ids = supply_ids();
+        ids.retain(|id| {
+            if supply_entry(id).info.slots >= slots {
+                return true;
+            }
+            let bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            assert!(!bench.shown(&format!("supply.memory.{slots}")), "{id}");
+            false
+        });
+        assert!(!ids.is_empty(), "no supply of the list has {slots} slots");
+        ids
+    }
+
+    /// Whether the supply `id` has an OVP; without one, checks what its page shows instead.
+    fn check_ovp(bench: &Bench, id: &str) -> bool {
+        let has = supply_entry(id).info.has(SupplyField::Ovp);
+        if !has {
+            assert_lacking_rows(bench, id, id);
+        }
+        has
     }
 
     fn armed(bench: &Bench, id: &str) -> Option<(usize, f64)> {
@@ -463,8 +488,10 @@ mod tests {
 
     #[test]
     fn with_the_output_on_a_tile_needs_two_separate_clicks() {
-        for id in supply_ids() {
-            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]); // the demo output is on
+        // The third tile: every supply with three slots or more.
+        for id in with_slots(3) {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, true); // as its worker reports it; a demo may have it off
             bench.click("supply.memory.3");
             bench.click("supply.memory.3"); // 0.05 s later: a double click
             assert_eq!(bench.sent_to(id), Vec::<String>::new());
@@ -497,8 +524,10 @@ mod tests {
 
     #[test]
     fn a_burst_of_clicks_on_a_tile_never_recalls() {
-        for id in supply_ids() {
-            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]); // the demo output is on
+        // The third tile: every supply with three slots or more.
+        for id in with_slots(3) {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, true); // as its worker reports it; a demo may have it off
             bench.click("supply.memory.3");
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
             // Clicks 0.3 s apart (a click is three frames, 0.05 s): the third 0.6 s after the first.
@@ -516,7 +545,8 @@ mod tests {
 
     #[test]
     fn with_the_output_off_one_click_recalls() {
-        for id in supply_ids() {
+        // The second tile: every supply with two slots or more.
+        for id in with_slots(2) {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.report_output(id, false);
             bench.frame();
@@ -528,7 +558,8 @@ mod tests {
 
     #[test]
     fn a_tile_only_arms_right_after_the_switch_sent_on() {
-        for id in supply_ids() {
+        // The second tile: every supply with two slots or more.
+        for id in with_slots(2) {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.report_output(id, false);
             bench.frame();
@@ -640,26 +671,32 @@ mod tests {
 
     #[test]
     fn a_recall_drops_the_pending_setpoints() {
-        for id in supply_ids() {
+        // The first tile: every supply with a slot; the OVP where the supply has one.
+        for id in with_slots(1) {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            let has_ovp = check_ovp(&bench, id);
             bench.report_output(id, false);
             bench.frame();
-            bench.click_part("supply.set.voltage", "plus");
-            bench.click_part("supply.set.current", "plus");
-            bench.click_part("supply.set.ovp", "plus");
+            bench.click_step(id, SupplyField::Voltage, "plus");
+            bench.click_step(id, SupplyField::Current, "plus");
+            if has_ovp {
+                bench.click_step(id, SupplyField::Ovp, "plus");
+            }
             assert!(pending(&bench, id, SupplyField::Voltage).is_some(), "{id}");
             assert!(pending(&bench, id, SupplyField::Current).is_some(), "{id}");
             bench.click("supply.memory.1");
             assert_eq!(bench.sent_to(id), ["RecallPreset(0)"], "{id}");
             assert_eq!(pending(&bench, id, SupplyField::Voltage), None, "{id}");
             assert_eq!(pending(&bench, id, SupplyField::Current), None, "{id}");
-            assert!(
-                matches!(
-                    pending(&bench, id, SupplyField::Ovp),
-                    Some(Pending::Edited(_))
-                ),
-                "{id}"
-            );
+            if has_ovp {
+                assert!(
+                    matches!(
+                        pending(&bench, id, SupplyField::Ovp),
+                        Some(Pending::Edited(_))
+                    ),
+                    "{id}"
+                );
+            }
         }
     }
 
@@ -669,18 +706,23 @@ mod tests {
 
     #[test]
     fn a_recall_ends_the_set_and_limit_row_and_enter_sends_nothing_after_it() {
-        for id in supply_ids() {
+        // The first tile: every supply with a slot; the OVP where the supply has one.
+        for id in with_slots(1) {
             // Through the page: OVP stepped, Limit sent, Set stepped last (the active field).
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            let has_ovp = check_ovp(&bench, id);
             bench.report_output(id, false);
             bench.frame();
-            bench.click_part("supply.set.ovp", "plus");
+            if has_ovp {
+                bench.click_step(id, SupplyField::Ovp, "plus");
+            }
             let at = now(&bench);
             bench.with_supply(id, |inst, shell| {
-                send_typed(inst, shell, SupplyField::Current, 0.5, at)
+                let amps = fitting(inst, SupplyField::Current, 0.5);
+                send_typed(inst, shell, SupplyField::Current, amps, at)
             });
             bench.wait(1.0);
-            bench.click_part("supply.set.voltage", "plus");
+            bench.click_step(id, SupplyField::Voltage, "plus");
             assert_eq!(active(&bench, id), Some(SupplyField::Voltage), "{id}");
             let _ = bench.sent_to(id);
             bench.wait(1.0);
@@ -693,13 +735,15 @@ mod tests {
             bench.key(Key::Enter);
             bench.frames(2);
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
-            assert!(
-                matches!(
-                    pending(&bench, id, SupplyField::Ovp),
-                    Some(Pending::Edited(_))
-                ),
-                "{id}"
-            );
+            if has_ovp {
+                assert!(
+                    matches!(
+                        pending(&bench, id, SupplyField::Ovp),
+                        Some(Pending::Edited(_))
+                    ),
+                    "{id}"
+                );
+            }
 
             // The recall itself (a click on a tile also ends the row by its press, deviation 28):
             // an open text field of Set or Limit is closed and the field is no longer active.
@@ -709,7 +753,7 @@ mod tests {
                 let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
                 bench.report_output(id, false);
                 bench.frame();
-                bench.click_part(&name, "plus");
+                bench.click_step(id, field, "plus");
                 bench.wait(1.0);
                 bench.click_part(&name, "value");
                 bench.frame();
@@ -737,25 +781,36 @@ mod tests {
 
     #[test]
     fn a_recall_drops_sent_set_and_limit_without_a_warning() {
-        for id in supply_ids() {
+        // The first tile: every supply with a slot; the OVP where the supply has one.
+        for id in with_slots(1) {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            let has_ovp = check_ovp(&bench, id);
             bench.report_output(id, false);
             bench.frame();
             let at = now(&bench);
+            // 3.3 V, 0.5 A and an OVP of 13.3 V where the supply takes them (`fitting`).
+            let inst = bench.inst(id);
+            let volts = fitting(inst, SupplyField::Voltage, 3.3);
+            let amps = fitting(inst, SupplyField::Current, 0.5);
+            let ovp = has_ovp.then(|| fitting(inst, SupplyField::Ovp, 13.3));
             bench.with_supply(id, |inst, shell| {
-                send_typed(inst, shell, SupplyField::Voltage, 3.3, at)
+                send_typed(inst, shell, SupplyField::Voltage, volts, at)
             });
             bench.with_supply(id, |inst, shell| {
-                send_typed(inst, shell, SupplyField::Current, 0.5, at)
+                send_typed(inst, shell, SupplyField::Current, amps, at)
             });
-            bench.with_supply(id, |inst, shell| {
-                send_typed(inst, shell, SupplyField::Ovp, 13.3, at)
-            });
-            assert_eq!(
-                bench.sent_to(id),
-                ["SetVoltage(3.3)", "SetCurrent(0.5)", "SetOvp(13.3)"],
-                "{id}"
-            );
+            let mut sent = vec![
+                set_text(SupplyField::Voltage, volts),
+                set_text(SupplyField::Current, amps),
+            ];
+            if let Some(ovp) = ovp {
+                bench.with_supply(id, |inst, shell| {
+                    send_typed(inst, shell, SupplyField::Ovp, ovp, at)
+                });
+                sent.push(set_text(SupplyField::Ovp, ovp));
+            }
+            // "SetVoltage(3.3)", "SetCurrent(0.5)" and "SetOvp(13.3)" for the supplies of the tree.
+            assert_eq!(bench.sent_to(id), sent, "{id}");
             bench.click("supply.memory.1");
             assert_eq!(bench.sent_to(id), ["RecallPreset(0)"], "{id}");
             for field in [SupplyField::Voltage, SupplyField::Current] {
@@ -763,27 +818,36 @@ mod tests {
                 let row = row_model(bench.inst(id), field);
                 assert!(!row.amber, "{id} {field:?}");
             }
-            assert!(
-                matches!(
-                    pending(&bench, id, SupplyField::Ovp),
-                    Some(Pending::Sent { .. })
-                ),
-                "{id}"
-            );
+            if has_ovp {
+                assert!(
+                    matches!(
+                        pending(&bench, id, SupplyField::Ovp),
+                        Some(Pending::Sent { .. })
+                    ),
+                    "{id}"
+                );
+            }
             bench.wait(3.1);
             bench.frame();
             let logged = warnings(&bench);
-            assert_eq!(logged.len(), 1, "{id} {logged:?}");
-            assert!(logged[0].contains("did not confirm the OVP "), "{logged:?}");
-            assert_eq!(pending(&bench, id, SupplyField::Ovp), None, "{id}");
+            if has_ovp {
+                assert_eq!(logged.len(), 1, "{id} {logged:?}");
+                assert!(logged[0].contains("did not confirm the OVP "), "{logged:?}");
+                assert_eq!(pending(&bench, id, SupplyField::Ovp), None, "{id}");
+            } else {
+                // Nothing was sent that the supply could leave unconfirmed.
+                assert_eq!(logged, Vec::<String>::new(), "{id}");
+            }
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
         }
     }
 
     #[test]
     fn losing_the_connection_disarms_the_tile() {
-        for id in supply_ids() {
+        // The third tile: every supply with three slots or more.
+        for id in with_slots(3) {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, true); // as its worker reports it; a demo may have it off
             bench.click("supply.memory.3");
             assert_eq!(armed(&bench, id).map(|(slot, _)| slot), Some(2), "{id}");
             bench.deliver_connection(id, ConnectionState::Disconnected);
@@ -796,6 +860,7 @@ mod tests {
 
             // Leaving the page disarms too.
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, true); // as its worker reports it; a demo may have it off
             bench.click("supply.memory.3");
             assert!(armed(&bench, id).is_some(), "{id}");
             bench.app.selected = AppTab::Logs;
@@ -880,6 +945,12 @@ mod tests {
                     !bench.shown(&format!("supply.memory.{}", slots + 1)),
                     "{what}"
                 );
+                if slots == 0 {
+                    // No tile: the strip reads "not available".
+                    let texts = bench.texts_in(bench.rect(region));
+                    assert!(texts.iter().any(|text| text == "not available"), "{what}");
+                    continue;
+                }
                 let width = bench.rect(names[0]).width();
                 for name in &names {
                     let tile = bench.rect(name);

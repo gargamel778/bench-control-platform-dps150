@@ -608,7 +608,7 @@ mod tests {
     use crate::devices::find;
     use crate::devices::rigol::model::RunState;
     use crate::kinds::supply::Regulation;
-    use crate::ui::console::testing::{Bench, HM, IPS, supply_ids};
+    use crate::ui::console::testing::{Bench, HM, IPS, supply_entry, supply_ids};
 
     /// The app in demo mode with all instruments connected and `states` applied.
     fn app(states: &[DemoState]) -> BenchControlApp {
@@ -768,7 +768,12 @@ mod tests {
             assert!(!supply.live() && supply.data.is_some(), "{id}");
             assert_eq!(supply.history.len(), 1800, "{id}");
             let data = trip.supply(id).unwrap().data.clone().unwrap();
-            assert!(!data.output_on && !data.trips.is_empty(), "{id}");
+            if supply_entry(id).info.has_trips {
+                assert!(!data.output_on && !data.trips.is_empty(), "{id}");
+            } else {
+                // It reports no trips: the output goes off, with no label.
+                assert!(!data.output_on && data.trips.is_empty(), "{id}");
+            }
             let wide = trip_wide.supply(id).unwrap().data.clone().unwrap();
             assert_eq!(wide.trips, data.trips, "{id}");
         }
