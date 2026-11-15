@@ -204,16 +204,10 @@ pub struct BenchControlApp {
 
 impl BenchControlApp {
     pub fn new(cc: &eframe::CreationContext<'_>, dev: DevOptions) -> Self {
-        // The style of the interface in both theme slots, so the look
-        // survives a light/dark switch of the system.
-        let style = Arc::new(ui::console::theme::console_style(&egui::Style::default()));
-        cc.egui_ctx.set_style_of(egui::Theme::Dark, style.clone());
-        cc.egui_ctx.set_style_of(egui::Theme::Light, style);
-
         // Demo mode never reads or writes the settings file, nor copies the old one.
         let mut startup_log = Vec::new();
-        let mut settings = if dev.demo.is_some() {
-            AppSettings::default()
+        let loaded = if dev.demo.is_some() {
+            Ok((AppSettings::default(), Vec::new()))
         } else {
             if let (Ok(old), Ok(new)) = (old_settings_path(), settings_path()) {
                 match copy_settings_once(&old, &new) {
@@ -231,12 +225,35 @@ impl BenchControlApp {
                     )),
                 }
             }
-            match load_settings() {
-                Ok(settings) => settings,
-                Err(error) => {
-                    startup_log.push((LogLevel::Warn, format!("Using default settings: {error}")));
-                    AppSettings::default()
+            load_settings()
+        };
+        Self::with_settings(cc, dev, loaded, startup_log)
+    }
+
+    /// The app on the settings `loaded` (with a warning line for each value left out), else on
+    /// the defaults with a warning; `startup_log` holds the lines for the Logs page so far.
+    fn with_settings(
+        cc: &eframe::CreationContext<'_>,
+        dev: DevOptions,
+        loaded: Result<(AppSettings, Vec<String>), String>,
+        mut startup_log: Vec<(LogLevel, String)>,
+    ) -> Self {
+        // The style of the interface in both theme slots, so the look
+        // survives a light/dark switch of the system.
+        let style = Arc::new(ui::console::theme::console_style(&egui::Style::default()));
+        cc.egui_ctx.set_style_of(egui::Theme::Dark, style.clone());
+        cc.egui_ctx.set_style_of(egui::Theme::Light, style);
+
+        let mut settings = match loaded {
+            Ok((settings, warnings)) => {
+                for warning in warnings {
+                    startup_log.push((LogLevel::Warn, warning));
                 }
+                settings
+            }
+            Err(error) => {
+                startup_log.push((LogLevel::Warn, format!("Using default settings: {error}")));
+                AppSettings::default()
             }
         };
         // `BCP_DEVICES`, else the settings' `active_devices`, else the starter list.
@@ -2063,6 +2080,89 @@ mod tests {
             [
                 "active_devices in settings.toml: at most 5 devices fit the tab bar; left out \"made-up-6\""
             ]
+        );
+    }
+
+    #[test]
+    fn a_mistyped_active_devices_or_device_table_costs_only_itself() {
+        use super::{BenchControlApp, DevOptions, capture::DemoVariant};
+        use crate::core::logging::LogLevel;
+        use crate::core::settings::{load_settings_from_path, serialize_settings};
+        use crate::devices::STARTER;
+        use crate::ui::console::testing::TempDir;
+
+        const FILE: &str = r#"rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 2800
+hanmatek_port = "/dev/cu.usbserial-77"
+hanmatek_baud = 19200
+hanmatek_slave = 7
+hanmatek_timeout_ms = 650
+selected_tab = "Hanmatek"
+active_devices = "fnirsi-ips3608"
+devices.fnirsi-ips3608 = 5
+
+[devices.hanmatek-hm310t]
+port = "/dev/cu.usbserial-88"
+"#;
+        // A file of its own, neither the settings of a test build nor the owner's.
+        let dir = TempDir::new("mistyped-settings");
+        let path = dir.path().join("settings.toml");
+        std::fs::write(&path, FILE).unwrap();
+        // The app as a start outside demo mode builds it from the file, but in demo mode: no
+        // worker.
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let dev = DevOptions {
+            demo: Some(DemoVariant::Connected),
+            ..Default::default()
+        };
+        let loaded = load_settings_from_path(&path);
+        let mut app = BenchControlApp::with_settings(&cc, dev, loaded, Vec::new());
+
+        let lines: Vec<(&str, LogLevel, &str)> = app
+            .logs
+            .entries()
+            .iter()
+            .map(|entry| (entry.source.as_str(), entry.level, entry.message.as_str()))
+            .collect();
+        assert_eq!(
+            lines[..2],
+            [
+                (
+                    "app",
+                    LogLevel::Warn,
+                    "active_devices in settings.toml: left out, not a list of device ids"
+                ),
+                (
+                    "app",
+                    LogLevel::Warn,
+                    "devices.fnirsi-ips3608 in settings.toml: left out, not a table"
+                ),
+            ],
+            "{lines:?}"
+        );
+        let defaults = |(_, _, message): &(&str, LogLevel, &str)| {
+            message.starts_with("Using default settings")
+        };
+        assert!(!lines.iter().any(defaults), "{lines:?}");
+        // The rest of the file loaded (the demo data set the scope's host); without
+        // `active_devices` the starter list has the tabs.
+        assert_eq!(app.settings.rigol_timeout_ms, 2800);
+        assert_eq!(app.settings.hanmatek_slave, 7);
+        let hm = &app.settings.devices["hanmatek-hm310t"];
+        assert_eq!(hm["port"].as_str(), Some("/dev/cu.usbserial-88"));
+        assert_eq!(app.settings.active_devices, None);
+        assert_eq!(ids(&app.active), STARTER);
+
+        // A save writes no `active_devices`, and the active IPS3608 its own table in place of
+        // the `5`.
+        app.sync_settings();
+        let written: toml::Table = serialize_settings(&app.settings).unwrap().parse().unwrap();
+        assert!(!written.contains_key("active_devices"), "{written}");
+        let ips = written["devices"]["fnirsi-ips3608"].as_table().unwrap();
+        assert!(
+            ips.contains_key("port") && ips.contains_key("timeout_ms"),
+            "{ips}"
         );
     }
 

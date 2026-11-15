@@ -71,7 +71,10 @@ in which order:
    `active_devices = ["fnirsi-ips3608", "fnirsi-fnb58"]`. The app keeps it
    as it is. An unknown or repeated id there is left out with a warning on
    the Logs page; of more than five, the first five get a tab, with another
-   warning; if no id is left, the starter list.
+   warning; if no id is left, the starter list. A value that is not a list
+   of device ids, such as `active_devices = "fnirsi-ips3608"`, counts as
+   unset: it is left out with a warning on the Logs page, the rest of the
+   file loads, and the next save does not write it back.
 3. Else the starter list: `rigol-dho924s`, `hanmatek-hm310t`,
    `fnirsi-ips3608`, `fnirsi-fnb58`.
 
@@ -135,6 +138,16 @@ other names, and keys in a supply's table that the app does not use, are kept
 as they are. An older build drops all the tables at its next save, and with
 them every value that no older key holds, such as `slave = 300`, the keys
 the app does not use and the tables with other names.
+
+An entry of `devices` that is not a table, such as
+`devices.fnirsi-ips3608 = 5`, is left out with a warning on the Logs page,
+and so is a `devices` that is not a table; the rest of the file loads. The
+next save does not write a left-out value back: an active supply writes its
+own table in its place, with the values it uses, and any other is gone from
+the file. A value of the wrong type under any other key still costs the whole
+file: the app starts with the default settings and the warning
+`Using default settings: ...` on the Logs page, and its next save writes
+them over the file.
 
 ## Hardware tests
 

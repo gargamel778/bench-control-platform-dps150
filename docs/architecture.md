@@ -99,8 +99,11 @@ temporary directory. Outside demo mode every start that finds no file there
 copies the file of the old folder `homeControlPlatform`, if it has one (see
 the [manual](manual/README.md#settings-and-local-state)), then loads it. No
 file gives the defaults; a file that does not load gives the defaults and the
-warning `Using default settings: ...` on the Logs page. A changed setting is
-saved at the end of the frame, through `settings.toml.tmp` and a rename.
+warning `Using default settings: ...` on the Logs page. `read_settings` leaves
+out an `active_devices` that is not a list of strings, a `devices` that is not
+a table and each entry of it that is not one, with a warning line each; any
+other mistyped value fails the file. A changed setting is saved at the end of
+the frame, through `settings.toml.tmp` and a rename.
 
 | Keys | Defaults | When the file lacks one |
 |---|---|---|

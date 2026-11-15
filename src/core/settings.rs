@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::devices::rigol::model::{
     MeasurementSlotConfig, default_measurement_slots, normalize_measurement_slots,
@@ -53,14 +53,72 @@ pub struct AppSettings {
     #[serde(default)]
     pub tab: Option<String>,
     /// The devices that get a tab, by id, in tab order (at most five); without it the starter
-    /// list. The app reads it and writes it back as read.
-    #[serde(default)]
+    /// list. The app reads it and writes it back as read; one that is not a list of strings is
+    /// left out (`left_out`).
+    #[serde(default, deserialize_with = "active_ids")]
     pub active_devices: Option<Vec<String>>,
     pub export_dir: Option<PathBuf>,
     /// A table `[devices.<id>]` per supply, which its instrument reads and writes; the tables of
-    /// other ids are kept as read. Not written while empty.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// other ids are kept as read. Not written while empty. An entry that is not a table is left
+    /// out, and so is a `devices` that is not one (`left_out`).
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "device_tables"
+    )]
     pub devices: BTreeMap<String, toml::Table>,
+}
+
+/// The ids of the value of `active_devices`: none unless it is a list of strings.
+fn ids_of(value: &toml::Value) -> Option<Vec<String>> {
+    let items = value.as_array()?;
+    items
+        .iter()
+        .map(|item| item.as_str().map(str::to_string))
+        .collect()
+}
+
+/// `active_devices` as the settings keep it; see [`ids_of`].
+fn active_ids<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Vec<String>>, D::Error> {
+    Ok(ids_of(&toml::Value::deserialize(deserializer)?))
+}
+
+/// `devices` as the settings keep it: its entries that are tables; none unless it is a table.
+fn device_tables<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, toml::Table>, D::Error> {
+    let toml::Value::Table(devices) = toml::Value::deserialize(deserializer)? else {
+        return Ok(BTreeMap::new());
+    };
+    let tables = devices.into_iter().filter_map(|(id, value)| match value {
+        toml::Value::Table(table) => Some((id, table)),
+        _ => None,
+    });
+    Ok(tables.collect())
+}
+
+/// A line for the Logs page for each value of the file `table` that the settings leave out for
+/// its type ([`active_ids`], [`device_tables`]).
+fn left_out(table: &toml::Table) -> Vec<String> {
+    let line = |key: &str, what: &str| format!("{key} in settings.toml: left out, not {what}");
+    let mut lines = Vec::new();
+    if let Some(value) = table.get("active_devices")
+        && ids_of(value).is_none()
+    {
+        lines.push(line("active_devices", "a list of device ids"));
+    }
+    match table.get("devices") {
+        Some(toml::Value::Table(devices)) => {
+            for (id, value) in devices {
+                if !value.is_table() {
+                    lines.push(line(&format!("devices.{id}"), "a table"));
+                }
+            }
+        }
+        Some(_) => lines.push(line("devices", "a table")),
+        None => {}
+    }
+    lines
 }
 
 impl Default for AppSettings {
@@ -210,7 +268,8 @@ pub fn copy_settings_once(old: &Path, new: &Path) -> Result<bool, String> {
     }
 }
 
-pub fn load_settings() -> Result<AppSettings, String> {
+/// The settings and the warnings of [`read_settings`].
+pub fn load_settings() -> Result<(AppSettings, Vec<String>), String> {
     let path = settings_path()?;
     load_settings_from_path(&path)
 }
@@ -224,14 +283,14 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
     save_settings_to_path(&path, settings)
 }
 
-pub fn load_settings_from_path(path: &Path) -> Result<AppSettings, String> {
+pub fn load_settings_from_path(path: &Path) -> Result<(AppSettings, Vec<String>), String> {
     if !path.exists() {
-        return Ok(AppSettings::default().normalized());
+        return Ok((AppSettings::default().normalized(), Vec::new()));
     }
 
     let contents = std::fs::read_to_string(path)
         .map_err(|error| format!("failed to read settings: {error}"))?;
-    deserialize_settings(&contents)
+    read_settings(&contents)
 }
 
 pub fn save_settings_to_path(path: &Path, settings: &AppSettings) -> Result<(), String> {
@@ -261,6 +320,22 @@ pub fn save_settings_to_path(path: &Path, settings: &AppSettings) -> Result<(), 
     Ok(())
 }
 
+/// The settings of the file `contents` and a line for the Logs page for each value left out for
+/// its type: an `active_devices` that is not a list of strings, a `devices` that is not a table
+/// and each entry of `devices` that is not one. A value of the wrong type under any other key
+/// fails the whole file.
+pub fn read_settings(contents: &str) -> Result<(AppSettings, Vec<String>), String> {
+    let settings = deserialize_settings(contents)?;
+    // The text once more as a table, for the lines: the settings themselves come from the text,
+    // as before, so that the errors keep their place in the file and a datetime in a device
+    // table stays one.
+    let table: toml::Table = contents
+        .parse()
+        .map_err(|error| format!("failed to parse settings: {error}"))?;
+    Ok((settings, left_out(&table)))
+}
+
+/// The settings of the file `contents`, without the lines of [`read_settings`].
 pub fn deserialize_settings(contents: &str) -> Result<AppSettings, String> {
     toml::from_str::<AppSettings>(contents)
         .map(|settings| settings.normalized())
@@ -328,7 +403,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        AppSettings, copy_settings_once, deserialize_settings, old_settings_path,
+        AppSettings, copy_settings_once, deserialize_settings, old_settings_path, read_settings,
         serialize_settings, settings_path,
     };
     use crate::devices::rigol::model::{MeasurementKind, MeasurementSlotConfig};
@@ -764,5 +839,155 @@ name = "Profile 1"
         assert!(text.find("hanmatek_port = ").unwrap() < header, "{text}");
         assert!(text.find("selected_tab = ").unwrap() < header, "{text}");
         assert_eq!(deserialize_settings(&text).unwrap(), settings);
+    }
+
+    /// The `active_devices` line of [`FLAT`].
+    const ACTIVE: &str = r#"active_devices = ["fnirsi-ips3608", "rigol-dho924s"]"#;
+
+    /// The flat keys of a file, each well-formed and none at its default.
+    const FLAT: &str = r#"rigol_host = "192.0.2.10"
+rigol_port = 5025
+rigol_timeout_ms = 2800
+rigol_measurement_slots = [
+  { channel = 1, kind = "Frequency" },
+  { channel = 2, kind = "Vpp" },
+  { channel = 3, kind = "DutyCycle" },
+  { channel = 4, kind = "RiseTime" },
+]
+rigol_waveform_rate_hz = 8
+hanmatek_port = "/dev/cu.usbserial-77"
+hanmatek_baud = 19200
+hanmatek_slave = 7
+hanmatek_timeout_ms = 650
+fnirsi_port = "/dev/cu.usbmodem99"
+fnirsi_timeout_ms = 1500
+selected_tab = "Fnirsi"
+tab = "fnirsi-ips3608"
+active_devices = ["fnirsi-ips3608", "rigol-dho924s"]
+export_dir = "/tmp/exports"
+"#;
+
+    /// The device table of the file.
+    const HM_TABLE: &str = r#"
+[devices.hanmatek-hm310t]
+port = "/dev/cu.usbserial-88"
+baud = 38400
+"#;
+
+    /// The settings [`FLAT`] and [`HM_TABLE`] hold.
+    fn of_the_file() -> AppSettings {
+        let slot = |channel, kind| MeasurementSlotConfig { channel, kind };
+        AppSettings {
+            rigol_host: "192.0.2.10".to_string(),
+            rigol_port: 5025,
+            rigol_timeout_ms: 2800,
+            rigol_measurement_slots: vec![
+                slot(1, MeasurementKind::Frequency),
+                slot(2, MeasurementKind::Vpp),
+                slot(3, MeasurementKind::DutyCycle),
+                slot(4, MeasurementKind::RiseTime),
+            ],
+            rigol_waveform_rate_hz: 8,
+            hanmatek_port: "/dev/cu.usbserial-77".to_string(),
+            hanmatek_baud: 19_200,
+            hanmatek_slave: 7,
+            hanmatek_timeout_ms: 650,
+            fnirsi_port: "/dev/cu.usbmodem99".to_string(),
+            fnirsi_timeout_ms: 1500,
+            selected_tab: "Fnirsi".to_string(),
+            tab: Some("fnirsi-ips3608".to_string()),
+            active_devices: Some(vec![
+                "fnirsi-ips3608".to_string(),
+                "rigol-dho924s".to_string(),
+            ]),
+            export_dir: Some("/tmp/exports".into()),
+            devices: [(
+                "hanmatek-hm310t".to_string(),
+                "port = \"/dev/cu.usbserial-88\"\nbaud = 38400\n"
+                    .parse()
+                    .unwrap(),
+            )]
+            .into(),
+        }
+    }
+
+    #[test]
+    fn a_well_formed_file_loads_without_a_warning() {
+        let file = format!("{FLAT}{HM_TABLE}");
+        assert_eq!(read_settings(&file), Ok((of_the_file(), Vec::new())));
+    }
+
+    #[test]
+    fn a_mistyped_active_devices_is_left_out_with_a_warning() {
+        let warning = "active_devices in settings.toml: left out, not a list of device ids";
+        for mistyped in [
+            r#"active_devices = "fnirsi-ips3608""#,
+            r#"active_devices = ["fnirsi-ips3608", 5]"#,
+        ] {
+            let file = format!("{FLAT}{HM_TABLE}").replace(ACTIVE, mistyped);
+            assert!(file.contains(mistyped), "{file}");
+            let (settings, warnings) = read_settings(&file).expect(mistyped);
+            let expected = AppSettings {
+                active_devices: None,
+                ..of_the_file()
+            };
+            assert_eq!(settings, expected, "{mistyped}");
+            assert_eq!(warnings, [warning], "{mistyped}");
+            // A save does not write it back.
+            let written = serialize_settings(&settings).unwrap();
+            assert!(!written.contains("active_devices"), "{written}");
+        }
+    }
+
+    #[test]
+    fn a_device_entry_that_is_not_a_table_is_left_out_with_a_warning() {
+        let file = format!("devices.fnirsi-ips3608 = 5\n{FLAT}{HM_TABLE}");
+        let (settings, warnings) = read_settings(&file).unwrap();
+        assert_eq!(settings, of_the_file());
+        assert_eq!(
+            warnings,
+            ["devices.fnirsi-ips3608 in settings.toml: left out, not a table"]
+        );
+        // A save writes the HM310T's table alone.
+        let written: toml::Table = serialize_settings(&settings).unwrap().parse().unwrap();
+        let ids: Vec<&String> = written["devices"].as_table().unwrap().keys().collect();
+        assert_eq!(ids, ["hanmatek-hm310t"]);
+    }
+
+    #[test]
+    fn devices_that_is_not_a_table_is_left_out_with_a_warning() {
+        let file = format!("devices = 5\n{FLAT}");
+        let (settings, warnings) = read_settings(&file).unwrap();
+        let expected = AppSettings {
+            devices: Default::default(),
+            ..of_the_file()
+        };
+        assert_eq!(settings, expected);
+        assert_eq!(
+            warnings,
+            ["devices in settings.toml: left out, not a table"]
+        );
+        // A save writes no `devices`.
+        let written: toml::Table = serialize_settings(&settings).unwrap().parse().unwrap();
+        assert!(!written.contains_key("devices"), "{written}");
+    }
+
+    #[test]
+    fn a_mistyped_value_of_any_other_key_still_fails_the_load() {
+        let file = format!("{FLAT}{HM_TABLE}");
+        for (key, mistyped) in [
+            ("rigol_port = 5025", r#"rigol_port = "5025""#),
+            ("hanmatek_slave = 7", "hanmatek_slave = 300"),
+            (r#"tab = "fnirsi-ips3608""#, "tab = 5"),
+        ] {
+            let file = file.replace(key, mistyped);
+            assert!(file.contains(mistyped), "{file}");
+            let error = read_settings(&file).unwrap_err();
+            assert!(error.starts_with("failed to parse settings: "), "{error}");
+            // Also beside a mistyped `active_devices`.
+            let file = file.replace(ACTIVE, "active_devices = 5");
+            assert!(file.contains("active_devices = 5"), "{file}");
+            assert!(read_settings(&file).is_err(), "{mistyped}");
+        }
     }
 }
