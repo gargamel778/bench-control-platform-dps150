@@ -164,6 +164,12 @@ mod tests {
                 current: bad,
             };
             assert!(supply.write(store).is_err(), "{bad}");
+            let store = Write::Store {
+                slot: 0,
+                voltage: bad,
+                current: 1.0,
+            };
+            assert!(supply.write(store).is_err(), "{bad} V");
         }
         assert_eq!(supply.read(Depth::Full).unwrap(), before);
 

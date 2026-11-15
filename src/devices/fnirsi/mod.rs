@@ -49,7 +49,7 @@ pub(crate) mod fake {
     pub(crate) struct Written(Arc<Mutex<Vec<u8>>>);
 
     impl Written {
-        pub(crate) fn borrow(&self) -> MutexGuard<'_, Vec<u8>> {
+        pub(crate) fn lock(&self) -> MutexGuard<'_, Vec<u8>> {
             self.0.lock().unwrap()
         }
     }
@@ -69,7 +69,7 @@ pub(crate) mod fake {
 
     impl Write for FakePort {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.written.borrow().extend_from_slice(buf);
+            self.written.lock().extend_from_slice(buf);
             Ok(buf.len())
         }
 

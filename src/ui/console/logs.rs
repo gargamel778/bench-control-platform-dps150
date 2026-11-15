@@ -147,43 +147,64 @@ mod tests {
 
     #[test]
     fn a_long_source_is_not_cut_and_the_message_starts_after_it() {
-        // A supply logs under its device id (D10), wider than the 76 px of the old cell.
-        let (source, message) = ("hanmatek-hm310t", "Output set ON");
+        // A supply logs under its device id (D10), wider than the 76 px of the old cell. Two of
+        // them of different widths, alone on the page (the demo logs under the device ids too),
+        // in both orders: the widest sets the column, not the first or the last.
+        let widest = ("hanmatek-hm310t", "Output set ON");
+        let narrower = ("fnirsi-ips3608", "Output set OFF");
         let size = [1440.0, 900.0];
         for scale in SCALES {
-            let mut bench = Bench::logs_at(size, scale);
-            bench.app.record(source, LogLevel::Info, message);
-            bench.frame();
-            // The status bar shows the newest entry too: only what the page painted above it.
-            let on_page = |text: &str| -> Rect {
-                let painted = bench.painted_rects().into_iter();
-                let above = size[1] - STATUS_BAR_HEIGHT;
-                let mut found = painted.filter(|(t, rect)| t == text && rect.max.y <= above);
-                let found = found.next().map(|(_, rect)| rect);
-                found.unwrap_or_else(|| panic!("the page painted no {text:?} at scale {scale}"))
-            };
-            let (source_rect, message_rect) = (on_page(source), on_page(message));
-            let font = theme::font(MONO, 11.0);
-            let full = bench.ctx().fonts(|fonts| {
-                let galley = fonts.layout_no_wrap(source.to_owned(), font, palette().text2);
-                galley.size().x
-            });
-            assert!(
-                source_rect.width() >= full,
-                "{source} is cut at scale {scale}: {} of {full} pt painted",
-                source_rect.width()
-            );
-            assert!(
-                !source_rect.intersects(message_rect),
-                "{source} {source_rect:?} and {message} {message_rect:?} intersect at scale {scale}"
-            );
-            assert!(
-                message_rect.left() > source_rect.right(),
-                "{message} starts at {} before {source} ends at {} at scale {scale}",
-                message_rect.left(),
-                source_rect.right()
-            );
-            assert_eq!(bench.clipped(), Vec::<String>::new(), "scale {scale}");
+            for entries in [[narrower, widest], [widest, narrower]] {
+                let mut bench = Bench::logs_at(size, scale);
+                bench.app.logs.clear();
+                for (source, message) in entries {
+                    bench.app.record(source, LogLevel::Info, message);
+                }
+                bench.frame();
+                let what = format!("{:?} first at scale {scale}", entries[0].0);
+                // The status bar shows the newest entry too: only what the page painted above it.
+                let on_page = |text: &str| -> Rect {
+                    let painted = bench.painted_rects().into_iter();
+                    let above = size[1] - STATUS_BAR_HEIGHT;
+                    let mut found = painted.filter(|(t, rect)| t == text && rect.max.y <= above);
+                    let found = found.next().map(|(_, rect)| rect);
+                    found.unwrap_or_else(|| panic!("{what}: the page painted no {text:?}"))
+                };
+                let full = |source: &str| {
+                    let font = theme::font(MONO, 11.0);
+                    bench.ctx().fonts(|fonts| {
+                        let galley = fonts.layout_no_wrap(source.to_owned(), font, palette().text2);
+                        galley.size().x
+                    })
+                };
+                // Both wider than the narrowest column, and of different widths.
+                let widths = (full(narrower.0), full(widest.0));
+                assert!(
+                    MIN_SOURCE_WIDTH < widths.0 && widths.0 < widths.1,
+                    "{what}: {widths:?} pt"
+                );
+                let column_end = on_page(widest.0).right();
+                for (source, message) in entries {
+                    let (source_rect, message_rect) = (on_page(source), on_page(message));
+                    let full = full(source);
+                    assert!(
+                        source_rect.width() >= full,
+                        "{what}: {source} is cut: {} of {full} pt painted",
+                        source_rect.width()
+                    );
+                    assert!(
+                        !source_rect.intersects(message_rect),
+                        "{what}: {source} {source_rect:?} and {message} {message_rect:?} intersect"
+                    );
+                    assert!(
+                        message_rect.left() > column_end,
+                        "{what}: {message} starts at {} before {} ends at {column_end}",
+                        message_rect.left(),
+                        widest.0
+                    );
+                }
+                assert_eq!(bench.clipped(), Vec::<String>::new(), "{what}");
+            }
         }
     }
 }

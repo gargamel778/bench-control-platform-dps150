@@ -295,8 +295,8 @@ mod tests {
         device.read_snapshot().unwrap();
         drop(device);
 
-        println!("{:02X?}", *written.borrow());
-        assert_eq!(*written.borrow(), IPS3608_FRAMES);
+        println!("{:02X?}", *written.lock());
+        assert_eq!(*written.lock(), IPS3608_FRAMES);
     }
 }
 
@@ -342,7 +342,7 @@ mod contract {
         supply.read(Depth::Full).unwrap();
         drop(supply);
 
-        assert_eq!(*written.borrow(), IPS3608_FRAMES);
+        assert_eq!(*written.lock(), IPS3608_FRAMES);
         // The preset of M3 in `replies()`.
         let preset = Written::Preset {
             voltage: 9.0,
@@ -385,7 +385,7 @@ mod contract {
         }
         drop(handle);
 
-        assert_eq!(*written.borrow(), IPS3608_FRAMES);
+        assert_eq!(*written.lock(), IPS3608_FRAMES);
         let notice = |text: &str| SupplyEvent::Notice(text.to_string());
         let notices: Vec<_> = notices
             .into_iter()
@@ -428,8 +428,8 @@ mod contract {
 
         // Taken before either driver drops and so closes its session, and copied, so that a
         // failed assert holds no lock the drop of a driver needs.
-        let bytes = contract_bytes.borrow().clone();
-        let driver = driver_bytes.borrow().clone();
+        let bytes = contract_bytes.lock().clone();
+        let driver = driver_bytes.lock().clone();
         assert_eq!(bytes, driver);
         // Five write frames (0xF1 0xB1, register, length, data, checksum), so that two empty
         // streams cannot pass.
@@ -454,7 +454,16 @@ mod contract {
         let f = f64::from;
         assert_eq!(readings, (f(4.862_f32), f(1.2_f32), f(5.834_f32)));
         assert_eq!(data.values, [5.0_f32, 1.2, 6.0, 1.5, 50.0].map(f64::from));
-        assert_eq!((data.presets.len(), data.presets[4]), (6, (19.5, 3.25)));
+        // The six presets of `demo::snapshot()`, as the f32 the driver reads.
+        let presets = [
+            (3.3_f32, 0.5_f32),
+            (5.0, 1.2),
+            (9.0, 2.0),
+            (12.0, 1.0),
+            (19.5, 3.25),
+            (24.0, 0.5),
+        ];
+        assert_eq!(data.presets, presets.map(|(v, i)| (f(v), f(i))));
         assert_eq!(data.regulation, Some(Regulation::Cc));
         assert_eq!(data.limits, super::limits(Some((36.0, 8.0))));
         let totals = Totals {
@@ -513,10 +522,13 @@ mod contract {
             let write = supply.write(Write::Set(field, asked)).unwrap();
             assert_eq!(write, Written::Value(reported), "{field:?} {asked}");
         }
-        // The IPS3608 has no buzzer the driver can switch: an error, and nothing is sent.
-        let sent = written.borrow().len();
+        // The IPS3608 has no buzzer the driver can switch: an error, and nothing is sent. Each
+        // count is copied out of the lock before an assert, so that a failure poisons no lock the
+        // drop of the driver needs.
+        let sent = written.lock().len();
         assert!(supply.write(Write::Buzzer(false)).is_err());
-        assert_eq!(written.borrow().len(), sent);
+        let after = written.lock().len();
+        assert_eq!(after, sent);
     }
 
     #[test]

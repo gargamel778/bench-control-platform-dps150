@@ -661,8 +661,10 @@ mod contract {
         device.set_ovp(14.5).unwrap();
         device.set_ocp(2.75).unwrap();
 
-        let requests = contract_log.lock().unwrap();
-        assert_eq!(*requests, *driver_log.lock().unwrap());
+        // Copied out of the logs, so that a failed assert holds no lock.
+        let requests = contract_log.lock().unwrap().clone();
+        let driver = driver_log.lock().unwrap().clone();
+        assert_eq!(requests, driver);
         // Five single-register writes (function code 0x06), so that two empty logs cannot pass.
         let writes: Vec<_> = requests
             .iter()

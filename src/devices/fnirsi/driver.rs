@@ -223,7 +223,7 @@ mod tests {
         assert!((snapshot.ovp - 36.0).abs() < 1e-3);
 
         assert_eq!(
-            *written.borrow(),
+            *written.lock(),
             vec![
                 0xF1, 0xC1, 0x00, 0x01, 0x01, 0x02, // open session
                 0xF1, 0xA1, 0xDE, 0x01, 0x00, 0xDF, // read model
@@ -244,7 +244,7 @@ mod tests {
         let (mut device, written) = fake_device(Vec::new());
         assert_eq!(device.set_voltage_setpoint(40.0).unwrap(), 36.0);
         assert_eq!(
-            *written.borrow(),
+            *written.lock(),
             vec![0xF1, 0xB1, 0xC1, 0x04, 0x00, 0x00, 0x10, 0x42, 0x17]
         );
     }
@@ -260,7 +260,7 @@ mod tests {
                 ..
             }
         ));
-        assert!(written.borrow().is_empty());
+        assert!(written.lock().is_empty());
     }
 
     #[test]
@@ -276,7 +276,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            *written.borrow(),
+            *written.lock(),
             vec![
                 0xF1, 0xB1, 0xCF, 0x04, 0x00, 0x00, 0xA0, 0x40, 0xB3, // M6 voltage
                 0xF1, 0xB1, 0xD0, 0x04, 0x00, 0x00, 0x80, 0x3F, 0x93, // M6 current
@@ -288,7 +288,7 @@ mod tests {
     fn drop_closes_the_session() {
         let (device, written) = fake_device(Vec::new());
         drop(device);
-        assert_eq!(*written.borrow(), vec![0xF1, 0xC1, 0x00, 0x01, 0x00, 0x01]);
+        assert_eq!(*written.lock(), vec![0xF1, 0xC1, 0x00, 0x01, 0x00, 0x01]);
     }
 
     /// Talks to a real IPS3608:

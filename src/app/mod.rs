@@ -2174,6 +2174,7 @@ mod tests {
         use super::capture::{DemoState, DemoVariant};
         use super::demo;
         use crate::core::types::ConnectionState;
+        use crate::kinds::supply::worker::SupplyEvent;
         use crate::kinds::supply::{SupplyAction, SupplyField};
         use crate::ui::console::testing::{Bench, Driver, supply_ids};
 
@@ -2192,6 +2193,33 @@ mod tests {
                 demo::apply_states(&mut bench.app, &[state]);
                 bench.frames(2);
                 sent_without_output(&mut bench, &format!("{id}: {token}"));
+            }
+
+            // One event of each kind its worker sends, drained by the app's frames as a real
+            // worker's are, so that a write sent in reaction to one would show.
+            let mut bench = Bench::supply(id, size, &[]);
+            let data = bench.inst(id).data.clone().unwrap();
+            bench.inst_mut(id).values.port.clear();
+            let events = [
+                SupplyEvent::ConnectionStateChanged(ConnectionState::Connected),
+                SupplyEvent::DataUpdated(Box::new(data)),
+                SupplyEvent::PortsUpdated {
+                    ports: vec!["/dev/cu.usbmodem7".to_string()],
+                    detected: Some("/dev/cu.usbmodem7".to_string()),
+                },
+                SupplyEvent::Notice("Output set ON".to_string()),
+            ];
+            for event in events {
+                // An event this test does not know fails to compile here.
+                let kind = match &event {
+                    SupplyEvent::ConnectionStateChanged(_) => "Connected",
+                    SupplyEvent::DataUpdated(_) => "DataUpdated",
+                    SupplyEvent::PortsUpdated { .. } => "PortsUpdated",
+                    SupplyEvent::Notice(_) => "Notice",
+                };
+                bench.deliver(id, event);
+                bench.frames(2);
+                sent_without_output(&mut bench, &format!("{id}: {kind}"));
             }
 
             // Every action but `Output` through the instrument, with the output on.
@@ -2396,6 +2424,40 @@ parity = "none"
         assert_eq!(ips["port"].as_str(), Some("/dev/cu.usbmodem14201"));
         assert_eq!(written["fnirsi_port"], ips["port"]);
         assert_eq!(written["fnirsi_timeout_ms"], ips["timeout_ms"]);
+    }
+
+    #[test]
+    fn a_save_writes_the_values_the_instruments_hold() {
+        use super::BenchControlApp;
+        use crate::core::settings::{deserialize_settings, settings_path};
+        use crate::ui::console::testing::{IPS, settings_files};
+
+        // Test builds keep `settings.toml` under the temporary directory; the lock keeps the file
+        // from the tests that read or stamp it.
+        let path = settings_path().unwrap();
+        assert!(path.starts_with(std::env::temp_dir()), "{path:?}");
+        let _files = settings_files();
+        // A demo app has no worker; the save returns early in demo mode, so the mode is taken
+        // away for the save alone.
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let mut app = BenchControlApp::new(&cc, demo_with(IPS));
+        let port = "/dev/cu.usbmodem55";
+        app.supply_mut(IPS).unwrap().values.port = port.to_string();
+        assert_ne!(app.settings.fnirsi_port, port);
+        app.demo = None;
+        app.settings_dirty = true;
+        app.persist_settings_if_needed();
+        // Read and removed before any assert, so that no other test finds the file.
+        let text = std::fs::read_to_string(&path);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(path.parent().unwrap());
+
+        assert!(!app.settings_dirty);
+        assert_eq!(app.settings.fnirsi_port, port);
+        let written = deserialize_settings(&text.unwrap()).unwrap();
+        assert_eq!(written.fnirsi_port, port);
+        let table = written.devices.get(IPS).unwrap();
+        assert_eq!(table["port"].as_str(), Some(port));
     }
 
     #[test]

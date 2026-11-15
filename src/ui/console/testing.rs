@@ -18,7 +18,7 @@ use eframe::egui::{
 use crate::app::capture::{DemoState, DemoVariant};
 use crate::app::instrument::Shell;
 use crate::app::supply::SupplyInstrument;
-use crate::app::{BenchControlApp, DevOptions};
+use crate::app::{BenchControlApp, DevOptions, starter_devices};
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
@@ -435,14 +435,6 @@ pub(crate) static SIX_DEVICES: [DeviceEntry; 6] = [
     made_up("made-up-6"),
 ];
 
-/// The devices of `STARTER`, in its order.
-fn starter() -> Vec<&'static DeviceEntry> {
-    let entries = STARTER.iter().map(|id| find(id));
-    entries
-        .map(|entry| entry.expect("the starter list names devices of the list"))
-        .collect()
-}
-
 /// The tab of the supply `id`; panics "unknown supply <id>" for an id that names no supply.
 fn supply_tab(id: &str) -> AppTab {
     match find(id) {
@@ -453,7 +445,7 @@ fn supply_tab(id: &str) -> AppTab {
 
 /// The starter devices and the device `id`, last if the starter list does not have it.
 fn starter_and(id: &str) -> Vec<&'static DeviceEntry> {
-    let mut devices = starter();
+    let mut devices = starter_devices();
     if !devices.iter().any(|entry| entry.id == id) {
         devices.extend(find(id));
     }
@@ -560,7 +552,7 @@ impl Bench {
     ) -> Self {
         let connected = DemoVariant::Connected;
         let tab = AppTab::Device(entry.id);
-        let mut devices = starter();
+        let mut devices = starter_devices();
         devices.push(entry);
         Self::open_with(size, states, scale, tab, connected, devices)
     }
@@ -597,7 +589,7 @@ impl Bench {
         tab: AppTab,
         variant: DemoVariant,
     ) -> Self {
-        Self::open_with(size, states, scale, tab, variant, starter())
+        Self::open_with(size, states, scale, tab, variant, starter_devices())
     }
 
     /// The app with `devices` active, as `BCP_DEVICES` gives them (an entry need not be in the
@@ -852,8 +844,9 @@ pub(crate) fn meter_benches(states: &[DemoState]) -> Vec<(String, Bench)> {
     benches
 }
 
-/// Held by the one test that builds the app outside demo mode and by the one that puts an old
-/// settings file into the test process's folder: a start outside demo mode copies that file.
+/// Held by the one test that builds the app outside demo mode, by the one that puts an old
+/// settings file into the test process's folder (a start outside demo mode copies that file), by
+/// the one that saves the settings there and by the one that checks the bench leaves them alone.
 static SETTINGS_FILES: Mutex<()> = Mutex::new(());
 
 /// `SETTINGS_FILES`, also after a test that held it failed.
@@ -1200,7 +1193,11 @@ mod tests {
         assert!(bench.app.supply(HM).is_none());
         // The HM310T is in the list but has no handle here: nothing can reach it.
         assert_eq!(bench.sent_to(HM), Vec::<String>::new());
-        for other in others(IPS) {
+        // So is every other supply of the list: no instrument, and `sent_to` answers for it.
+        let inactive: Vec<&str> = supply_ids().into_iter().filter(|id| *id != IPS).collect();
+        assert!(inactive.contains(&HM), "{inactive:?}");
+        for other in inactive {
+            assert!(bench.app.supply(other).is_none(), "{other}");
             assert_eq!(bench.sent_to(other), Vec::<String>::new(), "{other}");
         }
     }
@@ -1301,6 +1298,8 @@ mod tests {
 
     #[test]
     fn the_bench_leaves_the_settings_file_alone() {
+        // No other test saves the settings while this one compares the file's stamps.
+        let _files = settings_files();
         let path = crate::core::settings::settings_path().unwrap();
         // Test builds never point at the owner's configuration directory.
         let config_dir = dirs::config_dir().unwrap();

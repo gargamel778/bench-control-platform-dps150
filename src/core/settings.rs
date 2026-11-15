@@ -565,8 +565,10 @@ selected_tab = "Rigol"
     }
 
     #[test]
-    fn a_stored_overview_tab_opens_the_oscilloscope() {
-        let file = r#"
+    fn every_old_name_of_selected_tab_loads_as_it_is_stored() {
+        let file = |tab: &str| {
+            format!(
+                r#"
 rigol_host = "192.0.2.10"
 rigol_port = 5555
 rigol_timeout_ms = 2800
@@ -574,10 +576,16 @@ hanmatek_port = "/dev/cu.usbserial-XXXX"
 hanmatek_baud = 9600
 hanmatek_slave = 1
 hanmatek_timeout_ms = 450
-selected_tab = "Overview"
-"#;
-        // The app opens the oscilloscope for it (`tab_from_settings`).
-        assert_eq!(deserialize_settings(file).unwrap().selected_tab, "Overview");
+selected_tab = "{tab}"
+"#
+            )
+        };
+        // The names a build before the device list writes; the app turns each into its page
+        // (`tab_from_settings`), `Overview` into the oscilloscope's.
+        for name in ["Rigol", "Overview", "Hanmatek", "Fnirsi", "Fnb58", "Logs"] {
+            let settings = deserialize_settings(&file(name)).unwrap();
+            assert_eq!(settings.selected_tab, name);
+        }
     }
 
     #[test]
