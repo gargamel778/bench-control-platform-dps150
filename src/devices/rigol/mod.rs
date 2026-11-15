@@ -1,3 +1,20 @@
 pub mod driver;
 pub mod model;
 pub mod runtime;
+
+use super::{DeviceEntry, Kind, Legacy, Status};
+
+/// The Rigol DHO924S in the device list.
+pub const ENTRY: DeviceEntry = DeviceEntry {
+    id: "rigol-dho924s",
+    name: "DHO924S",
+    maker: "Rigol",
+    kind: Kind::Scope,
+    transport: "LAN, SCPI over TCP",
+    status: Status::Verified,
+    legacy: Some(Legacy {
+        tabs: &["Rigol", "Overview"],
+        alias: "rigol",
+        keys: &[],
+    }),
+};

@@ -46,11 +46,11 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 |---|---|
 | `src/transport/` | `tcp.rs` (`TcpConnection`), `serial.rs` (`SerialTransport`, the `Transport` trait, `open_port`), `hid.rs` (`HidPort`, the `ReportPort` trait) |
 | `src/protocol/` | `scpi.rs` (`ScpiClient`), `modbus.rs` (`ModbusClient`; `FakeTransport` and `FakeModbusDevice` in test builds), `fnirsi.rs` (IPS3608 frames), `fnb58.rs` (FNB58 reports) |
-| `src/devices/` | a folder per instrument (`rigol`, `hanmatek`, `fnirsi` is the IPS3608, `fnb58`): `model.rs`, `driver.rs`; the scope and the meter `runtime.rs` (their worker thread), the FNB58 also `recorder.rs`; the two supplies `supply.rs` (`INFO`, `connect`, the driver behind the supply contract) |
+| `src/devices/` | `mod.rs`: the device list (`devices()`, `find(id)`, `STARTER` in tab order); a folder per instrument (`rigol`, `hanmatek`, `fnirsi` is the IPS3608, `fnb58`): `mod.rs` (its `ENTRY`, a `DeviceEntry`), `model.rs`, `driver.rs`; the scope and the meter `runtime.rs` (their worker thread), the FNB58 also `recorder.rs`; the two supplies `supply.rs` (`INFO`, `connect`, the driver behind the supply contract) |
 | `src/kinds/` | `supply/`: the supply kind; `mod.rs` the contract `SupplyDriver`, `model.rs` `SupplyInfo`, `SupplyData` and the other shared types, `worker.rs` the one worker of every supply (`SupplyHandle`) |
 | `src/app/` | `mod.rs`: the state `BenchControlApp`, the commands to the workers, the event draining, the settings save; `supplies.rs` (`SupplyKind`), `demo.rs`, `capture.rs`, `consoles.rs` |
 | `src/ui/console/` | the pages (`scope/`, `supply/`, `meter/`, `logs.rs`), `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`, helpers; `testing.rs` in test builds |
-| `src/core/` | `settings.rs` (`settings.toml`), `logging.rs` (`LogStore`), `types.rs` (`AppTab`, `ConnectionState`) |
+| `src/core/` | `settings.rs` (`settings.toml`), `logging.rs` (`LogStore`), `types.rs` (`AppTab`: `Device(id)` or `Logs`; `ConnectionState`) |
 
 ## Hard rules
 - The UI thread never talks to an instrument. All instrument I/O runs on the instrument's worker
@@ -107,7 +107,8 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 
 Today that means changes in central files, not only a folder of its own. A guide and a simpler way
 are planned. For a supply, the IPS3608 shows where. Besides its own `src/protocol/fnirsi.rs` and
-`src/devices/fnirsi/`, this command lists other files that name it; the table adds two module lines:
+`src/devices/fnirsi/` (its `ENTRY` in `mod.rs`), this command lists other files that name it; the
+table adds two module lines:
 
 ```bash
 rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src | rg -v '^src/(devices/fnirsi/|protocol/fnirsi\.rs)' | sort
@@ -115,25 +116,24 @@ rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src |
 
 | File | What the IPS3608 has there |
 |---|---|
-| `src/core/types.rs` | its page, `AppTab::Fnirsi` |
 | `src/core/settings.rs` | the keys `fnirsi_port` and `fnirsi_timeout_ms` |
 | `src/app/mod.rs` | handle, connection, ports, data; spawn or idle handle; `connect_fnirsi` (its settings as `ConnectionValues`) |
-| `src/app/supplies.rs` | `SupplyKind::Fnirsi`: name, `info()` (`fnirsi::INFO`), its connector (`fnirsi::connect`), its limits rule, which of the app's fields are its own |
-| `src/app/capture.rs` | `BCP_TAB=fnirsi` |
+| `src/app/supplies.rs` | `SupplyKind::Fnirsi`: its entry `fnirsi::ENTRY` (id, name, maker, `info()`, its connector), its limits rule, which of the app's fields are its own |
+| `src/app/capture.rs` | tests of `BCP_TAB=fnirsi`, the entry's `Legacy::alias` |
 | `src/app/demo.rs` | its demo data and states |
-| `src/devices/mod.rs`, `src/protocol/mod.rs` | `pub mod fnirsi;`; in devices also `TransportKind::SerialFnirsi` and its entry in `supported_devices()`, which no code calls |
-| `src/ui/console/mod.rs` | its page: `supply::show(app, ctx, SupplyKind::Fnirsi)` |
-| `src/ui/console/tab_bar.rs` | its tab: `fnirsi_summary` and Connect |
+| `src/devices/mod.rs`, `src/protocol/mod.rs` | `pub mod fnirsi;`; in devices also `fnirsi::ENTRY` in the list and its id in `STARTER` |
+| `src/ui/console/tab_bar.rs` | its tab: `fnirsi_summary` |
 | `src/ui/console/supply/readouts.rs` | the CV and CC lamps, the third voltage decimal |
 | `src/ui/console/supply/side.rs` | the port and timeout fields, the hint below the buttons |
 | `src/ui/console/supply/header.rs` | the header without data, the saved port |
 | `src/ui/console/supply/mod.rs` | the module comment, and tests |
 | `src/ui/console/testing.rs` | the test bench's id and handle (test builds) |
-| `src/ui/console/meter/mod.rs`, `src/ui/console/scope/mod.rs`, `src/ui/console/supply/trend.rs` | tests only |
+| `src/ui/console/supply/trend.rs` | tests only |
 
-A device of another kind also needs a page of its own: `src/ui/console/mod.rs` picks the page by
-`AppTab`. Then the docs: its row in the README table, its page in `docs/devices/`, the manual and
-`CHANGELOG.md`. The rules for devices are in [CONTRIBUTING.md](CONTRIBUTING.md#devices).
+A device of another kind also needs a `Kind` and a page of its own: `src/ui/console/mod.rs` picks
+the page by the selected entry's `Kind`. Then the docs: its row in the README table, its page in
+`docs/devices/`, the manual and `CHANGELOG.md`. The rules for devices are in
+[CONTRIBUTING.md](CONTRIBUTING.md#devices).
 
 ## Definition of done
 - The four checks pass.

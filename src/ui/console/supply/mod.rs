@@ -313,6 +313,7 @@ mod tests {
     use crate::app::capture::DemoState;
     use crate::core::logging::LogLevel;
     use crate::core::types::{AppTab, ConnectionState};
+    use crate::devices::{fnb58, rigol};
     use crate::kinds::supply::SupplyField;
     use crate::ui::console::controls;
     use crate::ui::console::testing::{
@@ -658,21 +659,18 @@ mod tests {
     #[test]
     fn both_supply_tabs_show_the_console_and_the_other_pages_do_not() {
         let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
+        let scope = AppTab::Device(rigol::ENTRY.id);
         for (tab, shown) in [
-            (AppTab::Hanmatek, true),
-            (AppTab::Fnirsi, true),
-            (AppTab::Rigol, false),
-            (AppTab::Fnb58, false),
+            (AppTab::Device(HM), true),
+            (AppTab::Device(IPS), true),
+            (scope, false),
+            (AppTab::Device(fnb58::ENTRY.id), false),
             (AppTab::Logs, false),
         ] {
-            bench.app.settings.selected_tab = tab;
+            bench.app.selected = tab;
             bench.frame();
             assert_eq!(bench.shown("supply.region.header"), shown, "{tab:?}");
-            assert_eq!(
-                bench.shown("scope.region.plot"),
-                tab == AppTab::Rigol,
-                "{tab:?}"
-            );
+            assert_eq!(bench.shown("scope.region.plot"), tab == scope, "{tab:?}");
         }
     }
 
@@ -735,9 +733,9 @@ mod tests {
             let kind = kind_of(id);
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             step_both_and_send_ocp(&mut bench, id);
-            bench.app.settings.selected_tab = AppTab::Logs;
+            bench.app.selected = AppTab::Logs;
             bench.frame();
-            bench.app.settings.selected_tab = kind.tab();
+            bench.app.selected = kind.tab();
             bench.frame();
             assert_left(&mut bench, id, &format!("{} after Logs", kind.name()));
         }
@@ -1020,7 +1018,7 @@ mod tests {
                 for states in [&[][..], &[DemoState::SupplyPending][..]] {
                     let what = format!("{id} at {}x{} {states:?}", size[0], size[1]);
                     let mut bench = Bench::supply(id, size, states);
-                    let tab_before = bench.app.settings.selected_tab;
+                    let tab_before = bench.app.selected;
                     let start = bench.ctx().input(|input| input.time);
                     let mut seen: Vec<Id> = Vec::new();
                     for press in 0..24 {
@@ -1046,7 +1044,7 @@ mod tests {
                     assert_eq!(seen.len(), stops(id), "{what}: stops {seen:?}");
                     assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{what}");
                     assert_eq!(bench.sent_to(other(id)), Vec::<String>::new(), "{what}");
-                    assert_eq!(bench.app.settings.selected_tab, tab_before, "{what}");
+                    assert_eq!(bench.app.selected, tab_before, "{what}");
                 }
             }
         }

@@ -154,6 +154,7 @@ mod tests {
     use crate::core::types::AppTab;
     use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
     use crate::devices::rigol::runtime::RigolCommand;
+    use crate::devices::{fnb58, fnirsi, hanmatek, rigol};
     use crate::ui::console::controls;
     use crate::ui::console::testing::{
         Bench, Driver, FRAME_DT, SIZES, TempDir, focused, meter_benches, supply_ids, tab,
@@ -201,16 +202,17 @@ mod tests {
     #[test]
     fn only_the_fnb58_tab_shows_the_meter_page() {
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
-        for (tab, shown) in [
-            (AppTab::Fnb58, true),
-            (AppTab::Rigol, false),
-            (AppTab::Hanmatek, false),
-            (AppTab::Fnirsi, false),
-            (AppTab::Logs, false),
+        let meter = AppTab::Device(fnb58::ENTRY.id);
+        for tab in [
+            meter,
+            AppTab::Device(rigol::ENTRY.id),
+            AppTab::Device(hanmatek::ENTRY.id),
+            AppTab::Device(fnirsi::ENTRY.id),
+            AppTab::Logs,
         ] {
-            bench.app.settings.selected_tab = tab;
+            bench.app.selected = tab;
             bench.frame();
-            assert_eq!(bench.shown("meter.region.header"), shown, "{tab:?}");
+            assert_eq!(bench.shown("meter.region.header"), tab == meter, "{tab:?}");
         }
     }
 
@@ -394,14 +396,14 @@ mod tests {
             for states in [&[][..], &[DemoState::MeterArmed][..]] {
                 let what = format!("{}x{} {states:?}", size[0], size[1]);
                 let mut bench = Bench::meter(size, states);
-                let tab_before = bench.app.settings.selected_tab;
+                let tab_before = bench.app.selected;
                 let armed = bench.app.console.meter.reset_armed;
                 for press in 1..=8 {
                     tab(&mut bench);
                     assert_eq!(focused(&bench), None, "{what}, press {press}");
                 }
                 assert_nothing_sent(&mut bench, &what);
-                assert_eq!(bench.app.settings.selected_tab, tab_before, "{what}");
+                assert_eq!(bench.app.selected, tab_before, "{what}");
                 assert_eq!(bench.app.console.meter.reset_armed, armed, "{what}");
             }
         }

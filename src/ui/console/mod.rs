@@ -22,7 +22,6 @@ use eframe::egui::{self, Context};
 
 use crate::app::BenchControlApp;
 use crate::app::supplies::SupplyKind;
-use crate::core::types::AppTab;
 
 /// Frames after a Tab press in which the oscilloscope shortcuts are skipped,
 /// besides the frame of the press. egui hands the focus to the next widget
@@ -52,22 +51,28 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     app.console.keys_paused = app.console.shortcut_pause > 0;
     if app.console.shortcut_pause > 0 {
         app.console.shortcut_pause -= 1;
-    } else if app.settings.selected_tab == AppTab::Rigol {
+    } else if app
+        .selected_entry()
+        .is_some_and(|entry| entry.kind.is_scope())
+    {
         scope::shortcuts::handle_shortcuts(app, ctx);
     }
 
     tab_bar::show(app, ctx);
     status_bar::show(app, ctx);
 
-    match app.settings.selected_tab {
-        AppTab::Logs => {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(theme::palette().bg1))
-                .show(ctx, |ui| logs::show(app, ui));
-        }
-        AppTab::Rigol => scope::show(app, ctx),
-        AppTab::Hanmatek => supply::show(app, ctx, SupplyKind::Hanmatek),
-        AppTab::Fnirsi => supply::show(app, ctx, SupplyKind::Fnirsi),
-        AppTab::Fnb58 => meter::show(app, ctx),
+    // The page of the selected device's kind; the Logs page without one.
+    let Some(entry) = app.selected_entry() else {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(theme::palette().bg1))
+            .show(ctx, |ui| logs::show(app, ui));
+        return;
+    };
+    if entry.kind.is_scope() {
+        scope::show(app, ctx);
+    } else if entry.kind.is_meter() {
+        meter::show(app, ctx);
+    } else if let Some(kind) = SupplyKind::from_id(entry.id) {
+        supply::show(app, ctx, kind);
     }
 }

@@ -1,106 +1,165 @@
-//! High-level device descriptors and capability metadata.
-//!
-//! This module is the lightest-weight place to register new supported device
-//! families before wiring their full runtime and UI integration.
+//! The device list: one entry per device folder (its `ENTRY`), in the order of
+//! the ids, and `STARTER`, the devices the app shows and their tab order.
+
+use crate::kinds::supply::{Connect, SupplyInfo};
 
 pub mod fnb58;
 pub mod fnirsi;
 pub mod hanmatek;
 pub mod rigol;
 
-#[allow(dead_code)]
+/// How far a device is known to work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TransportKind {
-    LanScpi,
-    SerialModbus,
-    SerialFnirsi,
-    UsbHid,
+pub enum Status {
+    /// Its owner tried it on the instrument.
+    Verified,
+    /// Nobody confirmed it on the instrument.
+    #[expect(dead_code, reason = "no device of the list is experimental")]
+    Experimental,
+    /// No instrument: it runs in memory.
+    #[expect(dead_code, reason = "no device of the list is simulated yet")]
+    Simulated,
 }
 
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CapabilityTag {
-    Connect,
-    Identity,
-    Status,
-    Console,
-    Screenshot,
-    WaveformExport,
-    LiveTelemetry,
-    OutputControl,
-    SetpointControl,
-    ProtectionControl,
+impl Status {
+    #[expect(dead_code, reason = "nothing shows the status yet")]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::Experimental => "experimental",
+            Self::Simulated => "simulated",
+        }
+    }
 }
 
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-pub struct DeviceDescriptor {
+/// What the app needs of a supply: what it is and how to open it.
+#[derive(Debug, Clone, Copy)]
+pub struct SupplyEntry {
+    pub info: &'static SupplyInfo,
+    pub connect: Connect,
+}
+
+/// The kind of a device, which decides its page.
+#[derive(Debug, Clone, Copy)]
+pub enum Kind {
+    Scope,
+    Supply(SupplyEntry),
+    Meter,
+}
+
+impl Kind {
+    #[expect(dead_code, reason = "nothing shows the kind yet")]
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Scope => "oscilloscope",
+            Self::Supply(_) => "power supply",
+            Self::Meter => "USB power meter",
+        }
+    }
+
+    /// The word next to the name in the device's tab.
+    pub fn role(&self) -> &'static str {
+        match self {
+            Self::Scope => "Oscilloscope",
+            Self::Supply(_) => "Supply",
+            Self::Meter => "USB meter",
+        }
+    }
+
+    pub fn is_scope(&self) -> bool {
+        matches!(self, Self::Scope)
+    }
+
+    pub fn is_meter(&self) -> bool {
+        matches!(self, Self::Meter)
+    }
+
+    pub fn supply(&self) -> Option<&SupplyEntry> {
+        match self {
+            Self::Supply(supply) => Some(supply),
+            Self::Scope | Self::Meter => None,
+        }
+    }
+}
+
+/// What builds before the device list knew a device by.
+#[derive(Debug, Clone, Copy)]
+pub struct Legacy {
+    /// The values of `selected_tab` that open its page; the first is the one written.
+    pub tabs: &'static [&'static str],
+    /// Its `BCP_TAB` token.
+    pub alias: &'static str,
+    /// Each connection key with the flat settings key that held it.
+    #[expect(dead_code, reason = "the settings have no device tables yet")]
+    pub keys: &'static [(&'static str, &'static str)],
+}
+
+/// A device of the list.
+#[derive(Debug, Clone, Copy)]
+pub struct DeviceEntry {
+    /// Maker and model in lower case, e.g. `fnirsi-ips3608`; never changes.
     pub id: &'static str,
-    pub display_name: &'static str,
-    pub transport_kind: TransportKind,
-    pub capabilities: &'static [CapabilityTag],
+    /// The model, e.g. `IPS3608`.
+    pub name: &'static str,
+    pub maker: &'static str,
+    pub kind: Kind,
+    /// The link and the protocol, as the README's device table says them.
+    #[expect(dead_code, reason = "nothing shows the transport yet")]
+    pub transport: &'static str,
+    #[expect(dead_code, reason = "nothing shows the status yet")]
+    pub status: Status,
+    /// `None` for a device that came with the list or after it.
+    pub legacy: Option<Legacy>,
 }
 
-const RIGOL_CAPABILITIES: &[CapabilityTag] = &[
-    CapabilityTag::Connect,
-    CapabilityTag::Identity,
-    CapabilityTag::Status,
-    CapabilityTag::Console,
-    CapabilityTag::Screenshot,
-    CapabilityTag::WaveformExport,
+static DEVICES: [DeviceEntry; 4] = [fnb58::ENTRY, fnirsi::ENTRY, hanmatek::ENTRY, rigol::ENTRY];
+
+/// Every device the app knows, in the order of the ids.
+pub fn devices() -> &'static [DeviceEntry] {
+    &DEVICES
+}
+
+/// The device `id` of the list.
+pub fn find(id: &str) -> Option<&'static DeviceEntry> {
+    devices().iter().find(|entry| entry.id == id)
+}
+
+/// The devices the app shows, in their tab order.
+pub const STARTER: [&str; 4] = [
+    "rigol-dho924s",
+    "hanmatek-hm310t",
+    "fnirsi-ips3608",
+    "fnirsi-fnb58",
 ];
 
-const HANMATEK_CAPABILITIES: &[CapabilityTag] = &[
-    CapabilityTag::Connect,
-    CapabilityTag::Status,
-    CapabilityTag::LiveTelemetry,
-    CapabilityTag::OutputControl,
-    CapabilityTag::SetpointControl,
-    CapabilityTag::ProtectionControl,
-];
+#[cfg(test)]
+mod tests {
+    use super::{Kind, STARTER, SupplyEntry, devices, find, fnirsi, hanmatek};
 
-const FNIRSI_CAPABILITIES: &[CapabilityTag] = &[
-    CapabilityTag::Connect,
-    CapabilityTag::Identity,
-    CapabilityTag::Status,
-    CapabilityTag::LiveTelemetry,
-    CapabilityTag::OutputControl,
-    CapabilityTag::SetpointControl,
-    CapabilityTag::ProtectionControl,
-];
+    #[test]
+    fn the_list_holds_the_starter_devices_in_id_order() {
+        for id in STARTER {
+            assert_eq!(find(id).map(|entry| entry.id), Some(id), "{id}");
+        }
+        assert!(find("nope").is_none());
+        let ids: Vec<&str> = devices().iter().map(|entry| entry.id).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(ids, sorted, "in the order of the ids, each once");
+    }
 
-const FNB58_CAPABILITIES: &[CapabilityTag] = &[
-    CapabilityTag::Connect,
-    CapabilityTag::Status,
-    CapabilityTag::LiveTelemetry,
-];
-
-#[allow(dead_code)]
-pub fn supported_devices() -> Vec<DeviceDescriptor> {
-    vec![
-        DeviceDescriptor {
-            id: "rigol-dho924s",
-            display_name: "Rigol DHO924S Oscilloscope",
-            transport_kind: TransportKind::LanScpi,
-            capabilities: RIGOL_CAPABILITIES,
-        },
-        DeviceDescriptor {
-            id: "hanmatek-hm310t",
-            display_name: "Hanmatek HM310T Power Supply",
-            transport_kind: TransportKind::SerialModbus,
-            capabilities: HANMATEK_CAPABILITIES,
-        },
-        DeviceDescriptor {
-            id: "fnirsi-ips3608",
-            display_name: "FNIRSI IPS3608 Power Supply",
-            transport_kind: TransportKind::SerialFnirsi,
-            capabilities: FNIRSI_CAPABILITIES,
-        },
-        DeviceDescriptor {
-            id: "fnirsi-fnb58",
-            display_name: "FNIRSI FNB58 USB Power Meter",
-            transport_kind: TransportKind::UsbHid,
-            capabilities: FNB58_CAPABILITIES,
-        },
-    ]
+    #[test]
+    fn every_supply_entry_points_at_its_info() {
+        for (id, info) in [
+            ("hanmatek-hm310t", &hanmatek::INFO),
+            ("fnirsi-ips3608", &fnirsi::INFO),
+        ] {
+            let entry = find(id).unwrap_or_else(|| panic!("{id} is not in the list"));
+            let Kind::Supply(SupplyEntry { info: listed, .. }) = &entry.kind else {
+                panic!("{id} is no supply");
+            };
+            assert_eq!(*listed, info, "{id}");
+        }
+    }
 }

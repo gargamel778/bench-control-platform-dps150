@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::types::AppTab;
 use crate::devices::rigol::model::{
     MeasurementSlotConfig, default_measurement_slots, normalize_measurement_slots,
 };
@@ -20,6 +19,10 @@ fn default_rigol_waveform_rate_hz() -> u8 {
 
 fn default_fnirsi_timeout_ms() -> u64 {
     1000
+}
+
+fn default_selected_tab() -> String {
+    "Rigol".to_string()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,7 +42,11 @@ pub struct AppSettings {
     pub fnirsi_port: String,
     #[serde(default = "default_fnirsi_timeout_ms")]
     pub fnirsi_timeout_ms: u64,
-    pub selected_tab: AppTab,
+    /// The page that was open, by the name builds before the device list know
+    /// (`Rigol`, `Overview`, `Hanmatek`, `Fnirsi`, `Fnb58`, `Logs`): such a build
+    /// drops the whole file on any other value. The app maps it to a page.
+    #[serde(default = "default_selected_tab")]
+    pub selected_tab: String,
     pub export_dir: Option<PathBuf>,
 }
 
@@ -57,7 +64,7 @@ impl Default for AppSettings {
             hanmatek_timeout_ms: 400,
             fnirsi_port: String::new(),
             fnirsi_timeout_ms: default_fnirsi_timeout_ms(),
-            selected_tab: AppTab::Rigol,
+            selected_tab: default_selected_tab(),
             export_dir: None,
         }
     }
@@ -209,7 +216,6 @@ mod tests {
         AppSettings, copy_settings_once, deserialize_settings, old_settings_path,
         serialize_settings, settings_path,
     };
-    use crate::core::types::AppTab;
     use crate::devices::rigol::model::{MeasurementKind, MeasurementSlotConfig};
 
     /// A directory `<system temp>/bcp-test-<process id>-settings-<name>`, created empty (removed
@@ -343,7 +349,7 @@ mod tests {
             hanmatek_timeout_ms: 450,
             fnirsi_port: "/dev/cu.usbmodemXXXX".to_string(),
             fnirsi_timeout_ms: 800,
-            selected_tab: AppTab::Fnirsi,
+            selected_tab: "Fnirsi".to_string(),
             export_dir: Some("/tmp".into()),
         };
 
@@ -442,10 +448,25 @@ hanmatek_slave = 1
 hanmatek_timeout_ms = 450
 selected_tab = "Overview"
 "#;
-        assert_eq!(
-            deserialize_settings(file).unwrap().selected_tab,
-            AppTab::Rigol
-        );
+        // The app opens the oscilloscope for it (`tab_from_settings`).
+        assert_eq!(deserialize_settings(file).unwrap().selected_tab, "Overview");
+    }
+
+    #[test]
+    fn a_file_without_selected_tab_loads() {
+        // A build of before needs the key; this one takes the default.
+        let file = r#"
+rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 2800
+hanmatek_port = "/dev/cu.usbserial-XXXX"
+hanmatek_baud = 9600
+hanmatek_slave = 1
+hanmatek_timeout_ms = 450
+"#;
+        let settings = deserialize_settings(file).unwrap();
+        assert_eq!(settings.rigol_host, "192.0.2.10");
+        assert_eq!(settings.selected_tab, "Rigol");
     }
 
     #[test]
@@ -478,7 +499,7 @@ name = "Profile 1"
 "#;
         let settings = deserialize_settings(file).unwrap();
         assert_eq!(settings.rigol_host, "192.0.2.10");
-        assert_eq!(settings.selected_tab, AppTab::Fnb58);
+        assert_eq!(settings.selected_tab, "Fnb58");
     }
 
     #[test]

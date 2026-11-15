@@ -275,6 +275,7 @@ mod tests {
     use crate::app::SteppedSetting;
     use crate::app::capture::DemoState;
     use crate::core::types::{AppTab, ConnectionState};
+    use crate::devices::{fnb58, fnirsi, hanmatek};
     use crate::ui::console::controls;
     use crate::ui::console::testing::{Bench, Driver, SCALES};
 
@@ -509,7 +510,7 @@ mod tests {
                 let mut bench = Bench::scope(size, states);
                 bench.frames(SETTLE);
                 let _ = bench.sent();
-                let tab = bench.app.settings.selected_tab;
+                let tab = bench.app.selected;
                 let log = bench.app.logs.to_plain_text();
                 for _ in 0..stop {
                     bench.key(Key::Tab);
@@ -537,7 +538,7 @@ mod tests {
                     bench.frames(SETTLE);
                     let what = format!("{size:?} {states:?}: {key:?} at Tab {stop}");
                     assert_eq!(bench.sent(), Vec::new(), "{what}");
-                    assert_eq!(bench.app.settings.selected_tab, tab, "{what}");
+                    assert_eq!(bench.app.selected, tab, "{what}");
                     assert_eq!(bench.app.logs.to_plain_text(), log, "{what}");
                 }
             }
@@ -594,12 +595,12 @@ mod tests {
     fn supply_meter_and_log_pages_are_untouched() {
         let mut bench = Bench::scope([1440.0, 900.0], &[]);
         for tab in [
-            AppTab::Hanmatek,
-            AppTab::Fnirsi,
-            AppTab::Fnb58,
+            AppTab::Device(hanmatek::ENTRY.id),
+            AppTab::Device(fnirsi::ENTRY.id),
+            AppTab::Device(fnb58::ENTRY.id),
             AppTab::Logs,
         ] {
-            bench.app.settings.selected_tab = tab;
+            bench.app.selected = tab;
             bench.frame();
             assert!(!bench.shown("scope.region.plot"), "{tab:?}");
         }

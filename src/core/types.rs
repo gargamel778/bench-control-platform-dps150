@@ -1,12 +1,7 @@
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// A page of the app: a device's, by its id in the device list, or the Logs page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppTab {
-    #[serde(alias = "Overview")]
-    Rigol,
-    Hanmatek,
-    Fnirsi,
-    Fnb58,
+    Device(&'static str),
     Logs,
 }
 

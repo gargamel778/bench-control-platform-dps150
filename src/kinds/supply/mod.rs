@@ -29,5 +29,4 @@ pub trait SupplyDriver: Send {
 }
 
 /// Opens a supply with the values of its connection parameters.
-#[expect(dead_code, reason = "no device list holds a supply's connect yet")]
 pub type Connect = fn(&ConnectionValues) -> Result<Box<dyn SupplyDriver>, SupplyError>;

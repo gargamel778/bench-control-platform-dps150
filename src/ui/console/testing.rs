@@ -324,7 +324,7 @@ impl Bench {
     /// `scope` on a display with `scale` native pixels per point.
     pub fn scope_at(size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
         let connected = DemoVariant::Connected;
-        Self::open(size, states, scale, AppTab::Rigol, connected)
+        Self::open(size, states, scale, AppTab::Device(SCOPE), connected)
     }
 
     /// The new interface on the page of the supply `id`, all instruments connected, at scale 1.
@@ -353,13 +353,13 @@ impl Bench {
     /// `meter` on a display with `scale` native pixels per point.
     pub fn meter_at(size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
         let connected = DemoVariant::Connected;
-        Self::open(size, states, scale, AppTab::Fnb58, connected)
+        Self::open(size, states, scale, AppTab::Device(METER), connected)
     }
 
     /// `DemoVariant::Mixed`: no meter found, not connected, no reading.
     pub fn meter_mixed(size: [f32; 2]) -> Self {
         let mixed = DemoVariant::Mixed;
-        Self::open(size, &[], 1.0, AppTab::Fnb58, mixed)
+        Self::open(size, &[], 1.0, AppTab::Device(METER), mixed)
     }
 
     fn open(
@@ -813,8 +813,8 @@ mod tests {
     use eframe::egui::Modifiers;
 
     use super::{
-        Bench, Driver, SCALES, SIZES, Stage, TempDir, id, kind_of, meter_benches, supply_benches,
-        supply_ids,
+        Bench, Driver, METER, SCALES, SIZES, Stage, TempDir, id, kind_of, meter_benches,
+        supply_benches, supply_ids,
     };
     use crate::app::WaveformStatus;
     use crate::core::types::{AppTab, ConnectionState};
@@ -859,7 +859,7 @@ mod tests {
     fn the_supply_bench_opens_on_its_page_and_holds_modifiers() {
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1200.0, 740.0], &[]);
-            assert_eq!(bench.app.settings.selected_tab, kind_of(id).tab());
+            assert_eq!(bench.app.selected, kind_of(id).tab());
             bench.hold_modifiers(Modifiers::SHIFT);
             bench.frame();
             assert!(bench.ctx().input(|input| input.modifiers.shift));
@@ -872,7 +872,7 @@ mod tests {
     #[test]
     fn the_meter_bench_opens_on_its_page_and_reads_what_goes_out() {
         let mut bench = Bench::meter([1200.0, 740.0], &[]);
-        assert_eq!(bench.app.settings.selected_tab, AppTab::Fnb58);
+        assert_eq!(bench.app.selected, AppTab::Device(METER));
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
         bench.app.disconnect_fnb58();
         bench.app.refresh_fnb58_devices();

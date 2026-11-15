@@ -670,9 +670,9 @@ mod tests {
             let kind = kind_of(id);
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click_part("supply.set.voltage", "plus");
-            bench.app.settings.selected_tab = AppTab::Logs;
+            bench.app.selected = AppTab::Logs;
             bench.frame();
-            bench.app.settings.selected_tab = kind.tab();
+            bench.app.selected = kind.tab();
             bench.frame();
             bench.key(Key::Enter);
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id} Logs");

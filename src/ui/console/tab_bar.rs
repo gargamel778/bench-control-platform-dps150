@@ -1,6 +1,6 @@
-//! The tab bar of the new interface: one tab per instrument with its key
-//! state and values, and the global tools. What a tab says is decided by the
-//! `*_summary` functions, which need no egui and are unit tested.
+//! The tab bar of the new interface: one tab per active device, in tab order,
+//! with its key state and values, and the global tools. What a tab says is
+//! decided by the `*_summary` functions, which need no egui and are unit tested.
 
 use eframe::egui::{
     self, Align, Context, CursorIcon, Frame, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder,
@@ -18,10 +18,15 @@ use crate::devices::fnb58::recorder::RecordingStatus;
 use crate::devices::rigol::model::{
     MeasurementKind, RigolSnapshot, RunState, format_measurement_value, format_sample_rate,
 };
-use crate::kinds::supply::{Regulation, SupplyData};
+use crate::devices::{self, DeviceEntry, Kind, fnb58, fnirsi, hanmatek, rigol};
+use crate::kinds::supply::{Regulation, SupplyAction, SupplyData};
 use crate::ui::console::format::compact_time;
 
 pub const TAB_BAR_HEIGHT: f32 = 52.0;
+
+/// The most devices that get a tab: at 1200 px a tab still holds a supply's
+/// first line with a trip, CC and ON, and "No meter found" with Scan.
+pub const MAX_ACTIVE_DEVICES: usize = 5;
 
 /// Width of the tools at the right end of the bar.
 const TOOLS_WIDTH: f32 = 212.0;
@@ -50,6 +55,8 @@ pub struct TabSummary {
     pub tab: AppTab,
     pub name: &'static str,
     pub role: &'static str,
+    /// The values are readings, "number unit": the number stands out.
+    pub units: bool,
     pub dot: Dot,
     pub chips: Vec<Chip>,
     pub line: TabLine,
@@ -62,13 +69,12 @@ fn chip(text: &str, kind: ChipKind) -> Chip {
     }
 }
 
-/// The summary for a connection state. `data` is what a connected instrument
-/// reported, or `None` before its first report. The connection decides: a
-/// snapshot left over from an earlier session is never shown as current.
+/// The summary of the tab of `entry` for a connection state. `data` is what a
+/// connected instrument reported, or `None` before its first report. The
+/// connection decides: a snapshot left over from an earlier session is never
+/// shown as current.
 fn summary(
-    tab: AppTab,
-    name: &'static str,
-    role: &'static str,
+    entry: &DeviceEntry,
     connection: &ConnectionState,
     (note, action): (&str, TabAction),
     data: Option<(Vec<Chip>, Vec<String>)>,
@@ -105,9 +111,11 @@ fn summary(
         },
     };
     TabSummary {
-        tab,
-        name,
-        role,
+        tab: AppTab::Device(entry.id),
+        name: entry.name,
+        role: entry.kind.role(),
+        // Supplies and the meter report readings; the scope its settings.
+        units: !entry.kind.is_scope(),
         dot,
         chips,
         line,
@@ -161,14 +169,7 @@ pub fn rigol_summary(connection: &ConnectionState, snapshot: Option<&RigolSnapsh
             ],
         )
     });
-    summary(
-        AppTab::Rigol,
-        "DHO924S",
-        "Oscilloscope",
-        connection,
-        NOT_CONNECTED,
-        data,
-    )
+    summary(&rigol::ENTRY, connection, NOT_CONNECTED, data)
 }
 
 /// A supply's chips (its trips, its regulation mode if it reports one, the output) and its
@@ -200,9 +201,7 @@ fn supply_values(data: &SupplyData, decimals: [usize; 3]) -> (Vec<Chip>, Vec<Str
 pub fn hanmatek_summary(connection: &ConnectionState, data: Option<&SupplyData>) -> TabSummary {
     let decimals = SupplyKind::Hanmatek.info().readout_decimals;
     summary(
-        AppTab::Hanmatek,
-        "HM310T",
-        "Supply",
+        &hanmatek::ENTRY,
         connection,
         NOT_CONNECTED,
         data.map(|data| supply_values(data, decimals)),
@@ -212,9 +211,7 @@ pub fn hanmatek_summary(connection: &ConnectionState, data: Option<&SupplyData>)
 pub fn fnirsi_summary(connection: &ConnectionState, data: Option<&SupplyData>) -> TabSummary {
     let decimals = SupplyKind::Fnirsi.info().readout_decimals;
     summary(
-        AppTab::Fnirsi,
-        "IPS3608",
-        "Supply",
+        &fnirsi::ENTRY,
         connection,
         NOT_CONNECTED,
         data.map(|data| supply_values(data, decimals)),
@@ -246,7 +243,7 @@ pub fn fnb58_summary(
     } else {
         ("No meter found", TabAction::Scan)
     };
-    summary(AppTab::Fnb58, "FNB58", "USB meter", connection, idle, data)
+    summary(&fnb58::ENTRY, connection, idle, data)
 }
 
 /// Minutes and seconds, e.g. `03:12`. The minutes do not wrap at one hour.
@@ -277,20 +274,52 @@ enum Click {
     Act(AppTab, TabAction),
 }
 
-pub fn show(app: &mut BenchControlApp, ctx: &Context) {
-    let p = palette();
-    let summaries = [
-        rigol_summary(&app.rigol_connection, app.rigol_snapshot.as_ref()),
-        hanmatek_summary(&app.hanmatek_connection, app.hanmatek_data.as_ref()),
-        fnirsi_summary(&app.fnirsi_connection, app.fnirsi_data.as_ref()),
-        fnb58_summary(
+/// The summary of the tab of `entry`; `None` for a supply that has no page.
+fn entry_summary(app: &BenchControlApp, entry: &DeviceEntry) -> Option<TabSummary> {
+    let summary = match &entry.kind {
+        Kind::Scope => rigol_summary(&app.rigol_connection, app.rigol_snapshot.as_ref()),
+        Kind::Meter => fnb58_summary(
             &app.fnb58_connection,
             !app.fnb58_devices.is_empty(),
             app.fnb58_reading.as_ref(),
             app.fnb58_recording.as_ref(),
         ),
-    ];
-    let selected = app.settings.selected_tab;
+        Kind::Supply(_) => match SupplyKind::from_id(entry.id)? {
+            SupplyKind::Hanmatek => {
+                hanmatek_summary(&app.hanmatek_connection, app.hanmatek_data.as_ref())
+            }
+            SupplyKind::Fnirsi => fnirsi_summary(&app.fnirsi_connection, app.fnirsi_data.as_ref()),
+        },
+    };
+    Some(summary)
+}
+
+/// Connect of the tab of the device `id`.
+fn connect(app: &mut BenchControlApp, id: &str) {
+    let Some(entry) = devices::find(id) else {
+        return;
+    };
+    if entry.kind.is_scope() {
+        app.connect_rigol();
+    } else if entry.kind.is_meter() {
+        app.connect_fnb58();
+    } else if let Some(kind) = SupplyKind::from_id(id) {
+        app.supply_act(kind, SupplyAction::Connect);
+    }
+}
+
+pub fn show(app: &mut BenchControlApp, ctx: &Context) {
+    let p = palette();
+    debug_assert!(
+        app.active.len() <= MAX_ACTIVE_DEVICES,
+        "the bar has room for {MAX_ACTIVE_DEVICES} tabs"
+    );
+    let summaries: Vec<TabSummary> = app
+        .active
+        .iter()
+        .filter_map(|entry| entry_summary(app, entry))
+        .collect();
+    let selected = app.selected;
     let mut click = None;
 
     egui::TopBottomPanel::top("console_tab_bar")
@@ -320,18 +349,10 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
         });
 
     match click {
-        Some(Click::Select(tab)) => {
-            if app.settings.selected_tab != tab {
-                app.settings.selected_tab = tab;
-                app.mark_settings_dirty();
-            }
-        }
+        Some(Click::Select(tab)) => app.select(tab),
         Some(Click::Act(_, TabAction::Scan)) => app.refresh_fnb58_devices(),
-        Some(Click::Act(AppTab::Rigol, TabAction::Connect)) => app.connect_rigol(),
-        Some(Click::Act(AppTab::Hanmatek, TabAction::Connect)) => app.connect_hanmatek(),
-        Some(Click::Act(AppTab::Fnirsi, TabAction::Connect)) => app.connect_fnirsi(),
-        Some(Click::Act(AppTab::Fnb58, TabAction::Connect)) => app.connect_fnb58(),
-        Some(Click::Act(_, TabAction::Connect)) | None => {}
+        Some(Click::Act(AppTab::Device(id), TabAction::Connect)) => connect(app, id),
+        Some(Click::Act(AppTab::Logs, TabAction::Connect)) | None => {}
     }
 }
 
@@ -446,8 +467,8 @@ fn second_line(ui: &mut Ui, summary: &TabSummary) -> Option<TabAction> {
             let plain_font = theme::font(MONO, 12.0);
             let spacing = ui.spacing().item_spacing.x;
 
-            // Supplies and the meter report "number unit"; the number stands out.
-            let readings = summary.tab != AppTab::Rigol;
+            // Readings are "number unit"; the number stands out.
+            let readings = summary.units;
             let parts: Vec<(&str, Option<&str>)> = values
                 .iter()
                 .map(|value| match value.rsplit_once(' ') {
@@ -539,7 +560,7 @@ fn tools(ui: &mut Ui, rect: Rect, app: &mut BenchControlApp) -> Option<Click> {
         let logs = egui::Button::new(
             RichText::new(format!("{ICON_RECEIPT_LONG} Logs")).font(font.clone()),
         )
-        .selected(app.settings.selected_tab == AppTab::Logs)
+        .selected(app.selected == AppTab::Logs)
         .sense(Sense::CLICK);
         if ui.add(logs).on_hover_text("Activity log").clicked() {
             click = Some(Click::Select(AppTab::Logs));
@@ -591,8 +612,14 @@ mod tests {
     fn scope_tab_shows_run_state_and_settings() {
         let s = rigol_summary(&ON, Some(&demo::rigol_snapshot()));
         assert_eq!(
-            (s.tab, s.name, s.role, s.dot),
-            (AppTab::Rigol, "DHO924S", "Oscilloscope", Dot::Ok)
+            (s.tab, s.name, s.role, s.units, s.dot),
+            (
+                AppTab::Device("rigol-dho924s"),
+                "DHO924S",
+                "Oscilloscope",
+                false,
+                Dot::Ok
+            )
         );
         assert_eq!(s.chips, vec![chip("RUN", ChipKind::Ok)]);
         assert_eq!(s.line, values(&["200 us/div", "T 1.65 V", "5 MSa/s"]));
@@ -611,10 +638,18 @@ mod tests {
     #[test]
     fn supply_tabs_show_readings_output_and_mode() {
         let hm = hanmatek_summary(&ON, Some(&demo::hanmatek_data()));
+        assert_eq!(
+            (hm.tab, hm.name, hm.role, hm.units),
+            (AppTab::Device("hanmatek-hm310t"), "HM310T", "Supply", true)
+        );
         assert_eq!(hm.chips, vec![chip("ON", ChipKind::OkSolid)]);
         assert_eq!(hm.line, values(&["12.00 V", "0.482 A", "5.784 W"]));
 
         let ips = fnirsi_summary(&ON, Some(&demo::fnirsi_data()));
+        assert_eq!(
+            (ips.tab, ips.name, ips.role, ips.units),
+            (AppTab::Device("fnirsi-ips3608"), "IPS3608", "Supply", true)
+        );
         assert_eq!(
             ips.chips,
             vec![chip("CC", ChipKind::Warn), chip("ON", ChipKind::OkSolid)]
@@ -707,6 +742,10 @@ mod tests {
 
         let readings = demo::fnb58_readings();
         let s = fnb58_summary(&ON, true, readings.last(), Some(&demo::fnb58_recording()));
+        assert_eq!(
+            (s.tab, s.name, s.role, s.units),
+            (AppTab::Device("fnirsi-fnb58"), "FNB58", "USB meter", true)
+        );
         assert_eq!(s.chips, vec![chip("REC 03:12", ChipKind::Rec)]);
         assert_eq!(s.line, values(&["5.0812 V", "0.4213 A", "2.141 W"]));
         assert_eq!(
@@ -829,6 +868,26 @@ mod tests {
                 summary.name
             );
         }
+    }
+
+    #[test]
+    fn the_bar_draws_one_tab_per_active_device_in_its_order() {
+        use crate::devices::devices;
+        use crate::ui::console::testing::{Bench, Driver};
+
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        let names: Vec<&str> = devices().iter().map(|entry| entry.name).collect();
+        let mut tabs: Vec<(String, Rect)> = bench
+            .painted_rects()
+            .into_iter()
+            .filter(|(text, rect)| rect.max.y <= TAB_BAR_HEIGHT && names.contains(&text.as_str()))
+            .collect();
+        tabs.sort_by(|a, b| a.1.min.x.total_cmp(&b.1.min.x));
+        let drawn: Vec<&str> = tabs.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(drawn, ["DHO924S", "HM310T", "IPS3608", "FNB58"]);
+
+        bench.click_at(tabs[2].1.center());
+        assert_eq!(bench.app.selected, AppTab::Device("fnirsi-ips3608"));
     }
 
     #[test]

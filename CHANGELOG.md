@@ -1,6 +1,16 @@
 # Changelog
 ## 2026-11-15
 
+### The device list
+
+- `src/devices/mod.rs` lists the devices, one entry per device folder. The
+  tabs are those of its starter list, in the order of before, and a page is
+  selected by the device's id.
+- A `settings.toml` without `selected_tab`, or with a value no build writes,
+  loads and opens the first page, the oscilloscope; before, the whole file
+  gave way to the defaults. The app still writes only `Rigol`, `Hanmatek`,
+  `Fnirsi`, `Fnb58` or `Logs` there, which a build of before reads.
+
 ### One worker for both supplies
 
 - The HM310T and the IPS3608 run on one supply worker

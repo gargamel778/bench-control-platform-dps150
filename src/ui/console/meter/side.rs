@@ -391,6 +391,7 @@ mod tests {
     use super::*;
     use crate::app::capture::DemoState;
     use crate::core::types::AppTab;
+    use crate::devices::fnb58;
     use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
     use crate::ui::console::meter::{header, readouts};
     use crate::ui::console::testing::{Bench, Driver, SIZES, assert_region_fits, meter_benches};
@@ -522,9 +523,9 @@ mod tests {
 
     /// Another page of the new interface for one frame, then the meter page again.
     fn leave_for_the_logs(bench: &mut Bench) {
-        bench.app.settings.selected_tab = AppTab::Logs;
+        bench.app.selected = AppTab::Logs;
         bench.frame();
-        bench.app.settings.selected_tab = AppTab::Fnb58;
+        bench.app.selected = AppTab::Device(fnb58::ENTRY.id);
         bench.frame();
     }
 

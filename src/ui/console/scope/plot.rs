@@ -1491,7 +1491,7 @@ mod tests {
     fn losing_the_connection_on_another_tab_ends_a_moved_view() {
         let mut bench = Bench::scope([1440.0, 900.0], &[]);
         drag_one_division(&mut bench);
-        bench.app.settings.selected_tab = crate::core::types::AppTab::Logs;
+        bench.app.selected = crate::core::types::AppTab::Logs;
         bench.frame();
         crate::app::demo::apply_states(&mut bench.app, &[DemoState::ScopeOff]);
         bench.frame();

@@ -782,9 +782,9 @@ mod tests {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click("supply.memory.3");
             assert!(armed(&bench, id).is_some(), "{id}");
-            bench.app.settings.selected_tab = AppTab::Logs;
+            bench.app.selected = AppTab::Logs;
             bench.frame();
-            bench.app.settings.selected_tab = kind.tab();
+            bench.app.selected = kind.tab();
             bench.frame();
             assert_eq!(armed(&bench, id), None, "{id}");
         }

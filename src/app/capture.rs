@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Context};
 
 use crate::core::types::AppTab;
+use crate::devices;
 
 /// Time the UI gets to settle before the capture.
 const CAPTURE_AFTER_SECS: f64 = 1.5;
@@ -135,18 +136,11 @@ impl DevOptions {
                 ));
             }
         };
-        let tab = match get("BCP_TAB").as_deref() {
+        let tab = match get("BCP_TAB") {
             None => None,
-            Some("rigol") => Some(AppTab::Rigol),
-            Some("hanmatek") => Some(AppTab::Hanmatek),
-            Some("fnirsi") => Some(AppTab::Fnirsi),
-            Some("fnb58") => Some(AppTab::Fnb58),
-            Some("logs") => Some(AppTab::Logs),
-            Some(other) => {
-                return Err(format!(
-                    "BCP_TAB must be rigol, hanmatek, fnirsi, fnb58 or logs, not \"{other}\""
-                ));
-            }
+            Some(token) => Some(parse_tab(&token).ok_or_else(|| {
+                format!("BCP_TAB must be rigol, hanmatek, fnirsi, fnb58 or logs, not \"{token}\"")
+            })?),
         };
         let window = match get("BCP_WINDOW") {
             None => None,
@@ -227,6 +221,17 @@ fn refuse_old_variables(names: impl IntoIterator<Item = String>) -> Result<(), S
         message.push_str(&format!("{lead} went with the Classic interface"));
     }
     Err(message)
+}
+
+/// `logs`, or the `Legacy::alias` of a device of the list.
+fn parse_tab(token: &str) -> Option<AppTab> {
+    if token == "logs" {
+        return Some(AppTab::Logs);
+    }
+    devices::devices()
+        .iter()
+        .find(|entry| entry.legacy.is_some_and(|legacy| legacy.alias == token))
+        .map(|entry| AppTab::Device(entry.id))
 }
 
 /// A comma-separated list of `DemoState` tokens; blanks around a token are
@@ -397,13 +402,23 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(options.demo, Some(DemoVariant::Connected));
-        assert_eq!(options.tab, Some(AppTab::Fnirsi));
+        assert_eq!(options.tab, Some(AppTab::Device("fnirsi-ips3608")));
         assert_eq!(options.window, Some([1200.0, 740.0]));
         assert_eq!(options.capture, Some(PathBuf::from("/tmp/x.png")));
         assert_eq!(
             parse(&[("BCP_DEMO", "mixed")]).unwrap().demo,
             Some(DemoVariant::Mixed)
         );
+        for (token, tab) in [
+            ("rigol", AppTab::Device("rigol-dho924s")),
+            ("hanmatek", AppTab::Device("hanmatek-hm310t")),
+            ("fnirsi", AppTab::Device("fnirsi-ips3608")),
+            ("fnb58", AppTab::Device("fnirsi-fnb58")),
+            ("logs", AppTab::Logs),
+        ] {
+            let options = parse(&[("BCP_DEMO", "1"), ("BCP_TAB", token)]).unwrap();
+            assert_eq!(options.tab, Some(tab), "{token}");
+        }
     }
 
     #[test]
@@ -413,6 +428,10 @@ mod tests {
         assert!(parse(&[("BCP_DEMO", "1"), ("BCP_WINDOW", "wide")]).is_err());
         assert!(parse(&[("BCP_DEMO", "1"), ("BCP_TAB", "settings")]).is_err());
         assert!(parse(&[("BCP_DEMO", "1"), ("BCP_TAB", "overview")]).is_err());
+        // Today's five tokens only: no id, no stored name.
+        assert!(parse(&[("BCP_DEMO", "1"), ("BCP_TAB", "fnirsi-ips3608")]).is_err());
+        assert!(parse(&[("BCP_DEMO", "1"), ("BCP_TAB", "Fnirsi")]).is_err());
+        assert!(parse(&[("BCP_TAB", "fnirsi")]).is_err());
         assert!(parse(&[("BCP_DEMO", "yes")]).is_err());
     }
 

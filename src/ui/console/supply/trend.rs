@@ -738,9 +738,9 @@ mod tests {
                 "{id}"
             );
             // A frame on the other page keeps both selections.
-            bench.app.settings.selected_tab = kind_of(other(id)).tab();
+            bench.app.selected = kind_of(other(id)).tab();
             bench.frames(2);
-            bench.app.settings.selected_tab = kind.tab();
+            bench.app.selected = kind.tab();
             bench.frames(2);
             assert_eq!(
                 selection(&bench, id),

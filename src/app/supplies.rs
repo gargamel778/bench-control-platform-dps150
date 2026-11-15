@@ -11,7 +11,7 @@ use eframe::egui::Context;
 use super::BenchControlApp;
 use crate::core::logging::LogLevel;
 use crate::core::types::ConnectionState;
-use crate::devices::{fnirsi, hanmatek};
+use crate::devices::{DeviceEntry, SupplyEntry, fnirsi, hanmatek};
 use crate::kinds::supply::worker::{Connector, SupplyCommand, SupplyEvent, SupplyHandle, Wake};
 use crate::kinds::supply::{
     Limits, SupplyAction, SupplyData, SupplyField, SupplyInfo, SupplySample, Write, push_sample,
@@ -35,18 +35,37 @@ impl SupplyKind {
         }
     }
 
-    pub(crate) fn name(self) -> &'static str {
+    /// The supply's entry in the device list.
+    fn entry(self) -> &'static DeviceEntry {
         match self {
-            Self::Hanmatek => "HM310T",
-            Self::Fnirsi => "IPS3608",
+            Self::Hanmatek => &hanmatek::ENTRY,
+            Self::Fnirsi => &fnirsi::ENTRY,
         }
     }
 
+    /// What the list holds for the supply: its info and its connect.
+    fn supply(self) -> &'static SupplyEntry {
+        let entry = self.entry();
+        let supply = entry.kind.supply();
+        supply.unwrap_or_else(|| unreachable!("{} is listed as a supply", entry.id))
+    }
+
+    /// The supply's device id.
+    pub(crate) fn id(self) -> &'static str {
+        self.entry().id
+    }
+
+    /// The supply whose device id is `id`; `None` for any other id.
+    pub(crate) fn from_id(id: &str) -> Option<SupplyKind> {
+        Self::ALL.into_iter().find(|kind| kind.id() == id)
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        self.entry().name
+    }
+
     pub(crate) fn maker(self) -> &'static str {
-        match self {
-            Self::Hanmatek => "Hanmatek",
-            Self::Fnirsi => "FNIRSI",
-        }
+        self.entry().maker
     }
 
     /// The source of the supply's lines in the log.
@@ -60,27 +79,17 @@ impl SupplyKind {
     /// The tab of the supply's page. Only tests switch tabs by supply.
     #[cfg(test)]
     pub(crate) fn tab(self) -> crate::core::types::AppTab {
-        use crate::core::types::AppTab;
-        match self {
-            Self::Hanmatek => AppTab::Hanmatek,
-            Self::Fnirsi => AppTab::Fnirsi,
-        }
+        crate::core::types::AppTab::Device(self.id())
     }
 
     /// What the supply is: limits, fields, rows and connection.
     pub(crate) fn info(self) -> &'static SupplyInfo {
-        match self {
-            Self::Hanmatek => &hanmatek::INFO,
-            Self::Fnirsi => &fnirsi::INFO,
-        }
+        self.supply().info
     }
 
     /// The supply's worker; each of its events asks `ctx` for a repaint.
     pub(crate) fn spawn(self, ctx: &Context) -> SupplyHandle {
-        let connect: Connector = match self {
-            Self::Hanmatek => Box::new(hanmatek::connect),
-            Self::Fnirsi => Box::new(fnirsi::connect),
-        };
+        let connect: Connector = Box::new(self.supply().connect);
         let ctx = ctx.clone();
         let wake: Wake = Arc::new(move || ctx.request_repaint());
         SupplyHandle::spawn(self.name(), self.info(), connect, wake)

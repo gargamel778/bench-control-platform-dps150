@@ -10,19 +10,18 @@ points) and creates `BenchControlApp`. The rest lives in seven folders.
 |---|---|
 | `src/transport/` | `tcp.rs`: `TcpConnection`. `serial.rs`: `SerialTransport`, the `Transport` trait and `open_port`. `hid.rs`: `HidPort` and the `ReportPort` trait, so that drivers can be tested with fakes |
 | `src/protocol/` | `scpi.rs`: `ScpiClient`, bound to `TcpConnection`. `modbus.rs`: Modbus RTU, `ModbusClient<T: Transport>`, with a `FakeTransport` in test builds. `fnirsi.rs`: the DPS-150 frames of the IPS3608. `fnb58.rs`: the FNB58's 64-byte HID reports |
-| `src/devices/<device>/` | `rigol`, `hanmatek`, `fnirsi` (the IPS3608) and `fnb58`, each with `model.rs` (snapshots and values) and `driver.rs` (the instrument's operations); the scope and the meter also have `runtime.rs` (their worker thread), the FNB58 `recorder.rs` (the CSV recording); the two supplies have `supply.rs` (`INFO`, `connect` and the driver behind the supply contract; the HM310T's `Hm310tSupply` keeps model, buzzer and presets between full reads) |
+| `src/devices/mod.rs` | The device list: `devices()` holds each folder's `ENTRY`, in the order of the ids; `find(id)`; `STARTER`, the devices with a tab, in tab order. A `DeviceEntry` has `id` (`fnirsi-ips3608`), `name`, `maker`, `kind` (`Scope`, `Supply` with its `SupplyInfo` and `connect`, or `Meter`), `transport` (the README's text), `status` and `legacy` (its old tab names, its `BCP_TAB` token, its flat settings keys) |
+| `src/devices/<device>/` | `rigol`, `hanmatek`, `fnirsi` (the IPS3608) and `fnb58`, each with `mod.rs` (its `ENTRY`), `model.rs` (snapshots and values) and `driver.rs` (the instrument's operations); the scope and the meter also have `runtime.rs` (their worker thread), the FNB58 `recorder.rs` (the CSV recording); the two supplies have `supply.rs` (`INFO`, `connect` and the driver behind the supply contract; the HM310T's `Hm310tSupply` keeps model, buzzer and presets between full reads) |
 | `src/kinds/` | `supply/`: the supply kind: the contract `SupplyDriver`, `SupplyInfo`, `SupplyData` (`mod.rs`, with the shared types of `model.rs`) and `worker.rs`, the one worker of every supply (`SupplyHandle`) |
-| `src/app/` | `mod.rs`: the app state `BenchControlApp`, the commands to the workers, the event draining, the settings save. `supplies.rs`: `SupplyKind`, both supplies in one shape for the supply pages. `demo.rs`: the demo data. `capture.rs`: `DevOptions` from the `BCP_` variables, and the window capture. `consoles.rs`: scope values for the oscilloscope page |
-| `src/ui/console/` | The pages (`scope/`, `supply/`, `meter/`, `logs.rs`), `tab_bar.rs`, `status_bar.rs`, the controls (`controls.rs`), small shared pieces (`widgets.rs`), the theme (`theme.rs`) and helpers (`format.rs`, `axis.rs`, `arming.rs`, `plotting.rs`). `testing.rs` drives the app without a window, in test builds only |
-| `src/core/` | `settings.rs`: the settings file. `logging.rs`: `LogStore`, the entries of the Logs page and the status bar. `types.rs`: `AppTab`, `ConnectionState` |
+| `src/app/` | `mod.rs`: the app state `BenchControlApp` (`active`: the entries with a tab; `selected`: the page, changed by `select`), the commands to the workers, the event draining, the settings save. `supplies.rs`: `SupplyKind`, both supplies in one shape for the supply pages. `demo.rs`: the demo data. `capture.rs`: `DevOptions` from the `BCP_` variables, and the window capture. `consoles.rs`: scope values for the oscilloscope page |
+| `src/ui/console/` | The pages (`scope/`, `supply/`, `meter/`, `logs.rs`; `mod.rs` picks the one of the selected entry's `Kind`), `tab_bar.rs` (a tab per active device), `status_bar.rs`, the controls (`controls.rs`), small shared pieces (`widgets.rs`), the theme (`theme.rs`) and helpers (`format.rs`, `axis.rs`, `arming.rs`, `plotting.rs`). `testing.rs` drives the app without a window, in test builds only |
+| `src/core/` | `settings.rs`: the settings file. `logging.rs`: `LogStore`, the entries of the Logs page and the status bar. `types.rs`: `AppTab` (`Device(id)` or `Logs`), `ConnectionState` |
 
 The drivers are `Dho900` (Rigol) over `ScpiClient`, `HanmatekHm310t<T:
 Transport>` over `ModbusClient`, `FnirsiIps3608<P: Read + Write>` on the
 serial port and `Fnb58<P: ReportPort>`. The tests of the last three use fake
 ports; one Rigol driver test talks to a fake scope on a local TCP port. The
 supply worker calls both supply drivers through `SupplyDriver`.
-`src/devices/mod.rs` also has `supported_devices()`, descriptors with
-capability tags that no code calls (`#[allow(dead_code)]`).
 
 ### What each layer imports
 
@@ -33,11 +32,11 @@ lines of test modules and counts `src/ui/console/testing.rs`.
 |---|---|
 | `transport` | nothing |
 | `protocol` | `transport` (`scpi.rs` takes `tcp`, `modbus.rs` takes `serial`) |
-| `devices` | `protocol`, `transport`, its own modules, `kinds::supply` in the supplies' `supply.rs`, and `core::types::ConnectionState` in the two runtimes |
+| `devices` | `protocol`, `transport`, its own modules, `kinds::supply` in `mod.rs` and the supplies' `supply.rs`, and `core::types::ConnectionState` in the two runtimes |
 | `kinds` | `core::types` and `transport::serial`, in the supply worker |
 | `app` | `core`, `devices`, `kinds`, `transport::hid` and `ui` |
 | `ui/console` | `app`, `core`, `devices`, `kinds` and `transport::hid` |
-| `core` | `core::types`, and `devices::rigol::model` |
+| `core` | `devices::rigol::model` |
 
 The two runtimes also take `egui::Context`, for repaints. The leaks that remain:
 
@@ -111,21 +110,24 @@ saved at the end of the frame, through `settings.toml.tmp` and a rename.
 | `rigol_measurement_slots`, `rigol_waveform_rate_hz` | the default slots, `4` | its default |
 | `hanmatek_port`, `hanmatek_baud`, `hanmatek_slave`, `hanmatek_timeout_ms` | empty, `9600`, `1`, `400` | the file does not load |
 | `fnirsi_port`, `fnirsi_timeout_ms` | empty, `1000` | its default |
-| `selected_tab` | `Rigol` | the file does not load |
+| `selected_tab`: an old name; unknown values open the first page | `Rigol` | its default |
 | `export_dir` | none | none |
 
-Keys the app does not know are ignored and dropped at the next save;
-`selected_tab = "Overview"` loads as `Rigol`.
+Keys the app does not know are ignored and dropped at the next save. The old
+names of `selected_tab` are `Rigol` (or `Overview`), `Hanmatek`, `Fnirsi`,
+`Fnb58` and `Logs`; a build before the device list drops the whole file on any
+other value, so the app writes only these (`select`, `legacy_tab`).
 
 ## How a supply reaches the screen: the IPS3608
 
-Its own files are `src/protocol/fnirsi.rs` and `src/devices/fnirsi/`. The
-supply worker polls its driver (the `0xFF` state dump) and sends
-`SupplyEvent::DataUpdated`; `drain_supply_events` keeps it in `fnirsi_data`;
-the supply page reads it through `SupplyKind::Fnirsi`, its rows labelled by
-`fnirsi::INFO`. A click goes back through `supply_act`, which calls
-`connect_fnirsi` or sends a `SupplyCommand` itself. This command lists other
-files that name it; the table adds two module lines:
+Its own files are `src/protocol/fnirsi.rs` and `src/devices/fnirsi/` (its
+`ENTRY` in `mod.rs`). The supply worker polls its driver (the `0xFF` state
+dump) and sends `SupplyEvent::DataUpdated`; `drain_supply_events` keeps it in
+`fnirsi_data`; the page of its id `fnirsi-ips3608` reads it through
+`SupplyKind::Fnirsi` (`from_id`), its rows labelled by `fnirsi::INFO`. A click
+goes back through `supply_act`, which calls `connect_fnirsi` or sends a
+`SupplyCommand` itself. This command lists other files that name it; the table
+adds two module lines:
 
 ```bash
 rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src | rg -v '^src/(devices/fnirsi/|protocol/fnirsi\.rs)' | sort
@@ -133,18 +135,16 @@ rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src |
 
 | File | What names the IPS3608 there |
 |---|---|
-| `src/core/types.rs` | `AppTab::Fnirsi`, its page |
 | `src/core/settings.rs` | the keys `fnirsi_port` and `fnirsi_timeout_ms` |
 | `src/app/mod.rs` | its handle, connection, ports and data; spawn or idle handle; `connect_fnirsi` (its settings as `ConnectionValues`) |
-| `src/app/supplies.rs` | `SupplyKind::Fnirsi`: name, `info()` (`fnirsi::INFO`), its connector (`fnirsi::connect`), its limits rule, which of the app's fields are its own |
-| `src/app/capture.rs` | `BCP_TAB=fnirsi` |
+| `src/app/supplies.rs` | `SupplyKind::Fnirsi`: its entry `fnirsi::ENTRY` (id, name, maker, `info()`, its connector), its limits rule, which of the app's fields are its own |
+| `src/app/capture.rs` | tests of `BCP_TAB=fnirsi`, the entry's `Legacy::alias` |
 | `src/app/demo.rs` | its demo data and states |
-| `src/devices/mod.rs`, `src/protocol/mod.rs` | `pub mod fnirsi;`; in devices also `TransportKind::SerialFnirsi` and its entry in `supported_devices()`, which no code calls |
-| `src/ui/console/mod.rs` | its page: `supply::show(app, ctx, SupplyKind::Fnirsi)` |
-| `src/ui/console/tab_bar.rs` | its tab: `fnirsi_summary` and Connect |
+| `src/devices/mod.rs`, `src/protocol/mod.rs` | `pub mod fnirsi;`; in devices also `fnirsi::ENTRY` in the list and its id in `STARTER` |
+| `src/ui/console/tab_bar.rs` | its tab: `fnirsi_summary` |
 | `src/ui/console/supply/readouts.rs` | the CV and CC lamps, the third voltage decimal |
 | `src/ui/console/supply/side.rs` | the port and timeout fields, the hint below the buttons |
 | `src/ui/console/supply/header.rs` | the header without data, the saved port |
 | `src/ui/console/supply/mod.rs` | the module comment, and tests |
 | `src/ui/console/testing.rs` | the test bench's id and handle (test builds only) |
-| `src/ui/console/meter/mod.rs`, `scope/mod.rs`, `supply/trend.rs` | tests only |
+| `src/ui/console/supply/trend.rs` | tests only |

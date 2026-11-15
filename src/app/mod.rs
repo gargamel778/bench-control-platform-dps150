@@ -29,6 +29,7 @@ use crate::devices::rigol::model::{
     step_trigger_level,
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
+use crate::devices::{self, DeviceEntry};
 use crate::kinds::supply::worker::{SupplyCommand, SupplyHandle};
 use crate::kinds::supply::{ConnectionValues, SupplyAction, SupplyData, SupplySample};
 use crate::transport::hid::HidDeviceSummary;
@@ -42,6 +43,9 @@ pub(crate) mod supplies;
 pub use capture::DevOptions;
 
 const MAX_CONSOLE_HISTORY: usize = 80;
+
+/// The value of `selected_tab` in the settings for the Logs page.
+const LOGS_TAB: &str = "Logs";
 
 /// FNB58 trend history: 10 minutes of the 10 readings/s the worker emits.
 const MAX_FNB58_HISTORY: usize = 6_000;
@@ -124,6 +128,10 @@ impl WaveformCursorTarget {
 pub struct BenchControlApp {
     pub(crate) settings: AppSettings,
     pub(crate) settings_dirty: bool,
+    /// The page shown: a device of `active`, or the Logs page.
+    pub(crate) selected: AppTab,
+    /// The devices that have a tab, in tab order.
+    pub(crate) active: Vec<&'static DeviceEntry>,
     /// Demo mode (`BCP_DEMO`): sample data, settings neither read nor saved.
     demo: Option<capture::DemoVariant>,
     /// Pending one-shot capture of the window (`BCP_CAPTURE`).
@@ -237,8 +245,17 @@ impl BenchControlApp {
                 }
             }
         };
-        if let Some(tab) = dev.tab {
-            settings.selected_tab = tab;
+        let active: Vec<&'static DeviceEntry> = devices::STARTER
+            .iter()
+            .filter_map(|id| devices::find(id))
+            .collect();
+        let selected = dev
+            .tab
+            .unwrap_or_else(|| tab_from_settings(&settings, &active));
+        // The next save writes the old name of the page that opens, never an
+        // unknown value: a build before the device list would drop the whole file.
+        if let Some(name) = legacy_tab(selected) {
+            settings.selected_tab = name.to_string();
         }
 
         // Demo mode gets runtimes without a worker thread, so that nothing in
@@ -264,6 +281,8 @@ impl BenchControlApp {
         let mut app = Self {
             settings,
             settings_dirty: false,
+            selected,
+            active,
             demo: dev.demo,
             capture: dev.capture.map(capture::Capture::new),
             #[cfg(test)]
@@ -356,6 +375,26 @@ impl BenchControlApp {
 
     pub(crate) fn is_demo(&self) -> bool {
         self.demo.is_some()
+    }
+
+    /// Show the page `tab`; a change of page is a changed setting.
+    pub(crate) fn select(&mut self, tab: AppTab) {
+        if self.selected == tab {
+            return;
+        }
+        self.selected = tab;
+        if let Some(name) = legacy_tab(tab) {
+            self.settings.selected_tab = name.to_string();
+        }
+        self.mark_settings_dirty();
+    }
+
+    /// The device whose page is shown; `None` on the Logs page.
+    pub(crate) fn selected_entry(&self) -> Option<&'static DeviceEntry> {
+        match self.selected {
+            AppTab::Device(id) => self.active.iter().copied().find(|entry| entry.id == id),
+            AppTab::Logs => None,
+        }
     }
 
     /// Advance a pending window capture; called at the end of every frame.
@@ -1368,7 +1407,9 @@ impl BenchControlApp {
     fn handle_waveform_auto_refresh(&mut self, ctx: &Context) {
         let interval = rigol_waveform_poll_interval(self.rigol_waveform_rate_hz());
 
-        if self.settings.selected_tab != AppTab::Rigol
+        if !self
+            .selected_entry()
+            .is_some_and(|entry| entry.kind.is_scope())
             || !self.rigol_waveform_live
             || !self.rigol_connection.is_connected()
         {
@@ -1411,6 +1452,34 @@ impl eframe::App for BenchControlApp {
         ui::console::show(self, ctx);
         self.persist_settings_if_needed();
         self.step_capture(ctx);
+    }
+}
+
+/// The name `selected_tab` gets for `tab`: the first of the device's old names,
+/// `Logs` for the Logs page; `None` for a device without an old name.
+fn legacy_tab(tab: AppTab) -> Option<&'static str> {
+    match tab {
+        AppTab::Device(id) => devices::find(id)?.legacy?.tabs.first().copied(),
+        AppTab::Logs => Some(LOGS_TAB),
+    }
+}
+
+/// The page the stored `selected_tab` opens: the active device that has it as
+/// an old name (`Overview` included), the Logs page, or for any other value the
+/// first active device.
+fn tab_from_settings(settings: &AppSettings, active: &[&'static DeviceEntry]) -> AppTab {
+    let stored = settings.selected_tab.as_str();
+    if stored == LOGS_TAB {
+        return AppTab::Logs;
+    }
+    let named = active.iter().find(|entry| {
+        entry
+            .legacy
+            .is_some_and(|legacy| legacy.tabs.contains(&stored))
+    });
+    match named.or(active.first()) {
+        Some(entry) => AppTab::Device(entry.id),
+        None => AppTab::Logs,
     }
 }
 
@@ -1520,6 +1589,86 @@ mod tests {
         assert_eq!(app.hanmatek_runtime.receiver().try_recv().err(), closed);
         assert_eq!(app.fnirsi_runtime.receiver().try_recv().err(), closed);
         assert_eq!(app.fnb58_runtime.receiver().try_recv().err(), closed);
+    }
+
+    #[test]
+    fn a_stored_tab_of_today_opens_its_page() {
+        use super::tab_from_settings;
+        use crate::core::settings::AppSettings;
+        use crate::core::types::AppTab;
+        use crate::devices::{STARTER, find};
+
+        let active: Vec<_> = STARTER.iter().filter_map(|id| find(id)).collect();
+        let scope = AppTab::Device("rigol-dho924s");
+        for (stored, tab) in [
+            ("Rigol", scope),
+            ("Overview", scope),
+            ("Hanmatek", AppTab::Device("hanmatek-hm310t")),
+            ("Fnirsi", AppTab::Device("fnirsi-ips3608")),
+            ("Fnb58", AppTab::Device("fnirsi-fnb58")),
+            ("Logs", AppTab::Logs),
+            // Unknown values: the first active device.
+            ("Settings", scope),
+            ("fnirsi", scope),
+            ("fnirsi-ips3608", scope),
+            ("", scope),
+        ] {
+            let settings = AppSettings {
+                selected_tab: stored.to_string(),
+                ..AppSettings::default()
+            };
+            assert_eq!(tab_from_settings(&settings, &active), tab, "{stored:?}");
+        }
+
+        // The first active device, whichever it is.
+        let settings = AppSettings {
+            selected_tab: "Settings".to_string(),
+            ..AppSettings::default()
+        };
+        let active = [
+            find("hanmatek-hm310t").unwrap(),
+            find("rigol-dho924s").unwrap(),
+        ];
+        assert_eq!(
+            tab_from_settings(&settings, &active),
+            AppTab::Device("hanmatek-hm310t")
+        );
+    }
+
+    #[test]
+    fn the_new_build_writes_only_old_names_into_selected_tab() {
+        use super::{BenchControlApp, DevOptions, capture::DemoVariant};
+        use crate::core::types::AppTab;
+
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let dev = DevOptions {
+            demo: Some(DemoVariant::Connected),
+            tab: Some(AppTab::Logs),
+            ..Default::default()
+        };
+        let mut app = BenchControlApp::new(&cc, dev);
+        assert_eq!(
+            (app.selected, app.settings.selected_tab.as_str()),
+            (AppTab::Logs, "Logs")
+        );
+        for (tab, name) in [
+            (AppTab::Device("rigol-dho924s"), "Rigol"),
+            (AppTab::Device("hanmatek-hm310t"), "Hanmatek"),
+            (AppTab::Device("fnirsi-ips3608"), "Fnirsi"),
+            (AppTab::Device("fnirsi-fnb58"), "Fnb58"),
+            (AppTab::Logs, "Logs"),
+        ] {
+            app.settings_dirty = false;
+            app.select(tab);
+            assert_eq!(
+                (app.selected, app.settings.selected_tab.as_str()),
+                (tab, name)
+            );
+            assert!(app.settings_dirty, "{tab:?}");
+            app.settings_dirty = false;
+            app.select(tab);
+            assert!(!app.settings_dirty, "{tab:?} again");
+        }
     }
 
     #[test]

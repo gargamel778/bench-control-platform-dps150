@@ -43,7 +43,9 @@ pub fn level_color(level: LogLevel) -> Color32 {
 
 pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     let p = palette();
-    let on_scope = app.settings.selected_tab == AppTab::Rigol;
+    let on_scope = app
+        .selected_entry()
+        .is_some_and(|entry| entry.kind.is_scope());
     let mut open_logs = false;
 
     egui::TopBottomPanel::bottom("console_status_bar")
@@ -77,9 +79,8 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
             });
         });
 
-    if open_logs && app.settings.selected_tab != AppTab::Logs {
-        app.settings.selected_tab = AppTab::Logs;
-        app.mark_settings_dirty();
+    if open_logs {
+        app.select(AppTab::Logs);
     }
 }
 

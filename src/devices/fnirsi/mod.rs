@@ -4,6 +4,26 @@ pub mod supply;
 
 pub use supply::{INFO, connect};
 
+use super::{DeviceEntry, Kind, Legacy, Status, SupplyEntry};
+
+/// The FNIRSI IPS3608 in the device list.
+pub const ENTRY: DeviceEntry = DeviceEntry {
+    id: "fnirsi-ips3608",
+    name: "IPS3608",
+    maker: "FNIRSI",
+    kind: Kind::Supply(SupplyEntry {
+        info: &INFO,
+        connect,
+    }),
+    transport: "USB CDC serial, FNIRSI binary protocol",
+    status: Status::Verified,
+    legacy: Some(Legacy {
+        tabs: &["Fnirsi"],
+        alias: "fnirsi",
+        keys: &[("port", "fnirsi_port"), ("timeout_ms", "fnirsi_timeout_ms")],
+    }),
+};
+
 /// A stand-in for the IPS3608's serial port, shared by the tests of the folder.
 #[cfg(test)]
 pub(crate) mod fake {
