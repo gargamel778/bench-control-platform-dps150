@@ -9,7 +9,8 @@ use super::pending::{self, Pending};
 use super::values::{self, plain, step_size};
 use super::{NOT_CONNECTED, apply_field, discard_field, send_typed, spec_of, step_field, ui_of};
 use crate::app::BenchControlApp;
-use crate::app::supplies::{SupplyField, SupplyKind};
+use crate::app::supplies::SupplyKind;
+use crate::kinds::supply::SupplyField;
 use crate::ui::console::controls::{self, Look, Stepped, ValueSpec, tip};
 use crate::ui::console::theme::{self, UI, palette};
 

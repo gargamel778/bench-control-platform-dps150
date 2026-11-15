@@ -6,7 +6,10 @@ Bench power supply over USB CDC with FNIRSI's binary protocol, the one of
 the DPS-150. The driver is `FnirsiIps3608` in
 `src/devices/fnirsi/driver.rs`; it uses the frame codec
 `src/protocol/fnirsi.rs` on a serial port from `src/transport/serial.rs`.
-How the page works is in the [manual](../manual/supplies.md).
+`src/devices/fnirsi/supply.rs` implements the supply contract
+`SupplyDriver` of `src/kinds/supply/` on the driver itself, both reads
+with the state dump; the worker in `runtime.rs` still calls the driver
+directly. How the page works is in the [manual](../manual/supplies.md).
 
 ## Status
 
@@ -115,7 +118,7 @@ voltage and current setpoints.
 A negative or non-finite value is refused; a larger one is clamped to the
 limit. The page's fields go up to the maximum voltage and current the
 supply reports in its state dump, and never above the driver's limits
-(`supply_limits` in `src/app/supplies.rs`).
+(`limits` in `src/devices/fnirsi/supply.rs`).
 
 ## Not supported or not confirmed
 

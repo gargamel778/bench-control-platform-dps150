@@ -1,39 +1,10 @@
-//! Values of the supply page: the field table, rounding and stepping, typed
+//! Values of the supply page: rounding and stepping by a field's spec, typed
 //! values and the texts of readings. Pure; no drawing, no app state.
 
 use eframe::egui;
 
-use crate::app::supplies::{Limits, SupplyField, SupplyKind};
+use crate::kinds::supply::FieldSpec;
 use crate::ui::console::format::{parse_value, reading};
-
-/// How a field of a supply is stepped, limited and written (spec 8.4).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FieldSpec {
-    pub resolution: f64,
-    pub step: f64,
-    pub max: f64,
-    pub decimals: usize,
-    pub unit: &'static str,
-}
-
-pub fn field_spec(kind: SupplyKind, field: SupplyField, limits: Limits) -> FieldSpec {
-    let spec = |resolution, step, max, decimals, unit| FieldSpec {
-        resolution,
-        step,
-        max,
-        decimals,
-        unit,
-    };
-    match (kind, field) {
-        (_, SupplyField::Voltage) => spec(0.01, 0.1, limits.voltage, 2, "V"),
-        (_, SupplyField::Current) => spec(0.001, 0.01, limits.current, 3, "A"),
-        (_, SupplyField::Ovp) => spec(0.01, 0.1, limits.voltage, 2, "V"),
-        (SupplyKind::Hanmatek, SupplyField::Ocp) => spec(0.01, 0.01, limits.current, 2, "A"),
-        (SupplyKind::Fnirsi, SupplyField::Ocp) => spec(0.001, 0.01, limits.current, 3, "A"),
-        (SupplyKind::Hanmatek, SupplyField::Opp) => spec(0.01, 1.0, limits.power, 2, "W"),
-        (SupplyKind::Fnirsi, SupplyField::Opp) => spec(0.1, 1.0, limits.power, 1, "W"),
-    }
-}
 
 /// One resolution step, one step, ten steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,12 +116,14 @@ pub fn metered(value: f64, unit: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::supplies::{SupplyField, supply_limits};
+    use crate::app::supplies::supply_limits;
+    use crate::kinds::supply::SupplyField;
     use crate::ui::console::format::digit_size;
     use crate::ui::console::testing::{HM, IPS, kind_of};
 
     fn spec(id: &str, field: SupplyField) -> FieldSpec {
-        field_spec(kind_of(id), field, supply_limits(kind_of(id), None))
+        let kind = kind_of(id);
+        kind.info().field_spec(field, supply_limits(kind, None))
     }
 
     #[test]

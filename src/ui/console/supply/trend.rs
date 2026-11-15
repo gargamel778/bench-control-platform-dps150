@@ -9,7 +9,8 @@ use eframe::egui::{Align, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilde
 
 use super::ui_of;
 use crate::app::BenchControlApp;
-use crate::app::supplies::{SupplyField, SupplyKind, SupplySample};
+use crate::app::supplies::SupplyKind;
+use crate::kinds::supply::{SupplyField, SupplySample};
 use crate::ui::console::axis;
 pub use crate::ui::console::axis::Axis;
 /// Only the tests of this file use it.

@@ -15,13 +15,14 @@ use eframe::egui::{
 };
 
 use crate::app::capture::{DemoState, DemoVariant};
-use crate::app::supplies::{SupplyField, SupplyKind};
+use crate::app::supplies::SupplyKind;
 use crate::app::{BenchControlApp, DevOptions};
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::fnirsi::runtime::{FnirsiCommand, FnirsiEvent, FnirsiRuntimeHandle};
 use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
 use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
+use crate::kinds::supply::SupplyField;
 use crate::ui::console::controls::{self, id};
 use crate::ui::console::theme;
 
@@ -846,10 +847,10 @@ mod tests {
         supply_ids,
     };
     use crate::app::WaveformStatus;
-    use crate::app::supplies::SupplyField;
     use crate::core::types::{AppTab, ConnectionState};
     use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
     use crate::devices::rigol::runtime::RigolCommand;
+    use crate::kinds::supply::SupplyField;
 
     #[test]
     fn the_bench_names_supplies_by_id_and_keeps_them_apart() {

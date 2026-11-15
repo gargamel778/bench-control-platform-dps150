@@ -1,3 +1,229 @@
+//! The IPS3608 behind the supply contract: its `INFO`, `connect`, the
+//! contract on `FnirsiIps3608` itself, and the one conversion of its
+//! snapshot into `SupplyData`.
+
+use std::io;
+use std::time::Duration;
+
+use crate::devices::fnirsi::driver::{CURRENT_LIMIT, DeviceError, FnirsiIps3608, VOLTAGE_LIMIT};
+use crate::devices::fnirsi::model::{FnirsiSnapshot, MemoryPreset, PRESET_COUNT, RegulationMode};
+use crate::kinds::supply::{
+    ConnectionValues, Depth, FieldFormat, InfoRow, Limits, Param, ParamKind, Regulation,
+    SupplyData, SupplyDriver, SupplyError, SupplyField, SupplyInfo, Totals, Write, Written,
+};
+
+const fn format(resolution: f64, step: f64, decimals: usize) -> FieldFormat {
+    FieldFormat {
+        resolution,
+        step,
+        decimals,
+    }
+}
+
+const fn row(label: &'static str) -> InfoRow {
+    InfoRow { label, cut: false }
+}
+
+pub const INFO: SupplyInfo = SupplyInfo {
+    limits: Limits {
+        voltage: VOLTAGE_LIMIT as f64,
+        current: CURRENT_LIMIT as f64,
+        power: (VOLTAGE_LIMIT * CURRENT_LIMIT) as f64,
+    },
+    limits_reported: true,
+    fields: [
+        format(0.01, 0.1, 2),
+        format(0.001, 0.01, 3),
+        format(0.01, 0.1, 2),
+        format(0.001, 0.01, 3),
+        format(0.1, 1.0, 1),
+    ],
+    readout_decimals: [3, 3, 3],
+    slots: PRESET_COUNT,
+    has_regulation: true,
+    has_totals: true,
+    has_buzzer: false,
+    protection_rows: &["OTP", "LVP"],
+    device_rows: &[
+        InfoRow {
+            label: "Model",
+            cut: true,
+        },
+        row("Limits"),
+        row("Internal rail"),
+        row("Temperature"),
+        row("Brightness"),
+        row("Volume"),
+        row("Metering"),
+    ],
+    connection: &[
+        Param {
+            key: "port",
+            label: "Port",
+            kind: ParamKind::Port,
+            beside: false,
+        },
+        Param {
+            key: "timeout_ms",
+            label: "Timeout",
+            kind: ParamKind::Number {
+                default: 1_000,
+                min: 200,
+                max: 5_000,
+                speed: 10.0,
+                suffix: " ms",
+            },
+            beside: false,
+        },
+    ],
+    // The Artery AT32 CDC bridge in the IPS3608 (shared with the DPS-150).
+    usb_ids: Some((0x2E3C, 0x5740)),
+    connection_hint: Some("Disconnect hands control back to the front panel."),
+    note: None,
+};
+
+impl From<DeviceError> for SupplyError {
+    fn from(error: DeviceError) -> Self {
+        Self(error.to_string())
+    }
+}
+
+/// Opens the serial port and the PC session, as `FnirsiIps3608::connect` does.
+pub fn connect(values: &ConnectionValues) -> Result<Box<dyn SupplyDriver>, SupplyError> {
+    let timeout = values
+        .number("timeout_ms")
+        .ok_or_else(|| SupplyError("no value for timeout_ms".to_string()))?;
+    let device = FnirsiIps3608::connect(values.port.clone(), Duration::from_millis(timeout))?;
+    Ok(Box::new(device))
+}
+
+/// The state dump holds everything: both depths read it.
+impl<P: io::Read + io::Write + Send> SupplyDriver for FnirsiIps3608<P> {
+    fn read(&mut self, _depth: Depth) -> Result<SupplyData, SupplyError> {
+        Ok(supply_data(&self.read_snapshot()?))
+    }
+
+    fn write(&mut self, write: Write) -> Result<Written, SupplyError> {
+        Ok(match write {
+            Write::Output(on) => {
+                self.set_output_enabled(on)?;
+                Written::Done
+            }
+            Write::Set(field, value) => {
+                let value = value as f32;
+                let written = match field {
+                    SupplyField::Voltage => self.set_voltage_setpoint(value)?,
+                    SupplyField::Current => self.set_current_setpoint(value)?,
+                    SupplyField::Ovp => self.set_ovp(value)?,
+                    SupplyField::Ocp => self.set_ocp(value)?,
+                    SupplyField::Opp => self.set_opp(value)?,
+                };
+                Written::Value(f64::from(written))
+            }
+            Write::Store {
+                slot,
+                voltage,
+                current,
+            } => {
+                let preset = MemoryPreset {
+                    voltage: voltage as f32,
+                    current: current as f32,
+                };
+                self.set_preset(slot, &preset)?;
+                Written::Done
+            }
+            Write::Recall(slot) => {
+                // The presets come from a state dump.
+                let preset = self.read_snapshot()?.presets[usize::from(slot)];
+                self.set_voltage_setpoint(preset.voltage)?;
+                self.set_current_setpoint(preset.current)?;
+                Written::Preset {
+                    voltage: f64::from(preset.voltage),
+                    current: f64::from(preset.current),
+                }
+            }
+            Write::Buzzer(_) => {
+                return Err(SupplyError(
+                    "The IPS3608 has no buzzer the driver can switch".to_string(),
+                ));
+            }
+        })
+    }
+}
+
+/// What the supply reports, but never more than the driver writes; a report
+/// of zero or not a number counts as none (deviation 16). `reported` is the
+/// snapshot's (`max_voltage`, `max_current`).
+pub(crate) fn limits(reported: Option<(f32, f32)>) -> Limits {
+    let limit = |reported: Option<f32>, driver: f64| match reported {
+        Some(value) if value.is_finite() && value > 0.0 => f64::from(value).min(driver),
+        _ => driver,
+    };
+    Limits {
+        voltage: limit(reported.map(|(voltage, _)| voltage), INFO.limits.voltage),
+        current: limit(reported.map(|(_, current)| current), INFO.limits.current),
+        power: INFO.limits.power,
+    }
+}
+
+/// The snapshot in the shape of the supply kind.
+pub(crate) fn supply_data(snapshot: &FnirsiSnapshot) -> SupplyData {
+    let trips = if snapshot.protection.is_ok() {
+        Vec::new()
+    } else {
+        vec![snapshot.protection.to_string()]
+    };
+    let regulation = match snapshot.regulation_mode {
+        RegulationMode::ConstantVoltage => Regulation::Cv,
+        RegulationMode::ConstantCurrent => Regulation::Cc,
+        mode @ RegulationMode::Unknown(_) => Regulation::Unknown(mode.to_string()),
+    };
+    let on_off = |on: bool| if on { "ON" } else { "OFF" }.to_string();
+    SupplyData {
+        output_on: snapshot.output_enabled,
+        voltage: f64::from(snapshot.voltage_output),
+        current: f64::from(snapshot.current_output),
+        power: f64::from(snapshot.power_output),
+        values: [
+            snapshot.voltage_setpoint,
+            snapshot.current_setpoint,
+            snapshot.ovp,
+            snapshot.ocp,
+            snapshot.opp,
+        ]
+        .map(f64::from),
+        presets: snapshot
+            .presets
+            .iter()
+            .map(|preset| (f64::from(preset.voltage), f64::from(preset.current)))
+            .collect(),
+        trips,
+        regulation: Some(regulation),
+        limits: limits(Some((snapshot.max_voltage, snapshot.max_current))),
+        totals: Some(Totals {
+            energy_wh: f64::from(snapshot.energy_wh),
+            charge_ah: f64::from(snapshot.capacity_ah),
+        }),
+        buzzer: None,
+        protection_values: vec![
+            format!("{:.0} \u{00B0}C", snapshot.otp),
+            format!("{:.1} V", snapshot.lvp),
+        ],
+        device_values: vec![
+            snapshot.model.clone(),
+            format!(
+                "{:.1} V / {:.2} A",
+                snapshot.max_voltage, snapshot.max_current
+            ),
+            format!("{:.2} V", snapshot.input_voltage),
+            format!("{:.1} \u{00B0}C", snapshot.temperature),
+            snapshot.brightness.to_string(),
+            snapshot.volume.to_string(),
+            on_off(snapshot.metering_enabled),
+        ],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::devices::fnirsi::fake::{device_frame, fake_device};
@@ -71,5 +297,186 @@ mod tests {
 
         println!("{:02X?}", *written.borrow());
         assert_eq!(*written.borrow(), IPS3608_FRAMES);
+    }
+}
+
+#[cfg(test)]
+mod contract {
+    use super::tests::{IPS3608_FRAMES, replies};
+    use super::{INFO, supply_data};
+    use crate::app::demo;
+    use crate::core::settings::AppSettings;
+    use crate::devices::fnirsi::fake::fake_device;
+    use crate::kinds::supply::{
+        Depth, FieldFormat, InfoRow, Limits, Param, ParamKind, SupplyData, SupplyDriver,
+        SupplyField, Totals, Write, Written,
+    };
+    use crate::ui::console::supply::side;
+    use crate::ui::console::testing::{Bench, IPS, kind_of};
+
+    /// Task 3's sequence of `ips3608_frames_are_pinned`, as the contract's
+    /// reads and writes after `connect` opened the session; dropping the
+    /// driver closes it.
+    #[test]
+    fn the_ips3608_contract_sends_the_pinned_frames() {
+        let (mut device, written) = fake_device(replies());
+        device.open_session().unwrap();
+        let mut supply: Box<dyn SupplyDriver> = Box::new(device);
+
+        supply.read(Depth::Full).unwrap();
+        supply.write(Write::Set(SupplyField::Voltage, 5.1)).unwrap();
+        supply.read(Depth::Fast).unwrap();
+        let recalled = supply.write(Write::Recall(2)).unwrap();
+        supply.read(Depth::Full).unwrap();
+        let store = Write::Store {
+            slot: 3,
+            voltage: 12.0,
+            current: 2.0,
+        };
+        supply.write(store).unwrap();
+        supply.read(Depth::Full).unwrap();
+        drop(supply);
+
+        assert_eq!(*written.borrow(), IPS3608_FRAMES);
+        // The preset of M3 in `replies()`.
+        let preset = Written::Preset {
+            voltage: 9.0,
+            current: 2.0,
+        };
+        assert_eq!(recalled, preset);
+    }
+
+    #[test]
+    fn the_ips3608_reads_what_the_page_got_before() {
+        let snapshot = demo::fnirsi_snapshot();
+        let data = supply_data(&snapshot);
+
+        assert_eq!(data, SupplyData::from_fnirsi(&snapshot));
+        let totals = Totals {
+            energy_wh: f64::from(2.1045_f32),
+            charge_ah: f64::from(0.4213_f32),
+        };
+        assert_eq!(data.totals, Some(totals));
+        assert_eq!(data.buzzer, None);
+
+        // The rows of today's page, drawn from the same snapshot.
+        let bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
+        assert_eq!(bench.app.fnirsi_snapshot.as_ref(), Some(&snapshot));
+        let (labels, values): (Vec<_>, Vec<_>) = side::protection_rows(&bench.app, kind_of(IPS))
+            .into_iter()
+            .unzip();
+        assert_eq!(INFO.protection_rows, labels);
+        assert_eq!(data.protection_values, values);
+        let rows = side::device_rows(&bench.app, kind_of(IPS));
+        let labels: Vec<_> = rows.iter().map(|row| (row.label, row.cut)).collect();
+        let info: Vec<_> = INFO
+            .device_rows
+            .iter()
+            .map(|row| (row.label, row.cut))
+            .collect();
+        assert_eq!(info, labels);
+        let values: Vec<_> = rows.into_iter().map(|row| row.value).collect();
+        assert_eq!(data.device_values, values);
+    }
+
+    #[test]
+    fn the_clamped_value_is_the_one_reported() {
+        let (device, written) = fake_device(Vec::new());
+        let mut supply: Box<dyn SupplyDriver> = Box::new(device);
+        let amps = f64::from(8.2_f32);
+        let watts = f64::from(36.0_f32 * 8.2_f32);
+        for (field, asked, reported) in [
+            (SupplyField::Voltage, 5.1, f64::from(5.1_f32)),
+            (SupplyField::Voltage, 40.0, 36.0),
+            (SupplyField::Current, 9.0, amps),
+            (SupplyField::Ovp, 37.0, 36.0),
+            (SupplyField::Ocp, 9.0, amps),
+            (SupplyField::Opp, 400.0, watts),
+        ] {
+            let write = supply.write(Write::Set(field, asked)).unwrap();
+            assert_eq!(write, Written::Value(reported), "{field:?} {asked}");
+        }
+        // The IPS3608 has no buzzer the driver can switch: an error, and nothing is sent.
+        let sent = written.borrow().len();
+        assert!(supply.write(Write::Buzzer(false)).is_err());
+        assert_eq!(written.borrow().len(), sent);
+    }
+
+    #[test]
+    fn the_info_holds_todays_values() {
+        let limits = Limits {
+            voltage: 36.0,
+            current: f64::from(8.2_f32),
+            power: f64::from(36.0_f32 * 8.2_f32),
+        };
+        assert_eq!(INFO.limits, limits);
+        let format = |resolution, step, decimals| FieldFormat {
+            resolution,
+            step,
+            decimals,
+        };
+        assert_eq!(
+            INFO.fields,
+            [
+                format(0.01, 0.1, 2),
+                format(0.001, 0.01, 3),
+                format(0.01, 0.1, 2),
+                format(0.001, 0.01, 3),
+                format(0.1, 1.0, 1),
+            ]
+        );
+        assert_eq!(INFO.readout_decimals, [3, 3, 3]);
+        assert_eq!(INFO.slots, 6);
+        let flags = (INFO.limits_reported, INFO.has_regulation, INFO.has_totals);
+        assert_eq!((flags, INFO.has_buzzer), ((true, true, true), false));
+        assert_eq!(INFO.protection_rows, ["OTP", "LVP"]);
+        let row = |label, cut| InfoRow { label, cut };
+        assert_eq!(
+            INFO.device_rows,
+            [
+                row("Model", true),
+                row("Limits", false),
+                row("Internal rail", false),
+                row("Temperature", false),
+                row("Brightness", false),
+                row("Volume", false),
+                row("Metering", false),
+            ]
+        );
+        let timeout = ParamKind::Number {
+            default: 1_000,
+            min: 200,
+            max: 5_000,
+            speed: 10.0,
+            suffix: " ms",
+        };
+        let param = |key, label, kind| Param {
+            key,
+            label,
+            kind,
+            beside: false,
+        };
+        assert_eq!(
+            INFO.connection,
+            [
+                param("port", "Port", ParamKind::Port),
+                param("timeout_ms", "Timeout", timeout),
+            ]
+        );
+        assert!(INFO.has_port());
+        assert_eq!(INFO.usb_ids, Some((0x2E3C, 0x5740)));
+        assert_eq!(
+            INFO.connection_hint,
+            Some("Disconnect hands control back to the front panel.")
+        );
+        assert_eq!(INFO.note, None);
+        // The defaults are those of today's settings.
+        let settings = AppSettings::default();
+        let defaults = INFO.defaults();
+        assert_eq!(defaults.port, settings.fnirsi_port);
+        assert_eq!(
+            defaults.number("timeout_ms"),
+            Some(settings.fnirsi_timeout_ms)
+        );
     }
 }

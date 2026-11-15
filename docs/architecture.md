@@ -2,7 +2,7 @@
 
 How the code is built today. `src/main.rs` reads the developer options
 (`app::DevOptions::from_env`), opens the window (wgpu, at least 1200 x 740
-points) and creates `BenchControlApp`. The rest lives in six folders.
+points) and creates `BenchControlApp`. The rest lives in seven folders.
 
 ## Layers
 
@@ -10,7 +10,8 @@ points) and creates `BenchControlApp`. The rest lives in six folders.
 |---|---|
 | `src/transport/` | `tcp.rs`: `TcpConnection`. `serial.rs`: `SerialTransport`, the `Transport` trait and `open_port`. `hid.rs`: `HidPort` and the `ReportPort` trait, so that drivers can be tested with fakes |
 | `src/protocol/` | `scpi.rs`: `ScpiClient`, bound to `TcpConnection`. `modbus.rs`: Modbus RTU, `ModbusClient<T: Transport>`, with a `FakeTransport` in test builds. `fnirsi.rs`: the DPS-150 frames of the IPS3608. `fnb58.rs`: the FNB58's 64-byte HID reports |
-| `src/devices/<device>/` | `rigol`, `hanmatek`, `fnirsi` (the IPS3608) and `fnb58`, each with `model.rs` (snapshots and values), `driver.rs` (the instrument's operations) and `runtime.rs` (its worker thread); the FNB58 also has `recorder.rs` (the CSV recording) |
+| `src/devices/<device>/` | `rigol`, `hanmatek`, `fnirsi` (the IPS3608) and `fnb58`, each with `model.rs` (snapshots and values), `driver.rs` (the instrument's operations) and `runtime.rs` (its worker thread); the two supplies also have `supply.rs` (`INFO`, `connect` and the driver behind the supply contract; the HM310T's `Hm310tSupply` keeps model, buzzer and presets between full reads), the FNB58 `recorder.rs` (the CSV recording) |
+| `src/kinds/` | `supply/`: the supply kind: the contract `SupplyDriver`, `SupplyInfo`, `SupplyData` (`mod.rs`, with the shared types of `model.rs`) |
 | `src/app/` | `mod.rs`: the app state `BenchControlApp`, the commands to the workers, the event draining, the settings save. `supplies.rs`: `SupplyKind`, both supplies in one shape for the supply pages. `demo.rs`: the demo data. `capture.rs`: `DevOptions` from the `BCP_` variables, and the window capture. `consoles.rs`: scope values for the oscilloscope page |
 | `src/ui/console/` | The pages (`scope/`, `supply/`, `meter/`, `logs.rs`), `tab_bar.rs`, `status_bar.rs`, the controls (`controls.rs`), small shared pieces (`widgets.rs`), the theme (`theme.rs`) and helpers (`format.rs`, `axis.rs`, `arming.rs`, `plotting.rs`). `testing.rs` drives the app without a window, in test builds only |
 | `src/core/` | `settings.rs`: the settings file. `logging.rs`: `LogStore`, the entries of the Logs page and the status bar. `types.rs`: `AppTab`, `ConnectionState` |
@@ -18,7 +19,8 @@ points) and creates `BenchControlApp`. The rest lives in six folders.
 The drivers are `Dho900` (Rigol) over `ScpiClient`, `HanmatekHm310t<T:
 Transport>` over `ModbusClient`, `FnirsiIps3608<P: Read + Write>` on the
 serial port and `Fnb58<P: ReportPort>`. The tests of the last three use fake
-ports; one Rigol driver test talks to a fake scope on a local TCP port.
+ports; one Rigol driver test talks to a fake scope on a local TCP port. Both
+supply drivers implement `SupplyDriver`; the workers still call them directly.
 `src/devices/mod.rs` also has `supported_devices()`, descriptors with
 capability tags that no code calls (`#[allow(dead_code)]`).
 
@@ -31,16 +33,15 @@ lines of test modules and counts `src/ui/console/testing.rs`.
 |---|---|
 | `transport` | nothing |
 | `protocol` | `transport` (`scpi.rs` takes `tcp`, `modbus.rs` takes `serial`) |
-| `devices` | `protocol`, `transport`, its own modules, and `core::types::ConnectionState` in each runtime |
-| `app` | `core`, `devices`, `transport::hid` and `ui` |
-| `ui/console` | `app`, `core`, `devices` and `transport::hid` |
+| `devices` | `protocol`, `transport`, its own modules, `kinds::supply` in the supplies' `supply.rs`, and `core::types::ConnectionState` in each runtime |
+| `kinds` | nothing |
+| `app` | `core`, `devices`, `kinds`, `transport::hid` and `ui` |
+| `ui/console` | `app`, `core`, `devices`, `kinds` and `transport::hid` |
 | `core` | `core::types`, and `devices::rigol::model` |
 
-Each runtime also takes `egui::Context`, to ask for a repaint. The leaks
-that remain:
+Each runtime also takes `egui::Context`, for repaints. The leaks that remain:
 
-- `core/settings.rs` imports `devices::rigol::model` for the scope's
-  measurement slots.
+- `core/settings.rs` imports `devices::rigol::model` (measurement slots).
 - `app` and `ui` import each other: `app/mod.rs` holds the pages'
   `ConsoleState`, takes the style from `ui::console::theme` and calls
   `ui::console::show`; `app/supplies.rs` takes `pending` and `values` from
@@ -85,10 +86,9 @@ that remain:
   (`<Device>RuntimeHandle::idle`): no worker thread, commands go nowhere,
   no event comes. Nothing in demo mode reaches an instrument. Demo mode
   neither copies, loads nor saves the settings, and opens no file dialog.
-- `demo::apply` fills the app state with the fixed data of
-  `src/app/demo.rs`; `demo::apply_states` then puts it in the states that
-  `BCP_STATE` names, in their order (the tokens are in `DemoState::ALL`,
-  `src/app/capture.rs`).
+- `demo::apply` fills the app state with the fixed data of `src/app/demo.rs`;
+  `demo::apply_states` then puts it in the states that `BCP_STATE` names, in
+  their order (the tokens are in `DemoState::ALL`, `src/app/capture.rs`).
 - `BCP_CAPTURE` asks for a screenshot of the window 1.5 s after the start,
   saves it as a PNG and closes the app.
 
@@ -135,7 +135,7 @@ rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src |
 | `src/core/types.rs` | `AppTab::Fnirsi`, its page |
 | `src/core/settings.rs` | the keys `fnirsi_port` and `fnirsi_timeout_ms` |
 | `src/app/mod.rs` | its handle, connection, ports and snapshot; spawn or idle handle; the commands (`connect_fnirsi` and the like); its events |
-| `src/app/supplies.rs` | `SupplyKind::Fnirsi`: name, limits from the driver, `SupplyData::from_fnirsi`, a `FnirsiCommand` per `SupplyAction` |
+| `src/app/supplies.rs` | `SupplyKind::Fnirsi`: name, `info()` (`fnirsi::INFO`), its limits rule, `SupplyData::from_fnirsi`, a `FnirsiCommand` per `SupplyAction` |
 | `src/app/capture.rs` | `BCP_TAB=fnirsi` |
 | `src/app/demo.rs` | its demo data and states |
 | `src/devices/mod.rs`, `src/protocol/mod.rs` | `pub mod fnirsi;`; in devices also `TransportKind::SerialFnirsi` and its entry in `supported_devices()`, which no code calls |
@@ -144,7 +144,6 @@ rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src |
 | `src/ui/console/supply/readouts.rs` | the CV and CC lamps, energy and charge |
 | `src/ui/console/supply/side.rs` | OTP and LVP, its Device rows, the port and timeout fields |
 | `src/ui/console/supply/header.rs` | the header without data, the saved port |
-| `src/ui/console/supply/values.rs` | the steps and decimals of its OCP and OPP |
 | `src/ui/console/supply/mod.rs` | the module comment, and tests |
 | `src/ui/console/testing.rs` | the test bench's handle and events (test builds only) |
-| `src/ui/console/meter/mod.rs`, `scope/mod.rs`, `supply/memory.rs`, `supply/setpoint.rs`, `supply/trend.rs` | tests only |
+| `src/ui/console/meter/mod.rs`, `scope/mod.rs`, `supply/trend.rs` | tests only |

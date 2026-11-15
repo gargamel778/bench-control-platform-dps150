@@ -9,12 +9,15 @@ use eframe::egui::Context;
 use super::BenchControlApp;
 use crate::core::logging::LogLevel;
 use crate::core::types::ConnectionState;
-use crate::devices::fnirsi::driver as fnirsi_driver;
 use crate::devices::fnirsi::model::{FnirsiSnapshot, RegulationMode};
 use crate::devices::fnirsi::runtime::FnirsiCommand;
-use crate::devices::hanmatek::driver as hanmatek_driver;
 use crate::devices::hanmatek::model::HanmatekSnapshot;
 use crate::devices::hanmatek::runtime::HanmatekCommand;
+use crate::devices::{fnirsi, hanmatek};
+use crate::kinds::supply::{
+    Limits, Regulation, SupplyAction, SupplyData, SupplyField, SupplyInfo, SupplySample, Totals,
+    push_sample,
+};
 use crate::ui::console::supply::pending::{self, CONFIRM_TIMEOUT, Outcome, Pending};
 use crate::ui::console::supply::values;
 
@@ -65,109 +68,20 @@ impl SupplyKind {
             Self::Fnirsi => AppTab::Fnirsi,
         }
     }
-}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum SupplyField {
-    Voltage,
-    Current,
-    Ovp,
-    Ocp,
-    Opp,
-}
-
-impl SupplyField {
-    pub(crate) const ALL: [SupplyField; 5] = [
-        SupplyField::Voltage,
-        SupplyField::Current,
-        SupplyField::Ovp,
-        SupplyField::Ocp,
-        SupplyField::Opp,
-    ];
-
-    pub(crate) fn index(self) -> usize {
+    /// What the supply is: limits, fields, rows and connection.
+    pub(crate) fn info(self) -> &'static SupplyInfo {
         match self {
-            Self::Voltage => 0,
-            Self::Current => 1,
-            Self::Ovp => 2,
-            Self::Ocp => 3,
-            Self::Opp => 4,
-        }
-    }
-
-    pub(crate) fn key(self) -> &'static str {
-        match self {
-            Self::Voltage => "voltage",
-            Self::Current => "current",
-            Self::Ovp => "ovp",
-            Self::Ocp => "ocp",
-            Self::Opp => "opp",
-        }
-    }
-
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Voltage => "voltage setpoint",
-            Self::Current => "current limit",
-            Self::Ovp => "OVP",
-            Self::Ocp => "OCP",
-            Self::Opp => "OPP",
+            Self::Hanmatek => &hanmatek::INFO,
+            Self::Fnirsi => &fnirsi::INFO,
         }
     }
 }
 
-/// Everything the console can ask of a supply.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum SupplyAction {
-    ScanPorts,
-    Connect,
-    Disconnect,
-    Refresh,
-    Output(bool),
-    Set(SupplyField, f64),
-    Recall(u8),
-    Store(u8),
-    Buzzer(bool),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Regulation {
-    Cv,
-    Cc,
-    Unknown(String),
-}
-
-/// Upper limits of a supply's setpoints and of its OPP.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Limits {
-    pub voltage: f64,
-    pub current: f64,
-    pub power: f64,
-}
-
-/// What a supply reported last, in one shape for both.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SupplyData {
-    pub output_on: bool,
-    pub voltage: f64,
-    pub current: f64,
-    pub power: f64,
-    /// Reported setpoints and protection values, by `SupplyField::index`.
-    pub values: [f64; 5],
-    pub presets: [(f64, f64); 6],
-    /// Labels of the active protection trips; empty: OK.
-    pub trips: Vec<String>,
-    /// `None` on the HM310T, whose snapshot has no regulation mode.
-    pub regulation: Option<Regulation>,
-    pub limits: Limits,
-}
-
+/// Today's page reads the snapshots through these; each fills every field the
+/// way its driver's `supply_data` does.
 impl SupplyData {
-    pub(crate) fn value(&self, field: SupplyField) -> f64 {
-        self.values[field.index()]
-    }
-
-    fn from_hanmatek(snapshot: &HanmatekSnapshot) -> Self {
+    pub(crate) fn from_hanmatek(snapshot: &HanmatekSnapshot) -> Self {
         Self {
             output_on: snapshot.output_enabled,
             voltage: f64::from(snapshot.voltage_display),
@@ -183,7 +97,9 @@ impl SupplyData {
             .map(f64::from),
             presets: snapshot
                 .presets
-                .map(|preset| (f64::from(preset.voltage), f64::from(preset.current))),
+                .iter()
+                .map(|preset| (f64::from(preset.voltage), f64::from(preset.current)))
+                .collect(),
             trips: snapshot
                 .protection_status
                 .active_labels()
@@ -192,10 +108,17 @@ impl SupplyData {
                 .collect(),
             regulation: None,
             limits: supply_limits(SupplyKind::Hanmatek, None),
+            totals: None,
+            buzzer: snapshot.buzzer_enabled,
+            protection_values: Vec::new(),
+            device_values: vec![
+                snapshot.model_id.to_string(),
+                snapshot.communication_address.to_string(),
+            ],
         }
     }
 
-    fn from_fnirsi(snapshot: &FnirsiSnapshot) -> Self {
+    pub(crate) fn from_fnirsi(snapshot: &FnirsiSnapshot) -> Self {
         let trips = if snapshot.protection.is_ok() {
             Vec::new()
         } else {
@@ -221,67 +144,50 @@ impl SupplyData {
             .map(f64::from),
             presets: snapshot
                 .presets
-                .map(|preset| (f64::from(preset.voltage), f64::from(preset.current))),
+                .iter()
+                .map(|preset| (f64::from(preset.voltage), f64::from(preset.current)))
+                .collect(),
             trips,
             regulation: Some(regulation),
             limits: supply_limits(
                 SupplyKind::Fnirsi,
                 Some((snapshot.max_voltage, snapshot.max_current)),
             ),
+            totals: Some(Totals {
+                energy_wh: f64::from(snapshot.energy_wh),
+                charge_ah: f64::from(snapshot.capacity_ah),
+            }),
+            buzzer: None,
+            protection_values: vec![
+                format!("{:.0} \u{00B0}C", snapshot.otp),
+                format!("{:.1} V", snapshot.lvp),
+            ],
+            device_values: vec![
+                snapshot.model.clone(),
+                format!(
+                    "{:.1} V / {:.2} A",
+                    snapshot.max_voltage, snapshot.max_current
+                ),
+                format!("{:.2} V", snapshot.input_voltage),
+                format!("{:.1} \u{00B0}C", snapshot.temperature),
+                snapshot.brightness.to_string(),
+                snapshot.volume.to_string(),
+                if snapshot.metering_enabled {
+                    "ON"
+                } else {
+                    "OFF"
+                }
+                .to_string(),
+            ],
         }
-    }
-}
-
-/// One entry of a supply's history.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct SupplySample {
-    pub t: f64,
-    pub voltage: f64,
-    pub current: f64,
-    pub power: f64,
-}
-
-/// How far back a supply's history reaches, in seconds.
-pub(crate) const SUPPLY_HISTORY_SECS: f64 = 900.0;
-/// The most entries a supply's history keeps (deviation 20).
-pub(crate) const MAX_SUPPLY_HISTORY: usize = 3_600;
-
-/// Appends `sample`, then drops from the front what is older than 900 s before it or beyond the cap.
-pub(crate) fn push_sample(history: &mut VecDeque<SupplySample>, sample: SupplySample) {
-    history.push_back(sample);
-    let oldest = sample.t - SUPPLY_HISTORY_SECS;
-    while history.len() > MAX_SUPPLY_HISTORY
-        || history.front().is_some_and(|first| first.t < oldest)
-    {
-        history.pop_front();
     }
 }
 
 /// Deviation 16. `reported` is the IPS3608's (`max_voltage`, `max_current`); ignored for the HM310T.
 pub(crate) fn supply_limits(kind: SupplyKind, reported: Option<(f32, f32)>) -> Limits {
     match kind {
-        SupplyKind::Hanmatek => {
-            use hanmatek_driver::{CURRENT_LIMIT, VOLTAGE_LIMIT};
-            Limits {
-                voltage: f64::from(VOLTAGE_LIMIT),
-                current: f64::from(CURRENT_LIMIT),
-                power: f64::from(VOLTAGE_LIMIT * CURRENT_LIMIT),
-            }
-        }
-        SupplyKind::Fnirsi => {
-            use fnirsi_driver::{CURRENT_LIMIT, VOLTAGE_LIMIT};
-            // What the supply reports, but never more than the driver writes;
-            // a report of zero or not a number counts as none.
-            let limit = |reported: Option<f32>, driver: f32| match reported {
-                Some(value) if value.is_finite() && value > 0.0 => f64::from(value.min(driver)),
-                _ => f64::from(driver),
-            };
-            Limits {
-                voltage: limit(reported.map(|(voltage, _)| voltage), VOLTAGE_LIMIT),
-                current: limit(reported.map(|(_, current)| current), CURRENT_LIMIT),
-                power: f64::from(VOLTAGE_LIMIT * CURRENT_LIMIT),
-            }
-        }
+        SupplyKind::Hanmatek => kind.info().limits,
+        SupplyKind::Fnirsi => fnirsi::supply::limits(reported),
     }
 }
 
@@ -345,7 +251,7 @@ impl BenchControlApp {
                 let Some(value) = self.console.supplies[kind.index()].pending[field.index()] else {
                     continue;
                 };
-                let spec = values::field_spec(kind, field, data.limits);
+                let spec = kind.info().field_spec(field, data.limits);
                 match pending::check(value, data.value(field), now, &spec) {
                     Outcome::Keep => {
                         if let Pending::Sent { at, .. } = value {
@@ -523,35 +429,6 @@ mod tests {
             bench.frame();
             assert!(live(&bench, id), "{id}");
         }
-    }
-
-    #[test]
-    fn the_history_keeps_15_minutes_and_at_most_3600_entries() {
-        let sample = |t: f64| SupplySample {
-            t,
-            voltage: 12.0,
-            current: 0.5,
-            power: 6.0,
-        };
-        let mut history = VecDeque::new();
-        for step in 0..=4000 {
-            push_sample(&mut history, sample(f64::from(step) * 0.5)); // 0 to 2000 s
-        }
-        assert_eq!(history.len(), 1801);
-        assert_eq!(
-            (history.front().unwrap().t, history.back().unwrap().t),
-            (1100.0, 2000.0)
-        );
-
-        let mut fast = VecDeque::new();
-        for step in 0..5000 {
-            push_sample(&mut fast, sample(f64::from(step) * 0.125)); // 625 s, eight a second
-        }
-        assert_eq!(fast.len(), MAX_SUPPLY_HISTORY);
-        assert_eq!(
-            (fast.front().unwrap().t, fast.back().unwrap().t),
-            (175.0, 624.875)
-        );
     }
 
     #[test]

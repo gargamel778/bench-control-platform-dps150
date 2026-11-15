@@ -10,7 +10,8 @@ use egui_material_icons::icons::ICON_SAVE;
 
 use super::{NOT_CONNECTED, ui_of};
 use crate::app::BenchControlApp;
-use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind};
+use crate::app::supplies::SupplyKind;
+use crate::kinds::supply::{SupplyAction, SupplyField};
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_SEMIBOLD, palette};

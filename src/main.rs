@@ -1,6 +1,7 @@
 mod app;
 mod core;
 mod devices;
+mod kinds;
 mod protocol;
 mod transport;
 mod ui;

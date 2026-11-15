@@ -11,10 +11,11 @@ use eframe::egui::{
 
 use super::layout::{self, Size};
 use super::setpoint;
-use super::values::{self, field_spec};
+use super::values;
 use super::{NOT_CONNECTED, ui_of};
 use crate::app::BenchControlApp;
-use crate::app::supplies::{Regulation, SupplyAction, SupplyData, SupplyField, SupplyKind};
+use crate::app::supplies::SupplyKind;
+use crate::kinds::supply::{Regulation, SupplyAction, SupplyData, SupplyField};
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, DigitSlot, tip};
 use crate::ui::console::format::reading;
@@ -215,7 +216,7 @@ pub fn model(app: &BenchControlApp, kind: SupplyKind) -> ReadoutsModel {
 
 /// "OVP 13.00 V": the protection value `field` with the decimals of its field.
 fn scale(kind: SupplyKind, data: &SupplyData, field: SupplyField) -> String {
-    let spec = field_spec(kind, field, data.limits);
+    let spec = kind.info().field_spec(field, data.limits);
     format!(
         "{} {}",
         field.label(),

@@ -33,6 +33,7 @@ use crate::devices::rigol::model::{
     step_trigger_level,
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
+use crate::kinds::supply::SupplySample;
 use crate::transport::hid::HidDeviceSummary;
 use crate::ui;
 
@@ -185,7 +186,7 @@ pub struct BenchControlApp {
     /// By `SupplyKind::index`: a snapshot arrived since this supply last connected.
     pub(crate) supply_fresh: [bool; 2],
     /// By `SupplyKind::index`: the last 15 minutes of readings, oldest first, for the trend.
-    pub(crate) supply_history: [VecDeque<supplies::SupplySample>; 2],
+    pub(crate) supply_history: [VecDeque<SupplySample>; 2],
     // FNIRSI FNB58
     pub(crate) fnb58_runtime: Fnb58RuntimeHandle,
     pub(crate) fnb58_connection: ConnectionState,

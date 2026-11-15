@@ -5,7 +5,10 @@
 Bench power supply over a USB serial port with Modbus RTU. The driver is
 `HanmatekHm310t` in `src/devices/hanmatek/driver.rs`; it uses the Modbus
 client `src/protocol/modbus.rs` on the serial transport
-`src/transport/serial.rs`. How the page works is in the
+`src/transport/serial.rs`. `Hm310tSupply` in `src/devices/hanmatek/supply.rs`
+puts it behind the supply contract `SupplyDriver` of `src/kinds/supply/`,
+with the model, buzzer and presets of the last full read; the worker in
+`runtime.rs` still calls the driver itself. How the page works is in the
 [manual](../manual/supplies.md).
 
 ## Status

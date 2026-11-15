@@ -45,8 +45,9 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 | Folder | Contents |
 |---|---|
 | `src/transport/` | `tcp.rs` (`TcpConnection`), `serial.rs` (`SerialTransport`, the `Transport` trait, `open_port`), `hid.rs` (`HidPort`, the `ReportPort` trait) |
-| `src/protocol/` | `scpi.rs` (`ScpiClient`), `modbus.rs` (`ModbusClient`, `FakeTransport` in test builds), `fnirsi.rs` (IPS3608 frames), `fnb58.rs` (FNB58 reports) |
-| `src/devices/` | a folder per instrument (`rigol`, `hanmatek`, `fnirsi` is the IPS3608, `fnb58`): `model.rs`, `driver.rs`, `runtime.rs` (its worker thread); the FNB58 also has `recorder.rs` |
+| `src/protocol/` | `scpi.rs` (`ScpiClient`), `modbus.rs` (`ModbusClient`; `FakeTransport` and `FakeModbusDevice` in test builds), `fnirsi.rs` (IPS3608 frames), `fnb58.rs` (FNB58 reports) |
+| `src/devices/` | a folder per instrument (`rigol`, `hanmatek`, `fnirsi` is the IPS3608, `fnb58`): `model.rs`, `driver.rs`, `runtime.rs` (its worker thread); the two supplies also have `supply.rs` (`INFO`, `connect`, the driver behind the supply contract), the FNB58 `recorder.rs` |
+| `src/kinds/` | `supply/`: the supply kind; `mod.rs` the contract `SupplyDriver`, `model.rs` `SupplyInfo`, `SupplyData` and the other shared types |
 | `src/app/` | `mod.rs`: the state `BenchControlApp`, the commands to the workers, the event draining, the settings save; `supplies.rs` (`SupplyKind`), `demo.rs`, `capture.rs`, `consoles.rs` |
 | `src/ui/console/` | the pages (`scope/`, `supply/`, `meter/`, `logs.rs`), `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`, helpers; `testing.rs` in test builds |
 | `src/core/` | `settings.rs` (`settings.toml`), `logging.rs` (`LogStore`), `types.rs` (`AppTab`, `ConnectionState`) |
@@ -79,17 +80,17 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   IPS3608 test refuses to run with the output on and restores the voltage it nudges; the two FNB58
   tests only read from the meter. Never run `--ignored` without the instrument and its owner; the
   commands are in [the manual](docs/manual/README.md#hardware-tests).
-- Tests reach neither the real settings nor the save dialog: test builds keep `settings.toml` under
-  the temporary directory; a test answers the dialog with `save_file_answer`, and a test build that
-  would open it panics.
+- Tests reach neither the real settings nor the save dialog: test builds keep `settings.toml` in the
+  temporary directory; a test answers the dialog with `save_file_answer`, else opening it panics.
 - Start the app only in demo mode. A normal start loads the user's `settings.toml`, saves it when
   a setting changes, and starts the four workers.
 
 ## Reuse before you write
-- Transports: `Transport` (`src/transport/serial.rs`) with `FakeTransport`
-  (`src/protocol/modbus.rs`, test builds); `open_port` for a raw serial port; `ReportPort`
-  (`src/transport/hid.rs`); `TcpConnection` (`src/transport/tcp.rs`). The IPS3608 and FNB58 driver
-  tests have fake ports of their own; a Rigol driver test talks to a fake scope on a local TCP port.
+- Transports: `Transport` (`src/transport/serial.rs`) with `FakeTransport` and the register map
+  `FakeModbusDevice` (`src/protocol/modbus.rs`, test builds); `open_port` for a raw serial port;
+  `ReportPort` (`src/transport/hid.rs`); `TcpConnection` (`src/transport/tcp.rs`). The IPS3608 tests
+  share `FakePort` (`devices::fnirsi::fake`), the FNB58 driver tests have their own; a Rigol driver
+  test talks to a fake scope on a local TCP port.
 - Protocol clients: `ScpiClient` (`src/protocol/scpi.rs`), `ModbusClient` (`src/protocol/modbus.rs`).
 - Controls (`src/ui/console/controls.rs`): `button`, `switch`, `toggle`, `stepper`, `value_field`,
   `dropdown`, `segmented`, `tabs`, `menu` and more. Widgets (`src/ui/console/widgets.rs`): `chip`,
@@ -98,7 +99,7 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   `src/ui/console/axis.rs`: value axes of trends; `src/ui/console/plotting.rs`: the trend plots.
 - `src/ui/console/arming.rs`: the click hold and the two-click arming of an action without undo.
 - The supply page: `supply::show(app, ctx, kind)` serves every `SupplyKind` (`src/app/supplies.rs`:
-  name, limits, `SupplyData`, a command per `SupplyAction`).
+  name, `info()`, its data, a command per `SupplyAction`); its driver implements `SupplyDriver`.
 - `src/ui/console/testing.rs`: `Bench` runs the whole app on a page without a window; a test clicks
   a control by its name and reads what went to a worker.
 
@@ -117,7 +118,7 @@ rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src |
 | `src/core/types.rs` | its page, `AppTab::Fnirsi` |
 | `src/core/settings.rs` | the keys `fnirsi_port` and `fnirsi_timeout_ms` |
 | `src/app/mod.rs` | handle, connection, ports, snapshot; spawn or idle handle; `connect_fnirsi` and the other commands; its events |
-| `src/app/supplies.rs` | `SupplyKind::Fnirsi`: name, limits from the driver, `SupplyData::from_fnirsi`, a `FnirsiCommand` per `SupplyAction` |
+| `src/app/supplies.rs` | `SupplyKind::Fnirsi`: name, `info()` (`fnirsi::INFO`), its limits rule, `SupplyData::from_fnirsi`, a `FnirsiCommand` per `SupplyAction` |
 | `src/app/capture.rs` | `BCP_TAB=fnirsi` |
 | `src/app/demo.rs` | its demo data and states |
 | `src/devices/mod.rs`, `src/protocol/mod.rs` | `pub mod fnirsi;`; in devices also `TransportKind::SerialFnirsi` and its entry in `supported_devices()`, which no code calls |
@@ -126,10 +127,9 @@ rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src |
 | `src/ui/console/supply/readouts.rs` | the CV and CC lamps, energy and charge |
 | `src/ui/console/supply/side.rs` | OTP and LVP, its Device rows, the port and timeout fields |
 | `src/ui/console/supply/header.rs` | the header without data, the saved port |
-| `src/ui/console/supply/values.rs` | the steps and decimals of its OCP and OPP |
 | `src/ui/console/supply/mod.rs` | the module comment, and tests |
 | `src/ui/console/testing.rs` | the test bench's handle and events (test builds) |
-| `src/ui/console/meter/mod.rs`, `src/ui/console/scope/mod.rs`, `src/ui/console/supply/memory.rs`, `src/ui/console/supply/setpoint.rs`, `src/ui/console/supply/trend.rs` | tests only |
+| `src/ui/console/meter/mod.rs`, `src/ui/console/scope/mod.rs`, `src/ui/console/supply/trend.rs` | tests only |
 
 A device of another kind also needs a page of its own: `src/ui/console/mod.rs` picks the page by
 `AppTab`. Then the docs: its row in the README table, its page in `docs/devices/`, the manual and

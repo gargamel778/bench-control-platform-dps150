@@ -13,15 +13,16 @@ pub mod values;
 use eframe::egui::{self, Context, Event, Frame, Key};
 
 use crate::app::BenchControlApp;
-use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind, supply_limits};
+use crate::app::supplies::{SupplyKind, supply_limits};
 use crate::core::types::ConnectionState;
+use crate::kinds::supply::{FieldSpec, SupplyAction, SupplyField};
 use crate::ui::console::controls::Edit;
 use crate::ui::console::theme::palette;
 use crate::ui::console::widgets::{self, Edges, region};
 // The page's modules take these through `super::`.
 use crate::ui::console::widgets::{NOT_CONNECTED, paint_from};
 use pending::Pending;
-use values::{FieldSpec, StepSize, field_spec};
+use values::StepSize;
 
 /// Session state of one supply page. Not saved. Later tasks add fields.
 #[derive(Debug, Default)]
@@ -186,7 +187,7 @@ pub(crate) fn spec_of(app: &BenchControlApp, kind: SupplyKind, field: SupplyFiel
     let limits = app
         .supply_data(kind)
         .map_or_else(|| supply_limits(kind, None), |data| data.limits);
-    field_spec(kind, field, limits)
+    kind.info().field_spec(field, limits)
 }
 
 fn ui_of(app: &mut BenchControlApp, kind: SupplyKind) -> &mut SupplyUi {
@@ -253,7 +254,7 @@ pub(crate) fn step_field(
     let Some(data) = app.supply_data(kind) else {
         return;
     };
-    let spec = field_spec(kind, field, data.limits);
+    let spec = kind.info().field_spec(field, data.limits);
     let ui = ui_of(app, kind);
     let slot = &mut ui.pending[field.index()];
     *slot = pending::step(*slot, data.value(field), steps, size, &spec);
@@ -310,9 +311,9 @@ mod tests {
     use super::values::StepSize;
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::supplies::SupplyField;
     use crate::core::logging::LogLevel;
     use crate::core::types::{AppTab, ConnectionState};
+    use crate::kinds::supply::SupplyField;
     use crate::ui::console::controls;
     use crate::ui::console::testing::{
         Bench, Driver, HM, IPS, REAL_SUPPLIES, SIZES, focused, kind_of, supply_benches, supply_ids,

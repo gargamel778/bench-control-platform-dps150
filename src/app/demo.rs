@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
 
 use super::capture::{DemoState, DemoVariant};
-use super::supplies::{SupplyField, SupplyKind, SupplySample};
+use super::supplies::SupplyKind;
 use super::{BenchControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
 use crate::core::logging::LogLevel;
 use crate::core::types::ConnectionState;
@@ -21,6 +21,7 @@ use crate::devices::rigol::model::{
     RigolSnapshot, RigolWaveform, RunState, TimebaseSnapshot, TriggerSlope, TriggerSnapshot,
     TriggerSource, TriggerSweep, default_measurement_slots,
 };
+use crate::kinds::supply::{SupplyField, SupplySample};
 use crate::transport::hid::HidDeviceSummary;
 use crate::ui::console::scope::InspectorTab;
 use crate::ui::console::supply::pending::Pending;
@@ -835,9 +836,9 @@ fn apply_wide(app: &mut BenchControlApp) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::supplies::Regulation;
     use crate::devices::fnirsi::model::RegulationMode;
     use crate::devices::rigol::model::RunState;
+    use crate::kinds::supply::Regulation;
     use crate::ui::console::testing::{Bench, HM, IPS, kind_of, supply_ids};
 
     /// The app in demo mode with all instruments connected and `states` applied.

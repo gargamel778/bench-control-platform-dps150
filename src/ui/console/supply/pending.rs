@@ -2,7 +2,8 @@
 //! is stepped but not sent, or sent but not reported back yet. Pure; the time
 //! is egui's clock (deviation 21).
 
-use super::values::{FieldSpec, StepSize, same, stepped};
+use super::values::{StepSize, same, stepped};
+use crate::kinds::supply::FieldSpec;
 
 /// A value of a field that the supply has not confirmed.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -77,18 +78,16 @@ pub fn check(pending: Pending, reported: f64, now: f64, spec: &FieldSpec) -> Out
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::supplies::{SupplyField, supply_limits};
-    use crate::ui::console::supply::values::field_spec;
+    use crate::app::supplies::supply_limits;
+    use crate::kinds::supply::SupplyField;
     use crate::ui::console::testing::{HM, kind_of};
 
     #[test]
     fn a_step_is_pending_a_step_back_is_not_and_a_sent_value_waits_3_s() {
         use StepSize::Normal;
-        let v = field_spec(
-            kind_of(HM),
-            SupplyField::Voltage,
-            supply_limits(kind_of(HM), None),
-        );
+        let v = kind_of(HM)
+            .info()
+            .field_spec(SupplyField::Voltage, supply_limits(kind_of(HM), None));
         assert_eq!(shown(None, 12.0), (12.0, false));
 
         let one = step(None, 12.0, 1, Normal, &v);

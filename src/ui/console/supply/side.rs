@@ -7,8 +7,9 @@ use eframe::egui::{
 use super::setpoint;
 use super::{NOT_CONNECTED, connect_or_disconnect, header, paint_from};
 use crate::app::BenchControlApp;
-use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind};
+use crate::app::supplies::SupplyKind;
 use crate::devices::fnirsi::model::FnirsiSnapshot;
+use crate::kinds::supply::{SupplyAction, SupplyField};
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, MONO, UI, UI_SEMIBOLD, palette};
 use crate::ui::console::widgets::{
@@ -440,7 +441,7 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::supplies::SupplyField;
+    use crate::kinds::supply::SupplyField;
     use crate::ui::console::controls;
     use crate::ui::console::supply::pending::Pending;
     use crate::ui::console::supply::setpoint::row_model;

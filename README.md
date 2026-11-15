@@ -128,11 +128,12 @@ The tab bar with mixed states: a disconnected, a failed and a missing instrument
 
 ## How it is built
 
-Rust 2024 with eframe and egui 0.31, drawn with wgpu. Six layers:
+Rust 2024 with eframe and egui 0.31, drawn with wgpu. Seven layers:
 
 - `src/transport/`: TCP, serial ports and USB HID.
 - `src/protocol/`: SCPI, Modbus RTU and the two FNIRSI formats.
 - `src/devices/<device>/`: model, driver and worker thread of each instrument.
+- `src/kinds/`: the supply contract, which both supply drivers implement.
 - `src/app/`: the app state, the commands to the workers, demo mode.
 - `src/ui/console/`: the pages, the tab bar, the status bar, the theme.
 - `src/core/`: the settings file, the log and shared types.
