@@ -59,13 +59,15 @@ pub struct Readout {
     pub dim: bool,
     /// A supply with a regulation mode only: ("CV" or "CC", lit).
     pub lamp: Option<(&'static str, bool)>,
-    /// `values::headroom` of the measured value in the protection value.
+    /// `values::headroom` of the measured value in the protection value, or in the limit of the
+    /// quantity for a supply that lacks the protection field.
     pub fill: f32,
     /// Where the setpoint sits in the bar, 0 to 1; none for power or without data.
     pub tick: Option<f32>,
     /// The current bar while the supply limits the current (CC).
     pub amber: bool,
-    /// "OVP 13.00 V", "OCP 2.50 A", "OPP 60.00 W"; empty without data.
+    /// "OVP 13.00 V", "OCP 2.50 A", "OPP 60.00 W"; "max 30 V" for a supply that lacks the
+    /// protection field; empty without data.
     pub scale: String,
 }
 
@@ -121,11 +123,12 @@ pub(crate) fn model(supply: &SupplyInstrument) -> ReadoutsModel {
             scale: String::new(),
         };
         if let Some(data) = &data {
+            let top = bar_top(info, data, measure.protection);
             readout.digits = reading(measure.measured, measure.decimals);
-            readout.fill = values::headroom(measure.measured, data.value(measure.protection));
-            readout.tick = measure.setpoint.map(|setpoint| {
-                values::headroom(data.value(setpoint), data.value(measure.protection))
-            });
+            readout.fill = values::headroom(measure.measured, top);
+            readout.tick = measure
+                .setpoint
+                .map(|setpoint| values::headroom(data.value(setpoint), top));
             readout.scale = scale(info, data, measure.protection);
         }
         readout
@@ -209,9 +212,23 @@ pub(crate) fn model(supply: &SupplyInstrument) -> ReadoutsModel {
     }
 }
 
-/// "OVP 13.00 V": the protection value `field` with the decimals of its field.
+/// What a bar fills up to: the protection value `field`, or the limit of its quantity that the
+/// data reports for a supply that lacks the field.
+fn bar_top(info: &SupplyInfo, data: &SupplyData, field: SupplyField) -> f64 {
+    if info.has(field) {
+        data.value(field)
+    } else {
+        info.field_spec(field, data.limits).max
+    }
+}
+
+/// "OVP 13.00 V": the protection value `field` with the decimals of its field; "max 30 V", the
+/// limit of its quantity as the header writes it, for a supply that lacks the field.
 fn scale(info: &SupplyInfo, data: &SupplyData, field: SupplyField) -> String {
     let spec = info.field_spec(field, data.limits);
+    if !info.has(field) {
+        return format!("max {} {}", values::plain(spec.max, 2), spec.unit);
+    }
     format!(
         "{} {}",
         field.label(),
@@ -532,8 +549,8 @@ mod tests {
     use crate::app::capture::DemoState;
     use crate::ui::console::supply::layout;
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_PSU, assert_region_fits, supply_benches,
-        supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PSU, assert_region_fits,
+        supply_benches, supply_ids,
     };
 
     fn model_of(id: &str, states: &[DemoState]) -> ReadoutsModel {
@@ -593,6 +610,34 @@ mod tests {
                 ("Charge", "0.4213 Ah".to_string())
             ]
         );
+    }
+
+    #[test]
+    fn a_bar_whose_protection_field_the_supply_lacks_reaches_up_to_the_limit() {
+        // The bare supply lacks OVP and OPP and has OCP: 12 V set and measured, 1 A limit, 0.5 A
+        // measured, OCP 1.5 A, 6 W; it reports the limits 30 V, 5 A and 150 W.
+        let id = TEST_BARE.id;
+        let mut bench = Bench::with_extra(&TEST_BARE, [1440.0, 900.0], &[]);
+        let bare = model(bench.inst(id));
+        let volts = &bare.voltage;
+        assert_eq!(volts.scale, "max 30 V");
+        assert!(close(volts.fill, 12.0 / 30.0), "{}", volts.fill);
+        assert!(close(volts.tick.unwrap(), 12.0 / 30.0));
+        assert_eq!(bare.power.scale, "max 150 W");
+        assert!(close(bare.power.fill, 6.0 / 150.0), "{}", bare.power.fill);
+        assert_eq!(bare.power.tick, None);
+        // The OCP it has scales its bar as on every other supply.
+        assert_eq!(bare.current.scale, "OCP 1.500 A");
+        assert!(close(bare.current.fill, 0.5 / 1.5), "{}", bare.current.fill);
+        assert!(close(bare.current.tick.unwrap(), 1.0 / 1.5));
+
+        // The limit is the one the data reports.
+        bench.inst_mut(id).data.as_mut().unwrap().limits.voltage = 24.5;
+        let bare = model(bench.inst(id));
+        let volts = &bare.voltage;
+        assert_eq!(volts.scale, "max 24.5 V");
+        assert!(close(volts.fill, 12.0 / 24.5), "{}", volts.fill);
+        assert!(close(volts.tick.unwrap(), 12.0 / 24.5));
     }
 
     #[test]

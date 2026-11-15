@@ -5,6 +5,19 @@
 
 - The version is 0.7.0, was 0.6.0.
 
+### Supplies that lack a part
+
+- A supply's contract (`SupplyInfo`) can say that the supply lacks OVP, OCP
+  or OPP (`missing`), memory slots (`slots` 0) or a protection status
+  (`has_trips`). Its page keeps everything in its place: a missing
+  protection field keeps its row with "not available" in place of the
+  stepper and its readout's bar goes up to the supply's limit (`max 30 V`
+  under the digits), a supply without slots shows "not available" in the
+  memory strip, and one without a protection status shows no protection
+  chip.
+  Nothing is sent for a field or a slot the supply lacks. No supply of the
+  list lacks anything, so their pages stay as they were.
+
 ### Merge requests for an instrument
 
 - The guides say that the project is on its way to 1.0 and that a merge

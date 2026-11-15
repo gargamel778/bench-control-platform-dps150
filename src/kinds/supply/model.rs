@@ -276,13 +276,18 @@ pub struct SupplyInfo {
     pub limits_reported: bool,
     /// By `SupplyField::index`.
     pub fields: [FieldFormat; 5],
+    /// The protection fields the supply lacks, only OVP, OCP and OPP: voltage and current every
+    /// supply has. The page keeps their rows and shows "not available"; nothing is sent for them.
+    pub missing: &'static [SupplyField],
     /// Of the measured voltage, current and power.
     pub readout_decimals: [usize; 3],
-    /// At most `MAX_SLOTS`.
+    /// At most `MAX_SLOTS`; 0 for a supply without memory.
     pub slots: usize,
     pub has_regulation: bool,
     pub has_totals: bool,
     pub has_buzzer: bool,
+    /// The supply reports protection trips; without, the page shows no protection chip.
+    pub has_trips: bool,
     pub protection_rows: &'static [&'static str],
     pub device_rows: &'static [InfoRow],
     pub connection: &'static [Param],
@@ -295,6 +300,11 @@ pub struct SupplyInfo {
 }
 
 impl SupplyInfo {
+    /// The supply has `field`: it is not one of `missing`.
+    pub fn has(&self, field: SupplyField) -> bool {
+        !self.missing.contains(&field)
+    }
+
     /// The field's format, with the limit of its quantity as `max`.
     pub fn field_spec(&self, field: SupplyField, limits: Limits) -> FieldSpec {
         let format = self.fields[field.index()];
@@ -341,8 +351,8 @@ mod tests {
 
     use super::*;
 
-    /// A made-up supply: a format of its own per field, two numbers, and limits other than the
-    /// ones a test passes.
+    /// A made-up supply: a format of its own per field, no OPP, two numbers, and limits other than
+    /// the ones a test passes.
     const MADE_UP: SupplyInfo = SupplyInfo {
         limits: Limits {
             voltage: 60.0,
@@ -377,11 +387,13 @@ mod tests {
                 decimals: 0,
             },
         ],
+        missing: &[SupplyField::Opp],
         readout_decimals: [1, 2, 3],
         slots: 2,
         has_regulation: false,
         has_totals: false,
         has_buzzer: false,
+        has_trips: false,
         protection_rows: &[],
         device_rows: &[],
         connection: &[
@@ -447,6 +459,26 @@ mod tests {
             assert_eq!(MADE_UP.field_spec(field, limits), expected, "{field:?}");
             assert_eq!(field.unit(), unit, "{field:?}");
         }
+    }
+
+    #[test]
+    fn a_supply_has_every_field_but_the_missing_ones() {
+        use SupplyField::*;
+        for (field, has) in [
+            (Voltage, true),
+            (Current, true),
+            (Ovp, true),
+            (Ocp, true),
+            (Opp, false),
+        ] {
+            assert_eq!(MADE_UP.has(field), has, "{field:?}");
+        }
+        let lacks_nothing = SupplyInfo {
+            missing: &[],
+            ..MADE_UP
+        };
+        let has = |field| lacks_nothing.has(field);
+        assert!(SupplyField::ALL.into_iter().all(has));
     }
 
     #[test]

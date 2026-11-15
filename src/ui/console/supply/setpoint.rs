@@ -21,7 +21,7 @@ const STEPPER_SIDE: f32 = 22.0;
 /// Width of the apply and of the discard button.
 const BUTTON: f32 = 22.0;
 /// Between the label slot and the stepper.
-const LABEL_GAP: f32 = 8.0;
+pub(super) const LABEL_GAP: f32 = 8.0;
 /// Between the stepper and the apply button.
 const APPLY_GAP: f32 = 6.0;
 /// Between the apply and the discard button.

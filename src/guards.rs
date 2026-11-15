@@ -7,8 +7,9 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use crate::devices::{DeviceEntry, STARTER, devices, find};
-use crate::kinds::supply::{MAX_SLOTS, ParamKind};
+use crate::devices::{DeviceEntry, STARTER, SupplyEntry, devices, find};
+use crate::kinds::supply::{MAX_SLOTS, ParamKind, SupplyField, SupplyInfo};
+use crate::ui::console::testing::TEST_BARE;
 
 /// The checkout, the folder of `Cargo.toml`.
 fn root() -> &'static Path {
@@ -525,70 +526,141 @@ fn ui_imports_neither_protocol_nor_transport_but_the_meter_page() {
 }
 
 #[test]
+fn the_contract_check_takes_what_a_supply_lacks() {
+    let Some(bare) = TEST_BARE.kind.supply() else {
+        panic!("{} is no supply", TEST_BARE.id);
+    };
+    let id = TEST_BARE.id;
+    assert_eq!(contract_problems(id, bare), Vec::<String>::new());
+
+    // The bare supply's info with `missing` in place of its own.
+    let lacking = |missing: &'static [SupplyField]| -> &'static SupplyInfo {
+        Box::leak(Box::new(SupplyInfo {
+            missing,
+            ..*bare.info
+        }))
+    };
+    let without_voltage = SupplyEntry {
+        info: lacking(&[SupplyField::Voltage]),
+        ..*bare
+    };
+    let opp_twice = SupplyEntry {
+        info: lacking(&[SupplyField::Opp, SupplyField::Opp]),
+        ..*bare
+    };
+    // A supply without trips whose demo has a trip state.
+    let tripping = SupplyEntry {
+        demo: || {
+            let bare = TEST_BARE.kind.supply().expect("a supply");
+            let mut demo = (bare.demo)();
+            demo.trip = vec!["OVP".to_string()];
+            demo
+        },
+        ..*bare
+    };
+    for (what, entry) in [
+        ("without voltage", without_voltage),
+        ("OPP twice", opp_twice),
+        ("a trip without trips", tripping),
+    ] {
+        let problems = contract_problems(id, &entry);
+        assert_eq!(problems.len(), 1, "{what}: {problems:?}");
+        assert!(
+            problems[0].starts_with("test-bare: "),
+            "{what}: {problems:?}"
+        );
+    }
+}
+
+/// What is wrong with the supply `supply` of the id `id`, one line each: its slots against the
+/// page's tiles, the fields it lacks, its connection parameters, and its demo against its
+/// `SupplyInfo` (the presets against its slots, a trip state without trips, the rows' values).
+pub(crate) fn contract_problems(id: &str, supply: &SupplyEntry) -> Vec<String> {
+    let info = supply.info;
+    let mut wrong = Vec::new();
+    if info.slots > MAX_SLOTS {
+        let slots = info.slots;
+        wrong.push(format!(
+            "{id}: {slots} slots, the page has {MAX_SLOTS} tiles"
+        ));
+    }
+    // Only OVP, OCP and OPP may be missing, each once: voltage and current every supply has.
+    for (index, field) in info.missing.iter().enumerate() {
+        let label = field.label();
+        if matches!(field, SupplyField::Voltage | SupplyField::Current) {
+            wrong.push(format!("{id}: lacks the {label}, which every supply has"));
+        } else if info.missing[..index].contains(field) {
+            wrong.push(format!("{id}: lacks the {label} twice"));
+        }
+    }
+    let mut keys = BTreeSet::new();
+    for (index, param) in info.connection.iter().enumerate() {
+        let key = param.key;
+        if !keys.insert(key) {
+            wrong.push(format!("{id}: the key {key} twice"));
+        }
+        // The settings keep the port under `port`; nothing else may take that key.
+        if (param.kind == ParamKind::Port) != (key == "port") {
+            wrong.push(format!(
+                "{id}: {key}: `port` is the key of the port and only its"
+            ));
+        }
+        // The page draws one number beside the number before it, in that one's row.
+        if param.beside {
+            match index.checked_sub(1).map(|before| &info.connection[before]) {
+                None => wrong.push(format!("{id}: {key} is beside, but the first")),
+                Some(before) if before.kind == ParamKind::Port => {
+                    wrong.push(format!("{id}: {key} is beside the port"));
+                }
+                Some(before) if before.beside => {
+                    let other = before.key;
+                    wrong.push(format!("{id}: {key} is beside {other}, itself beside"));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    let demo = (supply.demo)();
+    if !info.has_trips && !demo.trip.is_empty() {
+        let trip = &demo.trip;
+        wrong.push(format!(
+            "{id}: the demo trips {trip:?}, but the supply has no trips"
+        ));
+    }
+    for (what, data) in [("data", &demo.data), ("wide data", &demo.wide)] {
+        for (values, has, rows) in [
+            ("presets", data.presets.len(), info.slots),
+            (
+                "protection values",
+                data.protection_values.len(),
+                info.protection_rows.len(),
+            ),
+            (
+                "device values",
+                data.device_values.len(),
+                info.device_rows.len(),
+            ),
+        ] {
+            if has != rows {
+                wrong.push(format!(
+                    "{id}: the demo's {what} has {has} {values}, not {rows}"
+                ));
+            }
+        }
+    }
+    wrong
+}
+
+#[test]
 fn every_supply_entry_passes_the_contract_checks() {
     let supplies: Vec<_> = devices()
         .iter()
         .filter_map(|entry| Some((entry.id, entry.kind.supply()?)))
         .collect();
     assert!(!supplies.is_empty(), "the list has no supply");
-    let mut wrong = Vec::new();
-    for (id, supply) in supplies {
-        let info = supply.info;
-        if info.slots > MAX_SLOTS {
-            let slots = info.slots;
-            wrong.push(format!(
-                "{id}: {slots} slots, the page has {MAX_SLOTS} tiles"
-            ));
-        }
-        let mut keys = BTreeSet::new();
-        for (index, param) in info.connection.iter().enumerate() {
-            let key = param.key;
-            if !keys.insert(key) {
-                wrong.push(format!("{id}: the key {key} twice"));
-            }
-            // The settings keep the port under `port`; nothing else may take that key.
-            if (param.kind == ParamKind::Port) != (key == "port") {
-                wrong.push(format!(
-                    "{id}: {key}: `port` is the key of the port and only its"
-                ));
-            }
-            // The page draws one number beside the number before it, in that one's row.
-            if param.beside {
-                match index.checked_sub(1).map(|before| &info.connection[before]) {
-                    None => wrong.push(format!("{id}: {key} is beside, but the first")),
-                    Some(before) if before.kind == ParamKind::Port => {
-                        wrong.push(format!("{id}: {key} is beside the port"));
-                    }
-                    Some(before) if before.beside => {
-                        let other = before.key;
-                        wrong.push(format!("{id}: {key} is beside {other}, itself beside"));
-                    }
-                    Some(_) => {}
-                }
-            }
-        }
-        let demo = (supply.demo)();
-        for (what, data) in [("data", &demo.data), ("wide data", &demo.wide)] {
-            for (values, has, rows) in [
-                ("presets", data.presets.len(), info.slots),
-                (
-                    "protection values",
-                    data.protection_values.len(),
-                    info.protection_rows.len(),
-                ),
-                (
-                    "device values",
-                    data.device_values.len(),
-                    info.device_rows.len(),
-                ),
-            ] {
-                if has != rows {
-                    wrong.push(format!(
-                        "{id}: the demo's {what} has {has} {values}, not {rows}"
-                    ));
-                }
-            }
-        }
-    }
+    let wrong: Vec<String> = supplies
+        .into_iter()
+        .flat_map(|(id, supply)| contract_problems(id, supply))
+        .collect();
     assert!(wrong.is_empty(), "supply contract:\n{}", wrong.join("\n"));
 }

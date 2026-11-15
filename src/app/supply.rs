@@ -88,8 +88,11 @@ impl SupplyInstrument {
         self.info().field_spec(field, limits)
     }
 
-    /// Sends what `action` asks of the supply to its worker.
+    /// Sends what `action` asks of the supply to its worker; nothing for a field or a slot the
+    /// supply lacks.
     pub(crate) fn act(&mut self, shell: &mut Shell<'_>, action: SupplyAction) {
+        let info = self.info();
+        let lacks_slot = |slot: u8| usize::from(slot) >= info.slots;
         let command = match action {
             SupplyAction::ScanPorts => SupplyCommand::RefreshPorts,
             SupplyAction::Connect => {
@@ -103,11 +106,12 @@ impl SupplyInstrument {
             // included) as the `f32` they write (deviation 20).
             SupplyAction::Set(field, value) => {
                 let written = value as f32;
-                if !written.is_finite() || written.is_sign_negative() {
+                if !info.has(field) || !written.is_finite() || written.is_sign_negative() {
                     return;
                 }
                 SupplyCommand::Write(Write::Set(field, value))
             }
+            SupplyAction::Recall(slot) | SupplyAction::Store(slot) if lacks_slot(slot) => return,
             SupplyAction::Recall(slot) => SupplyCommand::Write(Write::Recall(slot)),
             // The set values of the data become the preset; nothing without data.
             SupplyAction::Store(slot) => {
@@ -121,9 +125,7 @@ impl SupplyInstrument {
                 })
             }
             // A supply without a buzzer the driver can switch gets nothing.
-            SupplyAction::Buzzer(on) if self.info().has_buzzer => {
-                SupplyCommand::Write(Write::Buzzer(on))
-            }
+            SupplyAction::Buzzer(on) if info.has_buzzer => SupplyCommand::Write(Write::Buzzer(on)),
             SupplyAction::Buzzer(_) => return,
         };
         self.handle.send(command);
@@ -167,7 +169,8 @@ impl SupplyInstrument {
     }
 
     /// Four values stepped one step below what it reports and not sent, the voltage the active
-    /// field; the OCP sent and not confirmed yet. Nothing without data.
+    /// field; the OCP sent and not confirmed yet. Nothing for a field the supply lacks, nothing
+    /// without data.
     fn apply_pending(&mut self) {
         let Some(data) = &self.data else {
             return;
@@ -176,18 +179,16 @@ impl SupplyInstrument {
             stepped(data.value(field), -1, StepSize::Normal, &self.spec(field))
         };
         let mut pending = [None; 5];
-        for field in [
-            SupplyField::Voltage,
-            SupplyField::Current,
-            SupplyField::Ovp,
-            SupplyField::Opp,
-        ] {
-            pending[field.index()] = Some(Pending::Edited(below(field)));
+        for field in SupplyField::ALL {
+            pending[field.index()] = match field {
+                _ if !self.info().has(field) => None,
+                SupplyField::Ocp => Some(Pending::Sent {
+                    value: below(field),
+                    at: 0.0,
+                }),
+                _ => Some(Pending::Edited(below(field))),
+            };
         }
-        pending[SupplyField::Ocp.index()] = Some(Pending::Sent {
-            value: below(SupplyField::Ocp),
-            at: 0.0,
-        });
         self.ui.pending = pending;
         self.ui.active = Some(SupplyField::Voltage);
     }
@@ -480,7 +481,7 @@ mod tests {
     use crate::devices::{find, fnirsi, hanmatek};
     use crate::kinds::supply::Regulation;
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_PSU, others, supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PSU, others, supply_ids,
     };
 
     /// Hands `action` to the supply `id` of `bench`, as the page does.
@@ -672,6 +673,44 @@ mod tests {
                 assert_eq!(bench.sent_to(other), Vec::<String>::new(), "{id}: {other}");
             }
         }
+    }
+
+    #[test]
+    fn nothing_is_sent_for_a_field_or_slot_the_supply_lacks() {
+        use SupplyAction::*;
+        let id = TEST_BARE.id;
+        let mut bench = Bench::with_extra(&TEST_BARE, [1440.0, 900.0], &[]);
+        assert!(bench.inst(id).live());
+        for action in [
+            Set(SupplyField::Opp, 10.0),
+            Set(SupplyField::Ovp, 5.0),
+            Store(0),
+            Recall(0),
+        ] {
+            act(&mut bench, id, action);
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{action:?}");
+        }
+        // The OCP it has goes out.
+        act(&mut bench, id, Set(SupplyField::Ocp, 1.0));
+        assert_eq!(bench.sent_to(id), ["SetOcp(1.0)"]);
+    }
+
+    #[test]
+    fn the_pending_state_leaves_missing_fields_alone() {
+        let id = TEST_BARE.id;
+        let bench = Bench::with_extra(&TEST_BARE, [1440.0, 900.0], &[DemoState::SupplyPending]);
+        let ui = &bench.inst(id).ui;
+        for field in [SupplyField::Ovp, SupplyField::Opp] {
+            assert_eq!(ui.pending[field.index()], None, "{field:?}");
+        }
+        // The fields it has are pending as on every other supply.
+        for field in [SupplyField::Voltage, SupplyField::Current] {
+            let edited = matches!(ui.pending[field.index()], Some(Pending::Edited(_)));
+            assert!(edited, "{field:?}");
+        }
+        let ocp = ui.pending[SupplyField::Ocp.index()];
+        assert!(matches!(ocp, Some(Pending::Sent { .. })), "{ocp:?}");
+        assert_eq!(ui.active, Some(SupplyField::Voltage));
     }
 
     #[test]

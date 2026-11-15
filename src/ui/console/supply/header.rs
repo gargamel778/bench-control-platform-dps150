@@ -43,7 +43,8 @@ pub struct HeaderModel {
     /// With data that has a regulation mode: CV (`Ok`), "CC, current limited" (`Warn`), "mode 7"
     /// (`Neutral`).
     pub mode: Option<Chip>,
-    /// With data: "Protection OK" (`Ok`) or the trip labels joined with " | " (`Bad`).
+    /// With data of a supply that has trips: "Protection OK" (`Ok`) or the trip labels joined
+    /// with " | " (`Bad`).
     pub protection: Option<Chip>,
     /// The supply's note (deviation 23): the hover text of the protection chips and the OPP label.
     pub note: Option<&'static str>,
@@ -85,7 +86,9 @@ pub(crate) fn model(supply: &SupplyInstrument) -> HeaderModel {
             Regulation::Cc => chip("CC, current limited", ChipKind::Warn),
             Regulation::Unknown(text) => chip(text, ChipKind::Neutral),
         });
-    let protection = live.as_ref().map(|data| {
+    // A supply without trips has no protection status to show.
+    let trips = live.as_ref().filter(|_| info.has_trips);
+    let protection = trips.map(|data| {
         if data.trips.is_empty() {
             chip("Protection OK", ChipKind::Ok)
         } else {
@@ -216,8 +219,8 @@ mod tests {
     use crate::app::capture::DemoState;
     use crate::ui::console::supply::tests::warnings;
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_PSU, assert_region_fits, supply_benches,
-        supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PSU, assert_region_fits,
+        supply_benches, supply_ids,
     };
 
     fn model_of(id: &str, states: &[DemoState]) -> HeaderModel {
@@ -333,6 +336,23 @@ mod tests {
             assert_eq!((header.mode, header.protection), (None, None), "{id}");
             assert!(!bench.shown("supply.header.mode"), "{id}");
             assert!(!bench.shown("supply.header.protection"), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_supply_without_trips_shows_no_protection_chip() {
+        for (entry, chips) in [(&TEST_PSU, true), (&TEST_BARE, false)] {
+            let id = entry.id;
+            let mut bench = Bench::with_extra(entry, [1440.0, 900.0], &[]);
+            assert!(bench.inst(id).live(), "{id}");
+            // A trip set by hand: a supply without trips never reports one.
+            bench.inst_mut(id).data.as_mut().unwrap().trips = vec!["OVP".to_string()];
+            bench.frame();
+            let expected = chips.then(|| chip("OVP", ChipKind::Bad)).flatten();
+            assert_eq!(model(bench.inst(id)).protection, expected, "{id}");
+            for name in ["supply.header.protection", "supply.side.protection"] {
+                assert_eq!(bench.shown(name), chips, "{id}: {name}");
+            }
         }
     }
 

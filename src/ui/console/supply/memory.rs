@@ -9,7 +9,7 @@ use eframe::egui::{
 };
 use egui_material_icons::icons::ICON_SAVE;
 
-use super::NOT_CONNECTED;
+use super::{NOT_CONNECTED, not_available};
 use crate::app::instrument::Shell;
 use crate::app::supply::SupplyInstrument;
 use crate::kinds::supply::{MAX_SLOTS, SupplyAction, SupplyField};
@@ -167,6 +167,7 @@ pub(crate) fn tiles(supply: &SupplyInstrument, now: f64) -> Vec<Tile> {
 
 /// The strip in `ui.max_rect()`: the section label, then the tiles, each one of `MAX_SLOTS` of one
 /// width from the left. A tile is `supply.memory.<n>`, its store button `supply.memory.<n>.store`.
+/// A supply without slots shows "not available" where the tiles start.
 pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
     let area = ui.max_rect();
     let now = ui.input(|input| input.time);
@@ -194,9 +195,13 @@ pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut 
     let left = label.right() + LABEL_GAP;
     let grid = MAX_SLOTS as f32;
     let width = ((row.right() - left - (grid - 1.0) * TILE_GAP) / grid).max(0.0);
+    let tiles = tiles(inst, now);
+    if tiles.is_empty() {
+        not_available(ui, Rect::from_x_y_ranges(left..=row.right(), row.y_range()));
+    }
     let mut recalled = None;
     let mut stored = None;
-    for (slot, tile) in tiles(inst, now).iter().enumerate() {
+    for (slot, tile) in tiles.iter().enumerate() {
         let x = left + slot as f32 * (width + TILE_GAP);
         let rect = Rect::from_min_size(pos2(x, row.top()), vec2(width, TILE_HEIGHT));
         let (tile_clicked, store_clicked) = draw_tile(ui, rect, slot, tile, live);
@@ -367,7 +372,8 @@ mod tests {
     use crate::ui::console::supply::setpoint::row_model;
     use crate::ui::console::supply::tests::{pending, warnings};
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, supply_benches, supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, assert_region_fits, supply_benches,
+        supply_ids,
     };
 
     fn now(bench: &Bench) -> f64 {
@@ -789,6 +795,24 @@ mod tests {
             bench.frame();
             assert_eq!(armed(&bench, id), None, "{id}");
         }
+    }
+
+    #[test]
+    fn a_supply_without_slots_shows_no_tile() {
+        let bench = Bench::with_extra(&TEST_BARE, [1440.0, 900.0], &[]);
+        for n in 0..=MAX_SLOTS {
+            assert!(!bench.shown(&format!("supply.memory.{n}")), "{n}");
+        }
+        // The strip keeps its label and reads "not available".
+        let region = bench.rect("supply.region.memory");
+        let painted = bench.painted_rects();
+        let inside = |wanted: &str| {
+            painted
+                .iter()
+                .any(|(text, rect)| text == wanted && region.contains_rect(*rect))
+        };
+        assert!(inside("MEMORY"), "{painted:?}");
+        assert!(inside("not available"), "{painted:?}");
     }
 
     #[test]

@@ -11,14 +11,14 @@ pub mod side;
 pub mod trend;
 pub mod values;
 
-use eframe::egui::{self, Context, Event, Frame, Key};
+use eframe::egui::{self, Context, Event, Frame, Key, Rect, Ui};
 
 use crate::app::instrument::Shell;
 use crate::app::supply::SupplyInstrument;
 use crate::core::types::ConnectionState;
 use crate::kinds::supply::{FieldSpec, SupplyAction, SupplyField};
-use crate::ui::console::controls::Edit;
-use crate::ui::console::theme::palette;
+use crate::ui::console::controls::{self, Edit};
+use crate::ui::console::theme::{self, UI, palette};
 use crate::ui::console::widgets::{self, Edges, region};
 // The page's modules take these through `super::`.
 use crate::ui::console::widgets::{NOT_CONNECTED, paint_from};
@@ -182,6 +182,15 @@ fn keys(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ctx: &Context) {
             _ => {}
         }
     }
+}
+
+/// "not available" from the left edge of `rect`, vertically centred, in the faded UI text of the
+/// buzzer row: what the page shows in place of a part the supply lacks.
+fn not_available(ui: &Ui, rect: Rect) {
+    let p = palette();
+    let font = theme::font(UI, 12.0);
+    let galley = controls::fitted(ui, "not available", font, p.text3, rect.width());
+    paint_from(ui, rect, galley);
 }
 
 /// A click on Connect / Disconnect, in the header or in the Connection section ("What each

@@ -43,11 +43,13 @@ pub const INFO: SupplyInfo = SupplyInfo {
         format(0.01, 0.01, 2),
         format(0.01, 1.0, 2),
     ],
+    missing: &[],
     readout_decimals: [2, 3, 3],
     slots: PRESET_COUNT,
     has_regulation: false,
     has_totals: false,
     has_buzzer: true,
+    has_trips: true,
     protection_rows: &[],
     device_rows: &[
         InfoRow {

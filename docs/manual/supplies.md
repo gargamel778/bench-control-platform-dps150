@@ -35,6 +35,13 @@ with Protection, Connection and Device.
   Connection section has the fields of the supply's settings: Port, Path
   and Timeout on both, Baud and Slave on the HM310T. Before a supply
   reports, its rows read `--`.
+- Nothing moves for what a supply lacks. A supply without OVP, OCP or OPP
+  keeps that row under Protection, with the label faded and "not available"
+  in place of the stepper, and the headroom bar of that readout goes up to
+  the supply's limit, captioned for example `max 30 V`; one without memory
+  slots shows "not available" in the memory strip; one without a protection
+  status shows no protection chip, in the header or under Protection.
+  Nothing is sent for a field or a slot the supply lacks.
 - Each readout has a headroom bar: voltage against OVP, current against
   OCP, power against OPP.
 - A click on - or + steps a value: Shift steps ten times as far, Alt one

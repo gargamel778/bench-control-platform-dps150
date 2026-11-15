@@ -5,7 +5,7 @@ use eframe::egui::{
 };
 
 use super::setpoint;
-use super::{NOT_CONNECTED, connect_or_disconnect, header, paint_from};
+use super::{NOT_CONNECTED, connect_or_disconnect, header, not_available, paint_from};
 use crate::app::instrument::Shell;
 use crate::app::supply::SupplyInstrument;
 use crate::kinds::supply::{ConnectionValues, ParamKind, SupplyAction, SupplyField};
@@ -109,9 +109,13 @@ pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut 
     device(inst, shell, ui, &mut rows);
 }
 
+/// The Protection section: its chip, a row each for OVP, OCP and OPP, then the supply's protection
+/// rows. A field the supply lacks keeps its row, with its label faded and "not available" where
+/// the stepper is on a supply that has it.
 fn protection(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, rows: &mut Rows) {
     let model = header::model(inst);
     let live = inst.live();
+    let info = inst.info();
     let chip = model.protection.as_ref();
     let name = "supply.side.protection";
     section_header(
@@ -131,13 +135,20 @@ fn protection(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, r
         let rect = rows.next(PROTECTION_ROW);
         // The label is painted here, in the font of "Sizes, Side"; the row gets an empty one.
         let label_rect = Rect::from_min_size(rect.min, vec2(PROTECTION_LABEL, rect.height()));
-        protection_label(ui, label_rect, label, live);
+        let has = info.has(field);
+        protection_label(ui, label_rect, label, live && has);
         if field == SupplyField::Opp && model.note.is_some() {
             let label_id = controls::id("supply.side.opp");
             ui.interact(label_rect, label_id, Sense::hover());
             tip(ui, &[label_id], model.note);
         }
-        setpoint::row(inst, shell, ui, field, "", PROTECTION_LABEL, rect);
+        if has {
+            setpoint::row(inst, shell, ui, field, "", PROTECTION_LABEL, rect);
+        } else {
+            let left = label_rect.right() + setpoint::LABEL_GAP;
+            let place = Rect::from_x_y_ranges(left..=rect.right(), rect.y_range());
+            not_available(ui, place);
+        }
     }
     let color = value_color(live);
     for (label, value) in protection_rows(inst) {
@@ -146,7 +157,8 @@ fn protection(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, r
     rows.next(SECTION_END);
 }
 
-/// `OVP`, `OCP`, `OPP` in their slot, faded like the row while the supply is not live.
+/// `OVP`, `OCP`, `OPP` in their slot, faded unless `live`: like the row while the supply is not
+/// live, and always for a field the supply lacks.
 fn protection_label(ui: &mut Ui, rect: Rect, label: &str, live: bool) {
     let p = palette();
     let mut child = ui.new_child(
@@ -430,8 +442,8 @@ mod tests {
     use crate::ui::console::supply::setpoint::row_model;
     use crate::ui::console::supply::tests::{buzzer_shown, connection_controls, pending, warnings};
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_PSU, assert_region_fits, supply_benches,
-        supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PSU, assert_region_fits,
+        supply_benches, supply_ids,
     };
 
     const DT: f64 = 1.0 / 60.0;
@@ -637,6 +649,47 @@ mod tests {
         for label in ["OTP", "Model", "Firmware", "Buzzer"] {
             let texts = bench.painted_texts();
             assert!(texts.iter().any(|painted| painted == label), "{label}");
+        }
+    }
+
+    #[test]
+    fn a_missing_field_keeps_its_row_and_reads_not_available() {
+        let size = [1440.0, 900.0];
+        let hm = Bench::supply(HM, size, &[]);
+        let bench = Bench::with_extra(&TEST_BARE, size, &[]);
+        // No control for the OVP and the OPP the supply lacks.
+        for name in ["supply.set.ovp", "supply.set.opp"] {
+            assert!(!bench.shown(name), "{name}");
+        }
+        // Nothing moved: the OCP and Connect sit where the HM310T has them.
+        for name in ["supply.set.ocp", "supply.side.connect"] {
+            assert_eq!(bench.rect(name), hm.rect(name), "{name}");
+        }
+        // Each missing row keeps its label and reads "not available" where its stepper was.
+        let side = bench.rect("supply.region.side");
+        let painted = bench.painted_rects().into_iter();
+        let in_side: Vec<(String, Rect)> = painted
+            .filter(|(_, rect)| side.contains_rect(*rect))
+            .collect();
+        for label in ["OVP", "OCP", "OPP"] {
+            assert!(in_side.iter().any(|(text, _)| text == label), "{label}");
+        }
+        let mut missing: Vec<Rect> = in_side
+            .iter()
+            .filter(|(text, _)| text == "not available")
+            .map(|(_, rect)| *rect)
+            .collect();
+        missing.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        assert_eq!(missing.len(), 2, "{missing:?}");
+        for (rect, name) in missing
+            .into_iter()
+            .zip(["supply.set.ovp", "supply.set.opp"])
+        {
+            let stepper = hm.rect(name);
+            assert!(
+                stepper.contains_rect(rect),
+                "not available at {rect:?} is not where {name} is, at {stepper:?}"
+            );
         }
     }
 

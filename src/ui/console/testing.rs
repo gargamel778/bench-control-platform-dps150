@@ -22,7 +22,7 @@ use crate::app::{BenchControlApp, DevOptions, starter_devices};
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
-use crate::devices::{DeviceEntry, Kind, STARTER, Status, SupplyEntry, devices, find};
+use crate::devices::{DeviceEntry, Kind, STARTER, Status, SupplyEntry, devices, find, hanmatek};
 use crate::kinds::supply::demo::SupplyDemo;
 use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, SupplyHandle};
 use crate::kinds::supply::{
@@ -326,11 +326,13 @@ static TEST_INFO: SupplyInfo = SupplyInfo {
         format(0.01, 0.1, 2),
         format(0.5, 5.0, 1),
     ],
+    missing: &[],
     readout_decimals: [1, 2, 2],
     slots: 3,
     has_regulation: false,
     has_totals: true,
     has_buzzer: true,
+    has_trips: true,
     protection_rows: &["OTP"],
     device_rows: &[
         InfoRow {
@@ -409,6 +411,85 @@ fn test_demo() -> SupplyDemo {
         trip: vec!["OVP".to_string(), "OTP".to_string()],
         mixed: None,
         curve: |share, _| (5.0, 0.25 + 0.1 * share),
+    }
+}
+
+/// A made-up supply that lacks what a supply may lack, outside the device list: no OVP and no
+/// OPP, no memory slots, no protection trips and no buzzer; one device row. It has the HM310T's
+/// connection and no protection rows, so its side column lines up with the HM310T's row by row.
+pub(crate) static TEST_BARE: DeviceEntry = DeviceEntry {
+    id: "test-bare",
+    name: "BARE",
+    maker: "Test",
+    kind: Kind::Supply(SupplyEntry {
+        info: &BARE_INFO,
+        connect: test_connect,
+        demo: bare_demo,
+    }),
+    transport: "none",
+    status: Status::Simulated,
+    legacy: None,
+};
+
+static BARE_INFO: SupplyInfo = SupplyInfo {
+    limits: Limits {
+        voltage: 30.0,
+        current: 5.0,
+        power: 150.0,
+    },
+    limits_reported: false,
+    fields: [
+        format(0.01, 0.1, 2),
+        format(0.001, 0.01, 3),
+        format(0.01, 0.1, 2),
+        format(0.001, 0.01, 3),
+        format(0.1, 1.0, 1),
+    ],
+    missing: &[SupplyField::Ovp, SupplyField::Opp],
+    readout_decimals: [2, 3, 2],
+    slots: 0,
+    has_regulation: false,
+    has_totals: false,
+    has_buzzer: false,
+    has_trips: false,
+    protection_rows: &[],
+    device_rows: &[InfoRow {
+        label: "Model",
+        cut: false,
+    }],
+    connection: hanmatek::INFO.connection,
+    usb_ids: None,
+    connection_hint: None,
+    note: None,
+};
+
+/// 12 V at 0.5 A with the output on; no presets, no trips, no buzzer, and nothing for the OVP and
+/// the OPP it lacks.
+fn bare_demo() -> SupplyDemo {
+    let data = SupplyData {
+        output_on: true,
+        voltage: 12.0,
+        current: 0.5,
+        power: 6.0,
+        values: [12.0, 1.0, 0.0, 1.5, 0.0],
+        presets: Vec::new(),
+        trips: Vec::new(),
+        regulation: None,
+        limits: BARE_INFO.limits,
+        totals: None,
+        buzzer: None,
+        protection_values: Vec::new(),
+        device_values: vec!["BARE-1".to_string()],
+    };
+    let wide = data.clone();
+    SupplyDemo {
+        port: "/dev/cu.bare",
+        wide_port: "/dev/cu.bare",
+        data,
+        wide,
+        trip: Vec::new(),
+        mixed: None,
+        curve: |share, _| (12.0, 0.5 + 0.1 * share),
     }
 }
 
@@ -1095,8 +1176,9 @@ mod tests {
     use eframe::egui::Modifiers;
 
     use super::{
-        Bench, Driver, HM, IPS, Kind, METER, REAL_SUPPLIES, SCALES, SIZES, STARTER, Stage, TempDir,
-        devices, id, meter_benches, others, settings_files, supply_benches, supply_ids, supply_tab,
+        Bench, Driver, HM, IPS, Kind, METER, REAL_SUPPLIES, SCALES, SIZES, STARTER, Stage,
+        TEST_BARE, TempDir, assert_laid_out, devices, id, meter_benches, others, settings_files,
+        supply_benches, supply_ids, supply_tab,
     };
     use crate::app::WaveformStatus;
     use crate::core::types::{AppTab, ConnectionState};
@@ -1149,6 +1231,55 @@ mod tests {
             supply_benches(&[]).len(),
             supply_ids().len() * SIZES.len() * SCALES.len()
         );
+    }
+
+    #[test]
+    fn the_bare_supply_fits_every_size_and_scale() {
+        // The named controls of the bare supply's page by region: no OVP, no OPP, no tile, no
+        // protection chip, no buzzer.
+        let regions: [(&str, &[&str]); 3] = [
+            (
+                "supply.region.header",
+                &["supply.refresh", "supply.connect", "supply.header.box"],
+            ),
+            (
+                "supply.region.readouts",
+                &[
+                    "supply.readout.voltage",
+                    "supply.readout.current",
+                    "supply.readout.power",
+                    "supply.bar.voltage",
+                    "supply.bar.current",
+                    "supply.bar.power",
+                    "supply.output",
+                    "supply.set.voltage",
+                    "supply.set.current",
+                ],
+            ),
+            (
+                "supply.region.side",
+                &[
+                    "supply.set.ocp",
+                    "supply.port",
+                    "supply.path",
+                    "supply.scan",
+                    "supply.baud",
+                    "supply.slave",
+                    "supply.timeout_ms",
+                    "supply.side.connect",
+                ],
+            ),
+        ];
+        for size in SIZES {
+            for scale in SCALES {
+                let mut bench = Bench::with_extra_at(&TEST_BARE, size, &[], scale);
+                let what = format!("{}x{}, scale {scale}", size[0], size[1]);
+                for (region, names) in regions {
+                    assert_laid_out(&bench, bench.rect(region), names);
+                }
+                assert_eq!(bench.clipped(), Vec::<String>::new(), "{what}");
+            }
+        }
     }
 
     #[test]
