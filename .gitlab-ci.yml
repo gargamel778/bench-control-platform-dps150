@@ -1,0 +1,46 @@
+# Pipeline of benchControlPlatform. Every job has to pass.
+
+stages:
+  - check
+
+variables:
+  CARGO_HOME: $CI_PROJECT_DIR/.cargo-home
+
+default:
+  image: rust:1.94.1
+  cache:
+    key: cargo-home
+    paths:
+      - .cargo-home/bin/
+      - .cargo-home/registry/index/
+      - .cargo-home/registry/cache/
+
+.linux-packages:
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends pkg-config libudev-dev
+
+format:
+  stage: check
+  script:
+    - rustup component add rustfmt
+    - cargo fmt --check
+
+clippy:
+  extends: .linux-packages
+  stage: check
+  script:
+    - rustup component add clippy
+    - cargo clippy --locked --all-targets -- -D warnings
+
+test:
+  extends: .linux-packages
+  stage: check
+  script:
+    - cargo test --locked
+
+licenses:
+  stage: check
+  script:
+    - test -x "$CARGO_HOME/bin/cargo-deny" || cargo install cargo-deny --locked --version 0.20.2
+    - cargo deny check licenses

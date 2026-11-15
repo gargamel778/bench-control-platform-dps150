@@ -1,0 +1,851 @@
+//! The tab bar of the new interface: one tab per instrument with its key
+//! state and values, and the global tools. What a tab says is decided by the
+//! `*_summary` functions, which need no egui and are unit tested.
+
+use eframe::egui::{
+    self, Align, Context, CursorIcon, Frame, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder,
+    Vec2,
+};
+use egui_material_icons::icons::{ICON_POWER_SETTINGS_NEW, ICON_RECEIPT_LONG};
+
+use super::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_MEDIUM, UI_SEMIBOLD, palette};
+use super::widgets::{self, Chip, ChipKind, Dot};
+use crate::app::BenchControlApp;
+use crate::core::types::{AppTab, ConnectionState};
+use crate::devices::fnb58::model::Fnb58Reading;
+use crate::devices::fnb58::recorder::RecordingStatus;
+use crate::devices::fnirsi::model::{FnirsiSnapshot, RegulationMode};
+use crate::devices::hanmatek::model::HanmatekSnapshot;
+use crate::devices::rigol::model::{
+    MeasurementKind, RigolSnapshot, RunState, format_measurement_value, format_sample_rate,
+};
+use crate::ui::console::format::compact_time;
+
+pub const TAB_BAR_HEIGHT: f32 = 52.0;
+
+/// Width of the tools at the right end of the bar.
+const TOOLS_WIDTH: f32 = 212.0;
+/// Below this tab width the role label is left out.
+const ROLE_MIN_TAB_WIDTH: f32 = 250.0;
+
+/// What the button in a tab without a connection does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabAction {
+    Connect,
+    Scan,
+}
+
+/// Second line of a tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabLine {
+    Values(Vec<String>),
+    Note(String),
+    Action { note: String, action: TabAction },
+    Error { message: String, action: TabAction },
+}
+
+/// Everything a tab shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabSummary {
+    pub tab: AppTab,
+    pub name: &'static str,
+    pub role: &'static str,
+    pub dot: Dot,
+    pub chips: Vec<Chip>,
+    pub line: TabLine,
+}
+
+fn chip(text: &str, kind: ChipKind) -> Chip {
+    Chip {
+        text: text.to_string(),
+        kind,
+    }
+}
+
+/// The summary for a connection state. `data` is what a connected instrument
+/// reported, or `None` before its first report. The connection decides: a
+/// snapshot left over from an earlier session is never shown as current.
+fn summary(
+    tab: AppTab,
+    name: &'static str,
+    role: &'static str,
+    connection: &ConnectionState,
+    (note, action): (&str, TabAction),
+    data: Option<(Vec<Chip>, Vec<String>)>,
+) -> TabSummary {
+    let (dot, chips, line) = match connection {
+        ConnectionState::Disconnected => (
+            Dot::Off,
+            Vec::new(),
+            TabLine::Action {
+                note: note.to_string(),
+                action,
+            },
+        ),
+        ConnectionState::Connecting => (
+            Dot::Busy,
+            Vec::new(),
+            TabLine::Note("Connecting...".to_string()),
+        ),
+        ConnectionState::Error(message) => (
+            Dot::Error,
+            Vec::new(),
+            TabLine::Error {
+                message: message.clone(),
+                action,
+            },
+        ),
+        ConnectionState::Connected => match data {
+            Some((chips, values)) => (Dot::Ok, chips, TabLine::Values(values)),
+            None => (
+                Dot::Ok,
+                Vec::new(),
+                TabLine::Note("Waiting for data...".to_string()),
+            ),
+        },
+    };
+    TabSummary {
+        tab,
+        name,
+        role,
+        dot,
+        chips,
+        line,
+    }
+}
+
+const NOT_CONNECTED: (&str, TabAction) = ("Not connected", TabAction::Connect);
+
+fn output_chip(enabled: bool) -> Chip {
+    if enabled {
+        chip("ON", ChipKind::OkSolid)
+    } else {
+        chip("OFF", ChipKind::Neutral)
+    }
+}
+
+/// The state chip of a reported run state: RUN, AUTO, SINGLE, STOP, the raw
+/// text of an unknown state, or "--" if it was not read.
+pub fn run_chip(state: Option<&RunState>) -> Chip {
+    match state {
+        Some(RunState::Run) => chip("RUN", ChipKind::Ok),
+        Some(RunState::Auto) => chip("AUTO", ChipKind::Ok),
+        Some(RunState::Single) => chip("SINGLE", ChipKind::Warn),
+        Some(RunState::Stop) => chip("STOP", ChipKind::Bad),
+        Some(RunState::Unknown(raw)) => chip(raw, ChipKind::Neutral),
+        None => chip("--", ChipKind::Neutral),
+    }
+}
+
+pub fn rigol_summary(connection: &ConnectionState, snapshot: Option<&RigolSnapshot>) -> TabSummary {
+    let data = snapshot.map(|snapshot| {
+        let run = run_chip(snapshot.run_state.value.as_ref());
+        let or_dashes = |text: Option<String>| text.unwrap_or_else(|| "--".to_string());
+        let timebase = snapshot
+            .timebase
+            .scale_seconds
+            .value
+            .map(|seconds| format!("{}/div", compact_time(seconds)));
+        let level = snapshot
+            .trigger
+            .level_volts
+            .value
+            .map(|volts| format_measurement_value(MeasurementKind::Vrms, volts));
+        let rate = snapshot.sample_rate.value.map(format_sample_rate);
+        (
+            vec![run],
+            vec![
+                or_dashes(timebase),
+                format!("T {}", or_dashes(level)),
+                or_dashes(rate),
+            ],
+        )
+    });
+    summary(
+        AppTab::Rigol,
+        "DHO924S",
+        "Oscilloscope",
+        connection,
+        NOT_CONNECTED,
+        data,
+    )
+}
+
+pub fn hanmatek_summary(
+    connection: &ConnectionState,
+    snapshot: Option<&HanmatekSnapshot>,
+) -> TabSummary {
+    let data = snapshot.map(|snapshot| {
+        let mut chips = Vec::new();
+        if !snapshot.protection_status.is_ok() {
+            chips.push(chip(&snapshot.protection_status.to_string(), ChipKind::Bad));
+        }
+        chips.push(output_chip(snapshot.output_enabled));
+        (
+            chips,
+            vec![
+                format!("{:.2} V", snapshot.voltage_display),
+                format!("{:.3} A", snapshot.current_display),
+                format!("{:.3} W", snapshot.power_display),
+            ],
+        )
+    });
+    summary(
+        AppTab::Hanmatek,
+        "HM310T",
+        "Supply",
+        connection,
+        NOT_CONNECTED,
+        data,
+    )
+}
+
+pub fn fnirsi_summary(
+    connection: &ConnectionState,
+    snapshot: Option<&FnirsiSnapshot>,
+) -> TabSummary {
+    let data = snapshot.map(|snapshot| {
+        let mut chips = Vec::new();
+        if !snapshot.protection.is_ok() {
+            chips.push(chip(&snapshot.protection.to_string(), ChipKind::Bad));
+        }
+        chips.push(match snapshot.regulation_mode {
+            RegulationMode::ConstantVoltage => chip("CV", ChipKind::Ok),
+            RegulationMode::ConstantCurrent => chip("CC", ChipKind::Warn),
+            mode @ RegulationMode::Unknown(_) => chip(&mode.to_string(), ChipKind::Neutral),
+        });
+        chips.push(output_chip(snapshot.output_enabled));
+        (
+            chips,
+            vec![
+                format!("{:.3} V", snapshot.voltage_output),
+                format!("{:.3} A", snapshot.current_output),
+                format!("{:.3} W", snapshot.power_output),
+            ],
+        )
+    });
+    summary(
+        AppTab::Fnirsi,
+        "IPS3608",
+        "Supply",
+        connection,
+        NOT_CONNECTED,
+        data,
+    )
+}
+
+pub fn fnb58_summary(
+    connection: &ConnectionState,
+    meter_found: bool,
+    reading: Option<&Fnb58Reading>,
+    recording: Option<&RecordingStatus>,
+) -> TabSummary {
+    let data = reading.map(|reading| {
+        let chips = recording
+            .map(|status| chip(&format!("REC {}", mmss(status.elapsed_s())), ChipKind::Rec))
+            .into_iter()
+            .collect();
+        (
+            chips,
+            vec![
+                format!("{:.4} V", reading.voltage),
+                format!("{:.4} A", reading.current),
+                format!("{:.3} W", reading.power),
+            ],
+        )
+    });
+    let idle = if meter_found {
+        NOT_CONNECTED
+    } else {
+        ("No meter found", TabAction::Scan)
+    };
+    summary(AppTab::Fnb58, "FNB58", "USB meter", connection, idle, data)
+}
+
+/// Minutes and seconds, e.g. `03:12`. The minutes do not wrap at one hour.
+pub fn mmss(seconds: f64) -> String {
+    let total = seconds.max(0.0) as u64;
+    format!("{:02}:{:02}", total / 60, total % 60)
+}
+
+/// How many of the leading values fit into `available` width when two
+/// neighbours are `gap` apart. The first value is always shown.
+fn fitting(widths: &[f32], gap: f32, available: f32) -> usize {
+    let mut used = 0.0;
+    let mut count = 0;
+    for (index, width) in widths.iter().enumerate() {
+        let needed = if index == 0 { *width } else { gap + width };
+        if index > 0 && used + needed > available {
+            break;
+        }
+        used += needed;
+        count += 1;
+    }
+    count
+}
+
+/// What the user clicked in the bar this frame.
+enum Click {
+    Select(AppTab),
+    Act(AppTab, TabAction),
+}
+
+pub fn show(app: &mut BenchControlApp, ctx: &Context) {
+    let p = palette();
+    let summaries = [
+        rigol_summary(&app.rigol_connection, app.rigol_snapshot.as_ref()),
+        hanmatek_summary(&app.hanmatek_connection, app.hanmatek_snapshot.as_ref()),
+        fnirsi_summary(&app.fnirsi_connection, app.fnirsi_snapshot.as_ref()),
+        fnb58_summary(
+            &app.fnb58_connection,
+            !app.fnb58_devices.is_empty(),
+            app.fnb58_reading.as_ref(),
+            app.fnb58_recording.as_ref(),
+        ),
+    ];
+    let selected = app.settings.selected_tab;
+    let mut click = None;
+
+    egui::TopBottomPanel::top("console_tab_bar")
+        .exact_height(TAB_BAR_HEIGHT)
+        .frame(Frame::new().fill(p.bg0))
+        .show_separator_line(false)
+        .show(ctx, |ui| {
+            let bar = ui.max_rect();
+            let tab_width = ((bar.width() - TOOLS_WIDTH) / summaries.len() as f32).max(1.0);
+            for (index, summary) in summaries.iter().enumerate() {
+                let min = bar.min + Vec2::new(index as f32 * tab_width, 0.0);
+                let rect = Rect::from_min_size(min, Vec2::new(tab_width, bar.height()));
+                if let Some(clicked) = tab(ui, rect, summary, summary.tab == selected) {
+                    click = Some(clicked);
+                }
+            }
+            ui.painter()
+                .hline(bar.x_range(), bar.max.y - 0.5, Stroke::new(1.0, p.line));
+
+            let tools_rect = Rect::from_min_max(
+                bar.min + Vec2::new(summaries.len() as f32 * tab_width, 0.0),
+                bar.max,
+            );
+            if let Some(clicked) = tools(ui, tools_rect, app) {
+                click = Some(clicked);
+            }
+        });
+
+    match click {
+        Some(Click::Select(tab)) => {
+            if app.settings.selected_tab != tab {
+                app.settings.selected_tab = tab;
+                app.mark_settings_dirty();
+            }
+        }
+        Some(Click::Act(_, TabAction::Scan)) => app.refresh_fnb58_devices(),
+        Some(Click::Act(AppTab::Rigol, TabAction::Connect)) => app.connect_rigol(),
+        Some(Click::Act(AppTab::Hanmatek, TabAction::Connect)) => app.connect_hanmatek(),
+        Some(Click::Act(AppTab::Fnirsi, TabAction::Connect)) => app.connect_fnirsi(),
+        Some(Click::Act(AppTab::Fnb58, TabAction::Connect)) => app.connect_fnb58(),
+        Some(Click::Act(_, TabAction::Connect)) | None => {}
+    }
+}
+
+/// One instrument tab in `rect`.
+fn tab(ui: &mut Ui, rect: Rect, summary: &TabSummary, selected: bool) -> Option<Click> {
+    const PADDING: f32 = 12.0;
+    let p = palette();
+    let mut click = None;
+
+    // The whole tab selects its page. It is added before its content so that
+    // a button inside the tab gets its own clicks. Like every control of the
+    // shell it is not in the keyboard focus order: an unseen focus would turn
+    // Space or Enter into a click and switch the page's shortcuts off.
+    let response = ui.interact(rect, ui.id().with(("tab", summary.name)), Sense::CLICK);
+    if response.clicked() {
+        click = Some(Click::Select(summary.tab));
+    }
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+
+    let painter = ui.painter();
+    if selected {
+        painter.rect_filled(rect, 0.0, p.bg1);
+        painter.hline(rect.x_range(), rect.min.y + 1.0, Stroke::new(2.0, p.accent));
+    } else if response.hovered() {
+        painter.rect_filled(rect, 0.0, p.bg1.gamma_multiply(0.5));
+    }
+    painter.vline(rect.max.x - 0.5, rect.y_range(), Stroke::new(1.0, p.line));
+
+    let content = rect.shrink2(Vec2::new(PADDING, 0.0));
+    let builder = UiBuilder::new()
+        .max_rect(content)
+        .layout(Layout::top_down(Align::Min));
+    ui.scope_builder(builder, |ui| {
+        // Nothing may spill into the neighbouring tab.
+        ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+        // Text that can be selected would take the click from the tab.
+        ui.style_mut().interaction.selectable_labels = false;
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
+        ui.add_space(8.0);
+
+        ui.allocate_ui_with_layout(
+            Vec2::new(content.width(), 18.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                widgets::dot(ui, summary.dot);
+                ui.label(
+                    RichText::new(summary.name)
+                        .font(theme::font(UI_SEMIBOLD, 12.0))
+                        .color(p.text),
+                );
+                if rect.width() >= ROLE_MIN_TAB_WIDTH {
+                    ui.label(
+                        RichText::new(summary.role)
+                            .font(theme::font(UI, 11.0))
+                            .color(p.text3),
+                    );
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for chip in summary.chips.iter().rev() {
+                        widgets::chip(ui, chip);
+                    }
+                });
+            },
+        );
+        ui.add_space(5.0);
+
+        ui.allocate_ui_with_layout(
+            Vec2::new(content.width(), 18.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                if let Some(action) = second_line(ui, summary) {
+                    click = Some(Click::Act(summary.tab, action));
+                }
+            },
+        );
+    });
+    click
+}
+
+/// Values, a note, or a note with the button that connects or scans.
+fn second_line(ui: &mut Ui, summary: &TabSummary) -> Option<TabAction> {
+    const BUTTON_WIDTH: f32 = 64.0;
+    let p = palette();
+    let note = |ui: &mut Ui, text: &str| {
+        ui.label(
+            RichText::new(text)
+                .font(theme::font(UI, 11.0))
+                .color(p.text3),
+        );
+    };
+    let button = |ui: &mut Ui, action: TabAction| {
+        let label = match action {
+            TabAction::Connect => "Connect",
+            TabAction::Scan => "Scan",
+        };
+        ui.spacing_mut().button_padding = Vec2::new(8.0, 1.0);
+        ui.add(
+            egui::Button::new(RichText::new(label).font(theme::font(UI_MEDIUM, 11.0)))
+                .min_size(Vec2::new(BUTTON_WIDTH, 18.0))
+                .sense(Sense::CLICK),
+        )
+        .clicked()
+        .then_some(action)
+    };
+
+    match &summary.line {
+        TabLine::Values(values) => {
+            const RULE_WIDTH: f32 = 9.0;
+            const UNIT_GAP: f32 = 4.0;
+            let number_font = theme::font(MONO_SEMIBOLD, 12.0);
+            let plain_font = theme::font(MONO, 12.0);
+            let spacing = ui.spacing().item_spacing.x;
+
+            // Supplies and the meter report "number unit"; the number stands out.
+            let readings = summary.tab != AppTab::Rigol;
+            let parts: Vec<(&str, Option<&str>)> = values
+                .iter()
+                .map(|value| match value.rsplit_once(' ') {
+                    Some((number, unit)) if readings => (number, Some(unit)),
+                    _ => (value.as_str(), None),
+                })
+                .collect();
+            let width_of = |text: &str, font: &egui::FontId| {
+                ui.painter()
+                    .layout_no_wrap(text.to_string(), font.clone(), p.text)
+                    .size()
+                    .x
+            };
+            let widths: Vec<f32> = parts
+                .iter()
+                .map(|(text, unit)| match unit {
+                    Some(unit) => {
+                        width_of(text, &number_font) + UNIT_GAP + width_of(unit, &plain_font)
+                    }
+                    None => width_of(text, &plain_font),
+                })
+                .collect();
+            // A narrow tab shows fewer values rather than a cut-off one.
+            let shown = fitting(&widths, RULE_WIDTH + 2.0 * spacing, ui.available_width());
+
+            for (index, (text, unit)) in parts.iter().take(shown).enumerate() {
+                if index > 0 {
+                    let (rule, _) =
+                        ui.allocate_exact_size(Vec2::new(RULE_WIDTH, 10.0), Sense::hover());
+                    ui.painter()
+                        .vline(rule.center().x, rule.y_range(), Stroke::new(1.0, p.bg4));
+                }
+                match unit {
+                    Some(unit) => {
+                        ui.spacing_mut().item_spacing.x = UNIT_GAP;
+                        ui.label(RichText::new(*text).font(number_font.clone()).color(p.text));
+                        ui.spacing_mut().item_spacing.x = spacing;
+                        ui.label(RichText::new(*unit).font(plain_font.clone()).color(p.text2));
+                    }
+                    None => {
+                        ui.label(RichText::new(*text).font(plain_font.clone()).color(p.text2));
+                    }
+                }
+            }
+            None
+        }
+        TabLine::Note(text) => {
+            note(ui, text);
+            None
+        }
+        TabLine::Action { note: text, action } => {
+            note(ui, text);
+            button(ui, *action)
+        }
+        TabLine::Error { message, action } => {
+            // The message gets what the button leaves; the rest is cut off.
+            let width = (ui.available_width() - BUTTON_WIDTH - 6.0).max(0.0);
+            ui.allocate_ui_with_layout(
+                Vec2::new(width, 18.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(message)
+                                .font(theme::font(UI, 11.0))
+                                .color(p.bad),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(message);
+                },
+            );
+            button(ui, *action)
+        }
+    }
+}
+
+/// "All outputs off" and "Logs" at the right end of the bar.
+fn tools(ui: &mut Ui, rect: Rect, app: &mut BenchControlApp) -> Option<Click> {
+    let p = palette();
+    let mut click = None;
+    let builder = UiBuilder::new()
+        .max_rect(rect.shrink2(Vec2::new(12.0, 0.0)))
+        .layout(Layout::right_to_left(Align::Center));
+    ui.scope_builder(builder, |ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let font = theme::font(UI_MEDIUM, 12.0);
+
+        let logs = egui::Button::new(
+            RichText::new(format!("{ICON_RECEIPT_LONG} Logs")).font(font.clone()),
+        )
+        .selected(app.settings.selected_tab == AppTab::Logs)
+        .sense(Sense::CLICK);
+        if ui.add(logs).on_hover_text("Activity log").clicked() {
+            click = Some(Click::Select(AppTab::Logs));
+        }
+
+        let all_off = egui::Button::new(
+            RichText::new(format!("{ICON_POWER_SETTINGS_NEW} All outputs off"))
+                .font(font)
+                .color(p.bad),
+        )
+        .fill(p.bad_bg)
+        .stroke(Stroke::new(1.0, p.bad_line))
+        .sense(Sense::CLICK);
+        if ui
+            .add_enabled(app.any_output_live(), all_off)
+            .on_hover_text("Switch off the output of every connected supply")
+            .on_disabled_hover_text("No supply has its output on")
+            .clicked()
+        {
+            app.all_outputs_off();
+        }
+    });
+    click
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::demo;
+    use crate::devices::fnirsi::model::ProtectionState;
+    use crate::devices::hanmatek::model::ProtectionStatus;
+    use crate::devices::rigol::model::Field;
+    use eframe::egui::Pos2;
+
+    fn chip(text: &str, kind: ChipKind) -> Chip {
+        Chip {
+            text: text.to_string(),
+            kind,
+        }
+    }
+    fn values(items: &[&str]) -> TabLine {
+        TabLine::Values(items.iter().map(|s| s.to_string()).collect())
+    }
+    const ON: ConnectionState = ConnectionState::Connected;
+
+    #[test]
+    fn scope_tab_shows_run_state_and_settings() {
+        let s = rigol_summary(&ON, Some(&demo::rigol_snapshot()));
+        assert_eq!(
+            (s.tab, s.name, s.role, s.dot),
+            (AppTab::Rigol, "DHO924S", "Oscilloscope", Dot::Ok)
+        );
+        assert_eq!(s.chips, vec![chip("RUN", ChipKind::Ok)]);
+        assert_eq!(s.line, values(&["200 us/div", "T 1.65 V", "5 MSa/s"]));
+    }
+
+    #[test]
+    fn scope_tab_shows_dashes_for_failed_reads() {
+        let mut snapshot = demo::rigol_snapshot();
+        snapshot.sample_rate = Field::err("timeout");
+        snapshot.run_state = Field::err("timeout");
+        let s = rigol_summary(&ON, Some(&snapshot));
+        assert_eq!(s.chips, vec![chip("--", ChipKind::Neutral)]);
+        assert_eq!(s.line, values(&["200 us/div", "T 1.65 V", "--"]));
+    }
+
+    #[test]
+    fn supply_tabs_show_readings_output_and_mode() {
+        let hm = hanmatek_summary(&ON, Some(&demo::hanmatek_snapshot()));
+        assert_eq!(hm.chips, vec![chip("ON", ChipKind::OkSolid)]);
+        assert_eq!(hm.line, values(&["12.00 V", "0.482 A", "5.784 W"]));
+
+        let ips = fnirsi_summary(&ON, Some(&demo::fnirsi_snapshot()));
+        assert_eq!(
+            ips.chips,
+            vec![chip("CC", ChipKind::Warn), chip("ON", ChipKind::OkSolid)]
+        );
+        assert_eq!(ips.line, values(&["4.862 V", "1.200 A", "5.834 W"]));
+    }
+
+    #[test]
+    fn supply_tabs_show_a_protection_trip_and_output_off() {
+        let mut ips = demo::fnirsi_snapshot();
+        ips.output_enabled = false;
+        ips.protection = ProtectionState::new(2);
+        assert_eq!(
+            fnirsi_summary(&ON, Some(&ips)).chips,
+            vec![
+                chip("OCP", ChipKind::Bad),
+                chip("CC", ChipKind::Warn),
+                chip("OFF", ChipKind::Neutral)
+            ]
+        );
+
+        let mut hm = demo::hanmatek_snapshot();
+        hm.protection_status = ProtectionStatus::new(0b11);
+        assert_eq!(
+            hanmatek_summary(&ON, Some(&hm)).chips,
+            vec![
+                chip("OVP | OCP", ChipKind::Bad),
+                chip("ON", ChipKind::OkSolid)
+            ]
+        );
+    }
+
+    #[test]
+    fn tabs_reflect_the_connection_not_a_stale_snapshot() {
+        let stale = demo::hanmatek_snapshot();
+        let s = hanmatek_summary(&ConnectionState::Disconnected, Some(&stale));
+        assert_eq!(s.dot, Dot::Off);
+        assert!(s.chips.is_empty());
+        assert_eq!(
+            s.line,
+            TabLine::Action {
+                note: "Not connected".into(),
+                action: TabAction::Connect
+            }
+        );
+
+        let s = hanmatek_summary(&ConnectionState::Connecting, None);
+        assert_eq!(
+            (s.dot, s.line),
+            (Dot::Busy, TabLine::Note("Connecting...".into()))
+        );
+
+        let s = hanmatek_summary(&ON, None);
+        assert_eq!(
+            (s.dot, s.line),
+            (Dot::Ok, TabLine::Note("Waiting for data...".into()))
+        );
+
+        let s = fnirsi_summary(
+            &ConnectionState::Error("No such file or directory".into()),
+            None,
+        );
+        assert_eq!(s.dot, Dot::Error);
+        assert_eq!(
+            s.line,
+            TabLine::Error {
+                message: "No such file or directory".into(),
+                action: TabAction::Connect
+            }
+        );
+    }
+
+    #[test]
+    fn meter_tab_covers_no_meter_recording_and_readings() {
+        let off = ConnectionState::Disconnected;
+        assert_eq!(
+            fnb58_summary(&off, false, None, None).line,
+            TabLine::Action {
+                note: "No meter found".into(),
+                action: TabAction::Scan
+            }
+        );
+        assert_eq!(
+            fnb58_summary(&off, true, None, None).line,
+            TabLine::Action {
+                note: "Not connected".into(),
+                action: TabAction::Connect
+            }
+        );
+
+        let readings = demo::fnb58_readings();
+        let s = fnb58_summary(&ON, true, readings.last(), Some(&demo::fnb58_recording()));
+        assert_eq!(s.chips, vec![chip("REC 03:12", ChipKind::Rec)]);
+        assert_eq!(s.line, values(&["5.0812 V", "0.4213 A", "2.141 W"]));
+        assert_eq!(
+            fnb58_summary(&ON, true, None, None).line,
+            TabLine::Note("Waiting for data...".into())
+        );
+    }
+
+    #[test]
+    fn values_that_do_not_fit_are_dropped_from_the_end() {
+        // Three values of 60 px with 20 px between them need 220 px.
+        assert_eq!(fitting(&[60.0, 60.0, 60.0], 20.0, 220.0), 3);
+        assert_eq!(fitting(&[60.0, 60.0, 60.0], 20.0, 219.0), 2);
+        assert_eq!(fitting(&[60.0, 60.0, 60.0], 20.0, 100.0), 1);
+        // The first value is shown even if it is too wide.
+        assert_eq!(fitting(&[60.0, 60.0], 20.0, 10.0), 1);
+        assert_eq!(fitting(&[], 20.0, 100.0), 0);
+    }
+
+    /// Draws `summary` as a tab without a window, clicks every few pixels
+    /// across it and returns what each click did.
+    fn click_all_over(summary: &TabSummary) -> Vec<(Pos2, Option<Click>)> {
+        let ctx = Context::default();
+        theme::install_fonts(&ctx);
+        ctx.set_style(theme::console_style(&egui::Style::default()));
+        let rect = Rect::from_min_size(Pos2::new(20.0, 10.0), Vec2::new(300.0, TAB_BAR_HEIGHT));
+        let frame = |events: Vec<egui::Event>| {
+            let mut click = None;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(340.0, 80.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    click = tab(ui, rect, summary, false);
+                });
+            });
+            click
+        };
+        let button = |pos: Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+
+        // A click goes to what the frame before it showed at that place.
+        frame(Vec::new());
+        let mut clicks = Vec::new();
+        // 4 px apart: closer than the narrowest piece of text is wide.
+        for row in 0..13 {
+            for column in 0..75 {
+                let offset = Vec2::new(2.0 + 4.0 * column as f32, 2.0 + 4.0 * row as f32);
+                let pos = rect.min + offset;
+                frame(vec![egui::Event::PointerMoved(pos), button(pos, true)]);
+                clicks.push((pos, frame(vec![button(pos, false)])));
+            }
+        }
+        clicks
+    }
+
+    #[test]
+    fn a_click_anywhere_on_a_tab_selects_its_page() {
+        // Name, role, chips, values and notes are all part of the tab.
+        for summary in [
+            rigol_summary(&ON, Some(&demo::rigol_snapshot())),
+            fnirsi_summary(&ON, Some(&demo::fnirsi_snapshot())),
+            hanmatek_summary(&ConnectionState::Connecting, None),
+        ] {
+            let missed: Vec<Pos2> = click_all_over(&summary)
+                .into_iter()
+                .filter(
+                    |(_, click)| !matches!(click, Some(Click::Select(tab)) if *tab == summary.tab),
+                )
+                .map(|(pos, _)| pos)
+                .collect();
+            assert!(
+                missed.is_empty(),
+                "{}: {} clicks did not select the page, the first at {:?}",
+                summary.name,
+                missed.len(),
+                missed.first()
+            );
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_tab_with_a_button_selects_the_page_or_presses_the_button() {
+        let busy = ConnectionState::Error(
+            "Resource busy: /dev/cu.usbmodem14201 is in use by another program".into(),
+        );
+        for (summary, action) in [
+            (
+                hanmatek_summary(&ConnectionState::Disconnected, None),
+                TabAction::Connect,
+            ),
+            (
+                fnb58_summary(&ConnectionState::Disconnected, false, None, None),
+                TabAction::Scan,
+            ),
+            (fnirsi_summary(&busy, None), TabAction::Connect),
+        ] {
+            let clicks = click_all_over(&summary);
+            let pressed = clicks
+                .iter()
+                .filter(|(_, click)| matches!(click, Some(Click::Act(tab, act)) if *tab == summary.tab && *act == action))
+                .count();
+            let selected = clicks
+                .iter()
+                .filter(
+                    |(_, click)| matches!(click, Some(Click::Select(tab)) if *tab == summary.tab),
+                )
+                .count();
+            assert!(pressed > 0, "{}: no click reached the button", summary.name);
+            assert_eq!(
+                pressed + selected,
+                clicks.len(),
+                "{}: clicks without effect",
+                summary.name
+            );
+        }
+    }
+
+    #[test]
+    fn mmss_formats_minutes_and_seconds() {
+        assert_eq!(mmss(0.0), "00:00");
+        assert_eq!(mmss(192.9), "03:12");
+        assert_eq!(mmss(3_725.0), "62:05");
+    }
+}

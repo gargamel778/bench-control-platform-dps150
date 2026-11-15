@@ -1,0 +1,923 @@
+#![allow(dead_code)]
+//! Test only: the new interface without a window. `Bench` runs the whole app
+//! on the oscilloscope page, a supply page or the meter page, `Stage` a single
+//! control or two; both are
+//! driven through `Driver`. A tool box: not every helper is used by every
+//! test.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crossbeam_channel::{Receiver, Sender};
+use eframe::App as _;
+use eframe::egui::{
+    self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Vec2,
+};
+
+use crate::app::capture::{DemoState, DemoVariant};
+use crate::app::supplies::{SupplyField, SupplyKind};
+use crate::app::{BenchControlApp, DevOptions};
+use crate::core::types::AppTab;
+use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
+use crate::devices::fnirsi::runtime::{FnirsiCommand, FnirsiEvent, FnirsiRuntimeHandle};
+use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
+use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
+use crate::ui::console::controls::{self, id};
+use crate::ui::console::theme;
+
+/// Length of a frame unless a helper says otherwise.
+pub(crate) const FRAME_DT: f64 = 1.0 / 60.0;
+
+/// Frame length while a button is held.
+const HOLD_DT: f64 = 0.05;
+
+/// What a test drives: an egui context and a way to run one frame of it.
+pub(crate) trait Driver {
+    fn ctx(&self) -> &egui::Context;
+
+    /// One frame with `events`; egui's clock advances by `dt` seconds.
+    fn step(&mut self, events: Vec<Event>, dt: f64);
+
+    fn frame(&mut self) {
+        self.step(vec![], FRAME_DT);
+    }
+
+    fn frames(&mut self, count: usize) {
+        for _ in 0..count {
+            self.frame();
+        }
+    }
+
+    /// Whether the control called `name` was drawn in the last frame.
+    fn shown(&self, name: &str) -> bool {
+        last_frame(self.ctx(), id(name)).is_some()
+    }
+
+    /// Where the control called `name` was drawn in the last frame.
+    fn rect(&self, name: &str) -> Rect {
+        match last_frame(self.ctx(), id(name)) {
+            Some(rect) => rect,
+            None => panic!("{name} was not drawn"),
+        }
+    }
+
+    /// Where the part `part` of the control called `name` was drawn.
+    fn part(&self, name: &str, part: &str) -> Rect {
+        match last_frame(self.ctx(), id(name).with(part)) {
+            Some(rect) => rect,
+            None => panic!("{name} {part} was not drawn"),
+        }
+    }
+
+    /// Where the segment, tab or menu row `index` of `name` was drawn.
+    fn item(&self, name: &str, index: usize) -> Rect {
+        match last_frame(self.ctx(), id(name).with(index)) {
+            Some(rect) => rect,
+            None => panic!("{name} {index} was not drawn"),
+        }
+    }
+
+    /// The pointer moves to `pos` in one frame, presses in the next and
+    /// releases in the one after, as a hand does: egui resolves a press
+    /// against the widgets of the frame before it, so the press finds what
+    /// the move frame drew. Clicks 0.05 s apart count as double and triple
+    /// clicks in egui; each still reports `clicked()`, so controls react to
+    /// `clicked()` only.
+    fn click_button(&mut self, pos: Pos2, button: PointerButton) {
+        self.step(vec![Event::PointerMoved(pos)], FRAME_DT);
+        self.step(vec![pointer_button(pos, button, true)], FRAME_DT);
+        self.step(vec![pointer_button(pos, button, false)], FRAME_DT);
+    }
+
+    fn click_at(&mut self, pos: Pos2) {
+        self.click_button(pos, PointerButton::Primary);
+    }
+
+    fn click(&mut self, name: &str) {
+        let pos = self.rect(name).center();
+        self.click_at(pos);
+    }
+
+    fn click_part(&mut self, name: &str, part: &str) {
+        let pos = self.part(name, part).center();
+        self.click_at(pos);
+    }
+
+    fn click_item(&mut self, name: &str, index: usize) {
+        let pos = self.item(name, index).center();
+        self.click_at(pos);
+    }
+
+    /// Open the dropdown `name` and click its row `row`. The popup appears
+    /// in the release frame of the click, where one that opens upwards is
+    /// not in its place yet; the frame after that has it in place.
+    fn pick(&mut self, name: &str, row: usize) {
+        self.click(name);
+        self.frame();
+        self.click_item(name, row);
+    }
+
+    /// Click the field `name`, type `text` and press Enter.
+    fn type_into(&mut self, name: &str, text: &str) {
+        self.click(name);
+        self.frame();
+        self.step(vec![Event::Text(text.to_string())], FRAME_DT);
+        self.key(Key::Enter);
+    }
+
+    fn key(&mut self, key: Key) {
+        self.step(vec![key_event(key, true)], FRAME_DT);
+    }
+
+    fn wheel(&mut self, pos: Pos2, delta: Vec2, modifiers: Modifiers) {
+        self.step(vec![Event::PointerMoved(pos)], FRAME_DT);
+        self.frame();
+        self.step(
+            vec![Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta,
+                modifiers,
+            }],
+            FRAME_DT,
+        );
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2, button: PointerButton) {
+        self.step(
+            vec![
+                Event::PointerMoved(from),
+                pointer_button(from, button, true),
+            ],
+            FRAME_DT,
+        );
+        self.step(vec![Event::PointerMoved(from.lerp(to, 0.5))], FRAME_DT);
+        self.step(vec![Event::PointerMoved(to)], FRAME_DT);
+        self.step(vec![pointer_button(to, button, false)], FRAME_DT);
+    }
+
+    /// Hold the primary button at `pos` for `seconds`.
+    fn hold(&mut self, pos: Pos2, seconds: f64) {
+        let button = PointerButton::Primary;
+        self.step(
+            vec![Event::PointerMoved(pos), pointer_button(pos, button, true)],
+            FRAME_DT,
+        );
+        let mut held = 0.0;
+        while held < seconds - 1e-9 {
+            self.step(vec![], HOLD_DT);
+            held += HOLD_DT;
+        }
+        self.step(vec![pointer_button(pos, button, false)], FRAME_DT);
+    }
+}
+
+/// Where the widget `id` sat in the frame that just ran, if it was drawn.
+/// Not `Context::read_response`: between frames egui's `this_pass` holds
+/// the frame before last, and `read_response` looks there first.
+fn last_frame(ctx: &egui::Context, id: egui::Id) -> Option<Rect> {
+    ctx.viewport(|viewport| viewport.prev_pass.widgets.get(id).map(|widget| widget.rect))
+}
+
+fn pointer_button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+/// A press or a release of `key`, no repeat, no modifier.
+pub(crate) fn key_event(key: Key, pressed: bool) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+/// One press of Tab, its release and two frames: 4 frames of bench time.
+pub(crate) fn tab(driver: &mut impl Driver) {
+    driver.step(vec![key_event(Key::Tab, true)], FRAME_DT);
+    driver.step(vec![key_event(Key::Tab, false)], FRAME_DT);
+    driver.frames(2);
+}
+
+/// The widget that has the keyboard focus.
+pub(crate) fn focused(driver: &impl Driver) -> Option<egui::Id> {
+    driver.ctx().memory(|memory| memory.focused())
+}
+
+/// One frame's input for a window of `size` points on a display with
+/// `scale` native pixels per point, with `modifiers` held.
+fn raw_input(
+    size: Vec2,
+    scale: f32,
+    clock: f64,
+    modifiers: Modifiers,
+    events: Vec<Event>,
+) -> RawInput {
+    let mut input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+        time: Some(clock),
+        modifiers,
+        events,
+        ..Default::default()
+    };
+    input
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .native_pixels_per_point = Some(scale);
+    input
+}
+
+/// The display scales (native pixels per point) the fit tests run at: a
+/// plain display, the scale with the widest text measured, and a Retina
+/// one. Text is wider in points at 1.5 and 2 than at 1.
+pub(crate) const SCALES: [f32; 3] = [1.0, 1.5, 2.0];
+
+/// The page sizes in points the fit tests of the supply pages run at: the
+/// smallest page, two common ones, and a full HD screen.
+pub(crate) const SIZES: [[f32; 2]; 4] = [
+    [1200.0, 740.0],
+    [1280.0, 800.0],
+    [1440.0, 900.0],
+    [1920.0, 1080.0],
+];
+
+/// The whole app, headless: demo mode, the interface on one page, `states`
+/// applied, and handles for the scope, both supplies and the meter that
+/// record commands and have no worker. Every frame runs
+/// `BenchControlApp::update`.
+pub(crate) struct Bench {
+    pub app: BenchControlApp,
+    /// Events delivered here reach the app as if the HM310T's worker sent them.
+    pub hanmatek_events: Sender<HanmatekEvent>,
+    /// Events delivered here reach the app as if the IPS3608's worker sent them.
+    pub fnirsi_events: Sender<FnirsiEvent>,
+    /// Events delivered here reach the app as if the FNB58's worker sent them.
+    pub meter_events: Sender<Fnb58Event>,
+    ctx: egui::Context,
+    frame: eframe::Frame,
+    commands: Receiver<RigolCommand>,
+    hanmatek_commands: Receiver<HanmatekCommand>,
+    fnirsi_commands: Receiver<FnirsiCommand>,
+    meter_commands: Receiver<Fnb58Command>,
+    size: Vec2,
+    /// Native pixels per point of the display.
+    scale: f32,
+    /// Modifier keys held in every frame.
+    modifiers: Modifiers,
+    clock: f64,
+    /// The texts painted in the last frame, each with the rect of its galley.
+    painted: Vec<(String, Rect)>,
+    /// The commands the frames sent to the root viewport since the last
+    /// `viewport_commands`.
+    viewport_commands: Vec<egui::ViewportCommand>,
+}
+
+impl Bench {
+    /// A bench of `size` points on which two frames have run.
+    pub fn scope(size: [f32; 2], states: &[DemoState]) -> Self {
+        Self::scope_at(size, states, 1.0)
+    }
+
+    /// `scope` on a display with `scale` native pixels per point.
+    pub fn scope_at(size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
+        let connected = DemoVariant::Connected;
+        Self::open(size, states, scale, AppTab::Rigol, connected)
+    }
+
+    /// The new interface on the page of `kind`, all instruments connected, at scale 1.
+    pub fn supply(kind: SupplyKind, size: [f32; 2], states: &[DemoState]) -> Self {
+        Self::supply_at(kind, size, states, 1.0)
+    }
+
+    /// `supply` on a display with `scale` native pixels per point.
+    pub fn supply_at(kind: SupplyKind, size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
+        let connected = DemoVariant::Connected;
+        Self::open(size, states, scale, kind.tab(), connected)
+    }
+
+    /// `DemoVariant::Mixed`: HM310T disconnected without data, IPS3608 failed to connect.
+    pub fn supply_mixed(kind: SupplyKind, size: [f32; 2]) -> Self {
+        let mixed = DemoVariant::Mixed;
+        Self::open(size, &[], 1.0, kind.tab(), mixed)
+    }
+
+    /// The new interface on the FNB58 page, all instruments connected, at scale 1.
+    pub fn meter(size: [f32; 2], states: &[DemoState]) -> Self {
+        Self::meter_at(size, states, 1.0)
+    }
+
+    /// `meter` on a display with `scale` native pixels per point.
+    pub fn meter_at(size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
+        let connected = DemoVariant::Connected;
+        Self::open(size, states, scale, AppTab::Fnb58, connected)
+    }
+
+    /// `DemoVariant::Mixed`: no meter found, not connected, no reading.
+    pub fn meter_mixed(size: [f32; 2]) -> Self {
+        let mixed = DemoVariant::Mixed;
+        Self::open(size, &[], 1.0, AppTab::Fnb58, mixed)
+    }
+
+    fn open(
+        size: [f32; 2],
+        states: &[DemoState],
+        scale: f32,
+        tab: AppTab,
+        variant: DemoVariant,
+    ) -> Self {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = BenchControlApp::new(
+            &cc,
+            DevOptions {
+                demo: Some(variant),
+                tab: Some(tab),
+                states: states.to_vec(),
+                ..Default::default()
+            },
+        );
+        let (handle, commands) = RigolRuntimeHandle::probe();
+        app.rigol_runtime = handle;
+        let (handle, hanmatek_commands, hanmatek_events) = HanmatekRuntimeHandle::probe();
+        app.hanmatek_runtime = handle;
+        let (handle, fnirsi_commands, fnirsi_events) = FnirsiRuntimeHandle::probe();
+        app.fnirsi_runtime = handle;
+        let (handle, meter_commands, meter_events) = Fnb58RuntimeHandle::probe();
+        app.fnb58_runtime = handle;
+
+        let mut bench = Self {
+            app,
+            hanmatek_events,
+            fnirsi_events,
+            meter_events,
+            ctx,
+            frame: eframe::Frame::_new_kittest(),
+            commands,
+            hanmatek_commands,
+            fnirsi_commands,
+            meter_commands,
+            size: Vec2::from(size),
+            scale,
+            modifiers: Modifiers::NONE,
+            clock: 0.0,
+            painted: Vec::new(),
+            viewport_commands: Vec::new(),
+        };
+        bench.frames(2);
+        bench
+    }
+
+    /// The commands sent to the Rigol worker since the last call.
+    pub fn sent(&mut self) -> Vec<RigolCommand> {
+        self.commands.try_iter().collect()
+    }
+
+    /// The commands sent to the HM310T's worker since the last call.
+    pub fn hanmatek_sent(&mut self) -> Vec<HanmatekCommand> {
+        self.hanmatek_commands.try_iter().collect()
+    }
+
+    /// The commands sent to the IPS3608's worker since the last call.
+    pub fn fnirsi_sent(&mut self) -> Vec<FnirsiCommand> {
+        self.fnirsi_commands.try_iter().collect()
+    }
+
+    /// The commands sent to the FNB58 worker since the last call.
+    pub fn meter_sent(&mut self) -> Vec<Fnb58Command> {
+        self.meter_commands.try_iter().collect()
+    }
+
+    /// The commands sent to `kind` since the last call, each as its `Debug` text: "SetVoltage(12.1)".
+    pub fn sent_to(&mut self, kind: SupplyKind) -> Vec<String> {
+        match kind {
+            SupplyKind::Hanmatek => debug_texts(self.hanmatek_sent()),
+            SupplyKind::Fnirsi => debug_texts(self.fnirsi_sent()),
+        }
+    }
+
+    /// Change what `kind` reported last (its snapshot in the app).
+    pub fn report(&mut self, kind: SupplyKind, field: SupplyField, value: f64) {
+        let value = value as f32;
+        match kind {
+            SupplyKind::Hanmatek => {
+                let snapshot = self.app.hanmatek_snapshot.as_mut();
+                let snapshot = snapshot.expect("the HM310T has no snapshot");
+                *match field {
+                    SupplyField::Voltage => &mut snapshot.voltage_setpoint,
+                    SupplyField::Current => &mut snapshot.current_setpoint,
+                    SupplyField::Ovp => &mut snapshot.ovp,
+                    SupplyField::Ocp => &mut snapshot.ocp,
+                    SupplyField::Opp => &mut snapshot.opp,
+                } = value;
+            }
+            SupplyKind::Fnirsi => {
+                let snapshot = self.app.fnirsi_snapshot.as_mut();
+                let snapshot = snapshot.expect("the IPS3608 has no snapshot");
+                *match field {
+                    SupplyField::Voltage => &mut snapshot.voltage_setpoint,
+                    SupplyField::Current => &mut snapshot.current_setpoint,
+                    SupplyField::Ovp => &mut snapshot.ovp,
+                    SupplyField::Ocp => &mut snapshot.ocp,
+                    SupplyField::Opp => &mut snapshot.opp,
+                } = value;
+            }
+        }
+    }
+
+    /// Change the output state `kind` reported last.
+    pub fn report_output(&mut self, kind: SupplyKind, on: bool) {
+        match kind {
+            SupplyKind::Hanmatek => {
+                let snapshot = self.app.hanmatek_snapshot.as_mut();
+                snapshot.expect("the HM310T has no snapshot").output_enabled = on;
+            }
+            SupplyKind::Fnirsi => {
+                let snapshot = self.app.fnirsi_snapshot.as_mut();
+                snapshot
+                    .expect("the IPS3608 has no snapshot")
+                    .output_enabled = on;
+            }
+        }
+    }
+
+    /// Modifier keys held in every frame from now on.
+    pub fn hold_modifiers(&mut self, modifiers: Modifiers) {
+        self.modifiers = modifiers;
+    }
+
+    /// One frame in which egui's clock advances by `seconds`.
+    pub fn wait(&mut self, seconds: f64) {
+        self.step(vec![], seconds);
+    }
+
+    /// The commands the frames sent to the window since the last call, as
+    /// `FullOutput::viewport_output` of the root viewport carries them.
+    pub fn viewport_commands(&mut self) -> Vec<egui::ViewportCommand> {
+        std::mem::take(&mut self.viewport_commands)
+    }
+
+    /// The texts painted in the last frame, tooltips included.
+    pub fn painted_texts(&self) -> Vec<String> {
+        self.painted.iter().map(|(text, _)| text.clone()).collect()
+    }
+
+    /// The texts painted in the last frame with the rect of each galley on the screen.
+    pub fn painted_rects(&self) -> Vec<(String, Rect)> {
+        self.painted.clone()
+    }
+
+    /// Texts a control had to cut in one frame.
+    pub fn clipped(&mut self) -> Vec<String> {
+        controls::take_clipped();
+        self.frame();
+        controls::take_clipped()
+    }
+}
+
+impl Driver for Bench {
+    fn ctx(&self) -> &egui::Context {
+        &self.ctx
+    }
+
+    fn step(&mut self, events: Vec<Event>, dt: f64) {
+        self.clock += dt;
+        let input = raw_input(self.size, self.scale, self.clock, self.modifiers, events);
+        let Self {
+            app, ctx, frame, ..
+        } = self;
+        let output = ctx.run(input, |ctx| app.update(ctx, frame));
+        self.painted = output
+            .shapes
+            .iter()
+            .flat_map(|clipped| texts_of(&clipped.shape))
+            .collect();
+        if let Some(root) = output.viewport_output.get(&egui::ViewportId::ROOT) {
+            self.viewport_commands.extend(root.commands.iter().cloned());
+        }
+    }
+}
+
+/// A bench for both supplies at every size of `SIZES` and scale of `SCALES`, with a text saying which.
+pub(crate) fn supply_benches(states: &[DemoState]) -> Vec<(String, SupplyKind, Bench)> {
+    let mut benches = Vec::new();
+    for kind in SupplyKind::ALL {
+        for size in SIZES {
+            for scale in SCALES {
+                let label = format!("{} at {}x{}, scale {scale}", kind.name(), size[0], size[1]);
+                benches.push((label, kind, Bench::supply_at(kind, size, states, scale)));
+            }
+        }
+    }
+    benches
+}
+
+/// A meter bench at every size of `SIZES` and scale of `SCALES`, with a text saying which.
+pub(crate) fn meter_benches(states: &[DemoState]) -> Vec<(String, Bench)> {
+    let mut benches = Vec::new();
+    for size in SIZES {
+        for scale in SCALES {
+            let label = format!("FNB58 at {}x{}, scale {scale}", size[0], size[1]);
+            benches.push((label, Bench::meter_at(size, states, scale)));
+        }
+    }
+    benches
+}
+
+/// A directory `<system temp>/bcp-test-<process id>-<number>-<name>`, created empty (removed first
+/// if a crashed run left it), removed with its content on drop; errors on removal are ignored.
+/// `number` counts the directories of the process, so two tests that pick the same `name` never
+/// remove each other's directory.
+pub(crate) struct TempDir {
+    path: PathBuf,
+}
+
+/// The `number` of the next `TempDir` of the process.
+static NEXT_TEMP_DIR: AtomicUsize = AtomicUsize::new(0);
+
+impl TempDir {
+    pub fn new(name: &str) -> Self {
+        let number = NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed);
+        let name = format!("bcp-test-{}-{number}-{name}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&path);
+        if let Err(error) = std::fs::create_dir(&path) {
+            panic!("{} could not be created: {error}", path.display());
+        }
+        Self { path }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Nothing was written into it.
+    pub fn is_empty(&self) -> bool {
+        match std::fs::read_dir(&self.path) {
+            Ok(mut entries) => entries.next().is_none(),
+            Err(error) => panic!("{} could not be read: {error}", self.path.display()),
+        }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn debug_texts<T: std::fmt::Debug>(items: Vec<T>) -> Vec<String> {
+    items.iter().map(|item| format!("{item:?}")).collect()
+}
+
+/// The texts a shape paints, each with the rect of its galley on the screen.
+fn texts_of(shape: &egui::Shape) -> Vec<(String, Rect)> {
+    match shape {
+        egui::Shape::Text(text) => {
+            let rect = text.galley.rect.translate(text.pos.to_vec2());
+            vec![(text.galley.text().to_owned(), rect)]
+        }
+        egui::Shape::Vec(shapes) => shapes.iter().flat_map(texts_of).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Size of the window of a `Stage`.
+const STAGE_SIZE: Vec2 = Vec2::new(600.0, 400.0);
+
+/// A single control or two, headless: `draw` runs every frame in the central
+/// panel of a 600 x 400 window with the console fonts and style.
+pub(crate) struct Stage<S> {
+    pub state: S,
+    ctx: egui::Context,
+    draw: fn(&mut egui::Ui, &mut S),
+    clock: f64,
+}
+
+impl<S> Stage<S> {
+    /// A stage on which two frames have run.
+    pub fn new(state: S, draw: fn(&mut egui::Ui, &mut S)) -> Self {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let style = std::sync::Arc::new(theme::console_style(&egui::Style::default()));
+        ctx.set_style_of(egui::Theme::Dark, style.clone());
+        ctx.set_style_of(egui::Theme::Light, style);
+
+        let mut stage = Self {
+            state,
+            ctx,
+            draw,
+            clock: 0.0,
+        };
+        stage.frames(2);
+        stage
+    }
+}
+
+impl<S> Driver for Stage<S> {
+    fn ctx(&self) -> &egui::Context {
+        &self.ctx
+    }
+
+    fn step(&mut self, events: Vec<Event>, dt: f64) {
+        self.clock += dt;
+        let input = raw_input(STAGE_SIZE, 1.0, self.clock, Modifiers::NONE, events);
+        let Self {
+            state, ctx, draw, ..
+        } = self;
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| draw(ui, state));
+        });
+    }
+}
+
+/// Panics unless every named control lies inside `region` and no two overlap.
+pub(crate) fn assert_laid_out<N: AsRef<str>>(driver: &impl Driver, region: Rect, names: &[N]) {
+    let rects: Vec<(&str, Rect)> = names
+        .iter()
+        .map(|name| (name.as_ref(), driver.rect(name.as_ref())))
+        .collect();
+    for (name, rect) in &rects {
+        assert!(
+            region.contains_rect(*rect),
+            "{name} at {rect:?} leaves its region {region:?}"
+        );
+    }
+    for (index, (name, rect)) in rects.iter().enumerate() {
+        for (other, other_rect) in &rects[index + 1..] {
+            let overlap = rect.intersect(*other_rect);
+            assert!(
+                overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                "{name} at {rect:?} overlaps {other} at {other_rect:?}"
+            );
+        }
+    }
+}
+
+/// The fit check of a region of the page `bench` shows: every control of `names` was drawn, lies
+/// inside the control `region` and overlaps no other; no text of the page was cut
+/// (`Bench::clipped`); every hover text found its control (`controls::take_untipped`).
+pub(crate) fn assert_region_fits(bench: &mut Bench, region: &str, names: &[&str], what: &str) {
+    assert!(bench.shown(region), "{what}: {region} was not drawn");
+    let region_rect = bench.rect(region);
+    let mut rects = Vec::with_capacity(names.len());
+    for name in names {
+        assert!(bench.shown(name), "{what}: {name} was not drawn");
+        let rect = bench.rect(name);
+        assert!(
+            region_rect.contains_rect(rect),
+            "{what}: {name} at {rect:?} leaves {region} at {region_rect:?}"
+        );
+        rects.push((name, rect));
+    }
+    for (index, (name, rect)) in rects.iter().enumerate() {
+        for (other, other_rect) in &rects[index + 1..] {
+            let overlap = rect.intersect(*other_rect);
+            assert!(
+                overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                "{what}: {name} at {rect:?} overlaps {other} at {other_rect:?}"
+            );
+        }
+    }
+    controls::take_untipped();
+    assert_eq!(bench.clipped(), Vec::<String>::new(), "{what}: cut texts");
+    assert_eq!(
+        controls::take_untipped(),
+        Vec::<String>::new(),
+        "{what}: hover texts without their control"
+    );
+}
+
+/// No axis label inside the plot boxes `boxes` touches a time label: their galley rects do not
+/// intersect. `times` are the texts of the time labels; the texts of `skip` (a hint, a title) are
+/// neither.
+pub(crate) fn assert_labels_apart(
+    bench: &Bench,
+    boxes: &[&str],
+    times: &[&str],
+    skip: &[&str],
+    what: &str,
+) {
+    let boxes: Vec<Rect> = boxes.iter().map(|name| bench.rect(name)).collect();
+    let inside: Vec<(String, Rect)> = bench
+        .painted_rects()
+        .into_iter()
+        .filter(|(_, rect)| boxes.iter().any(|plot_box| plot_box.contains_rect(*rect)))
+        .collect();
+    let (time_labels, axis_labels): (Vec<_>, Vec<_>) = inside
+        .into_iter()
+        .filter(|(text, _)| !skip.contains(&text.as_str()))
+        .partition(|(text, _)| times.contains(&text.as_str()));
+    assert!(!time_labels.is_empty() && !axis_labels.is_empty(), "{what}");
+    for (axis, axis_rect) in &axis_labels {
+        assert!(
+            [" V", " A", " W"].iter().any(|unit| axis.ends_with(unit)),
+            "{what}: {axis} is no axis label"
+        );
+        for (time, time_rect) in &time_labels {
+            let overlap = axis_rect.intersect(*time_rect);
+            assert!(
+                overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                "{what}: {axis} at {axis_rect:?} touches {time} at {time_rect:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{Pos2, Rect, Vec2};
+
+    use eframe::egui::Modifiers;
+
+    use super::{Bench, Driver, SCALES, SIZES, Stage, TempDir, id, meter_benches, supply_benches};
+    use crate::app::WaveformStatus;
+    use crate::app::supplies::{SupplyField, SupplyKind};
+    use crate::core::types::AppTab;
+    use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
+    use crate::devices::rigol::runtime::RigolCommand;
+
+    #[test]
+    fn the_supply_bench_opens_on_its_page_and_holds_modifiers() {
+        for kind in SupplyKind::ALL {
+            let mut bench = Bench::supply(kind, [1200.0, 740.0], &[]);
+            assert_eq!(bench.app.settings.selected_tab, kind.tab());
+            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
+            bench.report(kind, SupplyField::Voltage, 7.5);
+            bench.report_output(kind, false);
+            let data = bench.app.supply_data(kind).unwrap();
+            assert_eq!(
+                (data.value(SupplyField::Voltage), data.output_on),
+                (7.5, false)
+            );
+            bench.hold_modifiers(Modifiers::SHIFT);
+            bench.frame();
+            assert!(bench.ctx().input(|input| input.modifiers.shift));
+            let before = bench.ctx().input(|input| input.time);
+            bench.wait(3.0);
+            assert!((bench.ctx().input(|input| input.time) - before - 3.0).abs() < 1e-9);
+        }
+        assert_eq!(supply_benches(&[]).len(), 2 * SIZES.len() * SCALES.len());
+    }
+
+    #[test]
+    fn the_meter_bench_opens_on_its_page_and_reads_what_goes_out() {
+        let mut bench = Bench::meter([1200.0, 740.0], &[]);
+        assert_eq!(bench.app.settings.selected_tab, AppTab::Fnb58);
+        assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
+        bench.app.disconnect_fnb58();
+        bench.app.refresh_fnb58_devices();
+        assert_eq!(
+            bench.meter_sent(),
+            [Fnb58Command::Disconnect, Fnb58Command::RefreshDevices]
+        );
+        // An event reaches the app as if the worker sent it.
+        let mut reading = bench.app.fnb58_reading.unwrap();
+        reading.voltage = 9.0;
+        bench
+            .meter_events
+            .send(Fnb58Event::Reading(reading))
+            .unwrap();
+        bench.frame();
+        assert_eq!(bench.app.fnb58_reading.unwrap().voltage, 9.0);
+        assert_eq!(bench.app.fnb58_history.len(), 601);
+        assert_eq!(meter_benches(&[]).len(), SIZES.len() * SCALES.len());
+        let mixed = Bench::meter_mixed([1200.0, 740.0]);
+        assert!(mixed.app.fnb58_reading.is_none() && mixed.app.fnb58_devices.is_empty());
+    }
+
+    #[test]
+    fn a_temp_dir_is_made_empty_and_removed() {
+        let path = {
+            let dir = TempDir::new("bench-self-test");
+            assert!(dir.path().is_dir() && dir.is_empty());
+            assert!(dir.path().starts_with(std::env::temp_dir()));
+            std::fs::write(dir.path().join("a.csv"), "x").unwrap();
+            assert!(!dir.is_empty());
+            // Another directory of the same name is a different one; its end leaves this one alone.
+            let twin = TempDir::new("bench-self-test");
+            assert_ne!(twin.path(), dir.path());
+            assert!(twin.path().is_dir() && twin.is_empty());
+            assert!(!dir.is_empty(), "the twin removed the first directory");
+            drop(twin);
+            assert!(
+                !dir.is_empty(),
+                "the twin's end removed the first directory"
+            );
+            dir.path().to_path_buf()
+        };
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn the_bench_drives_the_app_and_sees_its_commands() {
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        assert!(bench.sent().is_empty());
+        bench.key(eframe::egui::Key::S);
+        assert_eq!(bench.sent(), vec![RigolCommand::Single]);
+        // A request that waits for an answer starts: the probe is not idle.
+        bench.key(eframe::egui::Key::R);
+        assert_eq!(
+            bench.sent(),
+            vec![RigolCommand::RefreshWaveforms {
+                channels: vec![1, 2]
+            }]
+        );
+        assert_eq!(bench.app.rigol_waveform_status, WaveformStatus::Fetching);
+    }
+
+    #[test]
+    fn the_bench_leaves_the_settings_file_alone() {
+        let path = crate::core::settings::settings_path().unwrap();
+        // Test builds never point at the owner's configuration directory.
+        let config_dir = dirs::config_dir().unwrap();
+        assert!(!path.starts_with(&config_dir), "{path:?}");
+        let stamp = || {
+            std::fs::metadata(&path)
+                .and_then(|meta| meta.modified())
+                .ok()
+        };
+        let before = stamp();
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        bench.app.set_rigol_waveform_rate_hz(20); // marks the settings as changed
+        bench.frame();
+        assert_eq!(stamp(), before);
+    }
+
+    #[test]
+    fn demo_mode_copies_no_settings() {
+        let old = crate::core::settings::old_settings_path().unwrap();
+        let new = crate::core::settings::settings_path().unwrap();
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "rigol_host = \"192.0.2.10\"\n").unwrap();
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        bench.frame();
+        let copied = new.exists();
+        let _ = std::fs::remove_dir_all(old.parent().unwrap());
+        assert!(!copied, "{new:?}");
+    }
+
+    /// A probe for the lookups: drawn while `.0`, with its left edge at `.1`.
+    fn probe(ui: &mut eframe::egui::Ui, state: &mut (bool, f32)) {
+        if state.0 {
+            let rect = Rect::from_min_size(Pos2::new(state.1, 20.0), Vec2::splat(30.0));
+            ui.interact(rect, id("bench.probe"), eframe::egui::Sense::click());
+        }
+    }
+
+    /// A small button `bench.under`, drawn every frame, and while `cover`
+    /// a big button `bench.cover` on top of it for one frame.
+    #[derive(Default)]
+    struct Covered {
+        cover: bool,
+        under_clicks: usize,
+        cover_clicks: usize,
+    }
+
+    fn covered(ui: &mut eframe::egui::Ui, state: &mut Covered) {
+        let under = Rect::from_min_size(Pos2::new(40.0, 40.0), Vec2::splat(20.0));
+        let sense = eframe::egui::Sense::click();
+        if ui.interact(under, id("bench.under"), sense).clicked() {
+            state.under_clicks += 1;
+        }
+        if state.cover {
+            let cover = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::splat(60.0));
+            if ui.interact(cover, id("bench.cover"), sense).clicked() {
+                state.cover_clicks += 1;
+            }
+            state.cover = false;
+        }
+    }
+
+    #[test]
+    fn a_click_finds_the_control_drawn_when_it_starts() {
+        let mut stage = Stage::new(Covered::default(), covered);
+        stage.state.cover = true;
+        stage.frame(); // the cover is drawn once, then never again
+        assert!(stage.shown("bench.cover"));
+        stage.click("bench.under");
+        assert_eq!((stage.state.under_clicks, stage.state.cover_clicks), (1, 0));
+    }
+
+    #[test]
+    fn lookups_read_the_frame_that_just_ran() {
+        let mut stage = Stage::new((true, 10.0), probe);
+        assert!(stage.shown("bench.probe"));
+        stage.state.0 = false;
+        stage.frame();
+        assert!(!stage.shown("bench.probe"));
+
+        stage.state = (true, 10.0);
+        stage.frames(2);
+        stage.state.1 = 50.0;
+        stage.frame();
+        assert_eq!(stage.rect("bench.probe").min.x, 50.0);
+    }
+}

@@ -2,7 +2,7 @@
 //!
 //! The runtime isolates all blocking scope communication on a dedicated thread.
 //! The UI talks to it through `RigolCommand` and consumes `RigolEvent` updates
-//! during `HomeControlApp::update`.
+//! during `BenchControlApp::update`.
 //!
 //! # DHO900 TCP/SCPI connection model
 //!
@@ -44,7 +44,7 @@ use crate::transport::tcp::TcpConnection;
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Commands sent from the UI thread to the Rigol worker thread.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum RigolCommand {
     Connect(RigolConfig),
     Disconnect,
@@ -108,7 +108,7 @@ pub enum RigolCommand {
 #[derive(Debug, Clone)]
 pub enum RigolEvent {
     ConnectionStateChanged(ConnectionState),
-    SnapshotUpdated(RigolSnapshot),
+    SnapshotUpdated(Box<RigolSnapshot>),
     WaveformsUpdated(Vec<RigolWaveform>),
     WaveformError(String),
     ScreenshotFetched(Vec<u8>),
@@ -129,6 +129,7 @@ pub struct RigolRuntimeHandle {
     sender: Sender<RigolCommand>,
     receiver: Receiver<RigolEvent>,
     join: Option<JoinHandle<()>>,
+    idle: bool,
 }
 
 impl RigolRuntimeHandle {
@@ -142,7 +143,42 @@ impl RigolRuntimeHandle {
             sender: command_tx,
             receiver: event_rx,
             join: Some(join),
+            idle: false,
         }
+    }
+
+    /// A handle without a worker thread: commands go nowhere and no event
+    /// ever arrives. Demo mode uses it, so nothing there reaches an instrument.
+    pub fn idle() -> Self {
+        let (command_tx, _) = unbounded();
+        let (_, event_rx) = unbounded();
+
+        Self {
+            sender: command_tx,
+            receiver: event_rx,
+            join: None,
+            idle: true,
+        }
+    }
+
+    /// No worker thread behind this handle: commands go nowhere and no answer comes.
+    pub fn is_idle(&self) -> bool {
+        self.idle
+    }
+
+    /// No worker either, but the commands can be read back. For tests.
+    #[cfg(test)]
+    pub fn probe() -> (Self, Receiver<RigolCommand>) {
+        let (command_tx, command_rx) = unbounded();
+        let (_, event_rx) = unbounded();
+
+        let handle = Self {
+            sender: command_tx,
+            receiver: event_rx,
+            join: None,
+            idle: false,
+        };
+        (handle, command_rx)
     }
 
     pub fn send(&self, command: RigolCommand) {
@@ -588,14 +624,14 @@ fn with_configured_scope<F>(
         match connect_scope(&config).and_then(|mut scope| action(&mut scope)) {
             Ok(message) => {
                 emit(sender, repaint_ctx, RigolEvent::Notice(message));
-                if state.connected {
-                    if let Err(error) = emit_snapshot(state, sender, repaint_ctx) {
-                        emit(
-                            sender,
-                            repaint_ctx,
-                            RigolEvent::Notice(format!("Readback failed: {error}")),
-                        );
-                    }
+                if state.connected
+                    && let Err(error) = emit_snapshot(state, sender, repaint_ctx)
+                {
+                    emit(
+                        sender,
+                        repaint_ctx,
+                        RigolEvent::Notice(format!("Readback failed: {error}")),
+                    );
                 }
             }
             Err(error) => emit(sender, repaint_ctx, RigolEvent::Notice(error.to_string())),
@@ -614,7 +650,6 @@ fn connect_scope(config: &RigolConfig) -> Result<Dho900, RigolError> {
     Ok(Dho900::new(ScpiClient::new(conn)))
 }
 
-
 fn emit_snapshot(
     state: &WorkerState,
     sender: &Sender<RigolEvent>,
@@ -623,7 +658,11 @@ fn emit_snapshot(
     if let Some(config) = state.config.as_ref() {
         let snapshot =
             read_status_snapshot(config, state.identity.clone(), &state.measurement_slots)?;
-        emit(sender, repaint_ctx, RigolEvent::SnapshotUpdated(snapshot));
+        emit(
+            sender,
+            repaint_ctx,
+            RigolEvent::SnapshotUpdated(Box::new(snapshot)),
+        );
         Ok(())
     } else {
         Ok(())
@@ -710,7 +749,10 @@ fn read_status_snapshot(
         })
         .collect();
 
-    tracing::info!(elapsed_ms = started.elapsed().as_millis() as u64, "Snapshot read complete");
+    tracing::info!(
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "Snapshot read complete"
+    );
 
     Ok(RigolSnapshot {
         identity,

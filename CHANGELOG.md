@@ -1,4 +1,369 @@
 # Changelog
+## 2026-11-14
+
+### Version 0.6.0
+
+- The version is 0.6.0, was 0.5.0. `Cargo.toml` has the package metadata:
+  description, license (`MIT OR Apache-2.0`), repository, keywords and
+  categories, and `publish = false`.
+
+### Classic interface removed
+
+- The Classic interface is gone: its movable cards, the layout presets and
+  profiles, its sidebar, and the "Classic UI" button of the status bar. The
+  fixed pages are the app's only interface.
+- `BCP_UI` is not read any more, and `BCP_TAB=overview` is an error. `HCP_UI`
+  still ends the start; its line names no new variable.
+- `settings.toml` has no `card_layouts`, `layout_profiles` and `ui_mode` any
+  more. In an older file they are ignored and dropped at the next save; a
+  stored Overview tab opens the oscilloscope page.
+- The latest log entry in the status bar has the room the button had.
+- `egui_plot` is no longer a dependency.
+
+### Renamed to benchControlPlatform
+
+- The project is called benchControlPlatform, was homeControlPlatform. The
+  package and the binary are `bench-control-platform`, were
+  `home-control-platform`.
+- The settings folder is `benchControlPlatform`, was `homeControlPlatform`.
+  Every start outside demo mode that finds no `settings.toml` in the new
+  folder copies the one from the old folder, if there is one; the old file
+  stays as it is.
+- The environment variables are `BCP_DEMO`, `BCP_UI`, `BCP_TAB`,
+  `BCP_WINDOW`, `BCP_CAPTURE` and `BCP_STATE`, were `HCP_...`. Each of the
+  six old variables ends the start with exit code 2 and a line that names
+  the new one; other names that start with `HCP_` are left alone.
+
+### FNB58: write gap across connections
+
+- Every write to the meter comes at least 100 ms after the previous one,
+  also when that one went to an earlier connection: before a Disconnect, a
+  Connect that replaces the running connection, a stream error, or a
+  connect that sent its start and failed. Before, the gap held within one
+  connection only, so Classic and the tab bar could send a start right
+  after the last keepalive or a failed start. A connect waits for the gap
+  before it drops the reports left from the earlier connection, so a quick
+  reconnect takes up to 100 ms longer; Connecting, Connected and errors are
+  reported as before.
+- The two hardware tests wait 200 ms before their first write: each starts
+  without knowing the last write of the test run before it.
+
+### New interface, stage 4: FNB58 page
+
+- The FNB58 has its own page in the new interface, in place of the pinned
+  cards: a header with the connection, the REC chip, Record or Stop
+  recording and Connect or Disconnect; readouts of voltage, current and
+  power with D+, D- and the temperature; a trend of three strips; and a
+  column with Session totals, Recording and Device. All regions sit in
+  fixed places.
+- The stand-in pages are gone: all four instruments have their own pages.
+- Voltage and current show four decimals, power three. From 1360 px page
+  width the readouts use their large digits.
+- Voltage, current and power are three strips over one time axis, the
+  meter's own sample time, each with its own value axis of three rows:
+  voltage around its data, at least 0.1 V high; current and power from
+  zero. The window (30 s, 1 min, 5 min, 10 min) is the same setting as
+  Classic's trend.
+- The strips show no values under the pointer, unlike Classic's trend; a
+  click or the wheel on them does nothing.
+- One click on Clear empties the trend of both interfaces and leaves the
+  totals and the recording alone.
+- Reset needs two clicks, where Classic resets on one: the first arms it
+  ("Click again") for 3 s, and a second click at least 0.5 s and at most
+  3 s after the previous click on it resets the totals; a click less than
+  0.5 s after it arms it anew, so a burst of clicks never resets. Leaving
+  the page or losing the connection disarms it.
+- A click on Connect or Disconnect, or on Record or Stop recording, less
+  than 0.5 s after the previous click on the same button does nothing. A
+  double click on Disconnect does not connect again, and one on Stop
+  recording opens no save dialog.
+- "Connect" is off while connecting, where Classic leaves it on; Record
+  and Reset need a connection. While the meter is not connected and no
+  recording runs, only Connect, Scan, Clear and the window work.
+- When the meter goes away during a recording, its last readings and
+  totals stay, dimmed. Once the recording has ended, the header has no
+  REC chip, Record is off until the meter is connected again, and the
+  Recording section keeps the ended recording's file, elapsed time and
+  rows, marked "Stopped" and dimmed.
+- Tab reaches nothing on the page; Space and Enter after Tab send nothing.
+- `HCP_STATE` has five meter states: `meter-off`, `meter-idle`,
+  `meter-wide`, `meter-cleared`, `meter-armed`.
+
+### New interface, stage 3: supply pages
+
+- The HM310T and the IPS3608 have their own pages in the new interface,
+  in place of the pinned cards: a header, readouts of voltage, current and
+  power with the output switch and the Set and Limit rows, six memory
+  tiles, a trend, and a column with Protection, Connection and Device. All
+  regions sit in fixed places.
+- Each readout has a headroom bar against OVP, OCP or OPP.
+- Set, Limit and the protection values go up to the HM310T driver's 30 V,
+  10 A and 300 W, and on the IPS3608 to what it reports, at most its
+  driver's 36 V and 8.2 A.
+- A click on - or + steps a value (Shift ten steps, Alt one resolution
+  step). A stepped value is amber with apply and discard; nothing is sent
+  until apply or Enter. Discard or Esc drops it.
+- A typed value is sent on Enter at once.
+- A typed value outside 0 and the field's limit, or text that is no
+  value, is refused, not clamped; nothing is sent.
+- The new page rounds a typed value to 0.01 V and 0.001 A as its fields
+  show it, while Classic sends an IPS3608 value as typed, so a finer value
+  can only be set in Classic.
+- A sent value stays amber until the supply reports it; after 3 s without
+  that, the field falls back and the log gets one warning.
+- Enter applies only the field stepped or opened last, and not after a
+  press outside its row, or while a text or number field or the Port list
+  has the keyboard. On a stepped value Enter and Esc do nothing in the
+  frame in which a mouse button is pressed.
+- Leaving the page drops what was not sent; a sent value keeps its 3 s
+  check. The end of the connection drops every pending value, a sent one
+  too, without a warning. A recall drops the Set and Limit values that
+  were stepped or not yet confirmed, and leaves OVP, OCP and OPP alone.
+- The output switch ignores a click less than 0.5 s after the previous
+  click on it, so a double click counts once.
+- One click on a memory tile recalls it, unless the output is on or the
+  page switched it on less than 2 s ago. Then the first click arms the
+  tile for 3 s, and a second click recalls if it comes at least 0.5 s and
+  at most 3 s after the previous click on that tile; a click less than
+  0.5 s after it does not recall and arms it anew. A click on another
+  tile arms that tile instead.
+- The store button writes the setpoints the supply reports, with one
+  click.
+- Until a supply is connected and has reported since, only these controls
+  work: Connect or Disconnect in the header and in the Connection section
+  (Connect is off while connecting), the Connection section's fields and
+  Scan ports, the trend controls, and Refresh once the supply is
+  connected. While it is not connected its last values are dimmed.
+- "Connect" is disabled while connecting, "Refresh" unless connected.
+- The trend shows voltage and current, or power, over the last 1, 5 or 15
+  minutes, and draws no line across more than 5 s without a sample.
+- Tab reaches only the page's text and number fields, and the Port list
+  while it is open.
+- From 1440 px page width the readouts use their large digits.
+- `HCP_STATE` has six supply states: `supply-wide`, `supply-off`,
+  `supply-trip`, `supply-pending`, `supply-armed`, `supply-power`.
+
+### Linux
+
+- The app builds and passes its checks on Linux, tried in the Docker image
+  `rust:1.94.1` (Debian 13.4, aarch64): `cargo fmt --check`, `cargo build
+  --locked`, `cargo clippy --locked --all-targets -- -D warnings` without a
+  warning, and `cargo test --locked` with 401 passed, 0 failed, 3 ignored
+  (the hardware tests). The build needs `pkg-config` and `libudev-dev`. No
+  change under `src/` was needed. The app was not started on Linux.
+- `docs/platforms.md` describes macOS, Linux and Windows; every statement
+  says whether it was tried.
+
+## 2026-11-13
+
+### New interface, stage 2: fixes
+
+- Measurement values and the dT, 1/dT and dV cells no longer cut values
+  of 9 to 11 characters on a display with scale 2 or 1.5 (Retina).
+- The window minimum is sent again on every zoom change, so the new
+  interface keeps its 1200 x 740 points at any zoom.
+- The tab bar and the status bar are no longer in the keyboard focus
+  order: after Tab, Space or Enter no longer selects a tab, connects,
+  switches all outputs off or switches the interface.
+- The oscilloscope shortcuts wait one frame after each Tab, until the
+  focus has settled: a key right after Tab out of the SCPI field no longer
+  reaches the scope.
+- A plot drag ends when a new time axis arrives while the button is down;
+  no view of the old axis is left.
+
+### Classic
+
+- The Fit view of the oscilloscope plot keeps the waveform's time axis
+  while the trigger channel is shown; the "T" label at its left edge
+  pushed the axis out on every frame.
+
+## 2026-11-12
+
+### New interface, stage 2: oscilloscope page
+
+- The oscilloscope has its own page in the new interface, in place of the
+  pinned cards: a toolbar (run control, timebase, trigger, view, live,
+  capture, export, SCPI), the plot, four channel tiles and an inspector
+  with measurements, cursors, acquisition and the tabs Screen, Export and
+  Device. All regions sit in fixed places; the toolbar has one row from
+  1409 px window width, two below.
+- New "Screen" view: every channel is drawn in its own V/div and offset,
+  as on the scope's screen. "Fit" puts all traces on one volt axis. The
+  trigger level is a dotted line where it is on screen, or the "T" tag at
+  the top or bottom edge.
+- Channel tiles with switch, coupling, V/div, offset, BW 20M and Invert. A
+  click on a tile makes its channel the focus channel for the wheel, the
+  volt labels and the voltage cursors; the chip shows or hides the trace.
+- Values can be typed with or without a prefix and unit (`200u`,
+  `1.5 ms`, `500 mV`); Enter sends, Esc cancels.
+- A changed value is amber until the scope confirms it. A failed read
+  shows `--`, with the read error on hover.
+- Stepper buttons repeat while held.
+- When the focus channel is switched off, the focus moves to the
+  lowest-numbered channel that is on and shown.
+- Measurements and cursors show four significant digits.
+- SCPI console as a drawer under the plot; the field keeps the keyboard
+  after Enter, Query and Send, and Up and Down recall earlier commands.
+- `HCP_STATE` puts the demo data in states such as `scope-off`, `wide` or
+  `drawer` (see README).
+- Demo mode fetches no waveform or screenshot and opens no file dialog.
+- Classic is unchanged apart from the demo-mode rule above.
+- A measurement shows `--` after its kind or channel is changed, until the
+  scope reports a result for the new setting.
+- Enter on a value field that was not changed closes it and sends nothing.
+- Picoseconds can be typed (`500p`, `500 ps`).
+- The window cannot be made smaller than the new interface needs, also
+  when it is zoomed with Cmd and + or -.
+- The focus channel moves only when the scope reports it off, not after a
+  failed read.
+- Tab no longer reaches the buttons of the oscilloscope page.
+- A plot view moved by dragging goes back to the scope screen when the
+  time axis changes or the scope disconnects.
+
+## 2026-11-11
+
+### New interface, stage 1
+
+- A second interface, "New", next to the card UI ("Classic"). "Classic UI"
+  in the status bar and "New UI" in the Classic sidebar switch between
+  them at runtime; instruments stay connected. The choice is stored as
+  `ui_mode`, and New is the default.
+- Tab bar on every page: connection, state and key values of all four
+  instruments (run state, timebase, trigger level and sample rate of the
+  scope; V, A, W and output state of the supplies, CV/CC for the IPS3608;
+  V, A, W and recording time of the FNB58). A tab without a connection
+  offers Connect, or Scan when no FNB58 is found, and shows a connection
+  error in place of the values.
+- "All outputs off" switches off every connected supply whose output is
+  on.
+- Status bar with the latest log entry (a click opens the log), the
+  oscilloscope shortcuts and the version; Logs page with Copy All and
+  Clear.
+- Instrument pages show the existing cards pinned in fixed places, all
+  open: nothing to drag, resize or collapse. They are stand-ins until each
+  instrument gets its own page.
+- Inter and JetBrains Mono are bundled for the new interface (SIL Open
+  Font License, see `assets/fonts/README.md`). Classic keeps its fonts.
+- The window cannot be made smaller than 1200 x 740.
+- Classic builds its Standard layout for the real window size when it is
+  first shown, also after a start in the new interface.
+- Demo mode for looking at the UI without instruments: `HCP_DEMO` with
+  `HCP_UI`, `HCP_TAB`, `HCP_WINDOW` and `HCP_CAPTURE` (see README). It runs
+  without the instrument workers, so none of its controls reaches a device.
+
+## 2026-10-18
+
+### FNIRSI FNB58 USB power meter
+
+- New "FNB58 Meter" page and overview card. The meter is found by USB ID
+  (`2E3C:5558`) at startup and by "Scan"; "Connect" opens its HID interface
+  through the `hidapi` crate.
+- Live voltage, current, power, D+, D-, and temperature as 100 ms averages
+  of the 100 samples/s stream; trend plot of voltage, current, or power over
+  30 s to 10 min (0 s is the latest reading).
+- Energy, capacity, duration, and peak current/power integrated from every
+  10 ms sample, with a Reset button; they restart on connect.
+- "Recording" card: Record asks for a CSV file (in the last export folder)
+  and writes every raw 10 ms sample to it, not the 100 ms averages; columns
+  `t_s,voltage_V,current_A,power_W,dp_V,dn_V,temp_C`, with `t_s` the sample
+  time since the recording started. The card shows file name, elapsed time
+  and rows. The worker thread writes the file through a buffer; Stop, a
+  disconnect, or a stream error ends the recording and logs its rows and
+  path.
+- Protocol: one `0x82` start request, a `0x83` keepalive every second, every
+  write at least 100 ms after the previous one, reports CRC-8 checked. The
+  `0x81` probe is never sent; together with unpaced writes it froze the
+  meter's firmware during bring-up.
+- Overview presets place the FNB58 card next to the IPS3608 (two columns) or
+  below the Rigol (three columns), with Quick Actions and Recent Activity
+  beside it.
+
+### Timebase and trigger level steppers
+
+- The control bar's Time and Trig readouts are now steppers:
+  `Time - 50 ms/div +` steps the timebase through 1-2-5 (1 ns/div to
+  1000 s/div), `Trig CH1 - 150 mV +` steps the trigger level in tenths of a
+  division of the trigger channel, snapped to that grid and kept within
+  5 divisions of the screen centre.
+- Horizontal scroll over the plot (or Shift+wheel) steps the timebase;
+  vertical scroll still steps V/div.
+- The plot shows the trigger level as a dotted line with a "T" marker in
+  the trigger channel's color while that channel is visible.
+- V/div, timebase and trigger level share one debounce: each is sent 250 ms
+  after its last step and shown until the readback replaces it.
+- The Focus and Rate combos in the waveform toolbar no longer widen the
+  card when the toolbar wraps.
+
+## 2026-10-17
+
+### V/div from the waveform plot
+
+- The waveform toolbar has a `- 50 mV/div +` stepper for the Focus channel.
+  Scrolling over the plot steps it too (scroll up for a smaller V/div).
+  Steps follow the 1-2-5 sequence within 500 uV/div to 10 V/div times the
+  probe ratio, and are sent to the scope 250 ms after the last step, since
+  every scope write reconnects and reads the whole state back.
+- New "Screen" view (on by default): the plot shows the scope screen,
+  8 divisions of the Focus channel's V/div around its offset and the
+  timebase divisions across, with grid lines on the divisions. Turn it off
+  to fit the data as before; panning or middle-click work as before.
+- Dragging to place an armed cursor no longer counts as panning the plot.
+
+### Scope control bar and keyboard shortcuts
+
+- The oscilloscope page has a slim control bar above the cards: connection
+  dot, host and Connect/Disconnect; a Run/Stop toggle that shows the scope's
+  run state (green RUN/AUTO, orange SINGLE, red STOP); Single, Auto(set) and
+  Force; and sample rate, timebase per division and trigger source, level and
+  slope.
+- All presets now start Connection and Acquisition collapsed, since the bar
+  covers their everyday use, and place the oscilloscope cards below the bar.
+  Cards from older saved layouts are moved below the bar as well.
+- Keyboard shortcuts on the oscilloscope page: Space Run/Stop, S Single,
+  F Force trigger, R refresh waveform, 1-4 show or hide a channel, Esc
+  disarms the cursor. They are ignored while a text field (or any other
+  widget) has keyboard focus, with Cmd/Ctrl held, and on key repeat; scope
+  commands only fire while connected. Button tooltips name the shortcuts.
+
+### Layout presets and oscilloscope page
+
+- Replaced "Reset Layout" with an "Apply preset" menu: Standard, Scope Focus,
+  and Scope + Tools. Presets are built for the current window size; the
+  oscilloscope page differs per preset, the other pages share one arrangement.
+- New Standard default: waveform plot fills the left side, Acquisition,
+  Timebase, Trigger, and Measurements are open in a right column, rarely used
+  cards are stacked collapsed below. On short windows the least important
+  cards collapse first; on tall, wide windows Channels opens below the plot.
+- The startup layout follows the real window size (the OS can shrink the
+  initial 1440x1080 viewport after the first frame).
+- Cards now render at their stored size, so columns line up on the grid.
+  Applying a preset or loading a profile now also restores card sizes.
+- Smaller card title bars (collapsed cards are 40 px tall).
+- Waveform plot fills its card and resizes with it; cursor values sit in the
+  cursor buttons with dT, 1/dT, and dV next to them; waveform details moved to
+  the status tooltip. Axes show units (us, mV, ...).
+- Channel colors match the Rigol front panel everywhere (CH1 yellow, CH2 cyan,
+  CH3 magenta, CH4 blue).
+- Live Measurements is a compact table; the measured kind and channel, or the
+  error, show on hover.
+- Narrow-card fixes: Rigol identity split into Model/Serial/Firmware rows,
+  connection status no longer widens its card, SCPI input fills the row,
+  long Recent Activity lines are truncated.
+
+### FNIRSI IPS3608 power supply
+
+- Added an FNIRSI IPS3608 driver, runtime, and page over USB CDC, using
+  FNIRSI's DPS-150 binary protocol (session open/close, `0xFF` state dump,
+  float32 register writes).
+- Added live V/I/P, CV/CC mode, protection state, output toggle, V/I setpoints,
+  OVP/OCP/OPP, memory presets M1-M6, and device details (temperature, Ah/Wh,
+  OTP/LVP, limits).
+- Auto-detect the IPS3608 port by USB ID `2E3C:5740` when no port is set.
+- Added an IPS3608 overview card, quick actions, and sidebar status.
+- Renamed the Hanmatek tab to "HM310T PSU" to tell the two supplies apart.
+- Added an ignored hardware round-trip test (`FNIRSI_PORT=... cargo test
+  hardware_round_trip -- --ignored`).
+
 ## 2026-04-03
 
 ### Hanmatek OPP, memory presets, and buzzer control

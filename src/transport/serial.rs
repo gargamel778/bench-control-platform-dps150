@@ -1,4 +1,5 @@
-//! Serial transport abstraction used by Modbus RTU devices.
+//! Serial transports: request/response framing for Modbus RTU devices and raw
+//! port access for devices that stream frames unsolicited.
 
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
@@ -58,17 +59,7 @@ pub struct SerialTransport {
 
 impl SerialTransport {
     pub fn open(config: SerialConfig) -> Result<Self, SerialError> {
-        let port = serialport::new(&config.port, config.baud)
-            .data_bits(DataBits::Eight)
-            .parity(Parity::None)
-            .stop_bits(StopBits::One)
-            .timeout(config.timeout)
-            .open()
-            .map_err(|source| SerialError::Open {
-                port: config.port.clone(),
-                source,
-            })?;
-
+        let port = open_port(&config)?;
         Ok(Self { config, port })
     }
 
@@ -139,6 +130,21 @@ impl Transport for SerialTransport {
 
         Ok(response)
     }
+}
+
+/// Opens an 8N1 port without flow control. The configured timeout bounds each
+/// individual `read` call.
+pub fn open_port(config: &SerialConfig) -> Result<Box<dyn SerialPort>, SerialError> {
+    serialport::new(&config.port, config.baud)
+        .data_bits(DataBits::Eight)
+        .parity(Parity::None)
+        .stop_bits(StopBits::One)
+        .timeout(config.timeout)
+        .open()
+        .map_err(|source| SerialError::Open {
+            port: config.port.clone(),
+            source,
+        })
 }
 
 pub fn format_bytes(bytes: &[u8]) -> String {

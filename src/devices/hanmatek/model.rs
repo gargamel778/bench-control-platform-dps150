@@ -33,13 +33,8 @@ impl ProtectionStatus {
 
     /// Returns named labels for any active protection bits.
     pub fn active_labels(&self) -> Vec<&'static str> {
-        let known_bits: &[(u16, &str)] = &[
-            (0, "OVP"),
-            (1, "OCP"),
-            (2, "OPP"),
-            (3, "OTP"),
-            (4, "SCP"),
-        ];
+        let known_bits: &[(u16, &str)] =
+            &[(0, "OVP"), (1, "OCP"), (2, "OPP"), (3, "OTP"), (4, "SCP")];
         let mut labels: Vec<&str> = known_bits
             .iter()
             .filter(|(bit, _)| self.raw & (1 << bit) != 0)

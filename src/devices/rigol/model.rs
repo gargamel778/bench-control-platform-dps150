@@ -541,6 +541,62 @@ pub fn normalize_measurement_slots(slots: &[MeasurementSlotConfig]) -> Vec<Measu
         .collect()
 }
 
+/// Vertical scale range of the DHO900 series at a 1x probe (datasheet:
+/// 500 uV/div to 10 V/div). Both ends scale with the probe ratio.
+pub const MIN_VOLTS_PER_DIV: f64 = 500e-6;
+pub const MAX_VOLTS_PER_DIV: f64 = 10.0;
+
+/// Timebase range of the DHO900 series used for stepping: 1 ns/div to
+/// 1000 s/div. A step outside the scope's real range is rejected by the
+/// scope and the readback keeps the old value.
+pub const MIN_SECONDS_PER_DIV: f64 = 1e-9;
+pub const MAX_SECONDS_PER_DIV: f64 = 1000.0;
+
+/// Step an edge trigger level in tenths of a division of the trigger
+/// channel, snapped to that grid. The level stays on screen: within 5
+/// divisions of the screen centre, which shows `-offset`.
+pub fn step_trigger_level(current: f64, steps: i32, volts_per_div: f64, offset: f64) -> f64 {
+    if !current.is_finite() || !volts_per_div.is_finite() || volts_per_div <= 0.0 {
+        return current;
+    }
+    let step = volts_per_div / 10.0;
+    let next = ((current / step).round() + f64::from(steps)) * step;
+    let center = -offset;
+    next.clamp(center - 5.0 * volts_per_div, center + 5.0 * volts_per_div)
+}
+
+/// Step a scale through the 1-2-5 sequence (..., 10 mV, 20 mV, 50 mV,
+/// 100 mV, ...). Positive `steps` go coarser. A scale between two sequence
+/// values counts its neighbour in the step direction as the first step.
+/// The result is clamped to `min..=max`.
+pub fn step_scale_125(current: f64, steps: i32, min: f64, max: f64) -> f64 {
+    if !current.is_finite() || current <= 0.0 || steps == 0 {
+        return current;
+    }
+    const MANTISSAS: [f64; 3] = [1.0, 2.0, 5.0];
+    let value_at = |index: i64| {
+        MANTISSAS[index.rem_euclid(3) as usize] * 10f64.powi(index.div_euclid(3) as i32)
+    };
+    let tolerance = current * 1e-6;
+
+    // Largest sequence index whose value is not above `current`.
+    let mut floor = current.log10().floor() as i64 * 3;
+    while value_at(floor + 1) <= current + tolerance {
+        floor += 1;
+    }
+    while value_at(floor) > current + tolerance {
+        floor -= 1;
+    }
+    let on_sequence = (value_at(floor) - current).abs() <= tolerance;
+
+    let target = if steps > 0 || on_sequence {
+        floor + i64::from(steps)
+    } else {
+        floor + 1 + i64::from(steps)
+    };
+    value_at(target).clamp(min, max)
+}
+
 pub fn format_time(seconds: f64) -> String {
     let abs = seconds.abs();
     let sign = if seconds < 0.0 { "-" } else { "" };
@@ -747,9 +803,69 @@ pub fn build_waveform(
 #[cfg(test)]
 mod tests {
     use super::{
-        MeasurementKind, WaveformPreamble, build_waveform, decode_waveform_points,
-        downsample_waveform_points, format_compact_number, format_measurement_value,
+        MAX_VOLTS_PER_DIV, MIN_VOLTS_PER_DIV, MeasurementKind, WaveformPreamble, build_waveform,
+        decode_waveform_points, downsample_waveform_points, format_compact_number,
+        format_measurement_value, step_scale_125, step_trigger_level,
     };
+
+    #[test]
+    fn trigger_level_steps_snap_to_tenth_division() {
+        // 200 mV/div: 20 mV steps.
+        assert_close(step_trigger_level(0.150293, 1, 0.2, 0.0), 0.18);
+        assert_close(step_trigger_level(0.150293, -1, 0.2, 0.0), 0.14);
+        assert_close(step_trigger_level(0.16, -3, 0.2, 0.0), 0.1);
+    }
+
+    #[test]
+    fn trigger_level_stays_on_screen() {
+        // 5 divisions of 200 mV around the centre; offset +0.5 V puts the
+        // centre at -0.5 V.
+        assert_close(step_trigger_level(0.98, 5, 0.2, 0.0), 1.0);
+        assert_close(step_trigger_level(-1.4, -5, 0.2, 0.5), -1.5);
+    }
+
+    fn assert_close(actual: f64, expected: f64) {
+        assert!(
+            (actual - expected).abs() <= expected.abs() * 1e-9,
+            "{actual} != {expected}"
+        );
+    }
+
+    #[test]
+    fn scale_steps_follow_1_2_5_sequence() {
+        let step = |v: f64, s: i32| step_scale_125(v, s, MIN_VOLTS_PER_DIV, MAX_VOLTS_PER_DIV);
+        assert_close(step(0.05, 1), 0.1);
+        assert_close(step(0.05, -1), 0.02);
+        assert_close(step(0.1, 1), 0.2);
+        assert_close(step(0.2, -1), 0.1);
+        assert_close(step(1.0, -1), 0.5);
+        assert_close(step(0.01, 3), 0.1);
+        assert_close(step(0.01, -3), 0.001);
+    }
+
+    #[test]
+    fn scale_between_sequence_values_steps_to_neighbour() {
+        let step = |v: f64, s: i32| step_scale_125(v, s, MIN_VOLTS_PER_DIV, MAX_VOLTS_PER_DIV);
+        assert_close(step(0.035, 1), 0.05);
+        assert_close(step(0.035, -1), 0.02);
+        assert_close(step(0.035, 2), 0.1);
+    }
+
+    #[test]
+    fn scale_steps_clamp_to_range() {
+        let step = |v: f64, s: i32| step_scale_125(v, s, MIN_VOLTS_PER_DIV, MAX_VOLTS_PER_DIV);
+        assert_close(step(MIN_VOLTS_PER_DIV, -1), MIN_VOLTS_PER_DIV);
+        assert_close(step(MAX_VOLTS_PER_DIV, 1), MAX_VOLTS_PER_DIV);
+        // A 10x probe moves the range up a decade.
+        assert_close(
+            step_scale_125(0.005, -1, 10.0 * MIN_VOLTS_PER_DIV, 100.0),
+            0.005,
+        );
+        assert_close(
+            step_scale_125(50.0, 1, 0.005, 10.0 * MAX_VOLTS_PER_DIV),
+            100.0,
+        );
+    }
 
     #[test]
     fn formats_compact_numbers_for_inputs() {

@@ -1,0 +1,79 @@
+# Supply pages
+
+[Manual](README.md)
+
+## Hanmatek HM310T
+
+- Scan serial ports or enter the port manually
+- Configure baud rate, slave address, and timeout
+- Poll measured voltage, current, and power continuously
+- Toggle the output state intentionally from the UI
+- Apply voltage, current, OVP, and OCP setpoints
+- Inspect basic protection and communication state
+
+## FNIRSI IPS3608
+
+- Auto-detect the port by USB ID (`2E3C:5740`) or pick it manually
+- Poll output voltage, current, power, CV/CC mode, and protection state
+- Toggle the output state intentionally from the UI
+- Apply voltage, current, OVP, OCP, and OPP setpoints
+- Save and recall memory presets M1-M6
+- Inspect temperature, Ah/Wh metering, OTP/LVP, and device limits
+
+## The pages
+
+Supply pages (HM310T and IPS3608): a header with the connection, Refresh
+and Connect or Disconnect; readouts of voltage, current and power with the
+output switch and the Set and Limit rows; six memory tiles; a trend; and a
+column with Protection, Connection and Device.
+
+- Each readout has a headroom bar: voltage against OVP, current against
+  OCP, power against OPP.
+- A click on - or + steps a value: Shift steps ten times as far, Alt one
+  resolution step. A stepped value is amber with an apply and a discard
+  button; nothing is sent until apply or Enter. Discard or Esc drops it.
+  Set, Limit and the protection values go up to the HM310T driver's 30 V,
+  10 A and 300 W; on the IPS3608 up to what it reports, at most its
+  driver's 36 V and 8.2 A (OPP 295.2 W). The same limits hold for typed
+  values.
+- A click on a value lets you type it. Enter sends it at once, rounded to
+  the field's resolution. A value outside 0 and the field's limit, or text
+  that is no value, is refused: nothing is sent, the field stays open and
+  is marked. Enter on unchanged text closes the field and sends nothing;
+  a stepped value stays. Esc drops the typed text.
+- A sent value stays amber until the supply reports it. If it does not
+  within 3 s, the field shows what the supply reports and the log gets one
+  warning, such as `HM310T did not confirm the voltage setpoint 12.10 V
+  within 3 s`.
+- Enter and Esc act only on the field stepped or opened last. A press
+  anywhere outside its row, a text or number field or the Port list taking
+  the keyboard ends that: the value stays amber with its buttons, and
+  Enter does nothing until the field is stepped or opened again. On a
+  stepped value Enter and Esc also do nothing in the frame in which a
+  mouse button is pressed.
+- Leaving the page drops what was not sent; a sent value keeps its 3 s
+  check. The end of the connection drops every pending value, a sent one
+  too, without a warning. A recall drops the Set and Limit values that
+  were stepped or not yet confirmed, and leaves OVP, OCP and OPP alone.
+- A click on the output switch sends the opposite of what the supply
+  reports. A click less than 0.5 s after the previous click on the switch
+  is ignored, so a double click counts once.
+- One click on a memory tile recalls it, unless the output is on or the
+  page switched it on less than 2 s ago. Then the first click arms the
+  tile ("Click again") for 3 s, and a second click recalls if it comes at
+  least 0.5 s and at most 3 s after the previous click on that tile. A
+  click less than 0.5 s after it does not recall and arms the tile anew.
+  A click on another tile arms that tile instead.
+- The store button of a tile writes the setpoints the supply reports into
+  that slot, with one click.
+- The trend shows voltage and current, or power, over the last 1, 5 or 15
+  minutes. It draws no line across more than 5 s without a sample.
+- While a supply is not connected its last values are dimmed. Until it is
+  connected and has reported since, only these controls work: Connect or
+  Disconnect in the header and in the Connection section (Connect is off
+  while connecting), the Connection section's fields and Scan ports, the
+  trend controls, and Refresh once the supply is connected.
+- Tab reaches only the page's text and number fields (Path, Baud, Slave
+  and Timeout on the HM310T; Path and Timeout on the IPS3608), and the
+  Port list while it is open. Space and Enter there send nothing.
+- From 1440 px page width the readouts use their large digits.

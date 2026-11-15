@@ -1,87 +1,159 @@
-# homeControlPlatform
+<img src="docs/images/logo.svg" alt="benchControlPlatform logo" width="72">
 
-`homeControlPlatform` is a Rust + egui desktop application for controlling bench
-instruments from a single UI. The current implementation is optimized for a
-small lab workflow and uses dedicated worker threads so the interface stays
-responsive while devices are polled over LAN and serial links.
+# benchControlPlatform
 
-Today the project supports:
+A desktop app that controls bench instruments, and an open source base for
+adding your own. It comes with four, the instruments this project started
+with: an oscilloscope, two power supplies and a USB meter.
 
-- Rigol DHO924S oscilloscope over TCP/SCPI
-- Hanmatek HM310T power supply over USB serial/Modbus RTU
+<img src="docs/images/scope.png" alt="The oscilloscope page in demo mode" width="720">
 
-The repository is also structured as a foundation for adding more instruments
-and expanding beyond the currently tested macOS setup.
+[![Pipeline][pipeline-badge]][pipelines]
+[![License: MIT OR Apache-2.0][license-badge]](#license)
 
-## Current Features
+[pipeline-badge]: https://gitlab.com/commanderk33n/bench-control-platform/badges/dev/pipeline.svg
+[pipelines]: https://gitlab.com/commanderk33n/bench-control-platform/-/pipelines
+[license-badge]: https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg
 
-### Rigol DHO924S
+## Add your instrument
 
-- Connect over LAN with configurable host, port, and timeout
-- Refresh identity, trigger, timebase, channel, and measurement state
-- Configure acquisition type, memory depth, averaging, trigger slope, and
-  bandwidth limit
-- Capture and preview screenshots in-app
-- Export screenshots and waveform CSV files
-- Fetch and render live waveforms with multi-channel visibility
-- Use interactive time and voltage cursors for waveform inspection
-- Send raw SCPI commands through the debug console
-- Run, stop, single, autoset, and trigger acquisition commands
+The four instruments in the table below are examples: the ones on the
+owner's bench. The aim of the project is that you add yours. What there is
+to build on:
 
-### Hanmatek HM310T
+- Transports for TCP, serial ports and USB HID, and clients for SCPI and
+  Modbus RTU.
+- One supply page that serves every power supply, so a new supply needs no
+  page of its own. Another kind of instrument does.
+- The controls, the widgets and the trend plots of the pages.
+- Demo mode, to look at a page without the instrument, and a test bench
+  that runs the whole app on a page without a window.
 
-- Scan serial ports or enter the port manually
-- Configure baud rate, slave address, and timeout
-- Poll measured voltage, current, and power continuously
-- Toggle the output state intentionally from the UI
-- Apply voltage, current, OVP, and OCP setpoints
-- Inspect basic protection and communication state
+To be honest about the state: adding an instrument today means changes in
+several central files, not only a folder of its own. A guide and a simpler
+way are planned. Until then:
 
-## Build and Run
+- [CONTRIBUTING.md](CONTRIBUTING.md#devices) says what a device needs.
+- [docs/architecture.md](docs/architecture.md#how-a-supply-reaches-the-screen-the-ips3608)
+  follows one supply through the files that name it.
+- [AGENTS.md](AGENTS.md#you-want-to-add-a-device) lists those files, and
+  above them what to reuse before you write.
 
-Stable Rust is enough for local development.
+Please send your instrument back as a merge request, also when it is not
+finished: it is welcome as `experimental`, and nobody has to integrate it a
+second time.
+
+Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
+
+## Supported instruments
+
+| Device | Kind | Transport | Status | Tested on |
+|---|---|---|---|---|
+| [Rigol DHO924S](docs/devices/rigol-dho924s.md) | oscilloscope | LAN, SCPI over TCP | `verified` | macOS 26.7.3; firmware 00.01.02, revision not recorded |
+| [Hanmatek HM310T](docs/devices/hanmatek-hm310t.md) | power supply | USB serial, Modbus RTU | `verified` | macOS 26.7.3; revision and firmware not recorded |
+| [FNIRSI IPS3608](docs/devices/fnirsi-ips3608.md) | power supply | USB CDC serial, FNIRSI binary protocol | `verified` | macOS 26.7.3; revision and firmware not recorded |
+| [FNIRSI FNB58](docs/devices/fnirsi-fnb58.md) | USB power meter | USB HID | `verified` | macOS 26.7.3; revision and firmware not recorded |
+
+These four are the examples: each shows one transport and protocol at work.
+All four are `verified`: the project's owner runs each of them with the app.
+In general a device is `verified` when its merge request has everything the
+`Device` template asks for, as [CONTRIBUTING.md](CONTRIBUTING.md#devices)
+says. Each device page lists the protocol, the timing, the limits and what
+is not supported or not confirmed.
+
+## What it does
+
+- One window with a fixed page per instrument. A tab bar shows the state and
+  key values of all four on every page and has "All outputs off" for the
+  supplies.
+- The oscilloscope page shows live waveforms with cursors and measurements,
+  saves screenshots and waveform CSV files, and has a SCPI console. The
+  supply pages set voltage, current and protection limits, switch the
+  output, keep memory presets and draw a trend.
+- The meter page streams voltage, current and power at 100 samples per
+  second, adds up energy and capacity, and records every sample to a CSV
+  file.
+
+The app switches real power supplies, and it comes without any warranty
+(see the [license](#license)).
+
+## Try it without hardware
 
 ```bash
+BCP_DEMO=1 cargo run
+BCP_DEMO=mixed cargo run
+```
+
+Demo mode fills the app with fixed sample data, reaches no instrument, and
+neither reads nor writes the settings file. `mixed` shows a disconnected, a
+failed and a missing instrument. The variables for the start page, the
+window size, a capture and the demo states are in the
+[demo section of the manual](docs/manual/README.md#demo-mode).
+
+## Build and run
+
+```bash
+git clone https://gitlab.com/commanderk33n/bench-control-platform.git
+cd bench-control-platform
 cargo run
 ```
 
-Useful development checks:
+- Rust: stable, tested with 1.94.1.
+- macOS: where the app is used and tested with the instruments.
+- Linux: `sudo apt-get install pkg-config libudev-dev` (Debian names), and
+  a C compiler such as `build-essential`, since `hidapi` compiles C code.
+  Tried: the build and the tests in the `rust:1.94.1` container (aarch64).
+  Not tried: a system without a C compiler, starting the app on a Linux
+  desktop, and the instruments, which need permissions for serial ports
+  (the group `dialout`) and the FNB58 (a udev rule). Details:
+  [docs/platforms.md](docs/platforms.md).
+- Windows: not supported.
 
-```bash
-cargo fmt --check
-cargo check
-cargo test
-```
+How each page works, the settings file and the hardware tests are in the
+[manual](docs/manual/README.md).
 
-## Settings and Local State
+## Screenshots
 
-The app stores persistent settings in `settings.toml` under the OS config
-directory.
+<img src="docs/images/supply.png" alt="The IPS3608 supply page in demo mode" width="720">
 
-- macOS: `~/Library/Application Support/homeControlPlatform/settings.toml`
-- Linux: typically `~/.config/homeControlPlatform/settings.toml`
+A supply page: readouts, setpoints, protection, memory presets and the trend.
 
-Persisted values include the selected tab, Rigol connection defaults, Hanmatek
-serial defaults, measurement slot configuration, waveform polling rate, and the
-last export directory.
+<img src="docs/images/meter.png" alt="The FNB58 meter page in demo mode" width="720">
 
-## Architecture Summary
+The meter page: three trend strips, session totals and a running recording.
 
-- `src/app/`: central app state, event draining, screenshot decode, and refresh logic
-- `src/ui/`: egui rendering for overview, device pages, logs, and theme helpers
-- `src/devices/`: device-specific models, drivers, and runtimes
-- `src/protocol/`: reusable SCPI and Modbus framing/parsing helpers
-- `src/transport/`: TCP and serial transport implementations
-- `src/core/`: settings, logging, and shared UI/application types
+<img src="docs/images/mixed.png" alt="The HM310T page with mixed states in demo mode" width="720">
 
-Each device runtime owns a worker thread. The UI sends commands over channels,
-the worker performs blocking I/O, and the UI consumes events on the next frame.
+The tab bar with mixed states: a disconnected, a failed and a missing instrument.
 
-## Current Limitations
+## How it is built
 
-- macOS is the only platform tested so far
-- Rigol discovery is manual host/IP entry only
-- Hanmatek support assumes the current HM310T register map
-- OPP and protection bit decoding are still provisional
-- Rigol status refresh is read-heavy and reconnects per operation by design
-- Packaging and installers are not implemented yet
+Rust 2024 with eframe and egui 0.31, drawn with wgpu. Six layers:
+
+- `src/transport/`: TCP, serial ports and USB HID.
+- `src/protocol/`: SCPI, Modbus RTU and the two FNIRSI formats.
+- `src/devices/<device>/`: model, driver and worker thread of each instrument.
+- `src/app/`: the app state, the commands to the workers, demo mode.
+- `src/ui/console/`: the pages, the tab bar, the status bar, the theme.
+- `src/core/`: the settings file, the log and shared types.
+
+Each instrument has a worker thread that does the blocking I/O. The UI sends
+it commands over a channel and drains its events every frame, so the UI
+thread never talks to an instrument. More in
+[docs/architecture.md](docs/architecture.md).
+
+## License
+
+`MIT OR Apache-2.0`: either the [MIT license](LICENSE-MIT) or the
+[Apache License, Version 2.0](LICENSE-APACHE), at your option.
+Contributions are licensed the same way, as
+[CONTRIBUTING.md](CONTRIBUTING.md#license) says.
+
+## Credits
+
+- Fonts: Inter and JetBrains Mono, both under the SIL Open Font License
+  1.1; versions and sources in
+  [assets/fonts/README.md](assets/fonts/README.md), the license texts next
+  to the fonts.
+- Protocols: the sources of each instrument's protocol, and their licenses,
+  are on its page in [docs/devices/](docs/devices/).

@@ -19,7 +19,7 @@ use crate::transport::serial::SerialTransport;
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Commands sent from the UI thread to the Hanmatek worker.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum HanmatekCommand {
     RefreshPorts,
     Connect(HanmatekConfig),
@@ -67,6 +67,34 @@ impl HanmatekRuntimeHandle {
         }
     }
 
+    /// A handle without a worker thread: commands go nowhere and no event
+    /// ever arrives. Demo mode uses it, so nothing there reaches an instrument.
+    pub fn idle() -> Self {
+        let (command_tx, _) = unbounded();
+        let (_, event_rx) = unbounded();
+
+        Self {
+            sender: command_tx,
+            receiver: event_rx,
+            join: None,
+        }
+    }
+
+    /// No worker either, but the commands can be read and events delivered
+    /// the way a worker does. For tests.
+    #[cfg(test)]
+    pub fn probe() -> (Self, Receiver<HanmatekCommand>, Sender<HanmatekEvent>) {
+        let (command_tx, command_rx) = unbounded();
+        let (event_tx, event_rx) = unbounded();
+
+        let handle = Self {
+            sender: command_tx,
+            receiver: event_rx,
+            join: None,
+        };
+        (handle, command_rx, event_tx)
+    }
+
     pub fn send(&self, command: HanmatekCommand) {
         let _ = self.sender.send(command);
     }
@@ -111,8 +139,7 @@ fn worker_loop(
             Some(HanmatekCommand::Shutdown) => break,
             Some(command) => handle_command(command, &mut state, &sender, &repaint_ctx),
             None => {
-                if let (Some(device), Some(extras)) =
-                    (state.device.as_mut(), state.extras.as_ref())
+                if let (Some(device), Some(extras)) = (state.device.as_mut(), state.extras.as_ref())
                 {
                     let extras = extras.clone();
                     match read_snapshot(device, &extras) {
@@ -202,11 +229,10 @@ fn handle_command(
                 config.slave,
                 config.timeout(),
             ) {
-                Ok(mut device) => match DeviceExtras::read(&mut device)
-                    .and_then(|extras| {
-                        let snapshot = read_snapshot(&mut device, &extras)?;
-                        Ok((extras, snapshot))
-                    }) {
+                Ok(mut device) => match DeviceExtras::read(&mut device).and_then(|extras| {
+                    let snapshot = read_snapshot(&mut device, &extras)?;
+                    Ok((extras, snapshot))
+                }) {
                     Ok((extras, snapshot)) => {
                         state.config = Some(config);
                         state.extras = Some(extras);

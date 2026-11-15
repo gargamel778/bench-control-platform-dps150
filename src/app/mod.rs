@@ -1,33 +1,79 @@
 //! Application orchestration layer.
 //!
-//! `HomeControlApp` owns the egui-facing state, persists user settings, forwards
+//! `BenchControlApp` owns the egui-facing state, persists user settings, forwards
 //! commands to device worker threads, and translates runtime events back into
 //! UI-ready state.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, CentralPanel, Context, Layout, RichText, SidePanel, TopBottomPanel};
+use eframe::egui::{self, Context};
 use image::ImageReader;
 use rfd::FileDialog;
 use time::{OffsetDateTime, macros::format_description};
 
 use crate::core::logging::{LogEntry, LogLevel, LogStore};
-use crate::core::settings::{AppSettings, load_settings, save_settings};
+use crate::core::settings::{
+    AppSettings, copy_settings_once, load_settings, old_settings_path, save_settings, settings_path,
+};
 use crate::core::types::{AppTab, ConnectionState};
+use crate::devices::fnb58::model::Fnb58Reading;
+use crate::devices::fnb58::recorder::RecordingStatus;
+use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
+use crate::devices::fnirsi::model::{FnirsiConfig, FnirsiSnapshot};
+use crate::devices::fnirsi::runtime::{FnirsiCommand, FnirsiEvent, FnirsiRuntimeHandle};
 use crate::devices::hanmatek::model::{HanmatekConfig, HanmatekSnapshot};
 use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
 use crate::devices::rigol::model::{
-    AcquireType, BandwidthLimit, ChannelCoupling, MeasurementSlotConfig, MemoryDepth, RigolConfig,
-    RigolSnapshot, RigolWaveform, TriggerSlope, TriggerSource, TriggerSweep,
-    format_compact_number,
+    AcquireType, BandwidthLimit, ChannelCoupling, MAX_SECONDS_PER_DIV, MAX_VOLTS_PER_DIV,
+    MIN_SECONDS_PER_DIV, MIN_VOLTS_PER_DIV, MeasurementSlotConfig, MemoryDepth, RigolConfig,
+    RigolSnapshot, RigolWaveform, TriggerSlope, TriggerSource, TriggerSweep, step_scale_125,
+    step_trigger_level,
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
+use crate::transport::hid::HidDeviceSummary;
 use crate::ui;
-use crate::ui::theme;
+
+pub(crate) mod capture;
+pub(crate) mod consoles;
+pub(crate) mod demo;
+pub(crate) mod supplies;
+
+pub use capture::DevOptions;
 
 const MAX_CONSOLE_HISTORY: usize = 80;
+
+/// FNB58 trend history: 10 minutes of the 10 readings/s the worker emits.
+const MAX_FNB58_HISTORY: usize = 6_000;
+
+/// A stepped setting is sent once stepping pauses this long. Every scope
+/// write reconnects and reads the whole state back, so each wheel notch or
+/// click can't be its own command.
+const STEP_SEND_DELAY: Duration = Duration::from_millis(250);
+
+/// How long a sent value is shown before the readback must have replaced it.
+const STEP_READBACK_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Scope settings stepped with buttons or the scroll wheel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SteppedSetting {
+    ChannelScale(u8),
+    ChannelOffset(u8),
+    TimebaseScale,
+    TimebaseOffset,
+    TriggerLevel,
+}
+
+/// A stepped value that the snapshot does not show yet.
+#[derive(Debug, Clone, Copy)]
+struct PendingStep {
+    setting: SteppedSetting,
+    value: f64,
+    changed_at: Instant,
+    sent: bool,
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct ConsoleEntry {
@@ -77,11 +123,20 @@ impl WaveformCursorTarget {
 /// The struct intentionally keeps transport and protocol logic out of the UI
 /// layer. Blocking device work is delegated to runtime handles, while this type
 /// focuses on presentation state, cached snapshots, and user input buffers.
-pub struct HomeControlApp {
+pub struct BenchControlApp {
     pub(crate) settings: AppSettings,
     pub(crate) settings_dirty: bool,
-    pub(crate) card_layout_force_reposition: bool,
-    pub(crate) status: String,
+    /// Demo mode (`BCP_DEMO`): sample data, settings neither read nor saved.
+    demo: Option<capture::DemoVariant>,
+    /// Pending one-shot capture of the window (`BCP_CAPTURE`).
+    capture: Option<capture::Capture>,
+    /// Test builds only: what the next `pick_save_file` returns instead of asking; `Some(None)` is
+    /// Cancel. Taken by that call.
+    #[cfg(test)]
+    pub(crate) save_file_answer: Option<Option<PathBuf>>,
+    /// Smallest window size last sent to the window, in egui points, with
+    /// the zoom it was sent at (the window turns it into pixels with that zoom).
+    pub(crate) min_size_sent: Option<(egui::Vec2, f32)>,
     pub(crate) logs: LogStore,
     // Rigol
     pub(crate) rigol_runtime: RigolRuntimeHandle,
@@ -103,14 +158,13 @@ pub struct HomeControlApp {
     pub(crate) rigol_waveform_time_cursors: [Option<f64>; 2],
     pub(crate) rigol_waveform_voltage_cursors: [Option<f64>; 2],
     pub(crate) rigol_waveform_cursor_target: Option<WaveformCursorTarget>,
-    pub(crate) rigol_waveform_auto_fit: bool,
-    pub(crate) rigol_waveform_user_panned: bool,
-    pub(crate) rigol_channel_scale_inputs: [String; 4],
-    pub(crate) rigol_channel_offset_inputs: [String; 4],
-    pub(crate) rigol_timebase_scale_input: String,
-    pub(crate) rigol_timebase_offset_input: String,
-    pub(crate) rigol_trigger_source_channel: u8,
-    pub(crate) rigol_trigger_level_input: String,
+    /// At most one entry per setting.
+    rigol_pending_steps: Vec<PendingStep>,
+    /// Scroll over the plot not yet turned into steps (x: timebase, y: V/div).
+    pub(crate) rigol_plot_scroll: egui::Vec2,
+    /// Plot shows the scope screen (divisions of the focused channel and the
+    /// timebase) instead of fitting the data.
+    pub(crate) rigol_waveform_screen_view: bool,
     // Screenshot preview
     pub(crate) screenshot_texture: Option<egui::TextureHandle>,
     pub(crate) screenshot_status: ScreenshotStatus,
@@ -123,29 +177,102 @@ pub struct HomeControlApp {
     pub(crate) hanmatek_connection: ConnectionState,
     pub(crate) hanmatek_ports: Vec<String>,
     pub(crate) hanmatek_snapshot: Option<HanmatekSnapshot>,
-    pub(crate) hanmatek_voltage_input: String,
-    pub(crate) hanmatek_current_input: String,
-    pub(crate) hanmatek_ovp_input: String,
-    pub(crate) hanmatek_ocp_input: String,
-    pub(crate) hanmatek_opp_input: String,
+    // FNIRSI IPS3608
+    pub(crate) fnirsi_runtime: FnirsiRuntimeHandle,
+    pub(crate) fnirsi_connection: ConnectionState,
+    pub(crate) fnirsi_ports: Vec<String>,
+    pub(crate) fnirsi_snapshot: Option<FnirsiSnapshot>,
+    /// By `SupplyKind::index`: a snapshot arrived since this supply last connected.
+    pub(crate) supply_fresh: [bool; 2],
+    /// By `SupplyKind::index`: the last 15 minutes of readings, oldest first, for the trend.
+    pub(crate) supply_history: [VecDeque<supplies::SupplySample>; 2],
+    // FNIRSI FNB58
+    pub(crate) fnb58_runtime: Fnb58RuntimeHandle,
+    pub(crate) fnb58_connection: ConnectionState,
+    pub(crate) fnb58_devices: Vec<HidDeviceSummary>,
+    pub(crate) fnb58_reading: Option<Fnb58Reading>,
+    /// Readings since connect, oldest first, for the trend plot.
+    pub(crate) fnb58_history: VecDeque<Fnb58Reading>,
+    pub(crate) fnb58_trend_window_s: f64,
+    pub(crate) fnb58_recording: Option<RecordingStatus>,
+    /// The last recording the worker ended, kept for the Recording section when `fnb58_recording`
+    /// becomes `None`; replaced when the next one ends.
+    pub(crate) fnb58_last_recording: Option<RecordingStatus>,
+    // New interface
+    pub(crate) console: ui::console::ConsoleState,
 }
 
-impl HomeControlApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        ui::theme::apply_theme(&cc.egui_ctx);
+impl BenchControlApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, dev: DevOptions) -> Self {
+        // The style of the interface in both theme slots, so the look
+        // survives a light/dark switch of the system.
+        let style = Arc::new(ui::console::theme::console_style(&egui::Style::default()));
+        cc.egui_ctx.set_style_of(egui::Theme::Dark, style.clone());
+        cc.egui_ctx.set_style_of(egui::Theme::Light, style);
 
-        let (settings, startup_log) = match load_settings() {
-            Ok(settings) => (settings, None),
-            Err(error) => (AppSettings::default(), Some(error)),
+        // Demo mode never reads or writes the settings file, nor copies the old one.
+        let mut startup_log = Vec::new();
+        let mut settings = if dev.demo.is_some() {
+            AppSettings::default()
+        } else {
+            if let (Ok(old), Ok(new)) = (old_settings_path(), settings_path()) {
+                match copy_settings_once(&old, &new) {
+                    Ok(true) => startup_log.push((
+                        LogLevel::Info,
+                        format!("Copied settings.toml from {}", old.display()),
+                    )),
+                    Ok(false) => {}
+                    Err(error) => startup_log.push((
+                        LogLevel::Warn,
+                        format!(
+                            "Could not copy the settings from {}: {error}",
+                            old.display()
+                        ),
+                    )),
+                }
+            }
+            match load_settings() {
+                Ok(settings) => settings,
+                Err(error) => {
+                    startup_log.push((LogLevel::Warn, format!("Using default settings: {error}")));
+                    AppSettings::default()
+                }
+            }
+        };
+        if let Some(tab) = dev.tab {
+            settings.selected_tab = tab;
+        }
+
+        // Demo mode gets runtimes without a worker thread, so that nothing in
+        // it (Connect, Scan, an output control) can reach an instrument.
+        let ctx = &cc.egui_ctx;
+        let demo = dev.demo.is_some();
+        let (rigol_runtime, hanmatek_runtime, fnirsi_runtime, fnb58_runtime) = if demo {
+            (
+                RigolRuntimeHandle::idle(),
+                HanmatekRuntimeHandle::idle(),
+                FnirsiRuntimeHandle::idle(),
+                Fnb58RuntimeHandle::idle(),
+            )
+        } else {
+            (
+                RigolRuntimeHandle::spawn(ctx.clone()),
+                HanmatekRuntimeHandle::spawn(ctx.clone()),
+                FnirsiRuntimeHandle::spawn(ctx.clone()),
+                Fnb58RuntimeHandle::spawn(ctx.clone()),
+            )
         };
 
         let mut app = Self {
             settings,
             settings_dirty: false,
-            card_layout_force_reposition: false,
-            status: "Ready".to_string(),
+            demo: dev.demo,
+            capture: dev.capture.map(capture::Capture::new),
+            #[cfg(test)]
+            save_file_answer: None,
+            min_size_sent: None,
             logs: LogStore::default(),
-            rigol_runtime: RigolRuntimeHandle::spawn(cc.egui_ctx.clone()),
+            rigol_runtime,
             rigol_connection: ConnectionState::Disconnected,
             rigol_snapshot: None,
             rigol_console_input: String::new(),
@@ -164,49 +291,55 @@ impl HomeControlApp {
             rigol_waveform_time_cursors: [None, None],
             rigol_waveform_voltage_cursors: [None, None],
             rigol_waveform_cursor_target: None,
-            rigol_waveform_auto_fit: true,
-            rigol_waveform_user_panned: false,
-            rigol_channel_scale_inputs: std::array::from_fn(|_| String::new()),
-            rigol_channel_offset_inputs: std::array::from_fn(|_| String::new()),
-            rigol_timebase_scale_input: String::new(),
-            rigol_timebase_offset_input: String::new(),
-            rigol_trigger_source_channel: 1,
-            rigol_trigger_level_input: String::new(),
+            rigol_pending_steps: Vec::new(),
+            rigol_plot_scroll: egui::Vec2::ZERO,
+            rigol_waveform_screen_view: true,
             screenshot_texture: None,
             screenshot_status: ScreenshotStatus::Idle,
             screenshot_error: None,
             screenshot_last_fetch: None,
             screenshot_auto_refresh: false,
             screenshot_png_cache: None,
-            hanmatek_runtime: HanmatekRuntimeHandle::spawn(cc.egui_ctx.clone()),
+            hanmatek_runtime,
             hanmatek_connection: ConnectionState::Disconnected,
             hanmatek_ports: Vec::new(),
             hanmatek_snapshot: None,
-            hanmatek_voltage_input: String::new(),
-            hanmatek_current_input: String::new(),
-            hanmatek_ovp_input: String::new(),
-            hanmatek_ocp_input: String::new(),
-            hanmatek_opp_input: String::new(),
+            fnirsi_runtime,
+            fnirsi_connection: ConnectionState::Disconnected,
+            fnirsi_ports: Vec::new(),
+            fnirsi_snapshot: None,
+            supply_fresh: [false; 2],
+            supply_history: [VecDeque::new(), VecDeque::new()],
+            fnb58_runtime,
+            fnb58_connection: ConnectionState::Disconnected,
+            fnb58_devices: Vec::new(),
+            fnb58_reading: None,
+            fnb58_history: VecDeque::new(),
+            fnb58_trend_window_s: 60.0,
+            fnb58_recording: None,
+            fnb58_last_recording: None,
+            console: Default::default(),
         };
 
-        // Apply startup profile if one is configured.
-        if let Some(layouts) = app.settings.layout_profiles.startup_layouts() {
-            app.settings.card_layouts = layouts;
-            app.card_layout_force_reposition = true;
+        for (level, message) in startup_log {
+            app.record("app", level, message);
         }
 
-        if let Some(message) = startup_log {
-            app.record(
-                "app",
-                LogLevel::Warn,
-                format!("Using default settings: {message}"),
-            );
+        match app.demo {
+            // Demo mode shows sample data; it has no workers to start.
+            Some(variant) => {
+                demo::apply(&mut app, variant);
+                demo::apply_states(&mut app, &dev.states);
+            }
+            None => {
+                app.rigol_runtime.send(RigolCommand::SetMeasurementSlots(
+                    app.settings.rigol_measurement_slots.clone(),
+                ));
+                app.hanmatek_runtime.send(HanmatekCommand::RefreshPorts);
+                app.fnirsi_runtime.send(FnirsiCommand::RefreshPorts);
+                app.fnb58_runtime.send(Fnb58Command::RefreshDevices);
+            }
         }
-
-        app.rigol_runtime.send(RigolCommand::SetMeasurementSlots(
-            app.settings.rigol_measurement_slots.clone(),
-        ));
-        app.hanmatek_runtime.send(HanmatekCommand::RefreshPorts);
         app
     }
 
@@ -221,6 +354,57 @@ impl HomeControlApp {
 
     pub(crate) fn mark_settings_dirty(&mut self) {
         self.settings_dirty = true;
+    }
+
+    pub(crate) fn is_demo(&self) -> bool {
+        self.demo.is_some()
+    }
+
+    /// Advance a pending window capture; called at the end of every frame.
+    fn step_capture(&mut self, ctx: &Context) {
+        if let Some(capture) = &mut self.capture {
+            capture.step(ctx);
+        }
+    }
+
+    /// Keep the window's minimum size right at the current zoom; sent again
+    /// when the zoom changes.
+    fn sync_min_size(&mut self, ctx: &Context) {
+        let zoom = ctx.zoom_factor();
+        let size = consoles::min_window_size();
+        if self.min_size_sent != Some((size, zoom)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(size));
+            self.min_size_sent = Some((size, zoom));
+        }
+    }
+
+    fn hanmatek_output_live(&self) -> bool {
+        let output = self.hanmatek_snapshot.as_ref().map(|s| s.output_enabled);
+        output_is_live(&self.hanmatek_connection, output)
+    }
+
+    fn fnirsi_output_live(&self) -> bool {
+        let output = self.fnirsi_snapshot.as_ref().map(|s| s.output_enabled);
+        output_is_live(&self.fnirsi_connection, output)
+    }
+
+    /// Whether "All outputs off" has anything to switch off.
+    pub(crate) fn any_output_live(&self) -> bool {
+        self.hanmatek_output_live() || self.fnirsi_output_live()
+    }
+
+    /// Switch off the output of every connected supply that has it on.
+    pub(crate) fn all_outputs_off(&mut self) {
+        let (hanmatek, fnirsi) = (self.hanmatek_output_live(), self.fnirsi_output_live());
+        if hanmatek {
+            self.set_hanmatek_output(false);
+        }
+        if fnirsi {
+            self.set_fnirsi_output(false);
+        }
+        if hanmatek || fnirsi {
+            self.record("app", LogLevel::Info, "All outputs off");
+        }
     }
 
     pub(crate) fn rigol_waveform_rate_hz(&self) -> u8 {
@@ -244,9 +428,11 @@ impl HomeControlApp {
             timeout_ms: self.settings.rigol_timeout_ms,
         };
         if config.host.is_empty() {
-            self.status = "Enter a Rigol host or IP address first.".to_string();
-            let message = self.status.clone();
-            self.record("rigol", LogLevel::Warn, message);
+            self.record(
+                "rigol",
+                LogLevel::Warn,
+                "Enter a Rigol host or IP address first.",
+            );
             return;
         }
         self.rigol_runtime.send(RigolCommand::Connect(config));
@@ -261,6 +447,10 @@ impl HomeControlApp {
     }
 
     pub(crate) fn refresh_rigol_waveform(&mut self) {
+        // No worker would ever answer: the status would stay "Fetching".
+        if self.rigol_runtime.is_idle() {
+            return;
+        }
         if self.rigol_waveform_status == WaveformStatus::Fetching {
             return;
         }
@@ -268,7 +458,6 @@ impl HomeControlApp {
         if channels.is_empty() {
             self.rigol_waveform_status = WaveformStatus::Idle;
             self.rigol_waveform_error = None;
-            self.status = "No visible enabled waveform channels.".to_string();
             return;
         }
         self.rigol_waveform_status = WaveformStatus::Fetching;
@@ -370,51 +559,6 @@ impl HomeControlApp {
             .send(RigolCommand::SetChannelCoupling { channel, coupling });
     }
 
-    pub(crate) fn apply_rigol_channel_scale(&mut self, channel: u8) {
-        let Some(index) = rigol_channel_index(channel) else {
-            return;
-        };
-        match self.rigol_channel_scale_inputs[index].trim().parse::<f64>() {
-            Ok(value) => self
-                .rigol_runtime
-                .send(RigolCommand::SetChannelScale { channel, value }),
-            Err(error) => self.report_parse_error(&format!("CH{channel} scale"), error),
-        }
-    }
-
-    pub(crate) fn apply_rigol_channel_offset(&mut self, channel: u8) {
-        let Some(index) = rigol_channel_index(channel) else {
-            return;
-        };
-        match self.rigol_channel_offset_inputs[index]
-            .trim()
-            .parse::<f64>()
-        {
-            Ok(value) => self
-                .rigol_runtime
-                .send(RigolCommand::SetChannelOffset { channel, value }),
-            Err(error) => self.report_parse_error(&format!("CH{channel} offset"), error),
-        }
-    }
-
-    pub(crate) fn apply_rigol_timebase_scale(&mut self) {
-        match self.rigol_timebase_scale_input.trim().parse::<f64>() {
-            Ok(value) => self
-                .rigol_runtime
-                .send(RigolCommand::SetTimebaseScale(value)),
-            Err(error) => self.report_parse_error("timebase scale", error),
-        }
-    }
-
-    pub(crate) fn apply_rigol_timebase_offset(&mut self) {
-        match self.rigol_timebase_offset_input.trim().parse::<f64>() {
-            Ok(value) => self
-                .rigol_runtime
-                .send(RigolCommand::SetTimebaseOffset(value)),
-            Err(error) => self.report_parse_error("timebase offset", error),
-        }
-    }
-
     pub(crate) fn set_rigol_trigger_source(&mut self, source: TriggerSource) {
         self.rigol_runtime
             .send(RigolCommand::SetTriggerSource(source));
@@ -430,11 +574,7 @@ impl HomeControlApp {
             .send(RigolCommand::SetTriggerSlope(slope));
     }
 
-    pub(crate) fn set_rigol_channel_bandwidth_limit(
-        &mut self,
-        channel: u8,
-        limit: BandwidthLimit,
-    ) {
+    pub(crate) fn set_rigol_channel_bandwidth_limit(&mut self, channel: u8, limit: BandwidthLimit) {
         self.rigol_runtime
             .send(RigolCommand::SetChannelBandwidthLimit { channel, limit });
     }
@@ -445,22 +585,11 @@ impl HomeControlApp {
     }
 
     pub(crate) fn set_rigol_memory_depth(&mut self, depth: MemoryDepth) {
-        self.rigol_runtime
-            .send(RigolCommand::SetMemoryDepth(depth));
+        self.rigol_runtime.send(RigolCommand::SetMemoryDepth(depth));
     }
 
     pub(crate) fn set_rigol_averages(&mut self, count: u32) {
-        self.rigol_runtime
-            .send(RigolCommand::SetAverages(count));
-    }
-
-    pub(crate) fn apply_rigol_trigger_level(&mut self) {
-        match self.rigol_trigger_level_input.trim().parse::<f64>() {
-            Ok(value) => self
-                .rigol_runtime
-                .send(RigolCommand::SetTriggerLevel(value)),
-            Err(error) => self.report_parse_error("trigger level", error),
-        }
+        self.rigol_runtime.send(RigolCommand::SetAverages(count));
     }
 
     pub(crate) fn update_rigol_measurement_slot(
@@ -500,7 +629,11 @@ impl HomeControlApp {
     }
 
     fn push_console_cmd(&mut self, cmd: &str) {
-        if self.rigol_console_cmd_history.last().map_or(true, |last| last != cmd) {
+        if self
+            .rigol_console_cmd_history
+            .last()
+            .is_none_or(|last| last != cmd)
+        {
             self.rigol_console_cmd_history.push(cmd.to_string());
         }
         self.rigol_console_cmd_index = None;
@@ -541,6 +674,10 @@ impl HomeControlApp {
     }
 
     pub(crate) fn fetch_screenshot(&mut self) {
+        // No worker would ever answer: the status would stay "Fetching".
+        if self.rigol_runtime.is_idle() {
+            return;
+        }
         if self.screenshot_status == ScreenshotStatus::Fetching {
             return;
         }
@@ -551,7 +688,6 @@ impl HomeControlApp {
 
     pub(crate) fn save_screenshot_to_file(&mut self) {
         let Some(png_data) = self.screenshot_png_cache.clone() else {
-            self.status = "No screenshot to save. Fetch one first.".to_string();
             return;
         };
         let Some(path) = self.pick_save_file("rigol-screenshot.png") else {
@@ -559,7 +695,6 @@ impl HomeControlApp {
         };
         match std::fs::write(&path, &png_data) {
             Ok(()) => {
-                self.status = format!("Screenshot saved to {}", path.display());
                 self.record(
                     "rigol",
                     LogLevel::Info,
@@ -567,8 +702,11 @@ impl HomeControlApp {
                 );
             }
             Err(error) => {
-                self.status = format!("Failed to save screenshot: {error}");
-                self.record("rigol", LogLevel::Error, self.status.clone());
+                self.record(
+                    "rigol",
+                    LogLevel::Error,
+                    format!("Failed to save screenshot: {error}"),
+                );
             }
         }
     }
@@ -589,52 +727,6 @@ impl HomeControlApp {
             channel: self.rigol_waveform_channel,
             path,
         });
-    }
-
-    fn seed_rigol_inputs(&mut self, snapshot: &RigolSnapshot) {
-        for channel in &snapshot.channels {
-            if let Some(index) = rigol_channel_index(channel.channel) {
-                if self.rigol_channel_scale_inputs[index].is_empty() {
-                    if let Some(value) = channel.scale_volts.value {
-                        self.rigol_channel_scale_inputs[index] = format_compact_number(value);
-                    }
-                }
-                if self.rigol_channel_offset_inputs[index].is_empty() {
-                    if let Some(value) = channel.offset_volts.value {
-                        self.rigol_channel_offset_inputs[index] = format_compact_number(value);
-                    }
-                }
-            }
-        }
-
-        if self.rigol_timebase_scale_input.is_empty() {
-            if let Some(value) = snapshot.timebase.scale_seconds.value {
-                self.rigol_timebase_scale_input = format_compact_number(value);
-            }
-        }
-        if self.rigol_timebase_offset_input.is_empty() {
-            if let Some(value) = snapshot.timebase.offset_seconds.value {
-                self.rigol_timebase_offset_input = format_compact_number(value);
-            }
-        }
-        if self.rigol_trigger_level_input.is_empty() {
-            if let Some(value) = snapshot.trigger.level_volts.value {
-                self.rigol_trigger_level_input = format_compact_number(value);
-            }
-        }
-        if let Some(source) = snapshot.trigger.source.value.as_ref() {
-            if let Some(channel) = parse_channel_token(&source.to_string()) {
-                self.rigol_trigger_source_channel = channel;
-            }
-        }
-    }
-
-    fn clear_rigol_inputs(&mut self) {
-        self.rigol_channel_scale_inputs.fill(String::new());
-        self.rigol_channel_offset_inputs.fill(String::new());
-        self.rigol_timebase_scale_input.clear();
-        self.rigol_timebase_offset_input.clear();
-        self.rigol_trigger_level_input.clear();
     }
 
     pub(crate) fn is_rigol_channel_enabled(&self, channel: u8) -> bool {
@@ -787,9 +879,11 @@ impl HomeControlApp {
             timeout_ms: self.settings.hanmatek_timeout_ms,
         };
         if config.port.is_empty() {
-            self.status = "Choose a Hanmatek serial port first.".to_string();
-            let message = self.status.clone();
-            self.record("hanmatek", LogLevel::Warn, message);
+            self.record(
+                "hanmatek",
+                LogLevel::Warn,
+                "Choose a Hanmatek serial port first.",
+            );
             return;
         }
         self.hanmatek_runtime.send(HanmatekCommand::Connect(config));
@@ -801,45 +895,6 @@ impl HomeControlApp {
 
     pub(crate) fn refresh_hanmatek(&mut self) {
         self.hanmatek_runtime.send(HanmatekCommand::RefreshNow);
-    }
-
-    pub(crate) fn apply_hanmatek_voltage(&mut self) {
-        match self.hanmatek_voltage_input.trim().parse::<f32>() {
-            Ok(value) => self
-                .hanmatek_runtime
-                .send(HanmatekCommand::SetVoltage(value)),
-            Err(error) => self.report_parse_error("voltage setpoint", error),
-        }
-    }
-
-    pub(crate) fn apply_hanmatek_current(&mut self) {
-        match self.hanmatek_current_input.trim().parse::<f32>() {
-            Ok(value) => self
-                .hanmatek_runtime
-                .send(HanmatekCommand::SetCurrent(value)),
-            Err(error) => self.report_parse_error("current setpoint", error),
-        }
-    }
-
-    pub(crate) fn apply_hanmatek_ovp(&mut self) {
-        match self.hanmatek_ovp_input.trim().parse::<f32>() {
-            Ok(value) => self.hanmatek_runtime.send(HanmatekCommand::SetOvp(value)),
-            Err(error) => self.report_parse_error("OVP", error),
-        }
-    }
-
-    pub(crate) fn apply_hanmatek_ocp(&mut self) {
-        match self.hanmatek_ocp_input.trim().parse::<f32>() {
-            Ok(value) => self.hanmatek_runtime.send(HanmatekCommand::SetOcp(value)),
-            Err(error) => self.report_parse_error("OCP", error),
-        }
-    }
-
-    pub(crate) fn apply_hanmatek_opp(&mut self) {
-        match self.hanmatek_opp_input.trim().parse::<f32>() {
-            Ok(value) => self.hanmatek_runtime.send(HanmatekCommand::SetOpp(value)),
-            Err(error) => self.report_parse_error("OPP", error),
-        }
     }
 
     pub(crate) fn set_hanmatek_output(&mut self, enabled: bool) {
@@ -868,41 +923,119 @@ impl HomeControlApp {
             .send(HanmatekCommand::RecallPreset(slot));
     }
 
-    fn report_parse_error(&mut self, label: &str, error: impl std::fmt::Display) {
-        self.status = format!("Invalid {label}: {error}");
-        let message = self.status.clone();
-        self.record("app", LogLevel::Warn, message);
+    // --- FNIRSI IPS3608 ---
+
+    pub(crate) fn refresh_fnirsi_ports(&mut self) {
+        self.fnirsi_runtime.send(FnirsiCommand::RefreshPorts);
     }
 
-    fn seed_hanmatek_inputs(&mut self, snapshot: &HanmatekSnapshot) {
-        if self.hanmatek_voltage_input.is_empty() {
-            self.hanmatek_voltage_input = format!("{:.2}", snapshot.voltage_setpoint);
+    pub(crate) fn connect_fnirsi(&mut self) {
+        let config = FnirsiConfig {
+            port: self.settings.fnirsi_port.trim().to_string(),
+            timeout_ms: self.settings.fnirsi_timeout_ms,
+        };
+        if config.port.is_empty() {
+            self.record(
+                "fnirsi",
+                LogLevel::Warn,
+                "Choose an IPS3608 serial port first.",
+            );
+            return;
         }
-        if self.hanmatek_current_input.is_empty() {
-            self.hanmatek_current_input = format!("{:.3}", snapshot.current_setpoint);
+        self.fnirsi_runtime.send(FnirsiCommand::Connect(config));
+    }
+
+    pub(crate) fn disconnect_fnirsi(&mut self) {
+        self.fnirsi_runtime.send(FnirsiCommand::Disconnect);
+    }
+
+    pub(crate) fn refresh_fnirsi(&mut self) {
+        self.fnirsi_runtime.send(FnirsiCommand::RefreshNow);
+    }
+
+    pub(crate) fn set_fnirsi_output(&mut self, enabled: bool) {
+        self.fnirsi_runtime.send(FnirsiCommand::SetOutput(enabled));
+    }
+
+    pub(crate) fn save_fnirsi_preset(&mut self, slot: u8) {
+        if let Some(snapshot) = &self.fnirsi_snapshot {
+            let preset = crate::devices::fnirsi::model::MemoryPreset {
+                voltage: snapshot.voltage_setpoint,
+                current: snapshot.current_setpoint,
+            };
+            self.fnirsi_runtime
+                .send(FnirsiCommand::SavePreset(slot, preset));
         }
-        if self.hanmatek_ovp_input.is_empty() {
-            self.hanmatek_ovp_input = format!("{:.2}", snapshot.ovp);
-        }
-        if self.hanmatek_ocp_input.is_empty() {
-            self.hanmatek_ocp_input = format!("{:.2}", snapshot.ocp);
-        }
-        if self.hanmatek_opp_input.is_empty() {
-            self.hanmatek_opp_input = format!("{:.2}", snapshot.opp);
-        }
+    }
+
+    pub(crate) fn recall_fnirsi_preset(&mut self, slot: u8) {
+        self.fnirsi_runtime.send(FnirsiCommand::RecallPreset(slot));
+    }
+
+    // --- FNIRSI FNB58 ---
+
+    pub(crate) fn refresh_fnb58_devices(&mut self) {
+        self.fnb58_runtime.send(Fnb58Command::RefreshDevices);
+    }
+
+    pub(crate) fn connect_fnb58(&mut self) {
+        self.fnb58_runtime.send(Fnb58Command::Connect);
+    }
+
+    pub(crate) fn disconnect_fnb58(&mut self) {
+        self.fnb58_runtime.send(Fnb58Command::Disconnect);
+    }
+
+    pub(crate) fn reset_fnb58_totals(&mut self) {
+        self.fnb58_runtime.send(Fnb58Command::ResetTotals);
+    }
+
+    pub(crate) fn start_fnb58_recording(&mut self) {
+        let Some(path) = self.pick_save_file(&format!("fnb58-{}.csv", file_timestamp())) else {
+            return;
+        };
+        self.fnb58_runtime
+            .send(Fnb58Command::StartRecording { path });
+    }
+
+    pub(crate) fn stop_fnb58_recording(&mut self) {
+        self.fnb58_runtime.send(Fnb58Command::StopRecording);
     }
 
     fn pick_save_file(&mut self, suggested_name: &str) -> Option<PathBuf> {
+        // A test answers for the dialog; `Some(None)` is Cancel.
+        #[cfg(test)]
+        if let Some(answer) = self.save_file_answer.take() {
+            return answer.map(|path| self.remember_export_dir(path));
+        }
+        // Demo mode has no worker that would write the file.
+        if self.is_demo() {
+            self.record(
+                "app",
+                LogLevel::Info,
+                format!("Demo mode: {suggested_name} is not saved"),
+            );
+            return None;
+        }
+        // A test build never opens the dialog, also when a test left demo mode.
+        if cfg!(test) {
+            panic!("a test reached the native file dialog");
+        }
         let mut dialog = FileDialog::new().set_file_name(suggested_name);
         if let Some(dir) = &self.settings.export_dir {
             dialog = dialog.set_directory(dir);
         }
         let path = dialog.save_file()?;
+        Some(self.remember_export_dir(path))
+    }
+
+    /// The folder of `path` is where the next save dialog opens; saved with the settings.
+    fn remember_export_dir(&mut self, path: PathBuf) -> PathBuf {
         if let Some(parent) = path.parent() {
             self.settings.export_dir = Some(parent.to_path_buf());
             self.mark_settings_dirty();
         }
-        Some(path)
+        path
     }
 
     fn drain_runtime_events(&mut self, ctx: &Context) {
@@ -911,16 +1044,17 @@ impl HomeControlApp {
         while let Ok(event) = self.rigol_runtime.receiver().try_recv() {
             match event {
                 RigolEvent::ConnectionStateChanged(state) => {
-                    self.status = format!("Rigol {}", state.label().to_lowercase());
                     match &state {
                         ConnectionState::Error(message) => {
                             self.record("rigol", LogLevel::Error, message);
+                            self.forget_moved_scope_view();
                         }
                         ConnectionState::Connected => {
                             self.record("rigol", LogLevel::Info, "Connected");
                         }
                         ConnectionState::Disconnected => {
                             self.record("rigol", LogLevel::Info, "Disconnected");
+                            self.forget_moved_scope_view();
                             self.screenshot_status = ScreenshotStatus::Idle;
                             self.rigol_waveform_status = WaveformStatus::Idle;
                             self.rigol_waveforms.fill(None);
@@ -930,7 +1064,6 @@ impl HomeControlApp {
                             self.rigol_waveform_voltage_cursors = [None, None];
                             self.rigol_waveform_cursor_target = None;
                             self.rigol_snapshot = None;
-                            self.clear_rigol_inputs();
                         }
                         ConnectionState::Connecting => {
                             self.record("rigol", LogLevel::Info, "Connecting");
@@ -939,8 +1072,8 @@ impl HomeControlApp {
                     self.rigol_connection = state;
                 }
                 RigolEvent::SnapshotUpdated(snapshot) => {
-                    self.seed_rigol_inputs(&snapshot);
-                    self.status = "Rigol status refreshed.".to_string();
+                    // The readback after a sent step replaces it.
+                    self.rigol_pending_steps.retain(|pending| !pending.sent);
                     for channel in 1..=4 {
                         if !self.snapshot_channel_enabled(&snapshot, channel)
                             && let Some(index) = rigol_channel_index(channel)
@@ -953,19 +1086,15 @@ impl HomeControlApp {
                         self.rigol_waveform_error = None;
                         self.rigol_waveform_cursor_target = None;
                     }
-                    self.rigol_snapshot = Some(snapshot);
+                    self.rigol_snapshot = Some(*snapshot);
                 }
                 RigolEvent::WaveformsUpdated(waveforms) => {
                     for waveform in waveforms {
-                        self.status = format!("Rigol waveform updated for CH{}", waveform.channel);
                         if let Some(index) = rigol_channel_index(waveform.channel) {
                             self.rigol_waveforms[index] = Some(waveform);
                         }
                     }
                     self.sync_rigol_waveform_cursors();
-                    if !self.rigol_waveform_user_panned {
-                        self.rigol_waveform_auto_fit = true;
-                    }
                     self.rigol_waveform_status = WaveformStatus::Ready;
                     self.rigol_waveform_error = None;
                     self.rigol_waveform_last_fetch = Some(Instant::now());
@@ -973,11 +1102,9 @@ impl HomeControlApp {
                 RigolEvent::WaveformError(message) => {
                     self.rigol_waveform_status = WaveformStatus::Error;
                     self.rigol_waveform_error = Some(message.clone());
-                    self.status = message.clone();
                     self.record("rigol", LogLevel::Error, message);
                 }
                 RigolEvent::ScreenshotFetched(data) => {
-                    self.status = "Screenshot fetched.".to_string();
                     self.record(
                         "rigol",
                         LogLevel::Info,
@@ -988,7 +1115,6 @@ impl HomeControlApp {
                 RigolEvent::ScreenshotError(message) => {
                     self.screenshot_status = ScreenshotStatus::Error;
                     self.screenshot_error = Some(message.clone());
-                    self.status = message.clone();
                     self.record("rigol", LogLevel::Error, message);
                 }
                 RigolEvent::ConsoleResult {
@@ -998,15 +1124,12 @@ impl HomeControlApp {
                 } => {
                     self.push_console_entry(command.clone(), response.clone(), error.clone());
                     if let Some(error) = error {
-                        self.status = format!("Rigol command failed: {error}");
                         self.record("rigol", LogLevel::Error, format!("{command}: {error}"));
                     } else if let Some(response) = response {
-                        self.status = "Rigol command completed.".to_string();
                         self.record("rigol", LogLevel::Info, format!("{command} -> {response}"));
                     }
                 }
                 RigolEvent::FileSaved { kind, path } => {
-                    self.status = format!("{kind} saved.");
                     self.record(
                         "rigol",
                         LogLevel::Info,
@@ -1014,21 +1137,24 @@ impl HomeControlApp {
                     );
                 }
                 RigolEvent::Notice(message) => {
-                    self.status = message.clone();
                     self.record("rigol", LogLevel::Info, message);
                 }
             }
         }
 
+        // Several snapshots of one supply in one frame give one history entry, the newest.
+        let mut hanmatek_sampled = false;
         while let Ok(event) = self.hanmatek_runtime.receiver().try_recv() {
             match event {
                 HanmatekEvent::ConnectionStateChanged(state) => {
-                    self.status = format!("Hanmatek {}", state.label().to_lowercase());
                     match &state {
                         ConnectionState::Error(message) => {
                             self.record("hanmatek", LogLevel::Error, message);
                         }
                         ConnectionState::Connected => {
+                            self.supply_fresh[supplies::SupplyKind::Hanmatek.index()] = false;
+                            self.supply_history[supplies::SupplyKind::Hanmatek.index()].clear();
+                            hanmatek_sampled = false;
                             self.record("hanmatek", LogLevel::Info, "Connected");
                         }
                         ConnectionState::Disconnected => {
@@ -1042,18 +1168,120 @@ impl HomeControlApp {
                 }
                 HanmatekEvent::PortsUpdated(ports) => {
                     self.hanmatek_ports = ports;
-                    self.status = "Serial port list refreshed.".to_string();
                 }
                 HanmatekEvent::SnapshotUpdated(snapshot) => {
-                    if self.hanmatek_snapshot.is_none() {
-                        self.seed_hanmatek_inputs(&snapshot);
-                    }
                     self.hanmatek_snapshot = Some(snapshot);
-                    self.status = "Hanmatek status updated.".to_string();
+                    self.supply_fresh[supplies::SupplyKind::Hanmatek.index()] = true;
+                    hanmatek_sampled = true;
                 }
                 HanmatekEvent::Notice(message) => {
-                    self.status = message.clone();
                     self.record("hanmatek", LogLevel::Info, message);
+                }
+            }
+        }
+        if hanmatek_sampled {
+            let now = ctx.input(|input| input.time);
+            self.record_supply_sample(supplies::SupplyKind::Hanmatek, now);
+        }
+
+        let mut fnirsi_sampled = false;
+        while let Ok(event) = self.fnirsi_runtime.receiver().try_recv() {
+            match event {
+                FnirsiEvent::ConnectionStateChanged(state) => {
+                    match &state {
+                        ConnectionState::Error(message) => {
+                            self.record("fnirsi", LogLevel::Error, message);
+                        }
+                        ConnectionState::Connected => {
+                            self.supply_fresh[supplies::SupplyKind::Fnirsi.index()] = false;
+                            self.supply_history[supplies::SupplyKind::Fnirsi.index()].clear();
+                            fnirsi_sampled = false;
+                            self.record("fnirsi", LogLevel::Info, "Connected");
+                        }
+                        ConnectionState::Disconnected => {
+                            self.record("fnirsi", LogLevel::Info, "Disconnected");
+                        }
+                        ConnectionState::Connecting => {
+                            self.record("fnirsi", LogLevel::Info, "Connecting");
+                        }
+                    }
+                    self.fnirsi_connection = state;
+                }
+                FnirsiEvent::PortsUpdated { ports, detected } => {
+                    self.fnirsi_ports = ports;
+                    if let Some(port) = detected
+                        && self.settings.fnirsi_port.trim().is_empty()
+                    {
+                        self.record(
+                            "fnirsi",
+                            LogLevel::Info,
+                            format!("Detected IPS3608 on {port}"),
+                        );
+                        self.settings.fnirsi_port = port;
+                        self.mark_settings_dirty();
+                    }
+                }
+                FnirsiEvent::SnapshotUpdated(snapshot) => {
+                    self.fnirsi_snapshot = Some(snapshot);
+                    self.supply_fresh[supplies::SupplyKind::Fnirsi.index()] = true;
+                    fnirsi_sampled = true;
+                }
+                FnirsiEvent::Notice(message) => {
+                    self.record("fnirsi", LogLevel::Info, message);
+                }
+            }
+        }
+        if fnirsi_sampled {
+            let now = ctx.input(|input| input.time);
+            self.record_supply_sample(supplies::SupplyKind::Fnirsi, now);
+        }
+
+        while let Ok(event) = self.fnb58_runtime.receiver().try_recv() {
+            match event {
+                Fnb58Event::ConnectionStateChanged(state) => {
+                    match &state {
+                        ConnectionState::Error(message) => {
+                            self.record("fnb58", LogLevel::Error, message);
+                        }
+                        ConnectionState::Connected => {
+                            // Reading times restart at zero for every session.
+                            self.fnb58_history.clear();
+                            self.record("fnb58", LogLevel::Info, "Connected");
+                        }
+                        ConnectionState::Disconnected => {
+                            self.record("fnb58", LogLevel::Info, "Disconnected");
+                        }
+                        ConnectionState::Connecting => {
+                            self.record("fnb58", LogLevel::Info, "Connecting");
+                        }
+                    }
+                    self.fnb58_connection = state;
+                }
+                Fnb58Event::DevicesUpdated(devices) => {
+                    if self.fnb58_devices.is_empty() {
+                        for device in &devices {
+                            let message = format!("Detected FNB58 (serial {})", device.serial);
+                            self.record("fnb58", LogLevel::Info, message);
+                        }
+                    }
+                    self.fnb58_devices = devices;
+                }
+                Fnb58Event::Reading(reading) => {
+                    if self.fnb58_history.len() == MAX_FNB58_HISTORY {
+                        self.fnb58_history.pop_front();
+                    }
+                    self.fnb58_history.push_back(reading);
+                    self.fnb58_reading = Some(reading);
+                }
+                Fnb58Event::Recording(status) => {
+                    // The recording that just ended stays visible until the next one ends.
+                    if status.is_none() && self.fnb58_recording.is_some() {
+                        self.fnb58_last_recording = self.fnb58_recording.take();
+                    }
+                    self.fnb58_recording = status;
+                }
+                Fnb58Event::Notice(message) => {
+                    self.record("fnb58", LogLevel::Info, message);
                 }
             }
         }
@@ -1078,6 +1306,10 @@ impl HomeControlApp {
 
     fn persist_settings_if_needed(&mut self) {
         if !self.settings_dirty {
+            return;
+        }
+        if self.is_demo() {
+            self.settings_dirty = false;
             return;
         }
         match save_settings(&self.settings) {
@@ -1109,6 +1341,183 @@ impl HomeControlApp {
             // entirely inside the Rigol runtime thread.
             self.fetch_screenshot();
             ctx.request_repaint_after(std::time::Duration::from_secs(2));
+        }
+    }
+
+    /// Current value of a stepped setting, including a step that the scope
+    /// does not report yet.
+    pub(crate) fn rigol_stepped_value(&self, setting: SteppedSetting) -> Option<f64> {
+        if let Some(pending) = self
+            .rigol_pending_steps
+            .iter()
+            .find(|pending| pending.setting == setting)
+        {
+            return Some(pending.value);
+        }
+        let snapshot = self.rigol_snapshot.as_ref()?;
+        match setting {
+            SteppedSetting::ChannelScale(channel) => {
+                snapshot
+                    .channels
+                    .iter()
+                    .find(|snapshot| snapshot.channel == channel)?
+                    .scale_volts
+                    .value
+            }
+            SteppedSetting::ChannelOffset(channel) => {
+                snapshot
+                    .channels
+                    .iter()
+                    .find(|snapshot| snapshot.channel == channel)?
+                    .offset_volts
+                    .value
+            }
+            SteppedSetting::TimebaseScale => snapshot.timebase.scale_seconds.value,
+            SteppedSetting::TimebaseOffset => snapshot.timebase.offset_seconds.value,
+            SteppedSetting::TriggerLevel => snapshot.trigger.level_volts.value,
+        }
+    }
+
+    pub(crate) fn rigol_channel_scale(&self, channel: u8) -> Option<f64> {
+        self.rigol_stepped_value(SteppedSetting::ChannelScale(channel))
+    }
+
+    /// Channel the edge trigger watches, if it is an analog channel.
+    pub(crate) fn rigol_trigger_channel(&self) -> Option<u8> {
+        match self.rigol_snapshot.as_ref()?.trigger.source.value {
+            Some(TriggerSource::Channel(channel)) => Some(channel),
+            _ => None,
+        }
+    }
+
+    fn rigol_channel_offset(&self, channel: u8) -> Option<f64> {
+        self.rigol_snapshot
+            .as_ref()?
+            .channels
+            .iter()
+            .find(|snapshot| snapshot.channel == channel)?
+            .offset_volts
+            .value
+    }
+
+    /// Step the V/div of `channel` through the 1-2-5 sequence.
+    pub(crate) fn step_rigol_channel_scale(&mut self, channel: u8, steps: i32) {
+        let setting = SteppedSetting::ChannelScale(channel);
+        let Some(current) = self.rigol_stepped_value(setting) else {
+            return;
+        };
+        let probe = self
+            .rigol_snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.channels.iter().find(|c| c.channel == channel))
+            .and_then(|snapshot| snapshot.probe_ratio.value)
+            .filter(|ratio| *ratio > 0.0)
+            .unwrap_or(1.0);
+        let next = step_scale_125(
+            current,
+            steps,
+            MIN_VOLTS_PER_DIV * probe,
+            MAX_VOLTS_PER_DIV * probe,
+        );
+        self.set_rigol_stepped_value(setting, current, next);
+    }
+
+    /// Step the timebase (s/div) through the 1-2-5 sequence.
+    pub(crate) fn step_rigol_timebase_scale(&mut self, steps: i32) {
+        let setting = SteppedSetting::TimebaseScale;
+        let Some(current) = self.rigol_stepped_value(setting) else {
+            return;
+        };
+        let next = step_scale_125(current, steps, MIN_SECONDS_PER_DIV, MAX_SECONDS_PER_DIV);
+        self.set_rigol_stepped_value(setting, current, next);
+    }
+
+    /// Step the trigger level in tenths of a division of the trigger channel.
+    pub(crate) fn step_rigol_trigger_level(&mut self, steps: i32) {
+        let setting = SteppedSetting::TriggerLevel;
+        let Some(channel) = self.rigol_trigger_channel() else {
+            return;
+        };
+        let (Some(current), Some(volts_per_div)) = (
+            self.rigol_stepped_value(setting),
+            self.rigol_channel_scale(channel),
+        ) else {
+            return;
+        };
+        let offset = self.rigol_channel_offset(channel).unwrap_or(0.0);
+        let next = step_trigger_level(current, steps, volts_per_div, offset);
+        self.set_rigol_stepped_value(setting, current, next);
+    }
+
+    /// Record a stepped value; it is sent once stepping pauses
+    /// (see `STEP_SEND_DELAY`).
+    fn set_rigol_stepped_value(&mut self, setting: SteppedSetting, current: f64, next: f64) {
+        if !self.rigol_connection.is_connected()
+            || (next - current).abs() <= current.abs().max(1e-12) * 1e-9
+        {
+            return;
+        }
+        let pending = PendingStep {
+            setting,
+            value: next,
+            changed_at: Instant::now(),
+            sent: false,
+        };
+        match self
+            .rigol_pending_steps
+            .iter_mut()
+            .find(|pending| pending.setting == setting)
+        {
+            Some(existing) => *existing = pending,
+            None => self.rigol_pending_steps.push(pending),
+        }
+    }
+
+    fn send_rigol_step(&mut self, setting: SteppedSetting, value: f64) {
+        let command = match setting {
+            SteppedSetting::ChannelScale(channel) => {
+                RigolCommand::SetChannelScale { channel, value }
+            }
+            SteppedSetting::ChannelOffset(channel) => {
+                RigolCommand::SetChannelOffset { channel, value }
+            }
+            SteppedSetting::TimebaseScale => RigolCommand::SetTimebaseScale(value),
+            SteppedSetting::TimebaseOffset => RigolCommand::SetTimebaseOffset(value),
+            SteppedSetting::TriggerLevel => RigolCommand::SetTriggerLevel(value),
+        };
+        self.rigol_runtime.send(command);
+    }
+
+    /// Send stepped values once stepping has paused; forget sent ones that no
+    /// readback replaced in time.
+    fn handle_pending_rigol_steps(&mut self, ctx: &Context) {
+        let mut repaint_in: Option<Duration> = None;
+        let mut wake = |after: Duration| {
+            repaint_in = Some(repaint_in.map_or(after, |current| current.min(after)));
+        };
+        let mut to_send = Vec::new();
+        self.rigol_pending_steps.retain_mut(|pending| {
+            let elapsed = pending.changed_at.elapsed();
+            if pending.sent {
+                if elapsed >= STEP_READBACK_TIMEOUT {
+                    return false;
+                }
+                wake(STEP_READBACK_TIMEOUT - elapsed);
+            } else if elapsed >= STEP_SEND_DELAY {
+                to_send.push((pending.setting, pending.value));
+                pending.sent = true;
+                pending.changed_at = Instant::now();
+                wake(STEP_READBACK_TIMEOUT);
+            } else {
+                wake(STEP_SEND_DELAY - elapsed);
+            }
+            true
+        });
+        for (setting, value) in to_send {
+            self.send_rigol_step(setting, value);
+        }
+        if let Some(after) = repaint_in {
+            ctx.request_repaint_after(after);
         }
     }
 
@@ -1145,229 +1554,26 @@ impl HomeControlApp {
     }
 }
 
-impl eframe::App for HomeControlApp {
+impl eframe::App for BenchControlApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.drain_runtime_events(ctx);
         self.handle_auto_refresh(ctx);
         self.handle_waveform_auto_refresh(ctx);
+        self.handle_pending_rigol_steps(ctx);
+        self.settle_supply_values(ctx);
         self.rigol_waveform_plot_hovered = false;
 
-        // ── Sidebar navigation ──
-        SidePanel::left("nav_panel")
-            .exact_width(180.0)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.add_space(12.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        RichText::new("homeControlPlatform")
-                            .strong()
-                            .size(13.0)
-                            .color(theme::ACCENT),
-                    );
-                });
-                ui.add_space(4.0);
-                ui.vertical_centered(|ui| {
-                    theme::muted(ui, "Bench Control v0.2");
-                });
-                ui.add_space(16.0);
-                ui.separator();
-                ui.add_space(8.0);
-
-                for tab in AppTab::ALL {
-                    let is_selected = self.settings.selected_tab == tab;
-                    let label =
-                        RichText::new(format!("  {}  {}", tab.icon(), tab.label())).size(13.0);
-                    let label = if is_selected {
-                        label.color(theme::ACCENT).strong()
-                    } else {
-                        label.color(theme::MUTED)
-                    };
-
-                    let response = ui.add(
-                        egui::Button::new(label)
-                            .fill(if is_selected {
-                                egui::Color32::from_rgb(40, 30, 24)
-                            } else {
-                                egui::Color32::TRANSPARENT
-                            })
-                            .stroke(egui::Stroke::NONE)
-                            .min_size(egui::vec2(160.0, 32.0)),
-                    );
-                    if response.clicked() {
-                        self.settings.selected_tab = tab;
-                        self.mark_settings_dirty();
-                    }
-                }
-
-                ui.add_space(16.0);
-                ui.separator();
-                ui.add_space(8.0);
-
-                // Connection indicators in sidebar
-                theme::connection_indicator(ui, "Rigol", &self.rigol_connection);
-                ui.add_space(4.0);
-                theme::connection_indicator(ui, "Hanmatek", &self.hanmatek_connection);
-
-                // ── Layout profiles ──
-                ui.add_space(16.0);
-                ui.separator();
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new("Layout Profiles")
-                        .size(11.0)
-                        .color(theme::MUTED),
-                );
-                ui.add_space(4.0);
-
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new("Reset Layout").size(10.0).color(theme::WARN),
-                        )
-                        .stroke(egui::Stroke::new(1.0, theme::WARN.gamma_multiply(0.3))),
-                    )
-                    .on_hover_text("Clear all card positions and reset to defaults")
-                    .clicked()
-                {
-                    self.settings.card_layouts = ui::card_layout::CardLayouts::default();
-                    self.card_layout_force_reposition = true;
-                    self.mark_settings_dirty();
-                }
-
-                ui.add_space(6.0);
-
-                let profile_count = self.settings.layout_profiles.slots.len();
-                for slot in 0..profile_count {
-                    let has_data = self.settings.layout_profiles.slots[slot].layouts.is_some();
-                    let is_startup = self.settings.layout_profiles.startup_profile == Some(slot);
-                    let name = self.settings.layout_profiles.slots[slot].name.clone();
-                    ui.horizontal(|ui| {
-                        ui.set_min_width(150.0);
-
-                        // Star icon: toggle startup default
-                        let star_color = if is_startup { theme::ACCENT } else { theme::MUTED };
-                        let star_text = if is_startup { "\u{2605}" } else { "\u{2606}" };
-                        let star_tip = if is_startup {
-                            "This profile loads on startup. Click to unset."
-                        } else if has_data {
-                            "Set as startup default"
-                        } else {
-                            "Save a layout first to set as default"
-                        };
-                        if ui
-                            .add_enabled(
-                                has_data || is_startup,
-                                egui::Button::new(
-                                    RichText::new(star_text).size(12.0).color(star_color),
-                                )
-                                .frame(false),
-                            )
-                            .on_hover_text(star_tip)
-                            .clicked()
-                        {
-                            self.settings.layout_profiles.toggle_startup(slot);
-                            self.mark_settings_dirty();
-                        }
-
-                        ui.label(
-                            RichText::new(&name)
-                                .size(11.0)
-                                .color(if has_data { theme::TEXT_SECONDARY } else { theme::MUTED }),
-                        );
-
-                        ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                            // Delete
-                            if ui
-                                .add_enabled(
-                                    has_data,
-                                    egui::Button::new(
-                                        RichText::new("\u{00D7}").size(12.0).color(theme::ERROR),
-                                    )
-                                    .frame(false),
-                                )
-                                .on_hover_text("Delete this profile")
-                                .clicked()
-                            {
-                                self.settings.layout_profiles.delete_slot(slot);
-                                self.mark_settings_dirty();
-                            }
-                            // Save
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("Save").size(10.0).color(theme::ACCENT),
-                                    )
-                                    .frame(false),
-                                )
-                                .on_hover_text("Save current layout to this slot")
-                                .clicked()
-                            {
-                                self.settings
-                                    .layout_profiles
-                                    .save_to_slot(slot, &self.settings.card_layouts);
-                                self.mark_settings_dirty();
-                            }
-                            // Load
-                            if ui
-                                .add_enabled(
-                                    has_data,
-                                    egui::Button::new(
-                                        RichText::new("Load").size(10.0).color(theme::OK),
-                                    )
-                                    .frame(false),
-                                )
-                                .on_hover_text("Restore layout from this profile")
-                                .clicked()
-                            {
-                                if let Some(layouts) =
-                                    self.settings.layout_profiles.load_from_slot(slot).cloned()
-                                {
-                                    self.settings.card_layouts = layouts;
-                                    self.card_layout_force_reposition = true;
-                                    self.mark_settings_dirty();
-                                }
-                            }
-                        });
-                    });
-                }
-
-                // Bottom spacer
-                ui.with_layout(Layout::bottom_up(egui::Align::Center), |ui| {
-                    ui.add_space(8.0);
-                });
-            });
-
-        // ── Central content ──
-        CentralPanel::default().show(ctx, |ui| {
-            // Logs is the only tab that renders inline; others use floating card windows.
-            if self.settings.selected_tab == AppTab::Logs {
-                ui::logs::show(self, ui);
-            }
-        });
-
-        match self.settings.selected_tab {
-            AppTab::Overview => ui::overview::show(self, ctx),
-            AppTab::Rigol => ui::rigol::show(self, ctx),
-            AppTab::Hanmatek => ui::hanmatek::show(self, ctx),
-            AppTab::Logs => {} // rendered inline above
-        };
-
-        // ── Bottom status bar ──
-        TopBottomPanel::bottom("status_bar")
-            .exact_height(28.0)
-            .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(&self.status).small().color(theme::MUTED));
-                });
-            });
-
-        // Clear the force-reposition flag so it only applies for one frame.
-        self.card_layout_force_reposition = false;
-
+        self.sync_min_size(ctx);
+        ui::console::show(self, ctx);
         self.persist_settings_if_needed();
+        self.step_capture(ctx);
     }
+}
+
+/// A supply's output counts as live only while the supply is connected: a
+/// snapshot left over from before a disconnect says nothing about it.
+pub(crate) fn output_is_live(connection: &ConnectionState, output_enabled: Option<bool>) -> bool {
+    connection.is_connected() && output_enabled == Some(true)
 }
 
 fn timestamp_string() -> String {
@@ -1377,19 +1583,21 @@ fn timestamp_string() -> String {
         .unwrap_or_else(|_| "time".to_string())
 }
 
+/// Local date and time for default file names, e.g. `20261018-143005`.
+fn file_timestamp() -> String {
+    OffsetDateTime::now_local()
+        .unwrap_or_else(|_| OffsetDateTime::now_utc())
+        .format(&format_description!(
+            "[year][month][day]-[hour][minute][second]"
+        ))
+        .unwrap_or_else(|_| "recording".to_string())
+}
+
 fn rigol_channel_index(channel: u8) -> Option<usize> {
     channel
         .checked_sub(1)
         .map(usize::from)
         .filter(|index| *index < 4)
-}
-
-fn parse_channel_token(raw: &str) -> Option<u8> {
-    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
-    digits
-        .parse::<u8>()
-        .ok()
-        .filter(|channel| (1..=4).contains(channel))
 }
 
 fn sanitize_rigol_waveform_rate_hz(rate_hz: u8) -> u8 {
@@ -1432,6 +1640,172 @@ mod tests {
 
     use super::default_rigol_waveform_cursor_values;
     use crate::devices::rigol::model::RigolWaveform;
+
+    #[test]
+    fn only_a_connected_supply_with_output_on_counts_as_live() {
+        use super::output_is_live;
+        use crate::core::types::ConnectionState;
+        assert!(output_is_live(&ConnectionState::Connected, Some(true)));
+        assert!(!output_is_live(&ConnectionState::Connected, Some(false)));
+        assert!(!output_is_live(&ConnectionState::Connected, None));
+        assert!(!output_is_live(&ConnectionState::Disconnected, Some(true)));
+        assert!(!output_is_live(&ConnectionState::Connecting, Some(true)));
+        assert!(!output_is_live(
+            &ConnectionState::Error("x".into()),
+            Some(true)
+        ));
+    }
+
+    #[test]
+    fn demo_mode_runs_no_instrument_workers() {
+        use super::{BenchControlApp, DevOptions, capture::DemoVariant};
+        use crossbeam_channel::TryRecvError;
+
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let dev = DevOptions {
+            demo: Some(DemoVariant::Mixed),
+            ..Default::default()
+        };
+        let app = BenchControlApp::new(&cc, dev);
+
+        // A worker holds the sending end of its event channel for as long as
+        // it lives. A closed channel means there is no worker that a Connect,
+        // a Scan or any other control could reach.
+        let closed = Some(TryRecvError::Disconnected);
+        assert_eq!(app.rigol_runtime.receiver().try_recv().err(), closed);
+        assert_eq!(app.hanmatek_runtime.receiver().try_recv().err(), closed);
+        assert_eq!(app.fnirsi_runtime.receiver().try_recv().err(), closed);
+        assert_eq!(app.fnb58_runtime.receiver().try_recv().err(), closed);
+    }
+
+    #[test]
+    fn demo_mode_starts_nothing_that_waits_for_an_answer() {
+        use super::{
+            BenchControlApp, DevOptions, ScreenshotStatus, WaveformStatus, capture::DemoVariant,
+        };
+
+        // As under BCP_DEMO: handles without a worker.
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let dev = DevOptions {
+            demo: Some(DemoVariant::Connected),
+            ..Default::default()
+        };
+        let mut app = BenchControlApp::new(&cc, dev);
+        assert!(app.rigol_runtime.is_idle());
+
+        app.refresh_rigol_waveform();
+        assert_eq!(app.rigol_waveform_status, WaveformStatus::Ready);
+        app.fetch_screenshot();
+        assert_eq!(app.screenshot_status, ScreenshotStatus::Idle);
+
+        // No file dialog either; one log line per attempt instead.
+        let logged = app.logs.entries().len();
+        app.export_rigol_waveform();
+        app.save_rigol_screenshot();
+        app.start_fnb58_recording();
+        assert_eq!(app.logs.entries().len(), logged + 3);
+        assert!(
+            app.logs
+                .entries()
+                .back()
+                .unwrap()
+                .message
+                .starts_with("Demo mode: fnb58-")
+        );
+    }
+
+    #[test]
+    fn a_save_answer_stands_in_for_the_dialog_in_tests() {
+        use crate::devices::fnb58::runtime::Fnb58Command;
+        use crate::ui::console::testing::{Bench, TempDir};
+        let dir = TempDir::new("save-answer");
+        let mut bench = Bench::meter([1440.0, 900.0], &[]);
+        let logged = bench.app.logs.entries().len();
+
+        bench.app.save_file_answer = Some(None); // Cancel
+        bench.app.start_fnb58_recording();
+        assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
+        assert_eq!(bench.app.save_file_answer, None, "the answer is taken once");
+
+        let path = dir.path().join("bench.csv");
+        bench.app.save_file_answer = Some(Some(path.clone()));
+        bench.app.start_fnb58_recording();
+        assert_eq!(bench.meter_sent(), [Fnb58Command::StartRecording { path }]);
+        assert_eq!(bench.app.settings.export_dir.as_deref(), Some(dir.path()));
+        assert_eq!(
+            bench.app.logs.entries().len(),
+            logged,
+            "no demo line: the answer came first"
+        );
+        assert!(
+            dir.is_empty(),
+            "the probe has no worker; nothing wrote a file"
+        );
+
+        // Without an answer, demo mode answers as before.
+        bench.app.start_fnb58_recording();
+        assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
+        let last = &bench.app.logs.entries().back().unwrap().message;
+        assert!(
+            last.starts_with("Demo mode: fnb58-") && last.ends_with(".csv is not saved"),
+            "{last}"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a test reached the native file dialog")]
+    fn a_test_build_never_opens_the_file_dialog() {
+        use super::{BenchControlApp, DevOptions, capture::DemoVariant};
+        // Built in demo mode (handles without a worker), then taken out of it.
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let dev = DevOptions {
+            demo: Some(DemoVariant::Mixed),
+            ..Default::default()
+        };
+        let mut app = BenchControlApp::new(&cc, dev);
+        app.demo = None;
+        app.start_fnb58_recording();
+    }
+
+    #[test]
+    fn the_last_recording_is_kept_when_it_ends() {
+        use crate::devices::fnb58::runtime::Fnb58Event;
+        use crate::ui::console::testing::{Bench, Driver};
+        let mut bench = Bench::meter([1440.0, 900.0], &[]);
+        let running = bench.app.fnb58_recording.clone().unwrap();
+        assert_eq!(bench.app.fnb58_last_recording, None);
+        bench
+            .meter_events
+            .send(Fnb58Event::Recording(None))
+            .unwrap();
+        bench.frame();
+        assert_eq!(bench.app.fnb58_recording, None);
+        assert_eq!(bench.app.fnb58_last_recording, Some(running.clone()));
+        // A new recording leaves the last one alone until it ends itself.
+        let mut next = running.clone();
+        next.rows = 5;
+        bench
+            .meter_events
+            .send(Fnb58Event::Recording(Some(next.clone())))
+            .unwrap();
+        bench.frame();
+        assert_eq!(bench.app.fnb58_last_recording, Some(running));
+        bench
+            .meter_events
+            .send(Fnb58Event::Recording(None))
+            .unwrap();
+        bench.frame();
+        assert_eq!(bench.app.fnb58_last_recording, Some(next));
+        // A `Recording(None)` while nothing records leaves the last recording alone.
+        let last = bench.app.fnb58_last_recording.clone();
+        bench
+            .meter_events
+            .send(Fnb58Event::Recording(None))
+            .unwrap();
+        bench.frame();
+        assert_eq!(bench.app.fnb58_recording, None);
+        assert_eq!(bench.app.fnb58_last_recording, last);
+    }
 
     #[test]
     fn default_waveform_cursor_values_land_inside_ranges() {

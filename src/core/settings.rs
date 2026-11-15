@@ -11,12 +11,15 @@ use crate::core::types::AppTab;
 use crate::devices::rigol::model::{
     MeasurementSlotConfig, default_measurement_slots, normalize_measurement_slots,
 };
-use crate::ui::card_layout::{CardLayouts, LayoutProfiles};
 
 const SETTINGS_FILE_NAME: &str = "settings.toml";
 
 fn default_rigol_waveform_rate_hz() -> u8 {
     4
+}
+
+fn default_fnirsi_timeout_ms() -> u64 {
+    1000
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -32,12 +35,12 @@ pub struct AppSettings {
     pub hanmatek_baud: u32,
     pub hanmatek_slave: u8,
     pub hanmatek_timeout_ms: u64,
+    #[serde(default)]
+    pub fnirsi_port: String,
+    #[serde(default = "default_fnirsi_timeout_ms")]
+    pub fnirsi_timeout_ms: u64,
     pub selected_tab: AppTab,
     pub export_dir: Option<PathBuf>,
-    #[serde(default)]
-    pub card_layouts: CardLayouts,
-    #[serde(default)]
-    pub layout_profiles: LayoutProfiles,
 }
 
 impl Default for AppSettings {
@@ -52,10 +55,10 @@ impl Default for AppSettings {
             hanmatek_baud: 9_600,
             hanmatek_slave: 1,
             hanmatek_timeout_ms: 400,
-            selected_tab: AppTab::Overview,
+            fnirsi_port: String::new(),
+            fnirsi_timeout_ms: default_fnirsi_timeout_ms(),
+            selected_tab: AppTab::Rigol,
             export_dir: None,
-            card_layouts: CardLayouts::default(),
-            layout_profiles: LayoutProfiles::default(),
         }
     }
 }
@@ -67,13 +70,73 @@ impl AppSettings {
     }
 }
 
+/// The settings folder in the system's configuration directory.
+const FOLDER: &str = "benchControlPlatform";
+
+/// The settings folder of the project's old name, homeControlPlatform. Its
+/// `settings.toml` is never written; every start outside demo mode that finds
+/// no `settings.toml` in [`FOLDER`] copies it there.
+const OLD_FOLDER: &str = "homeControlPlatform";
+
+#[cfg(not(test))]
 pub fn settings_path() -> Result<PathBuf, String> {
-    let Some(config_dir) = dirs::config_dir() else {
-        return Err("app config directory is unavailable".to_string());
-    };
-    Ok(config_dir
-        .join("homeControlPlatform")
+    Ok(config_dir()?.join(FOLDER).join(SETTINGS_FILE_NAME))
+}
+
+/// The settings file of [`OLD_FOLDER`], which a start outside demo mode
+/// copies when [`FOLDER`] has none.
+#[cfg(not(test))]
+pub fn old_settings_path() -> Result<PathBuf, String> {
+    Ok(config_dir()?.join(OLD_FOLDER).join(SETTINGS_FILE_NAME))
+}
+
+#[cfg(not(test))]
+fn config_dir() -> Result<PathBuf, String> {
+    dirs::config_dir().ok_or_else(|| "app config directory is unavailable".to_string())
+}
+
+/// Test builds keep their settings in a directory of their own under the
+/// system's temporary directory, one per test process, so no test can read or
+/// overwrite the owner's settings file.
+#[cfg(test)]
+pub fn settings_path() -> Result<PathBuf, String> {
+    Ok(std::env::temp_dir()
+        .join(format!("{FOLDER}-test-{}", std::process::id()))
         .join(SETTINGS_FILE_NAME))
+}
+
+/// The old settings folder of a test build, under the system's temporary
+/// directory like [`settings_path`].
+#[cfg(test)]
+pub fn old_settings_path() -> Result<PathBuf, String> {
+    Ok(std::env::temp_dir()
+        .join(format!("{OLD_FOLDER}-old-test-{}", std::process::id()))
+        .join(SETTINGS_FILE_NAME))
+}
+
+/// Copies the settings file `old` to `new` when `new` does not exist and `old`
+/// does; returns whether it copied. `old` is only read. The copy is written to
+/// `settings.toml.tmp` next to `new` and then renamed, so `new` is either
+/// complete or absent; on an error the temporary file is removed.
+pub fn copy_settings_once(old: &Path, new: &Path) -> Result<bool, String> {
+    if new.exists() || !old.exists() {
+        return Ok(false);
+    }
+    let tmp_path = new.with_extension("toml.tmp");
+    let copy = || -> std::io::Result<()> {
+        if let Some(parent) = new.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(old, &tmp_path)?;
+        std::fs::rename(&tmp_path, new)
+    };
+    match copy() {
+        Ok(()) => Ok(true),
+        Err(error) => {
+            let _ = std::fs::remove_file(&tmp_path);
+            Err(error.to_string())
+        }
+    }
 }
 
 pub fn load_settings() -> Result<AppSettings, String> {
@@ -140,10 +203,114 @@ pub fn serialize_settings(settings: &AppSettings) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppSettings, deserialize_settings, serialize_settings};
+    use std::path::{Path, PathBuf};
+
+    use super::{
+        AppSettings, copy_settings_once, deserialize_settings, old_settings_path,
+        serialize_settings, settings_path,
+    };
     use crate::core::types::AppTab;
     use crate::devices::rigol::model::{MeasurementKind, MeasurementSlotConfig};
-    use crate::ui::card_layout::{CardLayouts, LayoutProfiles};
+
+    /// A directory `<system temp>/bcp-test-<process id>-settings-<name>`, created empty (removed
+    /// first if a crashed run left it), removed with its content on drop, also when the test
+    /// fails. Built with `std` only, so that `core` does not depend on `ui`, not even in tests.
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("bcp-test-{}-settings-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn the_old_settings_are_copied_when_the_new_folder_has_none() {
+        let dir = TestDir::new("copied");
+        let old = dir.path().join("old").join("settings.toml");
+        let new = dir.path().join("new").join("settings.toml");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "rigol_host = \"192.0.2.10\"\n").unwrap();
+
+        assert_eq!(copy_settings_once(&old, &new), Ok(true));
+        assert_eq!(
+            std::fs::read_to_string(&new).unwrap(),
+            "rigol_host = \"192.0.2.10\"\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&old).unwrap(),
+            "rigol_host = \"192.0.2.10\"\n"
+        );
+        let old_entries: Vec<_> = std::fs::read_dir(old.parent().unwrap()).unwrap().collect();
+        assert_eq!(old_entries.len(), 1, "nothing was added to the old folder");
+        assert!(!new.with_extension("toml.tmp").exists());
+    }
+
+    #[test]
+    fn existing_new_settings_are_never_overwritten() {
+        let dir = TestDir::new("overwritten");
+        let old = dir.path().join("old").join("settings.toml");
+        let new = dir.path().join("new").join("settings.toml");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        std::fs::write(&old, "a").unwrap();
+        std::fs::write(&new, "b").unwrap();
+
+        assert_eq!(copy_settings_once(&old, &new), Ok(false));
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "b");
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "a");
+    }
+
+    #[test]
+    fn nothing_is_copied_without_old_settings() {
+        let dir = TestDir::new("without-old");
+        let old = dir.path().join("old").join("settings.toml");
+        let new = dir.path().join("new").join("settings.toml");
+
+        assert_eq!(copy_settings_once(&old, &new), Ok(false));
+        assert!(!new.exists());
+        assert!(!new.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_both_folders_as_they_were() {
+        let dir = TestDir::new("failed");
+        let old = dir.path().join("old").join("settings.toml");
+        let new = dir.path().join("new").join("settings.toml");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "rigol_host = \"192.0.2.10\"\n").unwrap();
+        std::fs::write(dir.path().join("new"), "x").unwrap();
+
+        assert!(copy_settings_once(&old, &new).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&old).unwrap(),
+            "rigol_host = \"192.0.2.10\"\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("new")).unwrap(),
+            "x"
+        );
+    }
+
+    #[test]
+    fn a_test_build_never_points_at_a_real_config_folder() {
+        let temp = std::env::temp_dir();
+        assert!(settings_path().unwrap().starts_with(&temp));
+        assert!(old_settings_path().unwrap().starts_with(&temp));
+    }
 
     #[test]
     fn settings_round_trip() {
@@ -174,10 +341,10 @@ mod tests {
             hanmatek_baud: 9_600,
             hanmatek_slave: 1,
             hanmatek_timeout_ms: 450,
-            selected_tab: AppTab::Hanmatek,
+            fnirsi_port: "/dev/cu.usbmodemXXXX".to_string(),
+            fnirsi_timeout_ms: 800,
+            selected_tab: AppTab::Fnirsi,
             export_dir: Some("/tmp".into()),
-            card_layouts: CardLayouts::default(),
-            layout_profiles: LayoutProfiles::default(),
         };
 
         let encoded = serialize_settings(&settings).unwrap();
@@ -259,5 +426,82 @@ selected_tab = "Rigol"
         .unwrap();
 
         assert_eq!(decoded.rigol_waveform_rate_hz, 4);
+        assert_eq!(decoded.fnirsi_port, "");
+        assert_eq!(decoded.fnirsi_timeout_ms, 1000);
+    }
+
+    #[test]
+    fn a_stored_overview_tab_opens_the_oscilloscope() {
+        let file = r#"
+rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 2800
+hanmatek_port = "/dev/cu.usbserial-XXXX"
+hanmatek_baud = 9600
+hanmatek_slave = 1
+hanmatek_timeout_ms = 450
+selected_tab = "Overview"
+"#;
+        assert_eq!(
+            deserialize_settings(file).unwrap().selected_tab,
+            AppTab::Rigol
+        );
+    }
+
+    #[test]
+    fn a_settings_file_with_the_old_layout_keys_still_loads() {
+        // Cut down from a file that `serialize_settings` wrote while the settings still had
+        // the layout keys and `ui_mode`; the file loaded there.
+        let file = r#"
+rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 3000
+hanmatek_port = ""
+hanmatek_baud = 9600
+hanmatek_slave = 1
+hanmatek_timeout_ms = 400
+selected_tab = "Fnb58"
+ui_mode = "Classic"
+
+[card_layouts.rigol.cards.rigol_trigger]
+x = 1060.0
+y = 180.0
+w = 360.0
+h = 160.0
+collapsed = false
+
+[layout_profiles]
+active = 0
+
+[[layout_profiles.slots]]
+name = "Profile 1"
+"#;
+        let settings = deserialize_settings(file).unwrap();
+        assert_eq!(settings.rigol_host, "192.0.2.10");
+        assert_eq!(settings.selected_tab, AppTab::Fnb58);
+    }
+
+    #[test]
+    fn a_file_written_now_has_every_key_an_older_build_needs() {
+        // A build from between the rename and this task reads the same folder (design 7.5).
+        let text = serialize_settings(&AppSettings::default()).unwrap();
+        let table: toml::Table = text.parse().unwrap();
+        for key in [
+            "rigol_host",
+            "rigol_port",
+            "rigol_timeout_ms",
+            "hanmatek_port",
+            "hanmatek_baud",
+            "hanmatek_slave",
+            "hanmatek_timeout_ms",
+            "selected_tab",
+        ] {
+            assert!(table.contains_key(key), "{key}");
+        }
+        let tab = table["selected_tab"].as_str().unwrap();
+        assert!(
+            ["Overview", "Rigol", "Hanmatek", "Fnirsi", "Fnb58", "Logs"].contains(&tab),
+            "{tab}"
+        );
     }
 }

@@ -27,8 +27,8 @@ const REG_PRESET_STRIDE: u16 = 0x0010;
 const REG_BUZZER: u16 = 0x8804;
 const REG_COMM_ADDRESS: u16 = 0x9999;
 
-const VOLTAGE_LIMIT: f32 = 30.0;
-const CURRENT_LIMIT: f32 = 10.0;
+pub const VOLTAGE_LIMIT: f32 = 30.0;
+pub const CURRENT_LIMIT: f32 = 10.0;
 #[derive(Debug, Error)]
 pub enum DeviceError {
     #[error(transparent)]
@@ -153,8 +153,7 @@ impl<T: Transport> HanmatekHm310t<T> {
         let high = ((encoded >> 16) & 0xFFFF) as u16;
         let low = (encoded & 0xFFFF) as u16;
         self.client.write_single_register(REG_OPP_HIGH, high)?;
-        self.client
-            .write_single_register(REG_OPP_HIGH + 1, low)?;
+        self.client.write_single_register(REG_OPP_HIGH + 1, low)?;
         Ok(())
     }
 
@@ -199,8 +198,8 @@ impl<T: Transport> HanmatekHm310t<T> {
 
     pub fn get_all_presets(&mut self) -> Result<[MemoryPreset; PRESET_COUNT], DeviceError> {
         let mut presets = [MemoryPreset::default(); PRESET_COUNT];
-        for i in 0..PRESET_COUNT {
-            presets[i] = self.get_preset(i as u8)?;
+        for (i, preset) in presets.iter_mut().enumerate() {
+            *preset = self.get_preset(i as u8)?;
         }
         Ok(presets)
     }

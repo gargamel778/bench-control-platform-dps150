@@ -1,7 +1,13 @@
 [package]
-name = "home-control-platform"
-version = "0.1.0"
+name = "bench-control-platform"
+version = "0.6.0"
 edition = "2024"
+description = "Desktop app that controls bench instruments: an oscilloscope, power supplies and a USB power meter"
+license = "MIT OR Apache-2.0"
+repository = "https://gitlab.com/commanderk33n/bench-control-platform"
+keywords = ["oscilloscope", "power-supply", "scpi", "modbus", "instrument"]
+categories = ["hardware-support", "gui", "science"]
+publish = false
 
 [dependencies]
 anyhow = "1"
@@ -10,7 +16,6 @@ dirs = "6"
 eframe = { version = "0.31", features = ["wgpu"] }
 egui = "0.31"
 egui_material_icons = "0.3"
-egui_plot = "0.31"
 rfd = "0.17.2"
 serde = { version = "1", features = ["derive"] }
 serialport = "4.7"
@@ -20,3 +25,4 @@ toml = "0.8"
 image = { version = "0.25", default-features = false, features = ["png"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+hidapi = "2.6.7"
