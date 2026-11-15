@@ -1,21 +1,22 @@
 //! A supply profile: a file of the profile format (`format.rs`) that passed every check, the
 //! `SupplyInfo` that follows from it and its mark, a checksum of its values.
 
+pub mod engine;
 pub mod format;
 
+use std::time::Duration;
+
+use engine::ProfileSupply;
 use format::{ProfileFile, Serial};
 
-use super::{FieldFormat, InfoRow, Limits, Param, ParamKind, SupplyField, SupplyInfo};
+use super::{
+    ConnectionValues, FieldFormat, InfoRow, Limits, Param, ParamKind, SupplyDriver, SupplyError,
+    SupplyField, SupplyInfo,
+};
+use crate::transport::serial::{SerialConfig, SerialTransport};
 
 /// A checked profile and what follows from it, kept for the whole run.
 #[derive(Debug)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the device list takes the profiles once the build finds them"
-    )
-)]
 pub struct Profile {
     pub file: ProfileFile,
     info: SupplyInfo,
@@ -48,6 +49,33 @@ impl Profile {
     pub fn mark(&self) -> &str {
         &self.mark
     }
+
+    /// Opens the serial port with `values` and connects the profile's supply on it
+    /// (`ProfileSupply::connect`).
+    pub fn open(
+        &'static self,
+        values: &ConnectionValues,
+    ) -> Result<Box<dyn SupplyDriver>, SupplyError> {
+        let baud = connection_number(values, "baud")?;
+        let slave = connection_number(values, "slave")?;
+        let timeout = Duration::from_millis(connection_number(values, "timeout_ms")?);
+        let config = SerialConfig::new(values.port.clone(), baud, timeout);
+        let transport = SerialTransport::open(config);
+        let transport = transport.map_err(|error| SupplyError(error.to_string()))?;
+        let supply = ProfileSupply::connect(self, transport, slave, timeout)?;
+        Ok(Box::new(supply))
+    }
+}
+
+/// The number `key` of `values` as an `N`; an error if it is missing or does not fit.
+fn connection_number<N: TryFrom<u64>>(
+    values: &ConnectionValues,
+    key: &str,
+) -> Result<N, SupplyError> {
+    let value = values
+        .number(key)
+        .ok_or_else(|| SupplyError(format!("no value for {key}")))?;
+    N::try_from(value).map_err(|_| SupplyError(format!("{key} {value} is out of range")))
 }
 
 /// FNV-1a, 64 bits: std has no stable hash, this one is a few lines.
@@ -474,6 +502,35 @@ pub(crate) mod tests {
         assert_eq!(
             defaults,
             [("baud", 9_600), ("slave", 1), ("timeout_ms", 500)]
+        );
+    }
+
+    /// Only values that fail before the port is opened: no test opens a port.
+    #[test]
+    fn open_refuses_a_missing_or_wrong_number() {
+        let profile = Profile::load("acme-ps6010", ACME_PS6010).unwrap();
+        let refused = |numbers: &[(&'static str, u64)]| {
+            let values = ConnectionValues {
+                port: "/dev/cu.usbserial-AC01".to_string(),
+                numbers: numbers.iter().copied().collect(),
+            };
+            profile.open(&values).err().map(|error| error.to_string())
+        };
+        let text = |text: &str| Some(text.to_string());
+        assert_eq!(refused(&[]), text("no value for baud"));
+        let baud = ("baud", 19_200);
+        assert_eq!(refused(&[baud]), text("no value for slave"));
+        assert_eq!(
+            refused(&[baud, ("slave", 300)]),
+            text("slave 300 is out of range")
+        );
+        assert_eq!(
+            refused(&[("baud", 5_000_000_000), ("slave", 7)]),
+            text("baud 5000000000 is out of range")
+        );
+        assert_eq!(
+            refused(&[baud, ("slave", 7)]),
+            text("no value for timeout_ms")
         );
     }
 

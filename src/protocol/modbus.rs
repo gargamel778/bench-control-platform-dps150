@@ -304,12 +304,14 @@ impl Transport for FakeTransport {
 /// A Modbus RTU slave over a register map. It answers reads of holding
 /// registers and single-register writes to its address, keeps what is
 /// written, reads a register it does not hold as 0 and records every request
-/// in `log`. Any other request gets no answer (a timeout).
+/// in `log`. A read that touches a register of `refusing` gets exception 0x02.
+/// Any other request gets no answer (a timeout).
 #[cfg(test)]
 pub struct FakeModbusDevice {
     slave: u8,
     pub registers: BTreeMap<u16, u16>,
     pub log: Arc<Mutex<Vec<Vec<u8>>>>,
+    refused: Vec<u16>,
 }
 
 #[cfg(test)]
@@ -319,7 +321,16 @@ impl FakeModbusDevice {
             slave,
             registers: registers.iter().copied().collect(),
             log: Arc::default(),
+            refused: Vec::new(),
         }
+    }
+
+    /// The same device, which answers a read that touches one of `registers`
+    /// with exception 0x02 (illegal data address), as a slave does for a
+    /// register it lacks.
+    pub fn refusing(mut self, registers: &[u16]) -> Self {
+        self.refused.extend_from_slice(registers);
+        self
     }
 }
 
@@ -343,6 +354,12 @@ impl Transport for FakeModbusDevice {
         let value = u16::from_be_bytes([request[4], request[5]]);
         match request[1] {
             FN_READ_HOLDING_REGISTERS => {
+                let mut touched = (0..value).map(|offset| address.wrapping_add(offset));
+                if touched.any(|register| self.refused.contains(&register)) {
+                    let mut response = vec![self.slave, FN_READ_HOLDING_REGISTERS | 0x80, 0x02];
+                    append_crc(&mut response);
+                    return Ok(response);
+                }
                 let mut response = vec![self.slave, FN_READ_HOLDING_REGISTERS, (value * 2) as u8];
                 for offset in 0..value {
                     let register = address.wrapping_add(offset);
@@ -367,10 +384,45 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        FakeModbusDevice, FakeTransport, ModbusClient, build_read_request,
+        FakeModbusDevice, FakeTransport, ModbusClient, ModbusError, build_read_request,
         build_write_single_request, crc16_modbus, parse_response,
     };
-    use crate::transport::serial::SerialError;
+    use crate::transport::serial::{SerialError, Transport};
+
+    #[test]
+    fn a_refused_register_answers_illegal_data_address() {
+        const TIMEOUT: Duration = Duration::from_millis(250);
+        let device = FakeModbusDevice::new(1, &[(0x0010, 1200), (0x0011, 7)]).refusing(&[0x0011]);
+        let log = Arc::clone(&device.log);
+        let mut client = ModbusClient::new(device, 1, TIMEOUT);
+
+        // A read that touches the refused register gets the exception, one that does not its
+        // answer.
+        let error = client.read_holding_registers(0x0010, 2).unwrap_err();
+        assert!(
+            matches!(error, ModbusError::Exception { code: 0x02, .. }),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "Modbus exception 0x02: illegal data address"
+        );
+        assert_eq!(client.read_holding_register(0x0010).unwrap(), 1200);
+        // Both are logged.
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec![
+                build_read_request(1, 0x0010, 2),
+                build_read_request(1, 0x0010, 1),
+            ]
+        );
+
+        // The exception frame: function code 0x03 | 0x80, the code, the CRC.
+        let mut device = FakeModbusDevice::new(1, &[]).refusing(&[0x0011]);
+        let request = build_read_request(1, 0x0011, 1);
+        let response = device.send_and_receive(&request, 7, TIMEOUT).unwrap();
+        assert_eq!(response, [0x01, 0x83, 0x02, 0xC0, 0xF1]);
+    }
 
     #[test]
     fn the_fake_device_answers_reads_and_writes_and_records_them() {
