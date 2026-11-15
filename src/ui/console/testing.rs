@@ -28,7 +28,7 @@ use crate::devices::{
 use crate::kinds::supply::demo::{SupplyDemo, history};
 use crate::kinds::supply::profile::Profile;
 use crate::kinds::supply::profile::engine::decode;
-use crate::kinds::supply::profile::tests::{ACME_PS3005, ACME_PS6010};
+use crate::kinds::supply::profile::tests::{ACME_PS0305, ACME_PS3005, ACME_PS6010};
 use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, SupplyHandle};
 use crate::kinds::supply::{
     ConnectionValues, FieldFormat, InfoRow, Limits, Param, ParamKind, SupplyData, SupplyDriver,
@@ -297,10 +297,11 @@ const SCOPE: &str = "rigol-dho924s";
 /// The device id of the FNB58.
 const METER: &str = "fnirsi-fnb58";
 
-/// Every supply of the device list and the two test profiles, in the order of the ids: the tests
-/// of a property every supply has run over these. The test profiles take them through a supply
-/// that lacks every part a supply may lack and starts locked, and one that has every part, in
-/// every test run, whatever supplies the list has.
+/// Every supply of the device list and the test profiles, in the order of the ids: the tests of a
+/// property every supply has run over these. The test profiles take them through a supply that
+/// lacks every part a supply may lack and starts locked, one that has every part, and one with
+/// slots and an OCP but no OVP or OPP, a small voltage limit and its OCP at its limit, in every
+/// test run, whatever supplies the list has.
 pub(crate) fn supply_ids() -> Vec<&'static str> {
     let listed = devices()
         .iter()
@@ -313,10 +314,11 @@ pub(crate) fn supply_ids() -> Vec<&'static str> {
     ids
 }
 
-/// The two test profiles, outside the device list: the bare `acme-ps3005` (`TEST_PROFILE`) and
-/// the full `acme-ps6010` (`TEST_FULL_PROFILE`).
-pub(crate) fn test_profiles() -> [&'static DeviceEntry; 2] {
-    [&*TEST_PROFILE, &*TEST_FULL_PROFILE]
+/// The three test profiles, outside the device list: the bare `acme-ps3005` (`TEST_PROFILE`), the
+/// full `acme-ps6010` (`TEST_FULL_PROFILE`) and the partial `acme-ps0305`
+/// (`TEST_PARTIAL_PROFILE`).
+pub(crate) fn test_profiles() -> [&'static DeviceEntry; 3] {
+    [&*TEST_PROFILE, &*TEST_FULL_PROFILE, &*TEST_PARTIAL_PROFILE]
 }
 
 /// The device `id` of the list, or the test profile `id`: what the benches open by id.
@@ -631,6 +633,16 @@ pub(crate) static TEST_PROFILE: LazyLock<DeviceEntry> = LazyLock::new(|| {
 /// buzzer and two Device rows; its demo comes from its `[demo]`.
 pub(crate) static TEST_FULL_PROFILE: LazyLock<DeviceEntry> = LazyLock::new(|| {
     let profile = Profile::load("acme-ps6010", ACME_PS6010);
+    let profile = profile.unwrap_or_else(|problems| panic!("{problems:#?}"));
+    profile_entry(profile, None)
+});
+
+/// The made-up supply of the profile with two slots and an OCP, outside the device list: run from
+/// its profile, `verified`, with a 3 V limit, without OVP, OPP and buzzer, with two protection bits,
+/// one Device row and a note; its demo comes from the defaults of the format, which put its OCP
+/// at its limit.
+pub(crate) static TEST_PARTIAL_PROFILE: LazyLock<DeviceEntry> = LazyLock::new(|| {
+    let profile = Profile::load("acme-ps0305", ACME_PS0305);
     let profile = profile.unwrap_or_else(|problems| panic!("{problems:#?}"));
     profile_entry(profile, None)
 });
@@ -1380,11 +1392,11 @@ mod tests {
     use eframe::egui::Modifiers;
 
     use super::{
-        ACME_PS3005, ACME_PS6010, Bench, Driver, HM, IPS, Kind, METER, REAL_SUPPLIES, SCALES,
-        SIZES, STARTER, Source, Stage, Status, TEST_BARE, TEST_FULL_PROFILE, TEST_PROFILE, TempDir,
-        assert_laid_out, bench_device, devices, find, fitting, id, meter_benches, others,
-        settings_files, supply_benches, supply_entry, supply_ids, supply_tab, test_profiles,
-        toward_room,
+        ACME_PS0305, ACME_PS3005, ACME_PS6010, Bench, Driver, HM, IPS, Kind, METER, REAL_SUPPLIES,
+        SCALES, SIZES, STARTER, Source, Stage, Status, TEST_BARE, TEST_FULL_PROFILE,
+        TEST_PARTIAL_PROFILE, TEST_PROFILE, TempDir, assert_region_fits, bench_device, devices,
+        find, fitting, id, meter_benches, others, settings_files, supply_benches, supply_entry,
+        supply_ids, supply_tab, test_profiles, toward_room,
     };
     use crate::app::WaveformStatus;
     use crate::core::types::{AppTab, ConnectionState};
@@ -1394,7 +1406,7 @@ mod tests {
 
     #[test]
     fn the_bench_names_supplies_by_id_and_keeps_them_apart() {
-        // Every supply of the list, the owner's two among them, and the two test profiles.
+        // Every supply of the list, the owner's two among them, and the test profiles.
         let ids = supply_ids();
         for id in REAL_SUPPLIES {
             assert!(ids.contains(&id), "{id} is not in {ids:?}");
@@ -1481,7 +1493,7 @@ mod tests {
                 let mut bench = Bench::with_extra_at(&TEST_BARE, size, &[], scale);
                 let what = format!("{}x{}, scale {scale}", size[0], size[1]);
                 for (region, names) in regions {
-                    assert_laid_out(&bench, bench.rect(region), names);
+                    assert_region_fits(&mut bench, region, names, &what);
                 }
                 assert_eq!(bench.clipped(), Vec::<String>::new(), "{what}");
             }
@@ -1530,7 +1542,7 @@ mod tests {
                 let what = format!("{}x{}, scale {scale}", size[0], size[1]);
                 assert!(bench.inst(TEST_PROFILE.id).live(), "{what}");
                 for (region, names) in regions {
-                    assert_laid_out(&bench, bench.rect(region), names);
+                    assert_region_fits(&mut bench, region, names, &what);
                 }
                 for lacking in ["supply.set.ovp", "supply.set.ocp", "supply.set.opp"] {
                     assert!(!bench.shown(lacking), "{what}: {lacking}");
@@ -1541,7 +1553,7 @@ mod tests {
     }
 
     #[test]
-    fn the_supply_benches_cover_every_supply_of_the_list_and_both_test_profiles() {
+    fn the_supply_benches_cover_every_supply_of_the_list_and_the_test_profiles() {
         // Read from the list and the test profiles' files here, not through `supply_ids`, which
         // the generic tests run over.
         let listed: Vec<&str> = devices()
@@ -1550,7 +1562,11 @@ mod tests {
             .map(|entry| entry.id)
             .collect();
         assert!(!listed.is_empty(), "the list has no supply");
-        let profiles = [("acme-ps3005", ACME_PS3005), ("acme-ps6010", ACME_PS6010)];
+        let profiles = [
+            ("acme-ps3005", ACME_PS3005),
+            ("acme-ps6010", ACME_PS6010),
+            ("acme-ps0305", ACME_PS0305),
+        ];
         let mut expected = listed;
         for (id, text) in profiles {
             assert!(text.contains(&format!("id = \"{id}\"")), "{id}");
@@ -1562,7 +1578,7 @@ mod tests {
         }
         expected.sort_unstable();
         assert_eq!(supply_ids(), expected);
-        let ids = test_profiles().map(|entry| entry.id);
+        let ids: Vec<&str> = test_profiles().iter().map(|entry| entry.id).collect();
         assert_eq!(ids, profiles.map(|(id, _)| id));
     }
 
@@ -1604,6 +1620,29 @@ mod tests {
         let data = bench.inst(full).data.as_ref().unwrap();
         assert!(data.output_on);
         assert_eq!(data.buzzer, Some(false));
+
+        // The partial one has slots but no OVP and no OPP, a voltage limit below the 3.346 V a
+        // setpoint test types and the 3.3 V a recall test sends, an OCP its demo puts at its limit
+        // and a note: the recall tests take their parts for a supply without OVP on it, the
+        // setpoint test leaves its part out, a step of the OCP goes down and the 3.3 V falls back.
+        let partial = TEST_PARTIAL_PROFILE.id;
+        assert_eq!(TEST_PARTIAL_PROFILE.status, Status::Verified);
+        let info = supply_entry(partial).info;
+        assert_eq!(info.missing, [Ovp, Opp]);
+        assert_eq!(info.slots, 2);
+        assert!(info.has_trips && !info.has_buzzer);
+        assert_eq!(info.device_rows.len(), 1);
+        assert!(info.note.is_some());
+        let bench = Bench::supply(partial, [1440.0, 900.0], &[]);
+        let inst = bench.inst(partial);
+        assert_eq!(inst.control, Control::Free);
+        let voltage = inst.spec(SupplyField::Voltage);
+        assert!(voltage.max < 3.3, "{}", voltage.max);
+        assert_ne!(fitting(inst, SupplyField::Voltage, 3.3), 3.3);
+        let data = inst.data.as_ref().unwrap();
+        assert!(data.output_on);
+        assert_eq!(data.value(Ocp), inst.spec(Ocp).max);
+        assert_eq!(toward_room(inst, Ocp, 1), -1);
     }
 
     #[test]
@@ -1711,7 +1750,8 @@ mod tests {
 
         let locked = [DemoState::SupplyLocked];
         let size = [1200.0, 740.0];
-        // Every supply of the list, which the state locks, and the others of the bench with it.
+        // Every supply of the list and every test profile, which the state locks, and the others
+        // of the bench with it.
         for id in supply_ids() {
             let bench = Bench::supply(id, size, &locked);
             assert_eq!(bench.inst(id).control, Control::Locked, "{id}");
@@ -1761,7 +1801,8 @@ mod tests {
         assert!(bench.app.supply(HM).is_none());
         // The HM310T is in the list but has no handle here: nothing can reach it.
         assert_eq!(bench.sent_to(HM), Vec::<String>::new());
-        // So is every other supply of the list: no instrument, and `sent_to` answers for it.
+        // So is every other supply of the list and every test profile: no instrument, and
+        // `sent_to` answers for it.
         let inactive: Vec<&str> = supply_ids().into_iter().filter(|id| *id != IPS).collect();
         assert!(inactive.contains(&HM), "{inactive:?}");
         for other in inactive {
@@ -1772,7 +1813,7 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "unknown supply nope")]
-    fn sent_to_refuses_an_id_the_list_does_not_have() {
+    fn sent_to_refuses_an_id_neither_the_list_nor_the_test_profiles_have() {
         let mut bench = Bench::with_devices(&[IPS], AppTab::Device(IPS), [1200.0, 740.0], &[]);
         bench.sent_to("nope");
     }

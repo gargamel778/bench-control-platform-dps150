@@ -120,7 +120,6 @@ fn curve(share: f64, n: f64) -> (f64, f64) {
 mod tests {
     use super::*;
     use crate::kinds::supply::Regulation;
-    use crate::kinds::supply::demo::history;
 
     /// The demo snapshot as `fnirsi_snapshot` in `src/app/demo.rs` had it before the demo moved
     /// into the device folder, copied value by value.

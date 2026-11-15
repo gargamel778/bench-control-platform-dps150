@@ -401,7 +401,10 @@ mod tests {
             assert!(!bench.shown(&format!("supply.memory.{slots}")), "{id}");
             false
         });
-        assert!(!ids.is_empty(), "no supply of the list has {slots} slots");
+        assert!(
+            !ids.is_empty(),
+            "no supply of the list or the test profiles has {slots} slots"
+        );
         ids
     }
 

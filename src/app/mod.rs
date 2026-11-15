@@ -2718,9 +2718,11 @@ port = "/dev/cu.usbserial-88"
             let buttons = targets.iter().filter(|(what, _)| what.ends_with(".apply"));
             assert!(buttons.count() >= 2, "{id}: no apply button drawn");
 
-            // Two clicks on each, 1 s apart, and its hover text.
+            // Two clicks on each, 1 s apart, and its hover text. The first arms no tile: within
+            // its 3 s the second would recall.
             for (what, pos) in &targets {
                 bench.click_at(*pos);
+                assert_eq!(bench.inst(id).ui.armed, None, "{id}: {what}");
                 bench.wait(1.0);
                 bench.click_at(*pos);
                 bench.wait(1.0);
@@ -2745,7 +2747,6 @@ port = "/dev/cu.usbserial-88"
             bench.key(Key::Escape);
             bench.frames(2);
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}: Esc");
-            assert_eq!(bench.inst(id).ui.armed, None, "{id}");
             for other in REAL_SUPPLIES {
                 assert_eq!(bench.sent_to(other), Vec::<String>::new(), "{id}: {other}");
             }

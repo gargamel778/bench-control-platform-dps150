@@ -753,7 +753,7 @@ pub(crate) fn contract_problems(id: &str, supply: &SupplyEntry) -> Vec<String> {
 
 #[test]
 fn every_supply_entry_passes_the_contract_checks() {
-    // Every supply of the list and the two test profiles (`supply_ids`), so that the checks also
+    // Every supply of the list and the test profiles (`supply_ids`), so that the checks also
     // run on a supply that lacks every part a supply may lack.
     let ids = supply_ids();
     let listed = ids.iter().filter(|id| find(id).is_some()).count();

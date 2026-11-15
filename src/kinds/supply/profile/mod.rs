@@ -249,6 +249,8 @@ pub(crate) mod tests {
     pub(crate) const ACME_PS6010: &str = include_str!("testdata/acme-ps6010.toml");
     /// A made-up supply with only what the format requires.
     pub(crate) const ACME_PS3005: &str = include_str!("testdata/acme-ps3005.toml");
+    /// A made-up 3 V supply with two slots and an OCP, without OVP, OPP, buzzer and demo values.
+    pub(crate) const ACME_PS0305: &str = include_str!("testdata/acme-ps0305.toml");
 
     /// `ACME_PS6010` with `from`, which it holds exactly once, replaced by `to`.
     pub(crate) fn edited(from: &str, to: &str) -> String {
@@ -277,6 +279,19 @@ pub(crate) mod tests {
         assert!(bare.protection.is_none() && bare.presets.is_none() && bare.buzzer.is_none());
         assert!(bare.info.is_empty());
         assert_eq!(bare.demo, Demo::default());
+
+        let partial =
+            read("acme-ps0305", ACME_PS0305).unwrap_or_else(|problems| panic!("{problems:#?}"));
+        assert_eq!(partial.limits.voltage, 3.0);
+        assert!(
+            partial.set.ovp.is_none() && partial.set.ocp.is_some() && partial.set.opp.is_none()
+        );
+        let slots = partial.presets.as_ref().map(|presets| presets.count);
+        assert_eq!(slots, Some(2));
+        assert!(partial.protection.is_some() && partial.buzzer.is_none());
+        assert!(partial.note.is_some());
+        assert_eq!(partial.info.len(), 1);
+        assert_eq!(partial.demo, Demo::default());
     }
 
     /// `read` refuses `text` as the file `id`, with a problem that starts with `path`; every
@@ -354,6 +369,8 @@ pub(crate) mod tests {
             ("offset = 0, scale = 100 }", "offset = 0, scale = 50 }", "presets.voltage.scale"),
             // 60 V times 10000 does not fit the one register of a slot.
             ("offset = 0, scale = 100 }", "offset = 0, scale = 10000 }", "presets.voltage.scale"),
+            // Nor do 10 A times 10000.
+            ("offset = 2, scale = 1000 }", "offset = 2, scale = 10000 }", "presets.current.scale"),
             ("port = \"/dev/cu.usbserial-AC01\"", "port = \"\"", "demo.port"),
             ("measured = { voltage = 24.0", "measured = { voltage = -1.0", "demo.measured.voltage"),
             ("ovp = { register = 0x0122, scale = 100, step = 0.5 }\n", "", "demo.set.ovp"),
@@ -758,7 +775,11 @@ pub(crate) mod tests {
 
     #[test]
     fn the_test_profiles_run_through_the_worker() {
-        for (id, text) in [("acme-ps6010", ACME_PS6010), ("acme-ps3005", ACME_PS3005)] {
+        for (id, text) in [
+            ("acme-ps6010", ACME_PS6010),
+            ("acme-ps3005", ACME_PS3005),
+            ("acme-ps0305", ACME_PS0305),
+        ] {
             run_through_the_worker(Profile::load(id, text).unwrap());
         }
     }

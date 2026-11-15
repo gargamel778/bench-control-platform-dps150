@@ -618,10 +618,20 @@ pub(crate) mod tests {
         let device = FakeModbusDevice::new(SLAVE, REGISTERS).refusing(&[0x0102]);
         let log = Arc::clone(&device.log);
         let mut supply = ProfileSupply::connect(full(), device, SLAVE, TIMEOUT).unwrap();
+        assert_eq!(taken(&log), [read(0x0000, 1)]);
         let data = supply.read(Depth::Full).unwrap();
         assert_eq!(data.buzzer, None);
         assert_eq!(data.presets.len(), 4);
         assert!(log.lock().unwrap().contains(&read(0x0102, 1)));
+        // The read goes on past the refused buzzer: every request of a full read, in order, and
+        // every value but the buzzer as the registers hold it.
+        assert_eq!(taken(&log), reads(&full_reads()));
+        let registers = REGISTERS.iter().copied().collect();
+        let expected = SupplyData {
+            buzzer: None,
+            ..decode(full(), &registers)
+        };
+        assert_eq!(data, expected);
         assert_eq!(supply.read(Depth::Fast).unwrap().buzzer, None);
 
         // A buzzer that read before and is refused now is not available either.

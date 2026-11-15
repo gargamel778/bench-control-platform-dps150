@@ -495,10 +495,11 @@ mod tests {
     use super::*;
     use crate::app::capture::DemoState;
     use crate::app::supply::Control;
-    use crate::core::types::ConnectionState;
+    use crate::core::types::{AppTab, ConnectionState};
     use crate::devices::Status;
     use crate::kinds::supply::SupplyField;
     use crate::ui::console::controls;
+    use crate::ui::console::supply::SupplyUi;
     use crate::ui::console::supply::pending::Pending;
     use crate::ui::console::supply::readouts;
     use crate::ui::console::supply::setpoint::row_model;
@@ -507,8 +508,8 @@ mod tests {
         warnings,
     };
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PROFILE, TEST_PSU,
-        assert_region_fits, supply_benches, supply_entry, supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PARTIAL_PROFILE, TEST_PROFILE,
+        TEST_PSU, assert_region_fits, supply_benches, supply_entry, supply_ids,
     };
 
     const DT: f64 = 1.0 / 60.0;
@@ -1204,6 +1205,85 @@ mod tests {
         click_twice(&mut bench);
         assert_eq!(bench.inst(id).control, Control::Unlocked);
         assert_eq!(unlocked_lines(&bench, id), 1);
+    }
+
+    #[test]
+    fn leaving_the_page_or_losing_the_connection_disarms_unlock() {
+        let id = TEST_PROFILE.id;
+        let size = [1440.0, 900.0];
+        // Armed, then the page is left for the Logs and shown again: a click 0.9 s after the one
+        // that armed, which would unlock, arms anew.
+        let mut bench = Bench::with_extra(&TEST_PROFILE, size, &[]);
+        bench.click("supply.unlock");
+        bench.frame();
+        assert_eq!(unlock_label(&bench), ["Click again"]);
+        bench.app.selected = AppTab::Logs;
+        bench.frame();
+        bench.app.selected = AppTab::Device(id);
+        bench.frame();
+        assert_eq!(bench.inst(id).ui.unlock_armed, None);
+        assert_eq!(unlock_label(&bench), ["Unlock"]);
+        bench.wait(0.8);
+        bench.click("supply.unlock");
+        bench.frame();
+        assert_eq!(bench.inst(id).control, Control::Locked);
+        assert_eq!(unlock_label(&bench), ["Click again"]);
+        assert_eq!(unlocked_lines(&bench, id), 0);
+
+        // Armed, then the connection ends and comes back with data: the same.
+        let mut bench = Bench::with_extra(&TEST_PROFILE, size, &[]);
+        bench.click("supply.unlock");
+        bench.deliver_connection(id, ConnectionState::Disconnected);
+        bench.frame();
+        bench.deliver_connection(id, ConnectionState::Connected);
+        bench.deliver_same_data(id);
+        bench.frame();
+        assert!(bench.inst(id).live());
+        assert_eq!(bench.inst(id).ui.unlock_armed, None);
+        assert_eq!(unlock_label(&bench), ["Unlock"]);
+        bench.wait(0.8);
+        bench.click("supply.unlock");
+        bench.frame();
+        assert_eq!(bench.inst(id).control, Control::Locked);
+        assert_eq!(unlock_label(&bench), ["Click again"]);
+        assert_eq!(unlocked_lines(&bench, id), 0);
+
+        // Leaving and the end of the connection each drop the arming themselves: the button also
+        // drops it while the supply is not live.
+        let ends: [fn(&mut SupplyUi); 2] = [SupplyUi::leave, SupplyUi::reset];
+        for end in ends {
+            let mut ui = SupplyUi {
+                unlock_armed: Some(1.0),
+                ..Default::default()
+            };
+            end(&mut ui);
+            assert_eq!(ui.unlock_armed, None);
+        }
+    }
+
+    #[test]
+    fn the_opp_label_has_the_note_only_on_a_supply_with_an_opp() {
+        let size = [1440.0, 900.0];
+        // The HM310T has an OPP and a note: a rest on its OPP label shows the note.
+        let mut bench = Bench::supply(HM, size, &[]);
+        let info = bench.inst(HM).info();
+        let note = info.note.expect("the HM310T has a note");
+        assert!(info.has(SupplyField::Opp));
+        assert!(bench.shown("supply.side.opp"));
+        let label = in_side(&bench, "OPP");
+        let texts = bench.hover_texts(label.center());
+        assert!(texts.iter().any(|text| text == note), "{texts:?}");
+
+        // The partial test profile has a note but no OPP: its faded OPP label shows none.
+        let id = TEST_PARTIAL_PROFILE.id;
+        let mut bench = Bench::supply(id, size, &[]);
+        let info = bench.inst(id).info();
+        let note = info.note.expect("the partial test profile has a note");
+        assert!(!info.has(SupplyField::Opp));
+        assert!(!bench.shown("supply.side.opp"));
+        let label = in_side(&bench, "OPP");
+        let texts = bench.hover_texts(label.center());
+        assert!(!texts.iter().any(|text| text == note), "{texts:?}");
     }
 
     #[test]

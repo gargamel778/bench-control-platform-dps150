@@ -75,7 +75,6 @@ fn curve(share: f64, _n: f64) -> (f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kinds::supply::demo::history;
 
     /// The curve of the trend as it was before the demo held its history, copied.
     fn todays_curve(share: f64, _n: f64) -> (f64, f64) {
