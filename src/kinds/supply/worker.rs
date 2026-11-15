@@ -152,6 +152,23 @@ pub(crate) fn until_data(handle: &SupplyHandle) -> Vec<SupplyEvent> {
     }
 }
 
+/// The notice of `handle`'s next write and the data read back after it; a poll's data that came
+/// before the notice is skipped.
+#[cfg(test)]
+pub(crate) fn written(handle: &SupplyHandle) -> (String, SupplyData) {
+    let notice = loop {
+        match next_event(handle) {
+            SupplyEvent::Notice(text) => break text,
+            SupplyEvent::DataUpdated(_) => {}
+            event => panic!("{event:?} before the notice"),
+        }
+    };
+    match next_event(handle) {
+        SupplyEvent::DataUpdated(data) => (notice, *data),
+        event => panic!("{event:?} after the notice {notice:?}"),
+    }
+}
+
 /// The port names, sorted, and the first port with `usb_ids` (vendor, product), if any; of two
 /// such ports the callout device `/dev/cu.*`, which macOS lists next to its `/dev/tty.*` twin.
 pub(crate) fn scan(

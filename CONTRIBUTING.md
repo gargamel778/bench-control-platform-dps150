@@ -47,6 +47,8 @@ starts at [AGENTS.md](AGENTS.md).
 - A change to the registers or the writes of a `verified` device needs that
   evidence again, with the `Device` template, or sets its status back to
   `experimental`: no test can tell whether the instrument still agrees.
+- The author of a change to the writes of a supply's driver raises the
+  `revision` in its `ENTRY`, which starts at 1.
 - Every driver of a real instrument has at least one test built from bytes
   captured from it. The example is `accepts_info_report_captured_from_fnb58`
   in `src/protocol/fnb58.rs`.

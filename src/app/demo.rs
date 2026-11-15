@@ -607,7 +607,6 @@ mod tests {
     use crate::devices::find;
     use crate::devices::rigol::model::RunState;
     use crate::kinds::supply::Regulation;
-    use crate::kinds::supply::demo::history;
     use crate::ui::console::testing::{Bench, HM, IPS, supply_ids};
 
     /// The app in demo mode with all instruments connected and `states` applied.
@@ -727,8 +726,7 @@ mod tests {
         for id in supply_ids() {
             let app = supply_app(id, &[]);
             let supply = find(id).and_then(|entry| entry.kind.supply()).unwrap();
-            let curve = (supply.demo)().curve;
-            let samples = history(curve);
+            let samples = supply.demo().history;
             let shown = app.supply(id).unwrap();
             assert!(shown.history.iter().eq(samples.iter()), "{id}");
             assert_eq!((samples[0].t, samples[1799].t), (-899.5, 0.0), "{id}");

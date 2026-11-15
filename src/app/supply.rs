@@ -14,8 +14,8 @@ use crate::core::logging::LogLevel;
 use crate::core::settings::AppSettings;
 use crate::core::types::ConnectionState;
 use crate::devices::{DeviceEntry, SupplyEntry};
-use crate::kinds::supply::demo::{SupplyDemo, history};
-use crate::kinds::supply::worker::{Connector, SupplyCommand, SupplyEvent, SupplyHandle, Wake};
+use crate::kinds::supply::demo::SupplyDemo;
+use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, SupplyHandle, Wake};
 use crate::kinds::supply::{
     ConnectionValues, FieldSpec, Param, ParamKind, SupplyAction, SupplyData, SupplyField,
     SupplyInfo, SupplySample, Write, push_sample,
@@ -50,10 +50,7 @@ impl SupplyInstrument {
     pub(crate) fn new(entry: &'static DeviceEntry, wake: Option<Wake>) -> Self {
         let supply = supply_of(entry);
         let handle = match wake {
-            Some(wake) => {
-                let connect: Connector = Box::new(supply.connect);
-                SupplyHandle::spawn(entry.name, supply.info, connect, wake)
-            }
+            Some(wake) => SupplyHandle::spawn(entry.name, supply.info, supply.connector(), wake),
             None => SupplyHandle::idle(),
         };
         Self {
@@ -131,9 +128,9 @@ impl SupplyInstrument {
         self.handle.send(command);
     }
 
-    /// Its demo data, from its device folder.
+    /// Its demo data, from its driver or its profile.
     fn demo(&self) -> SupplyDemo {
-        (supply_of(self.entry).demo)()
+        supply_of(self.entry).demo()
     }
 
     /// The flat settings key its entry maps the parameter `key` to (`Legacy::keys`).
@@ -402,7 +399,7 @@ impl Instrument for SupplyInstrument {
                 self.data = Some(demo.data);
                 self.connection = ConnectionState::Connected;
                 self.fresh = true;
-                self.history = history(demo.curve).into();
+                self.history = demo.history.into();
                 shell.record(source, LogLevel::Info, "Connected");
             }
             DemoVariant::Mixed => match demo.mixed {

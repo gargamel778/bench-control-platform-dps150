@@ -3,7 +3,7 @@
 
 use super::model::{HanmatekSnapshot, MemoryPreset, PRESET_COUNT, ProtectionStatus};
 use super::supply::supply_data;
-use crate::kinds::supply::demo::SupplyDemo;
+use crate::kinds::supply::demo::{SupplyDemo, history};
 
 const PORT: &str = "/dev/cu.usbserial-1420";
 const PORT_WIDE: &str = "/dev/cu.usbserial-A50285BI";
@@ -19,7 +19,7 @@ pub fn demo() -> SupplyDemo {
         wide: supply_data(&wide_snapshot()),
         trip: trip.into_iter().map(str::to_string).collect(),
         mixed: None,
-        curve,
+        history: history(curve),
     }
 }
 
@@ -85,6 +85,7 @@ fn curve(share: f64, n: f64) -> (f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kinds::supply::demo::history;
 
     /// The demo snapshot as `hanmatek_snapshot` in `src/app/demo.rs` had it before the demo moved
     /// into the device folder, copied value by value.
@@ -155,14 +156,13 @@ mod tests {
         assert!(demo.data.output_on);
 
         // Today's curve of the trend: 0.3 A, then 0.482 A from 40 % of the 15 minutes on.
-        for n in [0.0_f64, 1.0, 718.0, 719.0, 720.0, 1799.0] {
-            let share = n / 1799.0;
+        let today = |share: f64, n: f64| {
             let load = if share < 0.4 { 0.300 } else { 0.482 };
-            let today = (
+            (
                 12.0 + 0.002 * (n * 1.3).sin(),
                 load + 0.003 * (n * 0.7).sin(),
-            );
-            assert_eq!((demo.curve)(share, n), today, "{n}");
-        }
+            )
+        };
+        assert_eq!(demo.history, history(today));
     }
 }

@@ -3,6 +3,8 @@
 //! `BCP_DEVICES` nor `active_devices` in the settings names a device of the list.
 
 use crate::kinds::supply::demo::SupplyDemo;
+use crate::kinds::supply::profile::Profile;
+use crate::kinds::supply::worker::Connector;
 use crate::kinds::supply::{Connect, SupplyInfo};
 
 pub mod fnb58;
@@ -37,12 +39,59 @@ impl Status {
     }
 }
 
-/// What the app needs of a supply: what it is, how to open it and what it shows in demo mode.
+/// What the app needs of a supply: what it is, and its driver or its profile, which open it and
+/// give what it shows in demo mode.
 #[derive(Debug, Clone, Copy)]
 pub struct SupplyEntry {
     pub info: &'static SupplyInfo,
-    pub connect: Connect,
-    pub demo: fn() -> SupplyDemo,
+    pub source: Source,
+}
+
+/// What runs a supply.
+#[derive(Debug, Clone, Copy)]
+pub enum Source {
+    /// A driver of its device folder: how to open it, its demo, and its revision, which the
+    /// driver's author raises when the driver's writes change.
+    Driver {
+        connect: Connect,
+        demo: fn() -> SupplyDemo,
+        revision: u32,
+    },
+    /// A checked profile, which the profile engine runs.
+    Profile(&'static Profile),
+}
+
+impl SupplyEntry {
+    /// How the supply's worker opens it.
+    pub fn connector(&self) -> Connector {
+        match self.source {
+            Source::Driver { connect, .. } => Box::new(connect),
+            Source::Profile(profile) => Box::new(move |values| profile.open(values)),
+        }
+    }
+
+    /// What the supply shows in demo mode.
+    pub fn demo(&self) -> SupplyDemo {
+        match self.source {
+            Source::Driver { demo, .. } => demo(),
+            Source::Profile(profile) => profile.demo(),
+        }
+    }
+
+    /// What the supply runs on: `revision <n>` of its driver, or the profile's mark.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the unlock of an experimental supply stores the mark it vouches for"
+        )
+    )]
+    pub fn mark(&self) -> String {
+        match self.source {
+            Source::Driver { revision, .. } => format!("revision {revision}"),
+            Source::Profile(profile) => profile.mark().to_string(),
+        }
+    }
 }
 
 /// The kind of a device, which decides its page.
@@ -140,6 +189,35 @@ pub fn find(id: &str) -> Option<&'static DeviceEntry> {
     devices().iter().find(|entry| entry.id == id)
 }
 
+/// The entry of the supply run from `profile`: the texts and the `SupplyInfo` the profile keeps,
+/// and `legacy`, what builds before the device list knew the supply by.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the device list takes an entry per profile once the build finds the profiles"
+    )
+)]
+pub fn profile_entry(profile: &'static Profile, legacy: Option<Legacy>) -> DeviceEntry {
+    let file = &profile.file;
+    let status = match file.status.as_str() {
+        "verified" => Status::Verified,
+        _ => Status::Experimental,
+    };
+    DeviceEntry {
+        id: &file.id,
+        name: &file.name,
+        maker: &file.maker,
+        kind: Kind::Supply(SupplyEntry {
+            info: profile.info(),
+            source: Source::Profile(profile),
+        }),
+        transport: &file.transport,
+        status,
+        legacy,
+    }
+}
+
 /// The fallback when neither `BCP_DEVICES` nor `active_devices` in the settings names a device
 /// of the list: the devices that get a tab, in tab order. Each has its row in the README's table.
 pub const STARTER: [&str; 4] = [
@@ -151,7 +229,12 @@ pub const STARTER: [&str; 4] = [
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, STARTER, SupplyEntry, devices, find, fnirsi, hanmatek};
+    use super::{
+        Kind, STARTER, Source, Status, SupplyEntry, devices, find, fnirsi, hanmatek, profile_entry,
+    };
+    use crate::kinds::supply::ConnectionValues;
+    use crate::kinds::supply::profile::Profile;
+    use crate::kinds::supply::profile::tests::{ACME_PS3005, ACME_PS6010};
 
     #[test]
     fn the_list_holds_the_starter_devices_in_id_order() {
@@ -177,6 +260,48 @@ mod tests {
                 panic!("{id} is no supply");
             };
             assert_eq!(*listed, info, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_profile_becomes_an_entry() {
+        let profile = Profile::load("acme-ps6010", ACME_PS6010).unwrap();
+        let entry = profile_entry(profile, None);
+        let texts = (entry.id, entry.name, entry.maker, entry.transport);
+        let expected = ("acme-ps6010", "PS6010", "Acme", "USB serial, Modbus RTU");
+        assert_eq!(texts, expected);
+        assert_eq!(entry.status, Status::Verified);
+        assert!(entry.legacy.is_none());
+        let Kind::Supply(supply) = entry.kind else {
+            panic!("{:?} is no supply", entry.kind);
+        };
+        // The info and the profile the profile keeps, not copies.
+        assert!(std::ptr::eq(supply.info, profile.info()));
+        assert!(matches!(supply.source, Source::Profile(source) if std::ptr::eq(source, profile)));
+        assert_eq!(supply.mark(), profile.mark());
+        assert_eq!(supply.demo().data, profile.demo().data);
+        // Its connector opens the profile's port; without the numbers it opens nothing.
+        let values = ConnectionValues {
+            port: "/dev/cu.usbserial-AC01".to_string(),
+            numbers: Default::default(),
+        };
+        let refused = (supply.connector())(&values).err().map(|error| error.0);
+        assert_eq!(refused.as_deref(), Some("no value for baud"));
+
+        let bare = profile_entry(Profile::load("acme-ps3005", ACME_PS3005).unwrap(), None);
+        assert_eq!(
+            (bare.id, bare.status),
+            ("acme-ps3005", Status::Experimental)
+        );
+    }
+
+    #[test]
+    fn the_mark_of_a_driver_is_its_revision() {
+        for id in ["sim-psu", "fnirsi-ips3608", "hanmatek-hm310t"] {
+            let supply = find(id).and_then(|entry| entry.kind.supply());
+            let supply = supply.unwrap_or_else(|| panic!("{id} is no supply of the list"));
+            assert!(matches!(supply.source, Source::Driver { .. }), "{id}");
+            assert_eq!(supply.mark(), "revision 1", "{id}");
         }
     }
 }

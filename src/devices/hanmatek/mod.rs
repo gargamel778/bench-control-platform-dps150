@@ -5,7 +5,7 @@ pub mod supply;
 
 pub use supply::{INFO, connect};
 
-use super::{DeviceEntry, Kind, Legacy, Status, SupplyEntry};
+use super::{DeviceEntry, Kind, Legacy, Source, Status, SupplyEntry};
 
 /// The Hanmatek HM310T in the device list.
 pub const ENTRY: DeviceEntry = DeviceEntry {
@@ -14,8 +14,11 @@ pub const ENTRY: DeviceEntry = DeviceEntry {
     maker: "Hanmatek",
     kind: Kind::Supply(SupplyEntry {
         info: &INFO,
-        connect,
-        demo: demo::demo,
+        source: Source::Driver {
+            connect,
+            demo: demo::demo,
+            revision: 1,
+        },
     }),
     transport: "USB serial, Modbus RTU",
     status: Status::Verified,

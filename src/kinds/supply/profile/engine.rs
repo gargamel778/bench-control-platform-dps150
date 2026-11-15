@@ -71,17 +71,6 @@ impl<T: Transport> ProfileSupply<T> {
         self.send(&encode(self.profile, field, value)?)?;
         Ok(f64::from(value as f32).min(limit(self.profile, field)))
     }
-
-    /// The preset table, if it has `slot`.
-    fn slots(&self, slot: u8) -> Result<&'static Presets, SupplyError> {
-        let file = &self.profile.file;
-        let presets = file.presets.as_ref();
-        let presets = presets.filter(|presets| usize::from(slot) < presets.count);
-        presets.ok_or_else(|| {
-            let number = u32::from(slot) + 1;
-            SupplyError(format!("{} has no preset M{number}", file.name))
-        })
-    }
 }
 
 impl<T: Transport + Send> SupplyDriver for ProfileSupply<T> {
@@ -129,21 +118,11 @@ impl<T: Transport + Send> SupplyDriver for ProfileSupply<T> {
                 voltage,
                 current,
             } => {
-                let presets = self.slots(slot)?;
-                let limits = profile.info.limits;
-                let (voltage_scale, current_scale) = (presets.voltage.scale, presets.current.scale);
-                let voltage = counts(voltage, limits.voltage, voltage_scale, 1, "preset_voltage")?;
-                let current = counts(current, limits.current, current_scale, 1, "preset_current")?;
-                let (voltage_register, current_register) =
-                    slot_registers(presets, usize::from(slot));
-                self.send(&[
-                    (voltage_register, voltage as u16),
-                    (current_register, current as u16),
-                ])?;
+                self.send(&encode_preset(profile, slot, voltage, current)?)?;
                 Written::Done
             }
             Write::Recall(slot) => {
-                let presets = self.slots(slot)?;
+                let presets = slots(profile, slot)?;
                 let slot = usize::from(slot);
                 let (address, count) = slot_request(presets, slot);
                 let words = self.client.read_holding_registers(address, count)?;
@@ -267,12 +246,49 @@ pub(crate) fn encode(
         set.words,
         field.key(),
     )?;
-    Ok(match set.words {
+    Ok(words(set.register, set.words, counts))
+}
+
+/// The writes of preset `slot` at `voltage` and `current`: each refused and clamped as `encode`
+/// does it, scaled and rounded into the one register of its slot. A slot the profile does not
+/// have is refused.
+pub(crate) fn encode_preset(
+    profile: &Profile,
+    slot: u8,
+    voltage: f64,
+    current: f64,
+) -> Result<Vec<(u16, u16)>, SupplyError> {
+    let presets = slots(profile, slot)?;
+    let limits = profile.info.limits;
+    let (voltage_scale, current_scale) = (presets.voltage.scale, presets.current.scale);
+    let voltage = counts(voltage, limits.voltage, voltage_scale, 1, "preset_voltage")?;
+    let current = counts(current, limits.current, current_scale, 1, "preset_current")?;
+    let (voltage_register, current_register) = slot_registers(presets, usize::from(slot));
+    Ok(vec![
+        (voltage_register, voltage as u16),
+        (current_register, current as u16),
+    ])
+}
+
+/// `counts` in `words` registers from `register`, the high word first.
+pub(super) fn words(register: u16, words: u8, counts: u32) -> Vec<(u16, u16)> {
+    match words {
         2 => vec![
-            (set.register, (counts >> 16) as u16),
-            (set.register + 1, counts as u16),
+            (register, (counts >> 16) as u16),
+            (register + 1, counts as u16),
         ],
-        _ => vec![(set.register, counts as u16)],
+        _ => vec![(register, counts as u16)],
+    }
+}
+
+/// The preset table, if it has `slot`.
+fn slots(profile: &Profile, slot: u8) -> Result<&Presets, SupplyError> {
+    let file = &profile.file;
+    let presets = file.presets.as_ref();
+    let presets = presets.filter(|presets| usize::from(slot) < presets.count);
+    presets.ok_or_else(|| {
+        let number = u32::from(slot) + 1;
+        SupplyError(format!("{} has no preset M{number}", file.name))
     })
 }
 
@@ -296,7 +312,13 @@ fn limit(profile: &Profile, field: SupplyField) -> f64 {
 /// `value` in counts of `scale`, in `f32` as the hand-written drivers compute it: refused when it
 /// is not finite or is negative (`-0` included), clamped to `limit`, scaled and rounded; refused
 /// as well if the counts do not fit `words` registers, which the format's checks rule out.
-fn counts(value: f64, limit: f64, scale: u32, words: u8, field: &str) -> Result<u32, SupplyError> {
+pub(super) fn counts(
+    value: f64,
+    limit: f64,
+    scale: u32,
+    words: u8,
+    field: &str,
+) -> Result<u32, SupplyError> {
     let value = value as f32;
     let invalid = || {
         SupplyError(format!(
@@ -353,7 +375,7 @@ fn trips(protection: &Protection, raw: u16) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -385,7 +407,7 @@ mod tests {
     }
 
     /// The registers of the full test profile, holding its demo values.
-    const REGISTERS: &[(u16, u16)] = &[
+    pub(crate) const REGISTERS: &[(u16, u16)] = &[
         (0x0000, 6010),   // Model
         (0x0001, 112),    // Firmware
         (0x0100, 1),      // output on

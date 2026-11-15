@@ -1,5 +1,6 @@
-//! What a supply shows in demo mode (`BCP_DEMO`): its data, its states and the curve of its
-//! 15-minute history. Each supply's device folder gives its own (`SupplyEntry::demo`).
+//! What a supply shows in demo mode (`BCP_DEMO`): its data, its states and its 15-minute
+//! history. A driver's device folder gives its own, a profile's comes from the profile
+//! (`SupplyEntry::demo`).
 
 use super::{SupplyData, SupplySample};
 
@@ -24,12 +25,13 @@ pub struct SupplyDemo {
     /// The supply in the mixed demo: `None` disconnected, `Some(text)` failed to connect with
     /// the error `text`.
     pub mixed: Option<String>,
-    /// Voltage and current at a share of the 15 minutes (0 to 1) and at the sample number.
-    pub curve: fn(f64, f64) -> (f64, f64),
+    /// The 15 minutes of the trend, oldest first (`history`).
+    pub history: Vec<SupplySample>,
 }
 
-/// 15 minutes of readings along `curve` that end at time 0: 1800 entries, two per second.
-pub fn history(curve: fn(f64, f64) -> (f64, f64)) -> Vec<SupplySample> {
+/// 15 minutes of readings along `curve` that end at time 0: 1800 entries, two per second. The
+/// curve gives voltage and current at a share of the 15 minutes (0 to 1) and at the sample number.
+pub fn history(curve: impl Fn(f64, f64) -> (f64, f64)) -> Vec<SupplySample> {
     (0..SAMPLES)
         .map(|index| {
             let n = index as f64;

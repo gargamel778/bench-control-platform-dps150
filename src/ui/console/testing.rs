@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use crossbeam_channel::{Receiver, Sender};
 use eframe::App as _;
@@ -22,8 +22,12 @@ use crate::app::{BenchControlApp, DevOptions, starter_devices};
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
-use crate::devices::{DeviceEntry, Kind, STARTER, Status, SupplyEntry, devices, find, hanmatek};
-use crate::kinds::supply::demo::SupplyDemo;
+use crate::devices::{
+    DeviceEntry, Kind, STARTER, Source, Status, SupplyEntry, devices, find, hanmatek, profile_entry,
+};
+use crate::kinds::supply::demo::{SupplyDemo, history};
+use crate::kinds::supply::profile::Profile;
+use crate::kinds::supply::profile::tests::ACME_PS3005;
 use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, SupplyHandle};
 use crate::kinds::supply::{
     ConnectionValues, FieldFormat, InfoRow, Limits, Param, ParamKind, SupplyData, SupplyDriver,
@@ -296,8 +300,11 @@ pub(crate) static TEST_PSU: DeviceEntry = DeviceEntry {
     maker: "Test",
     kind: Kind::Supply(SupplyEntry {
         info: &TEST_INFO,
-        connect: test_connect,
-        demo: test_demo,
+        source: Source::Driver {
+            connect: test_connect,
+            demo: test_demo,
+            revision: 1,
+        },
     }),
     transport: "none",
     status: Status::Simulated,
@@ -410,7 +417,7 @@ fn test_demo() -> SupplyDemo {
         wide,
         trip: vec!["OVP".to_string(), "OTP".to_string()],
         mixed: None,
-        curve: |share, _| (5.0, 0.25 + 0.1 * share),
+        history: history(|share, _| (5.0, 0.25 + 0.1 * share)),
     }
 }
 
@@ -423,8 +430,11 @@ pub(crate) static TEST_BARE: DeviceEntry = DeviceEntry {
     maker: "Test",
     kind: Kind::Supply(SupplyEntry {
         info: &BARE_INFO,
-        connect: test_connect,
-        demo: bare_demo,
+        source: Source::Driver {
+            connect: test_connect,
+            demo: bare_demo,
+            revision: 1,
+        },
     }),
     transport: "none",
     status: Status::Simulated,
@@ -489,9 +499,18 @@ fn bare_demo() -> SupplyDemo {
         wide,
         trip: Vec::new(),
         mixed: None,
-        curve: |share, _| (12.0, 0.5 + 0.1 * share),
+        history: history(|share, _| (12.0, 0.5 + 0.1 * share)),
     }
 }
+
+/// The made-up supply of the profile with only what the format requires, outside the device
+/// list: run from its profile, `experimental`, without OVP, OCP and OPP, slots, trips, buzzer and
+/// Device rows; its demo comes from the defaults of the format.
+pub(crate) static TEST_PROFILE: LazyLock<DeviceEntry> = LazyLock::new(|| {
+    let profile = Profile::load("acme-ps3005", ACME_PS3005);
+    let profile = profile.unwrap_or_else(|problems| panic!("{problems:#?}"));
+    profile_entry(profile, None)
+});
 
 /// A made-up device `id` outside the list, for `SIX_DEVICES`.
 const fn made_up(id: &'static str) -> DeviceEntry {
@@ -1177,8 +1196,8 @@ mod tests {
 
     use super::{
         Bench, Driver, HM, IPS, Kind, METER, REAL_SUPPLIES, SCALES, SIZES, STARTER, Stage,
-        TEST_BARE, TempDir, assert_laid_out, devices, id, meter_benches, others, settings_files,
-        supply_benches, supply_ids, supply_tab,
+        TEST_BARE, TEST_PROFILE, TempDir, assert_laid_out, devices, id, meter_benches, others,
+        settings_files, supply_benches, supply_ids, supply_tab,
     };
     use crate::app::WaveformStatus;
     use crate::core::types::{AppTab, ConnectionState};
@@ -1276,6 +1295,58 @@ mod tests {
                 let what = format!("{}x{}, scale {scale}", size[0], size[1]);
                 for (region, names) in regions {
                     assert_laid_out(&bench, bench.rect(region), names);
+                }
+                assert_eq!(bench.clipped(), Vec::<String>::new(), "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_test_profile_fits_every_size_and_scale() {
+        // The named controls of the bare test profile's page by region: no OVP, OCP or OPP, no
+        // tile, no protection chip, no buzzer.
+        let regions: [(&str, &[&str]); 3] = [
+            (
+                "supply.region.header",
+                &["supply.refresh", "supply.connect", "supply.header.box"],
+            ),
+            (
+                "supply.region.readouts",
+                &[
+                    "supply.readout.voltage",
+                    "supply.readout.current",
+                    "supply.readout.power",
+                    "supply.bar.voltage",
+                    "supply.bar.current",
+                    "supply.bar.power",
+                    "supply.output",
+                    "supply.set.voltage",
+                    "supply.set.current",
+                ],
+            ),
+            (
+                "supply.region.side",
+                &[
+                    "supply.port",
+                    "supply.path",
+                    "supply.scan",
+                    "supply.baud",
+                    "supply.slave",
+                    "supply.timeout_ms",
+                    "supply.side.connect",
+                ],
+            ),
+        ];
+        for size in SIZES {
+            for scale in SCALES {
+                let mut bench = Bench::with_extra_at(&TEST_PROFILE, size, &[], scale);
+                let what = format!("{}x{}, scale {scale}", size[0], size[1]);
+                assert!(bench.inst(TEST_PROFILE.id).live(), "{what}");
+                for (region, names) in regions {
+                    assert_laid_out(&bench, bench.rect(region), names);
+                }
+                for lacking in ["supply.set.ovp", "supply.set.ocp", "supply.set.opp"] {
+                    assert!(!bench.shown(lacking), "{what}: {lacking}");
                 }
                 assert_eq!(bench.clipped(), Vec::<String>::new(), "{what}");
             }

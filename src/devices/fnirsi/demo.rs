@@ -3,7 +3,7 @@
 
 use super::model::{FnirsiSnapshot, MemoryPreset, PRESET_COUNT, ProtectionState, RegulationMode};
 use super::supply::supply_data;
-use crate::kinds::supply::demo::SupplyDemo;
+use crate::kinds::supply::demo::{SupplyDemo, history};
 
 const PORT: &str = "/dev/cu.usbmodem14201";
 const PORT_WIDE: &str = "/dev/cu.usbmodem1420112345";
@@ -20,7 +20,7 @@ pub fn demo() -> SupplyDemo {
         wide: supply_data(&wide_snapshot()),
         trip: vec![ProtectionState::new(2).to_string()],
         mixed: Some(ERROR.to_string()),
-        curve,
+        history: history(curve),
     }
 }
 
@@ -120,6 +120,7 @@ fn curve(share: f64, n: f64) -> (f64, f64) {
 mod tests {
     use super::*;
     use crate::kinds::supply::Regulation;
+    use crate::kinds::supply::demo::history;
 
     /// The demo snapshot as `fnirsi_snapshot` in `src/app/demo.rs` had it before the demo moved
     /// into the device folder, copied value by value.
@@ -235,10 +236,6 @@ mod tests {
         assert_eq!(readings, (f(4.862_f32), f(1.2_f32), f(5.834_f32)));
         assert_eq!(demo.data.regulation, Some(Regulation::Cc));
 
-        for n in (0..1800).step_by(7).chain([1799]) {
-            let n = f64::from(n);
-            let share = n / 1799.0;
-            assert_eq!((demo.curve)(share, n), todays_curve(share, n), "{n}");
-        }
+        assert_eq!(demo.history, history(todays_curve));
     }
 }

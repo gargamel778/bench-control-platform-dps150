@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use crate::devices::{DeviceEntry, STARTER, SupplyEntry, devices, find};
+use crate::devices::{DeviceEntry, STARTER, Source, SupplyEntry, devices, find};
 use crate::kinds::supply::{MAX_SLOTS, ParamKind, SupplyField, SupplyInfo};
 use crate::ui::console::testing::TEST_BARE;
 
@@ -565,12 +565,22 @@ fn the_contract_check_takes_what_a_supply_lacks() {
         ..*bare
     };
     // A supply without trips whose demo has a trip state.
+    let Source::Driver {
+        connect, revision, ..
+    } = bare.source
+    else {
+        panic!("{id} has no driver");
+    };
     let tripping = SupplyEntry {
-        demo: || {
-            let bare = TEST_BARE.kind.supply().expect("a supply");
-            let mut demo = (bare.demo)();
-            demo.trip = vec!["OVP".to_string()];
-            demo
+        source: Source::Driver {
+            connect,
+            demo: || {
+                let bare = TEST_BARE.kind.supply().expect("a supply");
+                let mut demo = bare.demo();
+                demo.trip = vec!["OVP".to_string()];
+                demo
+            },
+            revision,
         },
         ..*bare
     };
@@ -636,7 +646,7 @@ pub(crate) fn contract_problems(id: &str, supply: &SupplyEntry) -> Vec<String> {
             }
         }
     }
-    let demo = (supply.demo)();
+    let demo = supply.demo();
     if !info.has_trips && !demo.trip.is_empty() {
         let trip = &demo.trip;
         wrong.push(format!(

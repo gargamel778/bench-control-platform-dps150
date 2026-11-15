@@ -8,17 +8,21 @@ pub mod model;
 
 pub use driver::{INFO, connect};
 
-use super::{DeviceEntry, Kind, Status, SupplyEntry};
+use super::{DeviceEntry, Kind, Source, Status, SupplyEntry};
 
-/// The Sim PSU in the device list. Active only where `BCP_DEVICES` or the settings name it.
+/// The Sim PSU in the device list. Active only where `BCP_DEVICES` or the settings name it. Its
+/// author raises `revision` when the driver's writes change.
 pub const ENTRY: DeviceEntry = DeviceEntry {
     id: "sim-psu",
     name: "Sim PSU",
     maker: "Simulated",
     kind: Kind::Supply(SupplyEntry {
         info: &INFO,
-        connect,
-        demo: demo::demo,
+        source: Source::Driver {
+            connect,
+            demo: demo::demo,
+            revision: 1,
+        },
     }),
     transport: "none (simulated in memory)",
     status: Status::Simulated,
@@ -31,38 +35,22 @@ mod tests {
 
     use super::ENTRY;
     use crate::core::types::ConnectionState;
-    use crate::devices::{Kind, SupplyEntry};
     use crate::kinds::supply::worker::{
-        Connector, SupplyCommand, SupplyEvent, SupplyHandle, next_event, until_data,
+        SupplyCommand, SupplyEvent, SupplyHandle, next_event, until_data, written,
     };
-    use crate::kinds::supply::{Regulation, SupplyData, SupplyField, Write};
-
-    /// The notice of `handle`'s next write and the data read back after it; a poll's data that
-    /// came before the notice is skipped.
-    fn written(handle: &SupplyHandle) -> (String, SupplyData) {
-        let notice = loop {
-            match next_event(handle) {
-                SupplyEvent::Notice(text) => break text,
-                SupplyEvent::DataUpdated(_) => {}
-                event => panic!("{event:?} before the notice"),
-            }
-        };
-        match next_event(handle) {
-            SupplyEvent::DataUpdated(data) => (notice, *data),
-            event => panic!("{event:?} after the notice {notice:?}"),
-        }
-    }
+    use crate::kinds::supply::{Regulation, SupplyField, Write};
 
     /// Through the one supply worker, as the app starts it: Connect, every kind of write once
     /// with its notice and the data read back, a trip by an OCP below the load's current, and
     /// Disconnect.
     #[test]
     fn sim_psu_runs_end_to_end_through_the_worker() {
-        let Kind::Supply(SupplyEntry { info, connect, .. }) = ENTRY.kind else {
-            panic!("{} is no supply", ENTRY.id);
+        let entry = ENTRY;
+        let Some(supply) = entry.kind.supply() else {
+            panic!("{} is no supply", entry.id);
         };
-        let connector: Connector = Box::new(connect);
-        let handle = SupplyHandle::spawn(ENTRY.name, info, connector, Arc::new(|| {}));
+        let info = supply.info;
+        let handle = SupplyHandle::spawn(entry.name, info, supply.connector(), Arc::new(|| {}));
         let state = SupplyEvent::ConnectionStateChanged;
 
         // Connect: no port to open; the model starts with the output off and no trip.

@@ -1,6 +1,7 @@
 //! A supply profile: a file of the profile format (`format.rs`) that passed every check, the
 //! `SupplyInfo` that follows from it and its mark, a checksum of its values.
 
+mod demo;
 pub mod engine;
 pub mod format;
 
@@ -9,6 +10,7 @@ use std::time::Duration;
 use engine::ProfileSupply;
 use format::{ProfileFile, Serial};
 
+use super::demo::SupplyDemo;
 use super::{
     ConnectionValues, FieldFormat, InfoRow, Limits, Param, ParamKind, SupplyDriver, SupplyError,
     SupplyField, SupplyInfo,
@@ -64,6 +66,11 @@ impl Profile {
         let transport = transport.map_err(|error| SupplyError(error.to_string()))?;
         let supply = ProfileSupply::connect(self, transport, slave, timeout)?;
         Ok(Box::new(supply))
+    }
+
+    /// What the profile's supply shows in demo mode: its `[demo]` values through its registers.
+    pub fn demo(&'static self) -> SupplyDemo {
+        demo::demo(self)
     }
 }
 
@@ -208,9 +215,18 @@ fn connection(serial: &Serial) -> Vec<Param> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::engine::{decode, encode, encode_preset};
     use super::format::{Demo, read};
     use super::*;
-    use crate::kinds::supply::MAX_SLOTS;
+    use crate::core::types::ConnectionState;
+    use crate::kinds::supply::worker::{
+        Connector, SupplyCommand, SupplyEvent, SupplyHandle, next_event, until_data, written,
+    };
+    use crate::kinds::supply::{MAX_SLOTS, Write};
+    use crate::protocol::modbus::{FakeModbusDevice, build_write_single_request};
+    use crate::transport::serial::{SerialError, Transport};
 
     /// A made-up supply that uses every key of the format.
     pub(crate) const ACME_PS6010: &str = include_str!("testdata/acme-ps6010.toml");
@@ -573,5 +589,160 @@ pub(crate) mod tests {
             mark(&edited("name = \"PS6010\"", "name = \"PS6011\"")),
             base
         );
+    }
+
+    /// A `FakeModbusDevice` the test still reaches while the worker's driver owns it.
+    #[derive(Clone)]
+    struct Shared(Arc<Mutex<FakeModbusDevice>>);
+
+    impl Transport for Shared {
+        fn send_and_receive(
+            &mut self,
+            request: &[u8],
+            minimum_response_len: usize,
+            timeout: Duration,
+        ) -> Result<Vec<u8>, SerialError> {
+            let mut device = self.0.lock().unwrap();
+            device.send_and_receive(request, minimum_response_len, timeout)
+        }
+    }
+
+    /// `profile` through the one supply worker, as the app starts it, over a fake that holds the
+    /// registers of its demo: Connect reads the demo's data. Each write the profile allows, once,
+    /// gives its notice and the data read back, and the fake then holds what the engine encodes:
+    /// the output on and off, each set field at half its limit, store and recall of slot 0, the
+    /// buzzer off and on. Then Disconnect; the fake got those writes, in order, and no other.
+    pub(crate) fn run_through_the_worker(profile: &'static Profile) {
+        let (file, info) = (&profile.file, profile.info());
+        let id = file.id.as_str();
+        let slave = u8::try_from(file.serial.slave).unwrap();
+        let timeout = Duration::from_millis(u64::from(file.serial.timeout_ms));
+        let registers: Vec<(u16, u16)> = demo::registers(profile).into_iter().collect();
+        let fake = FakeModbusDevice::new(slave, &registers);
+        let log = Arc::clone(&fake.log);
+        let device = Shared(Arc::new(Mutex::new(fake)));
+        let held = || device.0.lock().unwrap().registers.clone();
+        let opened = device.clone();
+        let connector: Connector = Box::new(move |_: &ConnectionValues| {
+            let supply = ProfileSupply::connect(profile, opened.clone(), slave, timeout)?;
+            Ok(Box::new(supply) as Box<dyn SupplyDriver>)
+        });
+        let handle = SupplyHandle::spawn(file.name.as_str(), info, connector, Arc::new(|| {}));
+        let state = SupplyEvent::ConnectionStateChanged;
+
+        handle.send(SupplyCommand::Connect(info.defaults()));
+        let connected = until_data(&handle);
+        let states = [
+            state(ConnectionState::Connecting),
+            state(ConnectionState::Connected),
+        ];
+        assert_eq!(connected[..2], states, "{id}");
+        let SupplyEvent::DataUpdated(data) = &connected[2] else {
+            panic!("{id}: {connected:?}");
+        };
+        assert_eq!(
+            **data,
+            profile.demo().data,
+            "{id}: the demo is what a read shows"
+        );
+
+        // Each write: its notice, then the data read back, which is what the fake holds, and the
+        // fake holds `writes`.
+        let mut sent = Vec::new();
+        let mut write = |write: Write, notice: &str, writes: Vec<(u16, u16)>| {
+            handle.send(SupplyCommand::Write(write));
+            let (shown, data) = written(&handle);
+            assert_eq!(shown, notice, "{id}: {write:?}");
+            let held = held();
+            assert_eq!(data, decode(profile, &held), "{id}: {write:?}");
+            for (register, value) in &writes {
+                assert_eq!(held.get(register), Some(value), "{id}: {write:?}");
+            }
+            sent.extend(writes);
+            data
+        };
+        let output = file.output.register;
+        let data = write(Write::Output(true), "Output set ON", vec![(output, 1)]);
+        assert!(data.output_on, "{id}");
+        let data = write(Write::Output(false), "Output set OFF", vec![(output, 0)]);
+        assert!(!data.output_on, "{id}");
+
+        let fields = SupplyField::ALL
+            .into_iter()
+            .filter(|&field| info.has(field));
+        for field in fields {
+            let format = info.fields[field.index()];
+            let value = info.field_spec(field, info.limits).max / 2.0;
+            let decimals = format.decimals;
+            let shown = f64::from(value as f32);
+            let (name, unit) = (field.notice(), field.unit());
+            let notice = format!("{name} applied: {shown:.decimals$} {unit}");
+            let writes = encode(profile, field, value).unwrap();
+            let data = write(Write::Set(field, value), &notice, writes);
+            let off = (data.value(field) - value).abs();
+            assert!(
+                off <= format.resolution,
+                "{id}: {field:?} {}",
+                data.value(field)
+            );
+        }
+
+        if info.slots > 0 {
+            let (voltage, current) = (info.limits.voltage / 4.0, info.limits.current / 4.0);
+            let store = Write::Store {
+                slot: 0,
+                voltage,
+                current,
+            };
+            let notice = format!("Preset M1 saved: {voltage:.2} V / {current:.3} A");
+            let writes = encode_preset(profile, 0, voltage, current).unwrap();
+            let data = write(store, &notice, writes);
+
+            // The recall sets the voltage and the current of slot 0, as the slot holds them.
+            let (voltage, current) = data.presets[0];
+            let notice = format!("Preset M1 recalled: {voltage:.2} V / {current:.3} A");
+            let mut writes = encode(profile, SupplyField::Voltage, voltage).unwrap();
+            writes.extend(encode(profile, SupplyField::Current, current).unwrap());
+            write(Write::Recall(0), &notice, writes);
+        }
+
+        if let Some(buzzer) = &file.buzzer {
+            for (on, notice) in [(false, "Buzzer disabled"), (true, "Buzzer enabled")] {
+                let data = write(
+                    Write::Buzzer(on),
+                    notice,
+                    vec![(buzzer.register, on.into())],
+                );
+                assert_eq!(data.buzzer, Some(on), "{id}");
+            }
+        }
+
+        handle.send(SupplyCommand::Disconnect);
+        loop {
+            match next_event(&handle) {
+                SupplyEvent::DataUpdated(_) => {}
+                event => {
+                    assert_eq!(event, state(ConnectionState::Disconnected), "{id}");
+                    break;
+                }
+            }
+        }
+        let requests = log.lock().unwrap().clone();
+        let writes: Vec<Vec<u8>> = requests
+            .into_iter()
+            .filter(|request| request[1] == 0x06)
+            .collect();
+        let sent: Vec<Vec<u8>> = sent
+            .iter()
+            .map(|&(register, value)| build_write_single_request(slave, register, value))
+            .collect();
+        assert_eq!(writes, sent, "{id}: the writes, in order");
+    }
+
+    #[test]
+    fn the_test_profiles_run_through_the_worker() {
+        for (id, text) in [("acme-ps6010", ACME_PS6010), ("acme-ps3005", ACME_PS3005)] {
+            run_through_the_worker(Profile::load(id, text).unwrap());
+        }
     }
 }
