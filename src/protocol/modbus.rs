@@ -7,7 +7,9 @@
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+#[cfg(test)]
+use std::sync::{Arc, Mutex};
 
 use thiserror::Error;
 
@@ -299,15 +301,100 @@ impl Transport for FakeTransport {
     }
 }
 
+/// A Modbus RTU slave over a register map. It answers reads of holding
+/// registers and single-register writes to its address, keeps what is
+/// written, reads a register it does not hold as 0 and records every request
+/// in `log`. Any other request gets no answer (a timeout).
+#[cfg(test)]
+pub struct FakeModbusDevice {
+    slave: u8,
+    pub registers: BTreeMap<u16, u16>,
+    pub log: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+#[cfg(test)]
+impl FakeModbusDevice {
+    pub fn new(slave: u8, registers: &[(u16, u16)]) -> Self {
+        Self {
+            slave,
+            registers: registers.iter().copied().collect(),
+            log: Arc::default(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl Transport for FakeModbusDevice {
+    fn send_and_receive(
+        &mut self,
+        request: &[u8],
+        _minimum_response_len: usize,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, SerialError> {
+        self.log.lock().unwrap().push(request.to_vec());
+        let valid = request.len() == 8
+            && request[0] == self.slave
+            && u16::from_le_bytes([request[6], request[7]]) == crc16_modbus(&request[..6]);
+        if !valid {
+            return Err(SerialError::Timeout { timeout });
+        }
+        let address = u16::from_be_bytes([request[2], request[3]]);
+        // The register count of a read, the new content of a write.
+        let value = u16::from_be_bytes([request[4], request[5]]);
+        match request[1] {
+            FN_READ_HOLDING_REGISTERS => {
+                let mut response = vec![self.slave, FN_READ_HOLDING_REGISTERS, (value * 2) as u8];
+                for offset in 0..value {
+                    let register = address.wrapping_add(offset);
+                    let content = self.registers.get(&register).copied().unwrap_or(0);
+                    response.extend_from_slice(&content.to_be_bytes());
+                }
+                append_crc(&mut response);
+                Ok(response)
+            }
+            FN_WRITE_SINGLE_REGISTER => {
+                self.registers.insert(address, value);
+                Ok(request.to_vec())
+            }
+            _ => Err(SerialError::Timeout { timeout }),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
     use super::{
-        FakeTransport, ModbusClient, build_read_request, build_write_single_request, crc16_modbus,
-        parse_response,
+        FakeModbusDevice, FakeTransport, ModbusClient, build_read_request,
+        build_write_single_request, crc16_modbus, parse_response,
     };
     use crate::transport::serial::SerialError;
+
+    #[test]
+    fn the_fake_device_answers_reads_and_writes_and_records_them() {
+        let device = FakeModbusDevice::new(1, &[(0x0010, 1200)]);
+        let log = Arc::clone(&device.log);
+        let mut client = ModbusClient::new(device, 1, Duration::from_millis(250));
+
+        // 0x0011 is not in the map, so it reads 0.
+        assert_eq!(
+            client.read_holding_registers(0x0010, 2).unwrap(),
+            vec![1200, 0]
+        );
+        client.write_single_register(0x0030, 1210).unwrap();
+        assert_eq!(client.read_holding_register(0x0030).unwrap(), 1210);
+
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec![
+                build_read_request(1, 0x0010, 2),
+                build_write_single_request(1, 0x0030, 1210),
+                build_read_request(1, 0x0030, 1),
+            ]
+        );
+    }
 
     #[test]
     fn crc_matches_known_vector() {

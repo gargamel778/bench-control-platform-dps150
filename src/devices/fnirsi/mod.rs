@@ -1,3 +1,73 @@
 pub mod driver;
 pub mod model;
 pub mod runtime;
+mod supply;
+
+/// A stand-in for the IPS3608's serial port, shared by the tests of the folder.
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::collections::VecDeque;
+    use std::io::{ErrorKind, Read, Write};
+    use std::sync::{Arc, Mutex, MutexGuard};
+    use std::time::Duration;
+
+    use crate::devices::fnirsi::driver::FnirsiIps3608;
+    use crate::protocol::fnirsi::{DEVICE_HEADER, TYPE_READ, checksum};
+
+    /// Serves pre-recorded device bytes and records everything written.
+    pub(crate) struct FakePort {
+        pub(crate) incoming: VecDeque<u8>,
+        pub(crate) written: Written,
+    }
+
+    /// The bytes written to a `FakePort`, readable by the test that made it.
+    /// `Send`, so a driver over a `FakePort` can move to another thread.
+    #[derive(Clone, Default)]
+    pub(crate) struct Written(Arc<Mutex<Vec<u8>>>);
+
+    impl Written {
+        pub(crate) fn borrow(&self) -> MutexGuard<'_, Vec<u8>> {
+            self.0.lock().unwrap()
+        }
+    }
+
+    impl Read for FakePort {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.incoming.is_empty() {
+                return Err(ErrorKind::TimedOut.into());
+            }
+            let count = buf.len().min(self.incoming.len());
+            for (slot, byte) in buf.iter_mut().zip(self.incoming.drain(..count)) {
+                *slot = byte;
+            }
+            Ok(count)
+        }
+    }
+
+    impl Write for FakePort {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.written.borrow().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    pub(crate) fn device_frame(register: u8, data: &[u8]) -> Vec<u8> {
+        let mut frame = vec![DEVICE_HEADER, TYPE_READ, register, data.len() as u8];
+        frame.extend_from_slice(data);
+        frame.push(checksum(register, data));
+        frame
+    }
+
+    pub(crate) fn fake_device(incoming: Vec<u8>) -> (FnirsiIps3608<FakePort>, Written) {
+        let written = Written::default();
+        let port = FakePort {
+            incoming: incoming.into(),
+            written: written.clone(),
+        };
+        (FnirsiIps3608::new(port, Duration::from_millis(50)), written)
+    }
+}

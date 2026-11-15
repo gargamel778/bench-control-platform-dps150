@@ -203,61 +203,11 @@ impl<P: Read + Write> Drop for FnirsiIps3608<P> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::collections::VecDeque;
-    use std::io::{ErrorKind, Read, Write};
-    use std::rc::Rc;
     use std::time::Duration;
 
     use super::{DeviceError, FnirsiIps3608};
+    use crate::devices::fnirsi::fake::{device_frame, fake_device};
     use crate::devices::fnirsi::model::{MemoryPreset, sample_dump_bytes};
-    use crate::protocol::fnirsi::{DEVICE_HEADER, TYPE_READ, checksum};
-
-    /// Serves pre-recorded device bytes and records everything written.
-    struct FakePort {
-        incoming: VecDeque<u8>,
-        written: Rc<RefCell<Vec<u8>>>,
-    }
-
-    impl Read for FakePort {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            if self.incoming.is_empty() {
-                return Err(ErrorKind::TimedOut.into());
-            }
-            let count = buf.len().min(self.incoming.len());
-            for (slot, byte) in buf.iter_mut().zip(self.incoming.drain(..count)) {
-                *slot = byte;
-            }
-            Ok(count)
-        }
-    }
-
-    impl Write for FakePort {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.written.borrow_mut().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    fn device_frame(register: u8, data: &[u8]) -> Vec<u8> {
-        let mut frame = vec![DEVICE_HEADER, TYPE_READ, register, data.len() as u8];
-        frame.extend_from_slice(data);
-        frame.push(checksum(register, data));
-        frame
-    }
-
-    fn fake_device(incoming: Vec<u8>) -> (FnirsiIps3608<FakePort>, Rc<RefCell<Vec<u8>>>) {
-        let written = Rc::new(RefCell::new(Vec::new()));
-        let port = FakePort {
-            incoming: incoming.into(),
-            written: Rc::clone(&written),
-        };
-        (FnirsiIps3608::new(port, Duration::from_millis(50)), written)
-    }
 
     #[test]
     fn reads_model_and_dump_between_pushed_telemetry() {
