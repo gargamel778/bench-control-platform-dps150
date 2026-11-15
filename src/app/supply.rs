@@ -17,8 +17,8 @@ use crate::devices::{DeviceEntry, SupplyEntry};
 use crate::kinds::supply::demo::{SupplyDemo, history};
 use crate::kinds::supply::worker::{Connector, SupplyCommand, SupplyEvent, SupplyHandle, Wake};
 use crate::kinds::supply::{
-    ConnectionValues, FieldSpec, ParamKind, SupplyAction, SupplyData, SupplyField, SupplyInfo,
-    SupplySample, Write, push_sample,
+    ConnectionValues, FieldSpec, Param, ParamKind, SupplyAction, SupplyData, SupplyField,
+    SupplyInfo, SupplySample, Write, push_sample,
 };
 use crate::ui::console::supply::pending::{self, CONFIRM_TIMEOUT, Outcome, Pending};
 use crate::ui::console::supply::trend::{TrendMode, TrendWindow};
@@ -134,6 +134,24 @@ impl SupplyInstrument {
         (supply_of(self.entry).demo)()
     }
 
+    /// The flat settings key its entry maps the parameter `key` to (`Legacy::keys`).
+    fn flat_key(&self, key: &str) -> Option<&'static str> {
+        let keys = self.entry.legacy.map_or(&[][..], |legacy| legacy.keys);
+        let mapped = keys.iter().find(|(param, _)| *param == key);
+        mapped.map(|(_, flat)| *flat)
+    }
+
+    /// The value of `param` for the settings; `None` for a number TOML cannot hold.
+    fn stored_value(&self, param: &Param) -> Option<toml::Value> {
+        match param.kind {
+            ParamKind::Port => Some(toml::Value::String(self.values.port.clone())),
+            ParamKind::Number { .. } => {
+                let number = self.values.number(param.key)?;
+                i64::try_from(number).ok().map(toml::Value::Integer)
+            }
+        }
+    }
+
     /// The readings of its data as one history entry at `now` (egui time).
     fn record_sample(&mut self, now: f64) {
         let Some(data) = &self.data else {
@@ -179,6 +197,27 @@ impl SupplyInstrument {
 fn supply_of(entry: &'static DeviceEntry) -> &'static SupplyEntry {
     let supply = entry.kind.supply();
     supply.unwrap_or_else(|| panic!("{} is no supply", entry.id))
+}
+
+/// Puts `value` into `values` as the value of `param` if it has the param's type: a text for the
+/// port, a whole number from 0 for a number. Returns whether it did.
+fn take(values: &mut ConnectionValues, param: &Param, value: &toml::Value) -> bool {
+    match param.kind {
+        ParamKind::Port => {
+            let Some(port) = value.as_str() else {
+                return false;
+            };
+            values.port = port.to_string();
+        }
+        ParamKind::Number { .. } => {
+            let number = value.as_integer().and_then(|n| u64::try_from(n).ok());
+            let Some(number) = number else {
+                return false;
+            };
+            values.numbers.insert(param.key, number);
+        }
+    }
+    true
 }
 
 impl Instrument for SupplyInstrument {
@@ -318,52 +357,37 @@ impl Instrument for SupplyInstrument {
         }
     }
 
-    /// Each parameter from the flat key its entry maps it to (`Legacy::keys`), else its default.
+    /// Each parameter from its table `[devices.<id>]`; one missing or mistyped there from the
+    /// flat key its entry maps it to (`Legacy::keys`), else its default.
     fn load_settings(&mut self, settings: &AppSettings) {
         let info = self.info();
-        let keys = self.entry.legacy.map_or(&[][..], |legacy| legacy.keys);
+        let table = settings.devices.get(self.entry.id);
         let mut values = info.defaults();
         for param in info.connection {
-            let flat = keys.iter().find(|(key, _)| *key == param.key);
-            let Some(value) = flat.and_then(|(_, flat)| settings.flat_value(flat)) else {
-                continue;
-            };
-            match param.kind {
-                ParamKind::Port => {
-                    if let Some(port) = value.as_str() {
-                        values.port = port.to_string();
-                    }
-                }
-                ParamKind::Number { .. } => {
-                    let number = value.as_integer().and_then(|n| u64::try_from(n).ok());
-                    if let Some(number) = number {
-                        values.numbers.insert(param.key, number);
-                    }
+            let in_table = table.and_then(|table| table.get(param.key)).cloned();
+            let flat = self.flat_key(param.key);
+            let in_flat = flat.and_then(|flat| settings.flat_value(flat));
+            for value in [in_table, in_flat].into_iter().flatten() {
+                if take(&mut values, param, &value) {
+                    break;
                 }
             }
         }
         self.values = values;
     }
 
-    /// Each parameter into the flat key its entry maps it to; a value the key cannot hold leaves
-    /// the key as it is.
+    /// Each parameter into its table `[devices.<id>]`, whose other keys stay, and into the flat
+    /// key its entry maps it to; a value the flat key cannot hold leaves that key as it is.
     fn store_settings(&self, settings: &mut AppSettings) {
-        let keys = self.entry.legacy.map_or(&[][..], |legacy| legacy.keys);
         for param in self.info().connection {
-            let Some((_, flat)) = keys.iter().find(|(key, _)| *key == param.key) else {
+            let Some(value) = self.stored_value(param) else {
                 continue;
             };
-            let value = match param.kind {
-                ParamKind::Port => toml::Value::String(self.values.port.clone()),
-                ParamKind::Number { .. } => {
-                    let number = self.values.number(param.key);
-                    match number.and_then(|number| i64::try_from(number).ok()) {
-                        Some(number) => toml::Value::Integer(number),
-                        None => continue,
-                    }
-                }
-            };
-            settings.set_flat_value(flat, &value);
+            if let Some(flat) = self.flat_key(param.key) {
+                settings.set_flat_value(flat, &value);
+            }
+            let table = settings.devices.entry(self.entry.id.to_string());
+            table.or_default().insert(param.key.to_string(), value);
         }
     }
 
@@ -445,12 +469,19 @@ impl Instrument for SupplyInstrument {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
+    use crate::core::settings::frozen::{SettingsAt20a0397, TabAt20a0397};
+    use crate::core::settings::{deserialize_settings, serialize_settings};
     use crate::devices::fnirsi::model::ProtectionState;
     use crate::devices::hanmatek::model::ProtectionStatus;
+    use crate::devices::rigol::model::{MeasurementKind, MeasurementSlotConfig};
     use crate::devices::{find, fnirsi, hanmatek};
     use crate::kinds::supply::Regulation;
-    use crate::ui::console::testing::{Bench, Driver, HM, IPS, REAL_SUPPLIES, others, supply_ids};
+    use crate::ui::console::testing::{
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_PSU, others, supply_ids,
+    };
 
     /// Hands `action` to the supply `id` of `bench`, as the page does.
     fn act(bench: &mut Bench, id: &str, action: SupplyAction) {
@@ -781,7 +812,329 @@ mod tests {
             assert_eq!(inst.values, expected, "{id}");
             inst.store_settings(&mut stored);
         }
-        // Stored into defaults, both give back every key they took, and nothing else changed.
+        // Stored into defaults, both give back every flat key they took, and nothing else
+        // changed but their tables.
+        assert_eq!(stored.devices.keys().collect::<Vec<_>>(), [IPS, HM]);
+        stored.devices.clear();
         assert_eq!(stored, settings);
+    }
+
+    /// What a build of `20a0397` writes (its `serialize_settings`, `toml::to_string_pretty`) for
+    /// `settings_of_today()`: every key with a value other than its default.
+    const FILE_OF_TODAY: &str = r#"rigol_host = "192.0.2.10"
+rigol_port = 5025
+rigol_timeout_ms = 2800
+rigol_waveform_rate_hz = 8
+hanmatek_port = "/dev/cu.usbserial-77"
+hanmatek_baud = 19200
+hanmatek_slave = 7
+hanmatek_timeout_ms = 650
+fnirsi_port = "/dev/cu.usbmodem99"
+fnirsi_timeout_ms = 1500
+selected_tab = "Fnirsi"
+export_dir = "/tmp/bench-exports"
+
+[[rigol_measurement_slots]]
+channel = 2
+kind = "Frequency"
+
+[[rigol_measurement_slots]]
+channel = 3
+kind = "Vpp"
+
+[[rigol_measurement_slots]]
+channel = 4
+kind = "DutyCycle"
+
+[[rigol_measurement_slots]]
+channel = 1
+kind = "RiseTime"
+"#;
+
+    fn slots_of_today() -> Vec<MeasurementSlotConfig> {
+        let slot = |channel, kind| MeasurementSlotConfig { channel, kind };
+        vec![
+            slot(2, MeasurementKind::Frequency),
+            slot(3, MeasurementKind::Vpp),
+            slot(4, MeasurementKind::DutyCycle),
+            slot(1, MeasurementKind::RiseTime),
+        ]
+    }
+
+    /// The values of `FILE_OF_TODAY` in the type of `20a0397`.
+    fn settings_of_today() -> SettingsAt20a0397 {
+        SettingsAt20a0397 {
+            rigol_host: "192.0.2.10".to_string(),
+            rigol_port: 5025,
+            rigol_timeout_ms: 2800,
+            rigol_measurement_slots: slots_of_today(),
+            rigol_waveform_rate_hz: 8,
+            hanmatek_port: "/dev/cu.usbserial-77".to_string(),
+            hanmatek_baud: 19_200,
+            hanmatek_slave: 7,
+            hanmatek_timeout_ms: 650,
+            fnirsi_port: "/dev/cu.usbmodem99".to_string(),
+            fnirsi_timeout_ms: 1_500,
+            selected_tab: TabAt20a0397::Fnirsi,
+            export_dir: Some("/tmp/bench-exports".into()),
+        }
+    }
+
+    /// The instrument of the supply `id` with its values loaded from `settings`.
+    fn loaded(id: &str, settings: &AppSettings) -> SupplyInstrument {
+        let mut inst = SupplyInstrument::new(find(id).unwrap(), None);
+        inst.load_settings(settings);
+        inst
+    }
+
+    /// The values of the supply `id` loaded from the settings file `text`.
+    fn values_from(id: &str, text: &str) -> ConnectionValues {
+        loaded(id, &deserialize_settings(text).unwrap()).values
+    }
+
+    fn values(port: &str, numbers: &[(&'static str, u64)]) -> ConnectionValues {
+        ConnectionValues {
+            port: port.to_string(),
+            numbers: numbers.iter().copied().collect(),
+        }
+    }
+
+    /// `FILE_OF_TODAY` loaded, both supplies' values changed and stored, as the app saves them.
+    fn written_by_the_new_build() -> (AppSettings, String) {
+        let mut settings = deserialize_settings(FILE_OF_TODAY).unwrap();
+        let mut hm = loaded(HM, &settings);
+        hm.values = values(
+            "/dev/cu.usbserial-88",
+            &[("baud", 38_400), ("slave", 9), ("timeout_ms", 700)],
+        );
+        let mut ips = loaded(IPS, &settings);
+        ips.values = values("/dev/cu.usbmodem12", &[("timeout_ms", 1_800)]);
+        hm.store_settings(&mut settings);
+        ips.store_settings(&mut settings);
+        let text = serialize_settings(&settings).unwrap();
+        (settings, text)
+    }
+
+    #[test]
+    fn a_settings_file_of_today_loads_with_every_value() {
+        // The text is the one a build of `20a0397` writes for these values.
+        assert_eq!(
+            toml::to_string_pretty(&settings_of_today()).unwrap(),
+            FILE_OF_TODAY
+        );
+        let settings = deserialize_settings(FILE_OF_TODAY).unwrap();
+        let expected = AppSettings {
+            rigol_host: "192.0.2.10".to_string(),
+            rigol_port: 5025,
+            rigol_timeout_ms: 2800,
+            rigol_measurement_slots: slots_of_today(),
+            rigol_waveform_rate_hz: 8,
+            hanmatek_port: "/dev/cu.usbserial-77".to_string(),
+            hanmatek_baud: 19_200,
+            hanmatek_slave: 7,
+            hanmatek_timeout_ms: 650,
+            fnirsi_port: "/dev/cu.usbmodem99".to_string(),
+            fnirsi_timeout_ms: 1_500,
+            selected_tab: "Fnirsi".to_string(),
+            export_dir: Some("/tmp/bench-exports".into()),
+            devices: BTreeMap::new(),
+        };
+        assert_eq!(settings, expected);
+        let hm = values(
+            "/dev/cu.usbserial-77",
+            &[("baud", 19_200), ("slave", 7), ("timeout_ms", 650)],
+        );
+        assert_eq!(loaded(HM, &settings).values, hm);
+        let ips = values("/dev/cu.usbmodem99", &[("timeout_ms", 1_500)]);
+        assert_eq!(loaded(IPS, &settings).values, ips);
+    }
+
+    #[test]
+    fn the_new_file_has_a_table_per_active_supply_and_the_flat_keys_in_step() {
+        let (_, text) = written_by_the_new_build();
+        assert!(text.contains("\n[devices.hanmatek-hm310t]\n"), "{text}");
+        assert!(text.contains("\n[devices.fnirsi-ips3608]\n"), "{text}");
+        let file: toml::Table = text.parse().unwrap();
+        let table = |id: &str| file["devices"][id].as_table().unwrap().clone();
+        let hm: toml::Table = r#"port = "/dev/cu.usbserial-88"
+baud = 38400
+slave = 9
+timeout_ms = 700"#
+            .parse()
+            .unwrap();
+        assert_eq!(table(HM), hm);
+        let ips: toml::Table = r#"port = "/dev/cu.usbmodem12"
+timeout_ms = 1800"#
+            .parse()
+            .unwrap();
+        assert_eq!(table(IPS), ips);
+        // Every key an entry maps holds the value of its table.
+        for id in REAL_SUPPLIES {
+            let keys = find(id).unwrap().legacy.unwrap().keys;
+            assert_eq!(keys.len(), table(id).len(), "{id}");
+            for (key, flat) in keys {
+                assert_eq!(file.get(*flat), table(id).get(*key), "{id}: {flat}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_the_new_build_writes_loads_in_a_build_of_today() {
+        let (settings, text) = written_by_the_new_build();
+        let old: SettingsAt20a0397 = toml::from_str(&text).unwrap();
+        assert_eq!(settings.selected_tab, "Fnirsi");
+        let expected = SettingsAt20a0397 {
+            rigol_host: settings.rigol_host.clone(),
+            rigol_port: settings.rigol_port,
+            rigol_timeout_ms: settings.rigol_timeout_ms,
+            rigol_measurement_slots: settings.rigol_measurement_slots.clone(),
+            rigol_waveform_rate_hz: settings.rigol_waveform_rate_hz,
+            hanmatek_port: "/dev/cu.usbserial-88".to_string(),
+            hanmatek_baud: 38_400,
+            hanmatek_slave: 9,
+            hanmatek_timeout_ms: 700,
+            fnirsi_port: "/dev/cu.usbmodem12".to_string(),
+            fnirsi_timeout_ms: 1_800,
+            selected_tab: TabAt20a0397::Fnirsi,
+            export_dir: settings.export_dir.clone(),
+        };
+        assert_eq!(old, expected);
+        // The values the new build keeps in its flat fields are the same.
+        let flat = (
+            settings.hanmatek_port.as_str(),
+            settings.hanmatek_baud,
+            settings.hanmatek_slave,
+            settings.hanmatek_timeout_ms,
+            settings.fnirsi_port.as_str(),
+            settings.fnirsi_timeout_ms,
+        );
+        let in_old = (
+            old.hanmatek_port.as_str(),
+            old.hanmatek_baud,
+            old.hanmatek_slave,
+            old.hanmatek_timeout_ms,
+            old.fnirsi_port.as_str(),
+            old.fnirsi_timeout_ms,
+        );
+        assert_eq!(flat, in_old);
+        assert_eq!(old.rigol_measurement_slots, slots_of_today());
+    }
+
+    #[test]
+    fn a_table_value_wins_and_a_missing_or_mistyped_one_falls_back() {
+        // A file of today without the IPS3608's keys (a build of before them wrote it).
+        let flat = r#"rigol_host = ""
+rigol_port = 5555
+rigol_timeout_ms = 3000
+hanmatek_port = "/dev/cu.usbserial-77"
+hanmatek_baud = 19200
+hanmatek_slave = 7
+hanmatek_timeout_ms = 450
+selected_tab = "Hanmatek"
+"#;
+        let with = |tables: &str| format!("{flat}\n{tables}");
+        let hm_flat = [("baud", 19_200), ("slave", 7), ("timeout_ms", 450)];
+        assert_eq!(
+            values_from(HM, flat),
+            values("/dev/cu.usbserial-77", &hm_flat)
+        );
+
+        // The table's value wins; one that is missing, mistyped or negative comes from the flat
+        // key.
+        let tables = r#"[devices.hanmatek-hm310t]
+port = 5
+slave = -1
+timeout_ms = 900
+"#;
+        let expected = [("baud", 19_200), ("slave", 7), ("timeout_ms", 900)];
+        assert_eq!(
+            values_from(HM, &with(tables)),
+            values("/dev/cu.usbserial-77", &expected)
+        );
+        for baud in ["\"fast\"", "9600.0", "true"] {
+            let tables = format!("[devices.hanmatek-hm310t]\nbaud = {baud}\n");
+            assert_eq!(
+                values_from(HM, &with(&tables)),
+                values("/dev/cu.usbserial-77", &hm_flat),
+                "{baud}"
+            );
+        }
+        let tables = "[devices.hanmatek-hm310t]\nport = \"/dev/cu.usbserial-88\"\nbaud = 4800\n";
+        let expected = [("baud", 4_800), ("slave", 7), ("timeout_ms", 450)];
+        assert_eq!(
+            values_from(HM, &with(tables)),
+            values("/dev/cu.usbserial-88", &expected)
+        );
+
+        // Neither a table value nor a flat key in the file: the default.
+        let ips_default = values("", &[("timeout_ms", 1_000)]);
+        assert_eq!(values_from(IPS, flat), ips_default);
+        let tables = "[devices.fnirsi-ips3608]\ntimeout_ms = \"slow\"\n";
+        assert_eq!(values_from(IPS, &with(tables)), ips_default);
+        let tables = "[devices.fnirsi-ips3608]\nport = \"/dev/cu.usbmodem5\"\n";
+        assert_eq!(
+            values_from(IPS, &with(tables)),
+            values("/dev/cu.usbmodem5", &[("timeout_ms", 1_000)])
+        );
+
+        // A supply without flat keys: its table, else its default.
+        let test_psu = |text: &str| {
+            let mut inst = SupplyInstrument::new(&TEST_PSU, None);
+            inst.load_settings(&deserialize_settings(text).unwrap());
+            inst.values
+        };
+        assert_eq!(test_psu(flat), values("", &[("unit", 1)]));
+        let table = |unit: &str| with(&format!("[devices.test-psu]\nunit = {unit}\n"));
+        assert_eq!(test_psu(&table("5")), values("", &[("unit", 5)]));
+        assert_eq!(test_psu(&table("\"x\"")), values("", &[("unit", 1)]));
+    }
+
+    #[test]
+    fn the_table_of_a_device_that_is_not_active_is_kept() {
+        let tables = r#"
+[devices.some-psu]
+port = "/dev/cu.usbserial-9"
+volts = [1.5, 3.3]
+limits = { voltage = 30.0, current = 5 }
+
+[devices.sim-psu]
+unit = 3
+
+[devices.hanmatek-hm310t]
+parity = "none"
+"#;
+        let text = format!("{FILE_OF_TODAY}{tables}");
+        let read: toml::Table = text.parse().unwrap();
+        let mut settings = deserialize_settings(&text).unwrap();
+        // A save: every active supply stores its values.
+        for id in REAL_SUPPLIES {
+            loaded(id, &settings).store_settings(&mut settings);
+        }
+        let written: toml::Table = serialize_settings(&settings).unwrap().parse().unwrap();
+        for id in ["some-psu", "sim-psu"] {
+            assert_eq!(written["devices"][id], read["devices"][id], "{id}");
+        }
+        // A key an active supply does not know stays in its table too.
+        assert_eq!(written["devices"][HM]["parity"].as_str(), Some("none"));
+        assert_eq!(
+            written["devices"][HM]["port"].as_str(),
+            Some("/dev/cu.usbserial-77")
+        );
+    }
+
+    #[test]
+    fn a_value_that_does_not_fit_the_flat_key_leaves_it() {
+        let text = format!("{FILE_OF_TODAY}\n[devices.hanmatek-hm310t]\nslave = 300\n");
+        let mut settings = deserialize_settings(&text).unwrap();
+        let hm = loaded(HM, &settings);
+        assert_eq!(hm.values.number("slave"), Some(300));
+        hm.store_settings(&mut settings);
+        assert_eq!(settings.hanmatek_slave, 7);
+        let written: toml::Table = serialize_settings(&settings).unwrap().parse().unwrap();
+        assert_eq!(written["hanmatek_slave"].as_integer(), Some(7));
+        assert_eq!(written["devices"][HM]["slave"].as_integer(), Some(300));
+        // A build of `20a0397` still loads the file, with the flat key's value.
+        let old: SettingsAt20a0397 = toml::from_str(&written.to_string()).unwrap();
+        assert_eq!(old.hanmatek_slave, 7);
     }
 }

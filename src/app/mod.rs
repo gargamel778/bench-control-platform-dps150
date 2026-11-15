@@ -1204,6 +1204,15 @@ impl BenchControlApp {
         });
     }
 
+    /// Every active instrument writes its values into the settings (a supply its table and its
+    /// flat keys): the step of a save before the file is written. The rest stays as it is, the
+    /// tables of other devices included.
+    fn sync_settings(&mut self) {
+        for instrument in &self.instruments {
+            instrument.store_settings(&mut self.settings);
+        }
+    }
+
     fn persist_settings_if_needed(&mut self) {
         if !self.settings_dirty {
             return;
@@ -1212,9 +1221,7 @@ impl BenchControlApp {
             self.settings_dirty = false;
             return;
         }
-        for instrument in &self.instruments {
-            instrument.store_settings(&mut self.settings);
-        }
+        self.sync_settings();
         match save_settings(&self.settings) {
             Ok(()) => self.settings_dirty = false,
             Err(error) => {
@@ -1697,6 +1704,50 @@ mod tests {
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
         }
         assert_eq!(bench.app.logs.entries().len(), logged);
+    }
+
+    #[test]
+    fn the_settings_sync_writes_every_active_supply_and_nothing_else() {
+        use crate::ui::console::testing::{Bench, HM, IPS};
+
+        // The step of a save before the file is written, here in demo mode, which saves nothing.
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        let app = &mut bench.app;
+        let unknown: toml::Table = "port = \"/dev/cu.x\"\nunit = 3\n".parse().unwrap();
+        app.settings.devices.insert("some-psu".to_string(), unknown);
+        let before = app.settings.clone();
+
+        // Every active supply writes its table and its flat keys: the values of its demo.
+        app.sync_settings();
+        let mut expected = before.clone();
+        let table = |port: &str, numbers: &str| -> toml::Table {
+            format!("port = \"{port}\"\n{numbers}").parse().unwrap()
+        };
+        let hm = table(
+            "/dev/cu.usbserial-1420",
+            "baud = 9600\nslave = 1\ntimeout_ms = 400\n",
+        );
+        expected.devices.insert(HM.to_string(), hm);
+        let ips = table("/dev/cu.usbmodem14201", "timeout_ms = 1000\n");
+        expected.devices.insert(IPS.to_string(), ips);
+        expected.hanmatek_port = "/dev/cu.usbserial-1420".to_string();
+        expected.fnirsi_port = "/dev/cu.usbmodem14201".to_string();
+        assert_eq!(app.settings, expected);
+
+        // A change of one supply's values reaches its table and flat keys, nothing else.
+        let hm = app.supply_mut(HM).unwrap();
+        hm.values.port = "/dev/cu.usbserial-77".to_string();
+        hm.values.numbers.insert("timeout_ms", 650);
+        let before = app.settings.clone();
+        app.sync_settings();
+        let mut expected = before;
+        expected.hanmatek_port = "/dev/cu.usbserial-77".to_string();
+        expected.hanmatek_timeout_ms = 650;
+        let hm = expected.devices.get_mut(HM).unwrap();
+        let port = toml::Value::String("/dev/cu.usbserial-77".to_string());
+        hm.insert("port".to_string(), port);
+        hm.insert("timeout_ms".to_string(), toml::Value::Integer(650));
+        assert_eq!(app.settings, expected);
     }
 
     #[test]

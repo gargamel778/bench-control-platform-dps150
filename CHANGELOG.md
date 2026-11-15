@@ -1,6 +1,17 @@
 # Changelog
 ## 2026-11-15
 
+### A settings table per supply
+
+- `settings.toml` keeps each supply's connection settings in a table of its
+  own: `[devices.hanmatek-hm310t]` with `port`, `baud`, `slave` and
+  `timeout_ms`, `[devices.fnirsi-ips3608]` with `port` and `timeout_ms`. The
+  app reads the table first, a missing or mistyped value from the older keys
+  (`hanmatek_port` to `fnirsi_timeout_ms`), then the default, so a file of
+  before loads with every value. It writes the older keys alongside with the
+  same values, so a build of before still loads the file. Tables with other
+  names are kept as read.
+
 ### One supply instrument per supply
 
 - The Logs page and the status bar name a supply by its device id,

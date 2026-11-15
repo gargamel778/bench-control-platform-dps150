@@ -68,6 +68,32 @@ last export directory. The keys `card_layouts`, `layout_profiles` and
 `ui_mode` of an older file are ignored and dropped at the next save; a stored
 Overview tab opens the oscilloscope page.
 
+Each supply keeps its connection settings in a table of its own, named by its
+device id. The app writes them like this:
+
+```toml
+[devices.fnirsi-ips3608]
+port = "/dev/cu.usbmodem14201"
+timeout_ms = 1000
+
+[devices.hanmatek-hm310t]
+baud = 9600
+port = "/dev/cu.usbserial-1420"
+slave = 1
+timeout_ms = 400
+```
+
+The app reads each value from the table first. A value missing there, or one
+of the wrong type, comes from the older keys (`hanmatek_port`,
+`hanmatek_baud`, `hanmatek_slave`, `hanmatek_timeout_ms`, `fnirsi_port`,
+`fnirsi_timeout_ms`), else from its default, so a file without tables loads
+with all its values. On every save the app writes the tables and the older
+keys with the same values, so an older build of the app keeps working with
+the file: it reads the older keys and ignores the tables. A value an older key
+cannot hold, such as `slave = 300`, stays in the table only. Tables with
+other names, and keys in a supply's table that the app does not use, are kept
+as they are.
+
 ## Hardware tests
 
 Hardware check against a connected IPS3608 (output must be off; it nudges the

@@ -112,16 +112,16 @@ saved at the end of the frame, through `settings.toml.tmp` and a rename.
 | `rigol_measurement_slots`, `rigol_waveform_rate_hz` | the default slots, `4` | its default |
 | `hanmatek_port`, `hanmatek_baud`, `hanmatek_slave`, `hanmatek_timeout_ms` | empty, `9600`, `1`, `400` | the file does not load |
 | `fnirsi_port`, `fnirsi_timeout_ms` | empty, `1000` | its default |
-| `selected_tab`: an old name; unknown values open the first page | `Rigol` | its default |
+| `selected_tab`: an old name, `Rigol` (or `Overview`), `Hanmatek`, `Fnirsi`, `Fnb58` or `Logs`, the only values the app writes (`select`, `legacy_tab`), as a build before the device list drops the whole file on any other; unknown values open the first page | `Rigol` | its default |
 | `export_dir` | none | none |
+| `[devices.<id>]`, a table per supply: `port` and its numbers (`baud`, `slave`, `timeout_ms`); the tables of other ids are kept as read | none | the flat key, then the default |
 
-A supply instrument loads its values from the flat keys of its entry's
-`Legacy::keys` (`AppSettings::flat_value`), else its params' defaults, and
-writes them back before a save (`set_flat_value`). Unknown keys are ignored and
-dropped at the next save. The old names of `selected_tab` are `Rigol` (or
-`Overview`), `Hanmatek`, `Fnirsi`, `Fnb58` and `Logs`; a build before the device
-list drops the whole file on any other value, so the app writes only these
-(`select`, `legacy_tab`).
+A supply instrument reads each param from its table, a missing or mistyped one
+from the flat key of its entry's `Legacy::keys` (`flat_value`). Before a save,
+`sync_settings` has each active supply write its table, keeping other keys, and
+mirror each value its flat field can hold (`set_flat_value`; `slave = 300` stays
+in the table only), so a build of `20a0397` loads the file with the same values.
+Other unknown keys are ignored and dropped at the next save.
 
 ## How a supply reaches the screen: the IPS3608
 

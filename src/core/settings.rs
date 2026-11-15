@@ -3,6 +3,7 @@
 //! The settings layer is intentionally small and TOML-based so contributors can
 //! evolve the schema without introducing a database or migration framework.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,10 @@ pub struct AppSettings {
     #[serde(default = "default_selected_tab")]
     pub selected_tab: String,
     pub export_dir: Option<PathBuf>,
+    /// A table `[devices.<id>]` per supply, which its instrument reads and writes; the tables of
+    /// other ids are kept as read. Not written while empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub devices: BTreeMap<String, toml::Table>,
 }
 
 impl Default for AppSettings {
@@ -66,6 +71,7 @@ impl Default for AppSettings {
             fnirsi_timeout_ms: default_fnirsi_timeout_ms(),
             selected_tab: default_selected_tab(),
             export_dir: None,
+            devices: BTreeMap::new(),
         }
     }
 }
@@ -256,6 +262,57 @@ pub fn serialize_settings(settings: &AppSettings) -> Result<String, String> {
         .map_err(|error| format!("failed to serialize settings: {error}"))
 }
 
+/// Test builds only: the settings type of a build of `20a0397`, from before the device list, to
+/// load what this build writes. A verbatim copy of that commit's `AppSettings` and `AppTab`
+/// (`git show 20a0397:src/core/settings.rs`, `.../types.rs`); only the names differ.
+#[cfg(test)]
+pub(crate) mod frozen {
+    use std::path::PathBuf;
+
+    use serde::{Deserialize, Serialize};
+
+    use crate::devices::rigol::model::{MeasurementSlotConfig, default_measurement_slots};
+
+    fn default_rigol_waveform_rate_hz() -> u8 {
+        4
+    }
+
+    fn default_fnirsi_timeout_ms() -> u64 {
+        1000
+    }
+
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct SettingsAt20a0397 {
+        pub rigol_host: String,
+        pub rigol_port: u16,
+        pub rigol_timeout_ms: u64,
+        #[serde(default = "default_measurement_slots")]
+        pub rigol_measurement_slots: Vec<MeasurementSlotConfig>,
+        #[serde(default = "default_rigol_waveform_rate_hz")]
+        pub rigol_waveform_rate_hz: u8,
+        pub hanmatek_port: String,
+        pub hanmatek_baud: u32,
+        pub hanmatek_slave: u8,
+        pub hanmatek_timeout_ms: u64,
+        #[serde(default)]
+        pub fnirsi_port: String,
+        #[serde(default = "default_fnirsi_timeout_ms")]
+        pub fnirsi_timeout_ms: u64,
+        pub selected_tab: TabAt20a0397,
+        pub export_dir: Option<PathBuf>,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum TabAt20a0397 {
+        #[serde(alias = "Overview")]
+        Rigol,
+        Hanmatek,
+        Fnirsi,
+        Fnb58,
+        Logs,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
@@ -399,6 +456,14 @@ mod tests {
             fnirsi_timeout_ms: 800,
             selected_tab: "Fnirsi".to_string(),
             export_dir: Some("/tmp".into()),
+            devices: [(
+                "fnirsi-ips3608".to_string(),
+                r#"port = "/dev/cu.usbmodemXXXX"
+timeout_ms = 800"#
+                    .parse()
+                    .unwrap(),
+            )]
+            .into(),
         };
 
         let encoded = serialize_settings(&settings).unwrap();
@@ -631,5 +696,50 @@ name = "Profile 1"
             ["Overview", "Rigol", "Hanmatek", "Fnirsi", "Fnb58", "Logs"].contains(&tab),
             "{tab}"
         );
+    }
+
+    #[test]
+    fn the_frozen_copy_reads_selected_tab_as_a_build_of_20a0397() {
+        use super::frozen::{SettingsAt20a0397, TabAt20a0397};
+        let file = |tab: &str| {
+            format!(
+                "rigol_host = \"\"\nrigol_port = 5555\nrigol_timeout_ms = 3000\n\
+                 hanmatek_port = \"\"\nhanmatek_baud = 9600\nhanmatek_slave = 1\n\
+                 hanmatek_timeout_ms = 400\nselected_tab = \"{tab}\"\n"
+            )
+        };
+        let load = |tab: &str| toml::from_str::<SettingsAt20a0397>(&file(tab));
+        for (name, tab) in [
+            ("Rigol", TabAt20a0397::Rigol),
+            ("Overview", TabAt20a0397::Rigol),
+            ("Hanmatek", TabAt20a0397::Hanmatek),
+            ("Fnirsi", TabAt20a0397::Fnirsi),
+            ("Fnb58", TabAt20a0397::Fnb58),
+            ("Logs", TabAt20a0397::Logs),
+        ] {
+            assert_eq!(load(name).unwrap().selected_tab, tab, "{name}");
+        }
+        // Such a build drops the whole file on any other value.
+        for name in ["fnirsi-ips3608", "logs", ""] {
+            assert!(load(name).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn device_tables_come_after_the_flat_keys_and_none_is_written_without_one() {
+        let text = serialize_settings(&AppSettings::default()).unwrap();
+        assert!(!text.contains("devices"), "{text}");
+        assert!(deserialize_settings(&text).unwrap().devices.is_empty());
+
+        let mut settings = AppSettings::default();
+        let table: toml::Table = "port = \"/dev/cu.x\"\nbaud = 9600\n".parse().unwrap();
+        settings
+            .devices
+            .insert("hanmatek-hm310t".to_string(), table);
+        let text = serialize_settings(&settings).unwrap();
+        let header = text.find("\n[devices.hanmatek-hm310t]\n").expect(&text);
+        assert!(text.find("hanmatek_port = ").unwrap() < header, "{text}");
+        assert!(text.find("selected_tab = ").unwrap() < header, "{text}");
+        assert_eq!(deserialize_settings(&text).unwrap(), settings);
     }
 }
