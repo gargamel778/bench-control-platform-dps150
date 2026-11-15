@@ -8,6 +8,7 @@ pub mod fnb58;
 pub mod fnirsi;
 pub mod hanmatek;
 pub mod rigol;
+pub mod sim_psu;
 
 /// How far a device is known to work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +124,7 @@ static DEVICES: &[DeviceEntry] = &[
     fnirsi::ENTRY,
     hanmatek::ENTRY,
     rigol::ENTRY,
+    sim_psu::ENTRY,
 ];
 
 /// Every device the app knows, in the order of the ids.
