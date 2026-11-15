@@ -5,6 +5,14 @@
 
 - The version is 0.7.0, was 0.6.0.
 
+### Merge requests for an instrument
+
+- The guides say that the project is on its way to 1.0 and that a merge
+  request for an instrument makes sense from 1.0 on, since until then the
+  code an instrument builds on changes with every step. Until then an
+  instrument request as an issue is welcome (`README.md`, `CONTRIBUTING.md`,
+  the `Instrument-request` issue template).
+
 ### The simulated supply sim-psu
 
 - `sim-psu` is a power supply in memory, with no instrument and no port:

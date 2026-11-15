@@ -17,6 +17,7 @@
 - [ ] Yes
 - [ ] No
 
-If you already have code for this instrument, it is welcome as a merge request, also when it is not finished.
+If you already have code for this instrument, it is welcome as a merge request from 1.0 on, also when it is not finished.
+Until then, this issue is the way.
 
 /label ~"device wanted"

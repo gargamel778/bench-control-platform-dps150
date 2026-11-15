@@ -58,9 +58,13 @@ guide for them. Until then:
   supply, the tests it gets for free and the files another kind needs, and
   above them what to reuse before you write.
 
-Please send your instrument back as a merge request, also when it is not
-finished: it is welcome as `experimental`, and nobody has to integrate it a
-second time.
+The project is on its way to 1.0; the steps are on its
+[roadmap](https://benchcontrolplatform.com/roadmap/). Until then the code an
+instrument builds on changes with every step, so a merge request for an
+instrument makes sense from 1.0 on. Before that, an instrument request as
+[an issue](CONTRIBUTING.md#issues) is welcome. From 1.0 on, please send your
+instrument back as a merge request, also when it is not finished: it is
+welcome as `experimental`, and nobody has to integrate it a second time.
 
 Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
 

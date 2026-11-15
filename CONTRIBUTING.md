@@ -5,10 +5,18 @@ oscilloscope, power supplies and a USB meter.
 
 ## Please send your instrument back
 
-If you integrate an instrument, in a fork or just for yourself, please send
-it as a merge request, also when it is not finished. An unfinished device is
-welcome as `experimental`, and nobody has to integrate the same instrument a
-second time. The license does not require this; we ask for it.
+The project is on its way to 1.0; the
+[README](README.md#add-your-instrument) links its roadmap. Until then the
+code an instrument builds on changes with every step, so a merge request for
+an instrument makes sense from 1.0 on. Before that, an instrument request is
+welcome as an issue, with the `Instrument-request` template under
+[Issues](#issues).
+
+From 1.0 on, if you integrate an instrument, in a fork or just for yourself,
+please send it as a merge request, also when it is not finished. An
+unfinished device is welcome as `experimental`, and nobody has to integrate
+the same instrument a second time. The license does not require this; we ask
+for it.
 
 ## Before a merge request
 
