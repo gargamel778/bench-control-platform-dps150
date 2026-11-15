@@ -14,7 +14,7 @@ points) and creates `BenchControlApp`. The rest lives in seven folders.
 | `src/devices/<device>/` | `rigol`, `hanmatek`, `fnirsi` (the IPS3608) and `fnb58`, each with `mod.rs` (its `ENTRY`), `model.rs` (snapshots and values) and `driver.rs` (the instrument's operations); the scope and the meter also have `runtime.rs` (their worker thread), the FNB58 `recorder.rs` (the CSV recording); the two supplies have `supply.rs` (`INFO`, `connect` and the driver behind the supply contract; the HM310T's `Hm310tSupply` keeps model, buzzer and presets between full reads) and `demo.rs` (their `SupplyDemo`) |
 | `src/kinds/` | `supply/`: the supply kind: the contract `SupplyDriver`, `SupplyInfo`, `SupplyData` (`mod.rs`, with the shared types of `model.rs`), `worker.rs`, the one worker of every supply (`SupplyHandle`), and `demo.rs` (`SupplyDemo`, `history`) |
 | `src/app/` | `mod.rs`: the shell `BenchControlApp` (`active`: the entries with a tab; `selected`: the page, changed by `select`; `instruments`: one per active supply, in tab order), the scope's and the meter's state and commands, the event draining, the settings save. `instrument.rs`: the `Instrument` trait and the `Shell` the shell lends to each call (the log, the settings' changed flag, the keys pause, demo mode). `supply.rs`: `SupplyInstrument`, a supply's handle, data, history, page state and connection values. `demo.rs`: the demo data of the scope and the meter. `capture.rs`: `DevOptions` from the `BCP_` variables, and the window capture. `consoles.rs`: scope values for the oscilloscope page |
-| `src/ui/console/` | The pages (`scope/`, `supply/`, `meter/`, `logs.rs`; `mod.rs` picks the one of the selected entry's `Kind`), `tab_bar.rs` (a tab per active device), `status_bar.rs`, the controls (`controls.rs`), small shared pieces (`widgets.rs`), the theme (`theme.rs`) and helpers (`format.rs`, `axis.rs`, `arming.rs`, `plotting.rs`). `testing.rs` drives the app without a window, in test builds only |
+| `src/ui/console/` | The pages (`scope/`, `supply/`, `meter/`, `logs.rs`; `mod.rs` picks the one of the selected entry's `Kind`, a supply's through its instrument's `show`), `tab_bar.rs` (a tab per active device), `status_bar.rs`, the controls (`controls.rs`), small shared pieces (`widgets.rs`), the theme (`theme.rs`) and helpers (`format.rs`, `axis.rs`, `arming.rs`, `plotting.rs`). `testing.rs` drives the app without a window, in test builds only |
 | `src/core/` | `settings.rs`: the settings file. `logging.rs`: `LogStore`, the entries of the Logs page and the status bar. `types.rs`: `AppTab` (`Device(id)` or `Logs`), `ConnectionState` |
 
 The drivers are `Dho900` (Rigol) over `ScpiClient`, `HanmatekHm310t<T:
@@ -43,9 +43,9 @@ The two runtimes also take `egui::Context`, for repaints. The leaks that remain:
 - `core/settings.rs` imports `devices::rigol::model` (measurement slots).
 - `app` and `ui` import each other: `app/mod.rs` holds the pages'
   `ConsoleState`, takes the style from `ui::console::theme` and calls
-  `ui::console::show`; `app/supply.rs` takes `SupplyUi`, `pending`, `values`
-  and `trend` from `ui/console/supply/` and `supply_summary` from the tab bar;
-  `app/demo.rs` takes the scope page's `InspectorTab`.
+  `ui::console::show`; `app/supply.rs` takes `show`, `SupplyUi`, `pending`,
+  `values` and `trend` from `ui/console/supply/` and `supply_summary` from the
+  tab bar; `app/demo.rs` takes the scope page's `InspectorTab`.
 - The FNB58 page takes `HidDeviceSummary` from `transport::hid` and the
   meter's USB IDs from `devices::fnb58::driver`.
 
@@ -131,10 +131,13 @@ supply a `SupplyInstrument` (`src/app/supply.rs`, no device named there) that
 loads its settings and spawns a `SupplyHandle` with its `connect`. The worker
 polls the driver (the `0xFF` state dump) and sends `SupplyEvent::DataUpdated`;
 the instrument's `drain` keeps it in `data` and `history` and logs under the id
-`fnirsi-ips3608` through the `Shell`. The page reads it with `app.supply(id)`
-(bridge: `SupplyKind::from_id`), rows labelled by `fnirsi::INFO`; a click goes
-to the instrument's `act`, which sends a `SupplyCommand`. This command lists
-other files that name it; the table adds two module lines:
+`fnirsi-ips3608` through the `Shell`. `ui::console::show` calls its `show`,
+which draws `supply::show(inst, shell, ctx)`; the page asks the contract, never
+the name (a test scans for names): `fnirsi::INFO` gives the field specs, the
+readout decimals, the CV and CC lamps (`has_regulation`), energy and charge
+(`has_totals`), rows, connection params, hint and note; `data` the values. A
+click goes to the instrument's `act`, which sends a `SupplyCommand`. This
+command lists other files that name it; the table adds two module lines:
 
 ```bash
 rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src | rg -v '^src/(devices/fnirsi/|protocol/fnirsi\.rs)' | sort
@@ -144,7 +147,4 @@ rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src |
 |---|---|
 | `src/core/settings.rs` | the keys `fnirsi_port` and `fnirsi_timeout_ms`, by name in `flat_value` and `set_flat_value` |
 | `src/devices/mod.rs`, `src/protocol/mod.rs` | `pub mod fnirsi;`; in devices also `fnirsi::ENTRY` in the list and its id in `STARTER` |
-| `src/ui/console/supply/kind.rs` | `SupplyKind::Fnirsi`, the page's bridge to its id and `INFO` |
-| `src/ui/console/supply/readouts.rs`, `side.rs`, `header.rs` | the CV and CC lamps and the third voltage decimal; the timeout field and the hint below the buttons; the header without data |
-| `src/ui/console/supply/mod.rs` | the module comment, and tests |
-| `src/app/{capture,demo,mod,supply}.rs`, `src/ui/console/{tab_bar,testing}.rs`, `src/ui/console/supply/trend.rs` | tests only; `testing.rs`: the test bench's id |
+| `src/app/{capture,demo,mod,supply}.rs`, `src/ui/console/{tab_bar,testing}.rs`, `src/ui/console/supply/{header,mod,side,trend,values}.rs` | tests only; `testing.rs`: the test bench's id |

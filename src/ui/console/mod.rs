@@ -21,7 +21,6 @@ pub mod widgets;
 use eframe::egui::{self, Context};
 
 use crate::app::BenchControlApp;
-use supply::kind::SupplyKind;
 
 /// Frames after a Tab press in which the oscilloscope shortcuts are skipped,
 /// besides the frame of the press. egui hands the focus to the next widget
@@ -70,7 +69,8 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
         scope::show(app, ctx);
     } else if entry.kind.is_meter() {
         meter::show(app, ctx);
-    } else if let Some(kind) = SupplyKind::from_id(entry.id) {
-        supply::show(app, ctx, kind);
+    } else {
+        // A device with an instrument draws its own page (a supply: `supply::show`).
+        app.with_instrument(entry.id, |instrument, shell| instrument.show(shell, ctx));
     }
 }

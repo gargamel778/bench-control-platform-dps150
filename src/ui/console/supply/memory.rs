@@ -1,6 +1,7 @@
-//! The memory strip of a supply page: six tiles M1 to M6 with the stored voltage and current. A
-//! click on a tile recalls it, two separate clicks while the output is on (deviations 6 and 29);
-//! the store button of a tile writes the reported setpoints into it (deviation 7).
+//! The memory strip of a supply page: a tile M1, M2, ... per preset slot of the supply, on a grid
+//! of `MAX_SLOTS`, with the stored voltage and current. A click on a tile recalls it, two separate
+//! clicks while the output is on (deviations 6 and 29); the store button of a tile writes the
+//! reported setpoints into it (deviation 7).
 
 use eframe::egui::{
     Align, CornerRadius, CursorIcon, Layout, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2,
@@ -8,10 +9,10 @@ use eframe::egui::{
 };
 use egui_material_icons::icons::ICON_SAVE;
 
-use super::kind::SupplyKind;
-use super::{NOT_CONNECTED, act, inst, ui_of};
-use crate::app::BenchControlApp;
-use crate::kinds::supply::{SupplyAction, SupplyField};
+use super::NOT_CONNECTED;
+use crate::app::instrument::Shell;
+use crate::app::supply::SupplyInstrument;
+use crate::kinds::supply::{MAX_SLOTS, SupplyAction, SupplyField};
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_SEMIBOLD, palette};
@@ -52,7 +53,7 @@ pub fn still_armed(armed: Option<(usize, f64)>, now: f64) -> Option<(usize, f64)
     armed.filter(|&(_, at)| arming::still_armed(Some(at), now).is_some())
 }
 
-/// What a click on tile `slot` (0 to 5) at `now` does: the new armed tile, and whether to recall.
+/// What a click on tile `slot` (counted from 0) at `now` does: the new armed tile, and whether to recall.
 /// While the output is on the tile follows `arming::arm_click`, and the arming of another tile
 /// counts as none: a click less than 0.5 s after the previous click on that tile does not recall
 /// (deviations 6 and 36); it re-arms the tile at `now`, so the 3 s count from it.
@@ -83,7 +84,7 @@ pub fn counts_as_on(reported_on: bool, switched_on: Option<f64>, now: f64) -> bo
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tile {
-    /// "M1" to "M6".
+    /// "M1", "M2", ...
     pub name: String,
     pub lines: [String; 2],
     pub outlined: bool,
@@ -103,18 +104,17 @@ fn amps(value: f64) -> String {
     format!("{value:.3} A")
 }
 
-/// Six tiles; without data their lines are "--".
-pub fn tiles(app: &BenchControlApp, kind: SupplyKind, now: f64) -> Vec<Tile> {
-    let supply = inst(app, kind);
+/// One tile per preset slot of the supply; without data their lines are "--".
+pub(crate) fn tiles(supply: &SupplyInstrument, now: f64) -> Vec<Tile> {
     let data = supply.data.as_ref();
     let live = supply.live();
     let state = &supply.ui;
     let armed = still_armed(state.armed, now).map(|(slot, _)| slot);
     let on = data.is_some_and(|data| counts_as_on(data.output_on, state.switched_on, now));
-    (0..6)
+    (0..supply.info().slots.min(MAX_SLOTS))
         .map(|slot| {
             let name = format!("M{}", slot + 1);
-            let preset = data.map(|data| data.presets[slot]);
+            let preset = data.and_then(|data| data.presets.get(slot).copied());
             let set = data.map(|data| {
                 (
                     data.value(SupplyField::Voltage),
@@ -165,18 +165,18 @@ pub fn tiles(app: &BenchControlApp, kind: SupplyKind, now: f64) -> Vec<Tile> {
         .collect()
 }
 
-/// The strip in `ui.max_rect()`: the section label, then six tiles of one width. A tile is
-/// `supply.memory.<n>`, its store button `supply.memory.<n>.store`.
-pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
+/// The strip in `ui.max_rect()`: the section label, then the tiles, each one of `MAX_SLOTS` of one
+/// width from the left. A tile is `supply.memory.<n>`, its store button `supply.memory.<n>.store`.
+pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
     let area = ui.max_rect();
     let now = ui.input(|input| input.time);
-    let state = ui_of(app, kind);
+    let state = &mut inst.ui;
     state.armed = still_armed(state.armed, now);
     if let Some((_, at)) = state.armed {
         ui.ctx()
             .request_repaint_after(arming::repaint_after_end(at, now));
     }
-    let live = inst(app, kind).live();
+    let live = inst.live();
 
     let row = Rect::from_x_y_ranges(
         area.left() + PAD_X..=area.right() - PAD_X,
@@ -192,10 +192,11 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
     controls::section_label(&mut child, "Memory");
 
     let left = label.right() + LABEL_GAP;
-    let width = ((row.right() - left - 5.0 * TILE_GAP) / 6.0).max(0.0);
+    let grid = MAX_SLOTS as f32;
+    let width = ((row.right() - left - (grid - 1.0) * TILE_GAP) / grid).max(0.0);
     let mut recalled = None;
     let mut stored = None;
-    for (slot, tile) in tiles(app, kind, now).iter().enumerate() {
+    for (slot, tile) in tiles(inst, now).iter().enumerate() {
         let x = left + slot as f32 * (width + TILE_GAP);
         let rect = Rect::from_min_size(pos2(x, row.top()), vec2(width, TILE_HEIGHT));
         let (tile_clicked, store_clicked) = draw_tile(ui, rect, slot, tile, live);
@@ -209,10 +210,10 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
         return;
     }
     if let Some(slot) = stored {
-        act(app, kind, SupplyAction::Store(slot as u8));
+        inst.act(shell, SupplyAction::Store(slot as u8));
     }
     if let Some(slot) = recalled {
-        click_tile(app, kind, slot, now);
+        click_tile(inst, shell, slot, now);
         ui.ctx().request_repaint();
     }
 }
@@ -220,11 +221,11 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
 /// A click on tile `slot` of a live supply: arms it or recalls it (`recall_click`). A recall
 /// drops the pending Set and Limit, `Edited` or `Sent`, without a warning, closes their text field
 /// and ends them as the active field (deviations 5 and 37); OVP, OCP and OPP stay.
-fn click_tile(app: &mut BenchControlApp, kind: SupplyKind, slot: usize, now: f64) {
-    let Some(output_on) = inst(app, kind).data.as_ref().map(|data| data.output_on) else {
+fn click_tile(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, slot: usize, now: f64) {
+    let Some(output_on) = inst.data.as_ref().map(|data| data.output_on) else {
         return;
     };
-    let state = ui_of(app, kind);
+    let state = &mut inst.ui;
     let on = counts_as_on(output_on, state.switched_on, now);
     let (armed, recall) = recall_click(state.armed, slot, now, on);
     state.armed = armed;
@@ -241,7 +242,7 @@ fn click_tile(app: &mut BenchControlApp, kind: SupplyKind, slot: usize, now: f64
             state.active = None;
         }
     }
-    act(app, kind, SupplyAction::Recall(slot as u8));
+    inst.act(shell, SupplyAction::Recall(slot as u8));
 }
 
 /// One tile in `rect`. Its click area is registered before the store button, so that the button,
@@ -366,8 +367,7 @@ mod tests {
     use crate::ui::console::supply::setpoint::row_model;
     use crate::ui::console::supply::tests::{pending, warnings};
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, kind_of, supply_benches,
-        supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, supply_benches, supply_ids,
     };
 
     fn now(bench: &Bench) -> f64 {
@@ -449,13 +449,12 @@ mod tests {
     #[test]
     fn with_the_output_on_a_tile_needs_two_separate_clicks() {
         for id in supply_ids() {
-            let kind = kind_of(id);
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]); // the demo output is on
             bench.click("supply.memory.3");
             bench.click("supply.memory.3"); // 0.05 s later: a double click
             assert_eq!(bench.sent_to(id), Vec::<String>::new());
             let now = bench.ctx().input(|input| input.time);
-            let tile = &tiles(&bench.app, kind, now)[2];
+            let tile = &tiles(bench.inst(id), now)[2];
             assert!(tile.armed);
             assert_eq!(
                 tile.lines,
@@ -465,15 +464,19 @@ mod tests {
             bench.click("supply.memory.3");
             assert_eq!(bench.sent_to(id), ["RecallPreset(2)"]);
 
-            // The arming ends after 3 s, and a click on another tile moves it.
+            // The arming ends after 3 s, and a click on another tile, the last one, moves it.
+            let last = bench.inst(id).info().slots;
             bench.wait(1.0);
             bench.click("supply.memory.1");
             bench.wait(3.1);
             bench.click("supply.memory.1");
             bench.wait(1.0);
-            bench.click("supply.memory.5");
+            bench.click(&format!("supply.memory.{last}"));
             assert_eq!(bench.sent_to(id), Vec::<String>::new());
-            assert_eq!(bench.inst(id).ui.armed.map(|(slot, _)| slot), Some(4));
+            assert_eq!(
+                bench.inst(id).ui.armed.map(|(slot, _)| slot),
+                Some(last - 1)
+            );
         }
     }
 
@@ -547,7 +550,7 @@ mod tests {
     #[test]
     fn tiles_show_the_stored_values_and_outline_the_one_in_use() {
         let hm = Bench::supply(HM, [1440.0, 900.0], &[]);
-        let hm_tiles = tiles(&hm.app, kind_of(HM), now(&hm));
+        let hm_tiles = tiles(hm.inst(HM), now(&hm));
         assert_eq!(lines(&hm_tiles[3]), ["12.00 V", "2.000 A"]);
         let outlined: Vec<usize> = (0..6).filter(|&slot| hm_tiles[slot].outlined).collect();
         assert_eq!(outlined, [3]);
@@ -556,7 +559,7 @@ mod tests {
         assert!(hm_tiles.iter().all(|tile| !tile.armed));
 
         let ips = Bench::supply(IPS, [1440.0, 900.0], &[]);
-        let ips_tiles = tiles(&ips.app, kind_of(IPS), now(&ips));
+        let ips_tiles = tiles(ips.inst(IPS), now(&ips));
         assert_eq!(lines(&ips_tiles[1]), ["5.00 V", "1.200 A"]);
         let outlined: Vec<usize> = (0..6).filter(|&slot| ips_tiles[slot].outlined).collect();
         assert_eq!(outlined, [1]);
@@ -564,9 +567,8 @@ mod tests {
         assert_eq!(names, ["M1", "M2", "M3", "M4", "M5", "M6"]);
 
         for id in REAL_SUPPLIES {
-            let kind = kind_of(id);
             let off = Bench::supply(id, [1440.0, 900.0], &[DemoState::SupplyOff]);
-            let off_tiles = tiles(&off.app, kind, now(&off));
+            let off_tiles = tiles(off.inst(id), now(&off));
             assert!(off_tiles.iter().all(|tile| !tile.outlined), "{id}");
             let expected = match id {
                 HM => ["12.00 V", "2.000 A"],
@@ -580,21 +582,21 @@ mod tests {
             }
 
             let mixed = Bench::supply_mixed(id, [1440.0, 900.0]);
-            for tile in tiles(&mixed.app, kind, now(&mixed)) {
+            for tile in tiles(mixed.inst(id), now(&mixed)) {
                 assert_eq!(lines(&tile), ["--", "--"], "{id}");
                 assert!(!tile.outlined, "{id}");
             }
         }
 
         let mut hm = Bench::supply(HM, [1440.0, 900.0], &[]);
-        let tile = &tiles(&hm.app, kind_of(HM), now(&hm))[2];
+        let tile = &tiles(hm.inst(HM), now(&hm))[2];
         assert_eq!(
             tile.tip,
             "Recall M3: 9.00 V, 1.000 A (output is on: click twice)"
         );
         assert_eq!(tile.store_tip, "Store 12.00 V, 2.000 A in M3");
         hm.report_output(HM, false);
-        let tile = &tiles(&hm.app, kind_of(HM), now(&hm))[2];
+        let tile = &tiles(hm.inst(HM), now(&hm))[2];
         assert_eq!(tile.tip, "Recall M3: 9.00 V, 1.000 A");
     }
 
@@ -653,14 +655,15 @@ mod tests {
     #[test]
     fn a_recall_ends_the_set_and_limit_row_and_enter_sends_nothing_after_it() {
         for id in supply_ids() {
-            let kind = kind_of(id);
             // Through the page: OVP stepped, Limit sent, Set stepped last (the active field).
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.report_output(id, false);
             bench.frame();
             bench.click_part("supply.set.ovp", "plus");
             let at = now(&bench);
-            send_typed(&mut bench.app, kind, SupplyField::Current, 0.5, at);
+            bench.with_supply(id, |inst, shell| {
+                send_typed(inst, shell, SupplyField::Current, 0.5, at)
+            });
             bench.wait(1.0);
             bench.click_part("supply.set.voltage", "plus");
             assert_eq!(active(&bench, id), Some(SupplyField::Voltage), "{id}");
@@ -703,7 +706,7 @@ mod tests {
                 );
                 assert_eq!(state.active, Some(field), "{what}");
                 let at = now(&bench);
-                click_tile(&mut bench.app, kind, 0, at);
+                bench.with_supply(id, |inst, shell| click_tile(inst, shell, 0, at));
                 assert_eq!(bench.sent_to(id), ["RecallPreset(0)"], "{what}");
                 let state = &bench.inst(id).ui;
                 assert!(state.edit.is_none(), "{what}");
@@ -720,14 +723,19 @@ mod tests {
     #[test]
     fn a_recall_drops_sent_set_and_limit_without_a_warning() {
         for id in supply_ids() {
-            let kind = kind_of(id);
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.report_output(id, false);
             bench.frame();
             let at = now(&bench);
-            send_typed(&mut bench.app, kind, SupplyField::Voltage, 3.3, at);
-            send_typed(&mut bench.app, kind, SupplyField::Current, 0.5, at);
-            send_typed(&mut bench.app, kind, SupplyField::Ovp, 13.3, at);
+            bench.with_supply(id, |inst, shell| {
+                send_typed(inst, shell, SupplyField::Voltage, 3.3, at)
+            });
+            bench.with_supply(id, |inst, shell| {
+                send_typed(inst, shell, SupplyField::Current, 0.5, at)
+            });
+            bench.with_supply(id, |inst, shell| {
+                send_typed(inst, shell, SupplyField::Ovp, 13.3, at)
+            });
             assert_eq!(
                 bench.sent_to(id),
                 ["SetVoltage(3.3)", "SetCurrent(0.5)", "SetOvp(13.3)"],
@@ -737,7 +745,7 @@ mod tests {
             assert_eq!(bench.sent_to(id), ["RecallPreset(0)"], "{id}");
             for field in [SupplyField::Voltage, SupplyField::Current] {
                 assert_eq!(pending(&bench, id, field), None, "{id} {field:?}");
-                let row = row_model(&bench.app, kind, field);
+                let row = row_model(bench.inst(id), field);
                 assert!(!row.amber, "{id} {field:?}");
             }
             assert!(
@@ -760,7 +768,6 @@ mod tests {
     #[test]
     fn losing_the_connection_disarms_the_tile() {
         for id in supply_ids() {
-            let kind = kind_of(id);
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click("supply.memory.3");
             assert_eq!(armed(&bench, id).map(|(slot, _)| slot), Some(2), "{id}");
@@ -778,7 +785,7 @@ mod tests {
             assert!(armed(&bench, id).is_some(), "{id}");
             bench.app.selected = AppTab::Logs;
             bench.frame();
-            bench.app.selected = kind.tab();
+            bench.app.selected = AppTab::Device(id);
             bench.frame();
             assert_eq!(armed(&bench, id), None, "{id}");
         }
@@ -787,17 +794,24 @@ mod tests {
     #[test]
     fn the_memory_strip_fits_at_every_size_and_scale() {
         let region = "supply.region.memory";
-        let names: Vec<String> = (1..=6).map(|n| format!("supply.memory.{n}")).collect();
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
         for states in [
             &[][..],
             &[DemoState::SupplyWide][..],
             &[DemoState::SupplyArmed][..],
             &[DemoState::SupplyOff][..],
         ] {
-            for (label, _, mut bench) in supply_benches(states) {
+            for (label, id, mut bench) in supply_benches(states) {
                 let what = format!("{label} {states:?}");
+                // A tile per slot of the supply.
+                let slots = bench.inst(id).info().slots;
+                let names: Vec<String> =
+                    (1..=slots).map(|n| format!("supply.memory.{n}")).collect();
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 assert_region_fits(&mut bench, region, &names, &what);
+                assert!(
+                    !bench.shown(&format!("supply.memory.{}", slots + 1)),
+                    "{what}"
+                );
                 let width = bench.rect(names[0]).width();
                 for name in &names {
                     let tile = bench.rect(name);

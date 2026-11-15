@@ -7,9 +7,7 @@ use std::collections::VecDeque;
 
 use eframe::egui::{Align, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2};
 
-use super::kind::SupplyKind;
-use super::{inst, ui_of};
-use crate::app::BenchControlApp;
+use crate::app::supply::SupplyInstrument;
 use crate::kinds::supply::{SupplyField, SupplySample};
 use crate::ui::console::axis;
 pub use crate::ui::console::axis::Axis;
@@ -236,9 +234,9 @@ const LEGEND_GAP: f32 = 14.0;
 
 /// The trend in `ui.max_rect()`: a header row with the label, the mode and window controls and
 /// the legend, under it the plot box `supply.trend.plot`.
-pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
+pub(crate) fn show(inst: &mut SupplyInstrument, ui: &mut Ui) {
     let area = ui.max_rect();
-    let state = ui_of(app, kind);
+    let state = &inst.ui;
     let (mode, window) = (state.trend, state.window);
 
     let header = Rect::from_x_y_ranges(
@@ -278,7 +276,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
         controls::segmented(&mut row, "supply.trend.window", &segments, selected, true);
     let controls_right = row.min_rect().right();
 
-    let state = ui_of(app, kind);
+    let state = &mut inst.ui;
     match picked_mode {
         Some(0) => state.trend = TrendMode::VoltsAmps,
         Some(_) => state.trend = TrendMode::Power,
@@ -304,12 +302,11 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
         pos2(plot_box.left() + LABELS_LEFT, plot_box.top() + LABELS_TOP),
         pos2(plot_box.right() - right, plot_box.bottom() - LABELS_BOTTOM),
     );
-    let supply = inst(app, kind);
-    let limit = supply
+    let limit = inst
         .data
         .as_ref()
         .map(|data| data.value(SupplyField::Current));
-    let scene = scene(&supply.history, mode, window, limit, plot);
+    let scene = scene(&inst.history, mode, window, limit, plot);
     paint(ui, plot_box, plot, &scene, mode, window);
 }
 

@@ -98,11 +98,13 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 - `src/ui/console/format.rs`: number formats and `parse_value` for typed values.
   `src/ui/console/axis.rs`: value axes of trends; `src/ui/console/plotting.rs`: the trend plots.
 - `src/ui/console/arming.rs`: the click hold and the two-click arming of an action without undo.
-- The supply page: `supply::show(app, ctx, kind)` serves every `SupplyKind` (the bridge to its id,
-  `supply/kind.rs`); its `SupplyInstrument` (`app.supply(id)`) holds the state and sends a command
-  per `SupplyAction`; its `SupplyDriver` runs on `SupplyHandle`.
+- The supply page: `supply::show(inst, shell, ctx)` serves every supply of the list; what it shows
+  comes from `SupplyInfo` and `SupplyData`. Its `SupplyInstrument` holds the state, draws the page
+  (`Instrument::show`) and sends a command per `SupplyAction`; its `SupplyDriver` runs on
+  `SupplyHandle`.
 - `src/ui/console/testing.rs`: `Bench` runs the whole app on a page without a window; a test clicks
-  a control by its name and reads what went to a worker.
+  a control by its name and reads what went to a worker. `Bench::with_extra(&TEST_PSU, ..)` adds a
+  made-up supply without a port.
 
 ## You want to add a device
 
@@ -119,18 +121,13 @@ rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src |
 |---|---|
 | `src/core/settings.rs` | the keys `fnirsi_port` and `fnirsi_timeout_ms`, by name in `flat_value` and `set_flat_value` |
 | `src/devices/mod.rs`, `src/protocol/mod.rs` | `pub mod fnirsi;`; in devices also `fnirsi::ENTRY` in the list and its id in `STARTER` |
-| `src/ui/console/supply/kind.rs` | `SupplyKind::Fnirsi`, the page's bridge to its id and `INFO` |
-| `src/ui/console/supply/readouts.rs` | the CV and CC lamps, the third voltage decimal |
-| `src/ui/console/supply/side.rs` | the timeout field, the hint below the buttons |
-| `src/ui/console/supply/header.rs` | the header without data |
-| `src/ui/console/supply/mod.rs` | the module comment, and tests |
 | `src/ui/console/testing.rs` | the test bench's id (test builds) |
-| `src/app/{capture,demo,mod,supply}.rs`, `src/ui/console/tab_bar.rs`, `src/ui/console/supply/trend.rs` | tests only |
+| `src/app/{capture,demo,mod,supply}.rs`, `src/ui/console/tab_bar.rs`, `src/ui/console/supply/{header,mod,side,trend,values}.rs` | tests only |
 
 A device of another kind also needs a `Kind` and a page of its own: `src/ui/console/mod.rs` picks
-the page by the selected entry's `Kind`. Then the docs: its row in the README table, its page in
-`docs/devices/`, the manual and `CHANGELOG.md`. The rules for devices are in
-[CONTRIBUTING.md](CONTRIBUTING.md#devices).
+the page by the selected entry's `Kind` (a supply's instrument draws its own). Then the docs: its
+row in the README table, its page in `docs/devices/`, the manual and `CHANGELOG.md`. The rules for
+devices are in [CONTRIBUTING.md](CONTRIBUTING.md#devices).
 
 ## Definition of done
 - The four checks pass.

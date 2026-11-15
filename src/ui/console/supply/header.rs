@@ -3,10 +3,10 @@
 
 use eframe::egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
-use super::kind::SupplyKind;
 use super::values::plain;
-use super::{NOT_CONNECTED, act, connect_or_disconnect, inst, paint_from};
-use crate::app::BenchControlApp;
+use super::{NOT_CONNECTED, connect_or_disconnect, paint_from};
+use crate::app::instrument::Shell;
+use crate::app::supply::SupplyInstrument;
 use crate::core::types::ConnectionState;
 use crate::kinds::supply::{Regulation, SupplyAction};
 use crate::ui::console::controls::{self, Look, tip};
@@ -25,7 +25,6 @@ const REFRESH_WIDTH: f32 = 70.0;
 const CONNECT_WIDTH: f32 = 92.0;
 const BUTTON_GAP: f32 = 8.0;
 
-const PROVISIONAL: &str = "HM310T: OPP and protection decoding are provisional";
 /// The connection state's text while disconnected.
 const STATE_DISCONNECTED: &str = "Not connected";
 
@@ -33,38 +32,38 @@ const STATE_DISCONNECTED: &str = "Not connected";
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeaderModel {
     pub name: &'static str,
-    /// "Hanmatek, 30 V / 10 A"; "FNIRSI, 36 V / 8 A" with what the supply reports, "FNIRSI" before it did.
+    /// The maker and the limits, "Maker, 30 V / 10 A": those the supply reports, else the driver's.
+    /// The maker alone for a supply that reports its own limits and has not reported yet.
     pub sub: String,
     pub dot: Dot,
     /// "Connected", "Connecting...", "Not connected", "Error".
     pub state: &'static str,
     /// The saved port while connected; the error text after a failure; else empty.
     pub detail: String,
-    /// IPS3608 with data: CV (`Ok`), "CC, current limited" (`Warn`), "mode 7" (`Neutral`).
+    /// With data that has a regulation mode: CV (`Ok`), "CC, current limited" (`Warn`), "mode 7"
+    /// (`Neutral`).
     pub mode: Option<Chip>,
     /// With data: "Protection OK" (`Ok`) or the trip labels joined with " | " (`Bad`).
     pub protection: Option<Chip>,
-    /// Deviation 23; HM310T only.
-    pub provisional: Option<&'static str>,
+    /// The supply's note (deviation 23): the hover text of the protection chips and the OPP label.
+    pub note: Option<&'static str>,
     pub refresh_enabled: bool,
     pub connect_label: &'static str,
     pub connect_enabled: bool,
 }
 
-pub fn model(app: &BenchControlApp, kind: SupplyKind) -> HeaderModel {
-    let supply = inst(app, kind);
+pub(crate) fn model(supply: &SupplyInstrument) -> HeaderModel {
+    let (entry, info) = (supply.entry, supply.info());
     let connection = &supply.connection;
     let connected = *connection == ConnectionState::Connected;
     let data = supply.data.clone();
-    let sub = match (kind, &data) {
-        (SupplyKind::Fnirsi, None) => kind.maker().to_string(),
-        (_, data) => {
-            let limits = data
-                .as_ref()
-                .map_or(supply.info().limits, |data| data.limits);
+    let sub = match &data {
+        None if info.limits_reported => entry.maker.to_string(),
+        data => {
+            let limits = data.as_ref().map_or(info.limits, |data| data.limits);
             format!(
                 "{}, {} V / {} A",
-                kind.maker(),
+                entry.maker,
                 plain(limits.voltage, 2),
                 plain(limits.current, 2)
             )
@@ -94,14 +93,14 @@ pub fn model(app: &BenchControlApp, kind: SupplyKind) -> HeaderModel {
         }
     });
     HeaderModel {
-        name: kind.name(),
+        name: entry.name,
         sub,
         dot,
         state,
         detail,
         mode,
         protection,
-        provisional: (kind == SupplyKind::Hanmatek).then_some(PROVISIONAL),
+        note: info.note,
         refresh_enabled: connected,
         connect_label: if connected { "Disconnect" } else { "Connect" },
         connect_enabled: *connection != ConnectionState::Connecting,
@@ -117,8 +116,8 @@ fn chip(text: &str, kind: ChipKind) -> Chip {
 
 /// The header in `ui.max_rect()`: from the left name, maker and limits, the connection box and the
 /// chips; at the right Refresh and Connect / Disconnect.
-pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
-    let model = model(app, kind);
+pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
+    let model = model(inst);
     let p = palette();
     let area = ui.max_rect();
     let column =
@@ -176,11 +175,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
         x = rect.right();
     }
     let protection = controls::id("supply.header.protection");
-    tip(
-        ui,
-        &[protection],
-        model.protection.as_ref().and(model.provisional),
-    );
+    tip(ui, &[protection], model.protection.as_ref().and(model.note));
 
     slot(
         ui,
@@ -192,7 +187,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
                 controls::button(ui, "supply.refresh", "Refresh", REFRESH_WIDTH, Look::Plain)
                     .clicked();
             if clicked && model.refresh_enabled {
-                act(app, kind, SupplyAction::Refresh);
+                inst.act(shell, SupplyAction::Refresh);
             }
         },
     );
@@ -209,7 +204,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
             let clicked =
                 controls::button(ui, "supply.connect", label, CONNECT_WIDTH, Look::Plain).clicked();
             if clicked {
-                connect_or_disconnect(app, kind);
+                connect_or_disconnect(inst, shell);
             }
         },
     );
@@ -221,12 +216,12 @@ mod tests {
     use crate::app::capture::DemoState;
     use crate::ui::console::supply::tests::warnings;
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, kind_of, supply_benches,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_PSU, assert_region_fits, supply_benches,
         supply_ids,
     };
 
     fn model_of(id: &str, states: &[DemoState]) -> HeaderModel {
-        model(&Bench::supply(id, [1440.0, 900.0], states).app, kind_of(id))
+        model(Bench::supply(id, [1440.0, 900.0], states).inst(id))
     }
 
     fn chip(text: &str, kind: ChipKind) -> Option<Chip> {
@@ -246,7 +241,7 @@ mod tests {
         assert_eq!(hm.detail, "/dev/cu.usbserial-1420");
         assert_eq!(hm.mode, None);
         assert_eq!(hm.protection, chip("Protection OK", ChipKind::Ok));
-        assert!(hm.provisional.is_some());
+        assert!(hm.note.is_some());
         assert_eq!(hm.connect_label, "Disconnect");
         assert!(hm.refresh_enabled && hm.connect_enabled);
 
@@ -254,7 +249,7 @@ mod tests {
         assert_eq!(ips.name, "IPS3608");
         assert_eq!(ips.sub, "FNIRSI, 36 V / 8 A");
         assert_eq!(ips.mode, chip("CC, current limited", ChipKind::Warn));
-        assert_eq!(ips.provisional, None);
+        assert_eq!(ips.note, None);
 
         let wide = model_of(IPS, &[DemoState::SupplyWide]);
         assert_eq!(wide.sub, "FNIRSI, 36 V / 8.2 A");
@@ -270,6 +265,27 @@ mod tests {
     }
 
     #[test]
+    fn the_sub_line_shows_limits_only_when_the_supply_has_none_of_its_own() {
+        // The sub line of the supply `id` of `bench` after its data is gone.
+        let without_data = |mut bench: Bench, id: &str| {
+            bench.inst_mut(id).data = None;
+            model(bench.inst(id)).sub
+        };
+        let size = [1440.0, 900.0];
+        // The driver's limits, which the HM310T does not report.
+        let hm = Bench::supply(HM, size, &[]);
+        assert_eq!(without_data(hm, HM), "Hanmatek, 30 V / 10 A");
+        // A supply that reports its limits: the maker alone until it did.
+        let ips = Bench::supply(IPS, size, &[]);
+        assert_eq!(without_data(ips, IPS), "FNIRSI");
+        let test = Bench::with_extra(&TEST_PSU, size, &[]);
+        assert_eq!(without_data(test, TEST_PSU.id), TEST_PSU.maker);
+        // With data, the limits it reports.
+        let test = Bench::with_extra(&TEST_PSU, size, &[]);
+        assert_eq!(model(test.inst(TEST_PSU.id)).sub, "Test, 20 V / 5 A");
+    }
+
+    #[test]
     fn a_supply_that_is_not_connected_has_no_chips_and_offers_connect() {
         for id in supply_ids() {
             let off = model_of(id, &[DemoState::SupplyOff]);
@@ -282,7 +298,7 @@ mod tests {
         }
 
         let mixed = Bench::supply_mixed(IPS, [1440.0, 900.0]);
-        let failed = model(&mixed.app, kind_of(IPS));
+        let failed = model(mixed.inst(IPS));
         assert_eq!(failed.state, "Error");
         assert_eq!(failed.dot, Dot::Error);
         let ConnectionState::Error(error) = &mixed.inst(IPS).connection else {
@@ -296,7 +312,7 @@ mod tests {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.deliver_connection(id, ConnectionState::Connecting);
             bench.frame();
-            let connecting = model(&bench.app, kind_of(id));
+            let connecting = model(bench.inst(id));
             assert_eq!(connecting.state, "Connecting...", "{id}");
             assert_eq!(connecting.connect_label, "Connect", "{id}");
             assert!(!connecting.connect_enabled, "{id}");
@@ -312,7 +328,7 @@ mod tests {
             bench.frames(2);
             assert!(bench.inst(id).data.is_some(), "{id}");
             assert!(!bench.inst(id).live(), "{id}");
-            let header = model(&bench.app, kind_of(id));
+            let header = model(bench.inst(id));
             assert_eq!(header.state, "Connected", "{id}");
             assert_eq!((header.mode, header.protection), (None, None), "{id}");
             assert!(!bench.shown("supply.header.mode"), "{id}");

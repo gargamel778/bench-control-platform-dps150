@@ -264,8 +264,7 @@ impl ConnectionValues {
     }
 }
 
-/// The most presets a supply page shows.
-#[expect(dead_code, reason = "nothing checks a supply's slots against it yet")]
+/// The most presets a supply page shows: its memory strip is a grid of this many tiles.
 pub const MAX_SLOTS: usize = 6;
 
 /// What a supply is: its limits, fields, rows and connection.

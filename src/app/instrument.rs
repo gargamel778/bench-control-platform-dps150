@@ -18,10 +18,6 @@ pub(crate) struct Shell<'a> {
     pub logs: &'a mut LogStore,
     pub settings_changed: &'a mut bool,
     /// In the frame of a Tab press and the frame after it: the keys of a page do nothing.
-    #[expect(
-        dead_code,
-        reason = "the supply page reads it from the app until it draws its instrument"
-    )]
     pub keys_paused: bool,
     /// Demo mode: sample data, settings neither read nor saved.
     #[expect(dead_code, reason = "no instrument asks it yet")]
@@ -65,10 +61,6 @@ pub(crate) trait Instrument: Any {
     /// Puts in the demo state `state`; `false` if it is not a state of its kind.
     fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) -> bool;
     /// Draws its page.
-    #[expect(
-        dead_code,
-        reason = "the supply page takes the app until it draws its instrument"
-    )]
     fn show(&mut self, shell: &mut Shell<'_>, ctx: &Context);
     /// Its output is on while it is connected; "All outputs off" switches it off.
     fn output_live(&self) -> bool {

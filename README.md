@@ -23,8 +23,10 @@ to build on:
 
 - Transports for TCP, serial ports and USB HID, and clients for SCPI and
   Modbus RTU.
-- One supply page that serves every power supply, so a new supply needs no
-  page of its own. Another kind of instrument does.
+- One supply page that serves every power supply: it draws what the
+  supply's contract says it has (its fields, rows, memory slots and
+  connection settings), so a new supply needs no page of its own. Another
+  kind of instrument does.
 - The controls, the widgets and the trend plots of the pages.
 - Demo mode, to look at a page without the instrument, and a test bench
   that runs the whole app on a page without a window.

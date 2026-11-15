@@ -4,7 +4,6 @@
 //! commands to device worker threads, and translates runtime events back into
 //! UI-ready state.
 
-use std::any::Any;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -433,38 +432,44 @@ impl BenchControlApp {
         Some(f(instrument.as_mut(), &mut shell))
     }
 
+    // The lookups by id below are for tests: a page gets its instrument from `with_instrument`.
+
     /// The instrument of the device `id` as a `T`; `None` if it has none or another type.
+    #[cfg(test)]
     pub(crate) fn instrument<T: Instrument>(&mut self, id: &str) -> Option<&mut T> {
         let instrument = self
             .instruments
             .iter_mut()
             .find(|instrument| instrument.entry().id == id)?;
-        let any: &mut dyn Any = instrument.as_mut();
+        let any: &mut dyn std::any::Any = instrument.as_mut();
         any.downcast_mut()
     }
 
     /// The active supply `id`; `None` for any other id.
+    #[cfg(test)]
     pub(crate) fn supply(&self, id: &str) -> Option<&SupplyInstrument> {
         let instrument = self
             .instruments
             .iter()
             .find(|instrument| instrument.entry().id == id)?;
-        let any: &dyn Any = instrument.as_ref();
+        let any: &dyn std::any::Any = instrument.as_ref();
         any.downcast_ref()
     }
 
+    #[cfg(test)]
     pub(crate) fn supply_mut(&mut self, id: &str) -> Option<&mut SupplyInstrument> {
         self.instrument(id)
     }
 
     /// Calls `f` with the active supply `id` and the shell; `None` for any other id.
+    #[cfg(test)]
     pub(crate) fn with_supply<R>(
         &mut self,
         id: &str,
         f: impl FnOnce(&mut SupplyInstrument, &mut Shell<'_>) -> R,
     ) -> Option<R> {
         self.with_instrument(id, |instrument, shell| {
-            let any: &mut dyn Any = instrument;
+            let any: &mut dyn std::any::Any = instrument;
             any.downcast_mut().map(|supply| f(supply, shell))
         })
         .flatten()

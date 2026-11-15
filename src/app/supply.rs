@@ -20,10 +20,10 @@ use crate::kinds::supply::{
     ConnectionValues, FieldSpec, ParamKind, SupplyAction, SupplyData, SupplyField, SupplyInfo,
     SupplySample, Write, push_sample,
 };
-use crate::ui::console::supply::SupplyUi;
 use crate::ui::console::supply::pending::{self, CONFIRM_TIMEOUT, Outcome, Pending};
 use crate::ui::console::supply::trend::{TrendMode, TrendWindow};
 use crate::ui::console::supply::values::{self, StepSize, stepped};
+use crate::ui::console::supply::{self, SupplyUi};
 use crate::ui::console::tab_bar::{TabAction, TabSummary, supply_summary};
 
 pub(crate) struct SupplyInstrument {
@@ -428,8 +428,10 @@ impl Instrument for SupplyInstrument {
         true
     }
 
-    /// The page still takes the app (`ui::console::supply::show`); it moves here next.
-    fn show(&mut self, _shell: &mut Shell<'_>, _ctx: &Context) {}
+    /// The supply page, drawn from this instrument and its contract.
+    fn show(&mut self, shell: &mut Shell<'_>, ctx: &Context) {
+        supply::show(self, shell, ctx);
+    }
 
     fn output_live(&self) -> bool {
         let output = self.data.as_ref().map(|data| data.output_on);

@@ -5,13 +5,11 @@
 use eframe::egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use egui_material_icons::icons::{ICON_CHECK, ICON_CLOSE};
 
-use super::kind::SupplyKind;
 use super::pending::{self, Pending};
 use super::values::{self, plain, step_size};
-use super::{
-    NOT_CONNECTED, apply_field, discard_field, inst, send_typed, spec_of, step_field, ui_of,
-};
-use crate::app::BenchControlApp;
+use super::{NOT_CONNECTED, apply_field, discard_field, send_typed, step_field};
+use crate::app::instrument::Shell;
+use crate::app::supply::SupplyInstrument;
 use crate::kinds::supply::SupplyField;
 use crate::ui::console::controls::{self, Look, Stepped, ValueSpec, tip};
 use crate::ui::console::theme::{self, UI, palette};
@@ -50,9 +48,8 @@ pub struct RowModel {
     pub discard_tip: String,
 }
 
-pub fn row_model(app: &BenchControlApp, kind: SupplyKind, field: SupplyField) -> RowModel {
-    let spec = spec_of(app, kind, field);
-    let supply = inst(app, kind);
+pub(crate) fn row_model(supply: &SupplyInstrument, field: SupplyField) -> RowModel {
+    let spec = supply.spec(field);
     let state = &supply.ui;
     let pending = state.pending[field.index()];
     let reported = supply
@@ -101,10 +98,10 @@ pub fn row_model(app: &BenchControlApp, kind: SupplyKind, field: SupplyField) ->
 /// supply is live. A press outside the row's controls ends the active field (deviation 28): the
 /// row is the span from the left edge of the label slot to the right edge of the discard slot,
 /// at the height of `rect`, also while the buttons are not drawn; the rest of `rect` is outside.
-pub fn row(
-    app: &mut BenchControlApp,
+pub(crate) fn row(
+    inst: &mut SupplyInstrument,
+    shell: &mut Shell<'_>,
     ui: &mut Ui,
-    kind: SupplyKind,
     field: SupplyField,
     label: &str,
     label_slot: f32,
@@ -112,14 +109,14 @@ pub fn row(
 ) {
     let p = palette();
     let name = format!("supply.set.{}", field.key());
-    let live = inst(app, kind).live();
-    let is_open = |app: &BenchControlApp| {
-        let edit = &inst(app, kind).ui.edit;
+    let live = inst.live();
+    let is_open = |inst: &SupplyInstrument| {
+        let edit = &inst.ui.edit;
         edit.as_ref().is_some_and(|edit| edit.name == name)
     };
 
     // (1) Whether this field's text field is open.
-    let was_open = is_open(app);
+    let was_open = is_open(inst);
     // (2) A press outside the row's controls ends the active field (deviation 28).
     let width = label_slot
         + LABEL_GAP
@@ -138,7 +135,7 @@ pub fn row(
             .is_some_and(|pos| !controls.contains(pos));
         (pressed && outside, input.time, input.modifiers)
     });
-    let state = ui_of(app, kind);
+    let state = &mut inst.ui;
     if pressed_outside && state.active == Some(field) {
         state.active = None;
     }
@@ -161,8 +158,8 @@ pub fn row(
     child.add_space(LABEL_GAP);
 
     // (3) The stepper and what it reports.
-    let model = row_model(app, kind, field);
-    let spec = spec_of(app, kind, field);
+    let model = row_model(inst, field);
+    let spec = inst.spec(field);
     let parse = |text: &str| values::typed(text, &spec);
     let value = ValueSpec {
         text: &model.text,
@@ -170,15 +167,15 @@ pub fn row(
         pending: model.amber,
         parse: &parse,
     };
-    let edit = &mut ui_of(app, kind).edit;
+    let edit = &mut inst.ui.edit;
     match controls::stepper(&mut child, &name, value, VALUE_SLOT, false, edit) {
-        Stepped::Step(steps) => step_field(app, kind, field, steps, step_size(modifiers)),
-        Stepped::Value(value) => send_typed(app, kind, field, value, now),
+        Stepped::Step(steps) => step_field(inst, field, steps, step_size(modifiers)),
+        Stepped::Value(value) => send_typed(inst, shell, field, value, now),
         Stepped::None => {}
     }
-    let open = is_open(app);
+    let open = is_open(inst);
     if live && open && !was_open {
-        ui_of(app, kind).active = Some(field);
+        inst.ui.active = Some(field);
     }
     let mut parts = vec![
         controls::id(&name).with("minus"),
@@ -190,7 +187,7 @@ pub fn row(
     tip(&child, &parts, Some(&model.step_tip));
 
     // (4) Apply and discard, from the state after the stepper.
-    let model = row_model(app, kind, field);
+    let model = row_model(inst, field);
     if !model.buttons || was_open {
         return;
     }
@@ -212,10 +209,10 @@ pub fn row(
         Some(&model.discard_tip),
     );
     if apply.clicked() {
-        apply_field(app, kind, field, now);
+        apply_field(inst, shell, field, now);
     }
     if discard.clicked() {
-        discard_field(app, kind, field);
+        discard_field(inst, field);
     }
 }
 
@@ -230,7 +227,7 @@ mod tests {
     use crate::ui::console::supply::pending::Pending;
     use crate::ui::console::supply::tests::{pending, up};
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, kind_of, others, supply_benches,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, others, supply_benches,
         supply_ids,
     };
 
@@ -271,12 +268,11 @@ mod tests {
     #[test]
     fn a_click_on_plus_makes_the_value_amber_and_sends_nothing() {
         for id in REAL_SUPPLIES {
-            let kind = kind_of(id);
             let (_, text, command) = up(id);
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             assert!(!bench.shown("supply.set.voltage.apply"));
             bench.click_part("supply.set.voltage", "plus");
-            let row = row_model(&bench.app, kind, SupplyField::Voltage);
+            let row = row_model(bench.inst(id), SupplyField::Voltage);
             assert_eq!(
                 (row.text.as_str(), row.amber, row.buttons, row.active),
                 (text, true, true, true)
@@ -290,7 +286,7 @@ mod tests {
             bench.wait(1.0); // not a double click
             bench.click("supply.set.voltage.apply");
             assert_eq!(bench.sent_to(id), [command]);
-            let row = row_model(&bench.app, kind, SupplyField::Voltage);
+            let row = row_model(bench.inst(id), SupplyField::Voltage);
             assert_eq!((row.amber, row.buttons), (true, false));
             bench.frame(); // the button was drawn in the frame of its click
             assert!(!bench.shown("supply.set.voltage.apply"));
@@ -300,13 +296,12 @@ mod tests {
     #[test]
     fn discard_drops_the_step_and_sends_nothing() {
         for id in supply_ids() {
-            let kind = kind_of(id);
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click_part("supply.set.current", "plus");
             bench.wait(1.0);
             bench.click("supply.set.current.discard");
             assert_eq!(pending(&bench, id, SupplyField::Current), None);
-            assert!(!row_model(&bench.app, kind, SupplyField::Current).amber);
+            assert!(!row_model(bench.inst(id), SupplyField::Current).amber);
             bench.frame();
             assert!(!bench.shown("supply.set.current.discard"));
             assert_eq!(bench.sent_to(id), Vec::<String>::new());
@@ -316,13 +311,12 @@ mod tests {
     #[test]
     fn enter_applies_and_escape_discards_the_field_stepped_last() {
         for id in supply_ids() {
-            let kind = kind_of(id);
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click_part("supply.set.voltage", "plus");
             bench.wait(1.0);
             bench.click_part("supply.set.current", "plus");
-            assert!(row_model(&bench.app, kind, SupplyField::Current).active);
-            assert!(!row_model(&bench.app, kind, SupplyField::Voltage).active);
+            assert!(row_model(bench.inst(id), SupplyField::Current).active);
+            assert!(!row_model(bench.inst(id), SupplyField::Voltage).active);
             bench.key(Key::Enter);
             let sent = bench.sent_to(id);
             assert!(
@@ -330,7 +324,7 @@ mod tests {
                 "{sent:?}"
             );
             // The voltage is still pending with its own buttons.
-            assert!(row_model(&bench.app, kind, SupplyField::Voltage).buttons);
+            assert!(row_model(bench.inst(id), SupplyField::Voltage).buttons);
 
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click_part("supply.set.voltage", "minus");
@@ -371,7 +365,6 @@ mod tests {
     #[test]
     fn shift_steps_ten_times_and_alt_one_resolution_step() {
         for id in REAL_SUPPLIES {
-            let kind = kind_of(id);
             let (coarse, fine) = match id {
                 HM => ("13.00 V", "13.01 V"),
                 IPS => ("6.00 V", "6.01 V"),
@@ -380,12 +373,12 @@ mod tests {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.hold_modifiers(Modifiers::SHIFT);
             bench.click_part("supply.set.voltage", "plus");
-            let text = row_model(&bench.app, kind, SupplyField::Voltage).text;
+            let text = row_model(bench.inst(id), SupplyField::Voltage).text;
             assert_eq!(text, coarse, "{id}");
             bench.hold_modifiers(Modifiers::ALT);
             bench.wait(1.0);
             bench.click_part("supply.set.voltage", "plus");
-            let text = row_model(&bench.app, kind, SupplyField::Voltage).text;
+            let text = row_model(bench.inst(id), SupplyField::Voltage).text;
             assert_eq!(text, fine, "{id}");
             assert_eq!(bench.sent_to(id), Vec::<String>::new());
         }
@@ -394,16 +387,17 @@ mod tests {
     #[test]
     fn a_typed_value_is_sent_on_enter_rounded_and_only_inside_the_limits() {
         for id in supply_ids() {
-            let kind = kind_of(id);
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.type_into("supply.set.voltage", "3.346");
             assert_eq!(bench.sent_to(id), ["SetVoltage(3.35)"], "{id}");
-            let row = row_model(&bench.app, kind, SupplyField::Voltage);
+            let row = row_model(bench.inst(id), SupplyField::Voltage);
             assert!(row.amber && !row.buttons, "{id}");
 
+            // A volt above the limit of the field.
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
-            bench.type_into("supply.set.voltage", "50");
-            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
+            let above = bench.inst(id).spec(SupplyField::Voltage).max + 1.0;
+            bench.type_into("supply.set.voltage", &above.to_string());
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id} {above}");
             let edit = &bench.inst(id).ui.edit;
             assert!(edit.as_ref().is_some_and(|edit| edit.invalid), "{edit:?}");
             bench.key(Key::Escape);
@@ -462,7 +456,6 @@ mod tests {
     #[test]
     fn a_press_elsewhere_ends_what_enter_applies() {
         for id in REAL_SUPPLIES {
-            let kind = kind_of(id);
             let (_, _, command) = up(id);
 
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
@@ -471,7 +464,7 @@ mod tests {
             bench.click("supply.output");
             bench.key(Key::Enter);
             assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id} output");
-            let row = row_model(&bench.app, kind, SupplyField::Voltage);
+            let row = row_model(bench.inst(id), SupplyField::Voltage);
             assert!(edited(&bench, id, SupplyField::Voltage), "{id}");
             assert!(row.buttons && !row.active, "{row:?}");
             assert!(!row.apply_tip.contains("(Enter)"), "{row:?}");
@@ -511,7 +504,7 @@ mod tests {
             bench.wait(1.0);
             let label = bench.rect("supply.set.voltage").left_center() - vec2(20.0, 0.0);
             bench.click_at(label);
-            assert!(row_model(&bench.app, kind, SupplyField::Voltage).active);
+            assert!(row_model(bench.inst(id), SupplyField::Voltage).active);
             bench.key(Key::Enter);
             assert_eq!(bench.sent_to(id), [command], "{id} label");
         }
@@ -534,7 +527,7 @@ mod tests {
         bench.wait(1.0);
         let pos = at(&bench);
         bench.step(vec![Event::PointerMoved(pos)], DT);
-        assert!(row_model(&bench.app, kind_of(id), SupplyField::Voltage).active);
+        assert!(row_model(bench.inst(id), SupplyField::Voltage).active);
         (bench, pos)
     }
 
@@ -618,7 +611,6 @@ mod tests {
     #[test]
     fn a_press_right_of_the_discard_button_ends_what_enter_applies() {
         for id in supply_ids() {
-            let kind = kind_of(id);
             let mut bench = Bench::supply(id, [1920.0, 1080.0], &[]);
             bench.click_part("supply.set.voltage", "plus");
             bench.wait(1.0);
@@ -639,7 +631,7 @@ mod tests {
             bench.key(Key::Enter);
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
             assert!(edited(&bench, id, SupplyField::Voltage), "{id}");
-            assert!(!row_model(&bench.app, kind, SupplyField::Voltage).active);
+            assert!(!row_model(bench.inst(id), SupplyField::Voltage).active);
         }
     }
 
@@ -667,12 +659,11 @@ mod tests {
     #[test]
     fn enter_after_the_page_was_left_sends_nothing() {
         for id in supply_ids() {
-            let kind = kind_of(id);
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click_part("supply.set.voltage", "plus");
             bench.app.selected = AppTab::Logs;
             bench.frame();
-            bench.app.selected = kind.tab();
+            bench.app.selected = AppTab::Device(id);
             bench.frame();
             bench.key(Key::Enter);
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id} Logs");
@@ -683,7 +674,6 @@ mod tests {
     #[test]
     fn the_pending_demo_state_survives_the_first_frame() {
         for id in REAL_SUPPLIES {
-            let kind = kind_of(id);
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[DemoState::SupplyPending]);
             for field in [
                 SupplyField::Voltage,
@@ -700,7 +690,7 @@ mod tests {
                 ),
                 "{id}"
             );
-            assert!(row_model(&bench.app, kind, SupplyField::Voltage).active);
+            assert!(row_model(bench.inst(id), SupplyField::Voltage).active);
             assert!(bench.shown("supply.set.voltage.apply"), "{id}");
             assert!(bench.shown("supply.set.current.apply"), "{id}");
             bench.key(Key::Enter);
@@ -717,7 +707,7 @@ mod tests {
     fn the_hover_texts_say_what_a_click_sends() {
         let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
         bench.click_part("supply.set.voltage", "plus");
-        let row = row_model(&bench.app, kind_of(HM), SupplyField::Voltage);
+        let row = row_model(bench.inst(HM), SupplyField::Voltage);
         assert_eq!(row.step_tip, "Click 0.1 V, Shift 1 V, Alt 0.01 V");
         assert_eq!(row.apply_tip, "Send 12.10 V (Enter)");
         assert_eq!(row.discard_tip, "Drop the change (Esc)");
@@ -725,11 +715,11 @@ mod tests {
         bench.wait(1.0);
         let pos = background(&bench);
         bench.click_at(pos);
-        let row = row_model(&bench.app, kind_of(HM), SupplyField::Voltage);
+        let row = row_model(bench.inst(HM), SupplyField::Voltage);
         assert_eq!(row.apply_tip, "Send 12.10 V");
         assert_eq!(row.discard_tip, "Drop the change");
 
-        let current = row_model(&bench.app, kind_of(HM), SupplyField::Current);
+        let current = row_model(bench.inst(HM), SupplyField::Current);
         assert_eq!(current.step_tip, "Click 0.01 A, Shift 0.1 A, Alt 0.001 A");
         assert_eq!(
             (current.apply_tip.as_str(), current.discard_tip.as_str()),
@@ -737,7 +727,7 @@ mod tests {
         );
 
         let off = Bench::supply(HM, [1440.0, 900.0], &[DemoState::SupplyOff]);
-        let row = row_model(&off.app, kind_of(HM), SupplyField::Voltage);
+        let row = row_model(off.inst(HM), SupplyField::Voltage);
         assert_eq!(row.step_tip, NOT_CONNECTED);
     }
 
@@ -773,7 +763,6 @@ mod tests {
     #[test]
     fn the_setpoint_rows_do_nothing_while_the_supply_is_not_live() {
         for id in REAL_SUPPLIES {
-            let kind = kind_of(id);
             let reported = match id {
                 HM => "12.00 V",
                 IPS => "5.00 V",
@@ -788,12 +777,12 @@ mod tests {
             assert!(bench.inst(id).ui.edit.is_none());
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
             assert_eq!(
-                row_model(&bench.app, kind, SupplyField::Voltage).text,
+                row_model(bench.inst(id), SupplyField::Voltage).text,
                 reported
             );
 
             let mixed = Bench::supply_mixed(id, [1440.0, 900.0]);
-            assert_eq!(row_model(&mixed.app, kind, SupplyField::Voltage).text, "--");
+            assert_eq!(row_model(mixed.inst(id), SupplyField::Voltage).text, "--");
         }
     }
 

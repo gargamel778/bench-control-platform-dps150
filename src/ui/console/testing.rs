@@ -15,16 +15,20 @@ use eframe::egui::{
 };
 
 use crate::app::capture::{DemoState, DemoVariant};
+use crate::app::instrument::{Instrument, Shell};
 use crate::app::supply::SupplyInstrument;
 use crate::app::{BenchControlApp, DevOptions};
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
-use crate::devices::{devices, find};
+use crate::devices::{DeviceEntry, Kind, Status, SupplyEntry, devices, find};
+use crate::kinds::supply::demo::SupplyDemo;
 use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, SupplyHandle};
-use crate::kinds::supply::{SupplyData, SupplyField, Write};
+use crate::kinds::supply::{
+    ConnectionValues, FieldFormat, InfoRow, Limits, Param, ParamKind, SupplyData, SupplyDriver,
+    SupplyError, SupplyField, SupplyInfo, Totals, Write,
+};
 use crate::ui::console::controls::{self, id};
-use crate::ui::console::supply::kind::SupplyKind;
 use crate::ui::console::theme;
 
 /// Length of a frame unless a helper says otherwise.
@@ -278,10 +282,131 @@ pub(crate) fn others(id: &str) -> Vec<&'static str> {
     others
 }
 
-/// The `SupplyKind` of the supply `id`, for the calls into the pages that still take one; panics
-/// "unknown supply <id>" for an id that names no supply.
-pub(crate) fn kind_of(id: &str) -> SupplyKind {
-    SupplyKind::from_id(id).unwrap_or_else(|| panic!("unknown supply {id}"))
+/// A made-up supply for the page tests, outside the device list (so the scans for the names of
+/// the list's devices leave it alone): no port, one number, one protection row, two device rows
+/// (the first one cut), three slots, totals and a buzzer, no regulation mode, a note, and limits
+/// it reports. `Bench::with_extra` puts it beside the starter devices.
+pub(crate) static TEST_PSU: DeviceEntry = DeviceEntry {
+    id: "test-psu",
+    name: "TEST",
+    maker: "Test",
+    kind: Kind::Supply(SupplyEntry {
+        info: &TEST_INFO,
+        connect: test_connect,
+        demo: test_demo,
+    }),
+    transport: "none",
+    // Nothing reads the status yet; `Simulated` would expect no use and fail in test builds.
+    status: Status::Verified,
+    legacy: None,
+};
+
+const fn format(resolution: f64, step: f64, decimals: usize) -> FieldFormat {
+    FieldFormat {
+        resolution,
+        step,
+        decimals,
+    }
+}
+
+static TEST_INFO: SupplyInfo = SupplyInfo {
+    limits: Limits {
+        voltage: 20.0,
+        current: 5.0,
+        power: 100.0,
+    },
+    limits_reported: true,
+    fields: [
+        format(0.01, 0.1, 2),
+        format(0.001, 0.01, 3),
+        format(0.1, 0.5, 1),
+        format(0.01, 0.1, 2),
+        format(0.5, 5.0, 1),
+    ],
+    readout_decimals: [1, 2, 2],
+    slots: 3,
+    has_regulation: false,
+    has_totals: true,
+    has_buzzer: true,
+    protection_rows: &["OTP"],
+    device_rows: &[
+        InfoRow {
+            label: "Model",
+            cut: true,
+        },
+        InfoRow {
+            label: "Firmware",
+            cut: false,
+        },
+    ],
+    connection: &[Param {
+        key: "unit",
+        label: "Unit",
+        kind: ParamKind::Number {
+            default: 1,
+            min: 1,
+            max: 9,
+            speed: 1.0,
+            suffix: "",
+        },
+        beside: false,
+    }],
+    usb_ids: None,
+    connection_hint: None,
+    note: Some("TEST: the protection values are made up"),
+};
+
+/// The test bench never connects a supply: it gives every one a probe.
+fn test_connect(_: &ConnectionValues) -> Result<Box<dyn SupplyDriver>, SupplyError> {
+    Err(SupplyError("the test supply has no driver".to_string()))
+}
+
+/// 5 V at 0.25 A with the output on; everything at its limit in the wide state.
+fn test_demo() -> SupplyDemo {
+    let data = SupplyData {
+        output_on: true,
+        voltage: 5.0,
+        current: 0.25,
+        power: 1.25,
+        values: [5.0, 1.0, 6.0, 1.5, 50.0],
+        presets: vec![(3.3, 0.5), (5.0, 1.0), (12.0, 2.0)],
+        trips: Vec::new(),
+        regulation: None,
+        limits: TEST_INFO.limits,
+        totals: Some(Totals {
+            energy_wh: 1.5,
+            charge_ah: 0.3,
+        }),
+        buzzer: Some(true),
+        protection_values: vec!["70 \u{00B0}C".to_string()],
+        device_values: vec!["TEST-1 rev B".to_string(), "1.0".to_string()],
+    };
+    let wide = SupplyData {
+        voltage: 20.0,
+        current: 5.0,
+        power: 100.0,
+        values: [20.0, 5.0, 20.0, 5.0, 100.0],
+        presets: vec![(20.0, 5.0); 3],
+        totals: Some(Totals {
+            energy_wh: 99_999.9,
+            charge_ah: 9_999.99,
+        }),
+        protection_values: vec!["105 \u{00B0}C".to_string()],
+        device_values: vec![
+            "TEST-1 rev B with a name longer than its row".to_string(),
+            "10.20.300".to_string(),
+        ],
+        ..data.clone()
+    };
+    SupplyDemo {
+        port: "",
+        wide_port: "",
+        data,
+        wide,
+        trip: vec!["OVP".to_string(), "OTP".to_string()],
+        mixed: None,
+        curve: |share, _| (5.0, 0.25 + 0.1 * share),
+    }
 }
 
 /// The tab of the supply `id`; panics "unknown supply <id>" for an id that names no supply.
@@ -362,6 +487,24 @@ impl Bench {
         Self::open(size, &[], 1.0, supply_tab(id), mixed)
     }
 
+    /// The starter devices and the supply `entry`, which the list need not have, as its last tab;
+    /// all connected, on the page of `entry`, at scale 1.
+    pub fn with_extra(entry: &'static DeviceEntry, size: [f32; 2], states: &[DemoState]) -> Self {
+        Self::with_extra_at(entry, size, states, 1.0)
+    }
+
+    /// `with_extra` on a display with `scale` native pixels per point.
+    pub fn with_extra_at(
+        entry: &'static DeviceEntry,
+        size: [f32; 2],
+        states: &[DemoState],
+        scale: f32,
+    ) -> Self {
+        let connected = DemoVariant::Connected;
+        let tab = AppTab::Device(entry.id);
+        Self::open_with(size, states, scale, tab, connected, Some(entry))
+    }
+
     /// The new interface on the FNB58 page, all instruments connected, at scale 1.
     pub fn meter(size: [f32; 2], states: &[DemoState]) -> Self {
         Self::meter_at(size, states, 1.0)
@@ -393,6 +536,19 @@ impl Bench {
         tab: AppTab,
         variant: DemoVariant,
     ) -> Self {
+        Self::open_with(size, states, scale, tab, variant, None)
+    }
+
+    /// `open` with the supply `extra` after the starter devices: its instrument gets the demo
+    /// data of `variant` and `states`, as the app gives the others.
+    fn open_with(
+        size: [f32; 2],
+        states: &[DemoState],
+        scale: f32,
+        tab: AppTab,
+        variant: DemoVariant,
+        extra: Option<&'static DeviceEntry>,
+    ) -> Self {
         let ctx = egui::Context::default();
         theme::install_fonts(&ctx);
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -405,6 +561,17 @@ impl Bench {
                 ..Default::default()
             },
         );
+        if let Some(entry) = extra {
+            app.active.push(entry);
+            app.instruments
+                .push(Box::new(SupplyInstrument::new(entry, None)));
+            app.with_supply(entry.id, |inst, shell| {
+                inst.apply_demo(shell, variant);
+                for &state in states {
+                    inst.apply_state(shell, state);
+                }
+            });
+        }
         let (handle, commands) = RigolRuntimeHandle::probe();
         app.rigol_runtime = handle;
         let mut probes = vec![(SCOPE, Probe::Rigol { commands })];
@@ -500,6 +667,17 @@ impl Bench {
     pub fn inst_mut(&mut self, id: &str) -> &mut SupplyInstrument {
         let supply = self.app.supply_mut(id);
         supply.unwrap_or_else(|| panic!("unknown supply {id}"))
+    }
+
+    /// Calls `f` with the instrument of the supply `id` and the shell, as a frame hands them to
+    /// the page; panics "unknown supply <id>" if the app has none.
+    pub fn with_supply<R>(
+        &mut self,
+        id: &str,
+        f: impl FnOnce(&mut SupplyInstrument, &mut Shell<'_>) -> R,
+    ) -> R {
+        let done = self.app.with_supply(id, f);
+        done.unwrap_or_else(|| panic!("unknown supply {id}"))
     }
 
     /// Deliver the current data of the supply `id` to the app again, as a new report of its

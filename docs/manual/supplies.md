@@ -22,11 +22,19 @@
 
 ## The pages
 
-Supply pages (HM310T and IPS3608): a header with the connection, Refresh
-and Connect or Disconnect; readouts of voltage, current and power with the
-output switch and the Set and Limit rows; six memory tiles; a trend; and a
-column with Protection, Connection and Device.
+Supply pages (HM310T and IPS3608): one page for every supply, with a
+header with the connection, Refresh and Connect or Disconnect; readouts of
+voltage, current and power with the output switch and the Set and Limit
+rows; a memory tile per preset slot (six on both); a trend; and a column
+with Protection, Connection and Device.
 
+- The page shows what a supply has. On the IPS3608: the CV and CC lamps
+  over the voltage and current readouts, energy and charge under the power
+  readout, the OTP and LVP rows under Protection and the line below the
+  connection buttons. On the HM310T: the Buzzer row under Device. The
+  Connection section has the fields of the supply's settings: Port, Path
+  and Timeout on both, Baud and Slave on the HM310T. Before a supply
+  reports, its rows read `--`.
 - Each readout has a headroom bar: voltage against OVP, current against
   OCP, power against OPP.
 - A click on - or + steps a value: Shift steps ten times as far, Alt one

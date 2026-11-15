@@ -317,7 +317,7 @@ mod contract {
         SupplyDriver, SupplyField, Totals, Write, Written,
     };
     use crate::ui::console::supply::side;
-    use crate::ui::console::testing::{Bench, IPS, kind_of};
+    use crate::ui::console::testing::{Bench, IPS};
 
     /// Task 3's sequence of `ips3608_frames_are_pinned`, as the contract's
     /// reads and writes after `connect` opened the session; dropping the
@@ -467,12 +467,11 @@ mod contract {
         // The rows of the page, drawn from the data the demo keeps.
         let bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
         assert_eq!(bench.inst(IPS).data.as_ref(), Some(&data));
-        let (labels, values): (Vec<_>, Vec<_>) = side::protection_rows(&bench.app, kind_of(IPS))
-            .into_iter()
-            .unzip();
+        let (labels, values): (Vec<_>, Vec<_>) =
+            side::protection_rows(bench.inst(IPS)).into_iter().unzip();
         assert_eq!(INFO.protection_rows, labels);
         assert_eq!(data.protection_values, values);
-        let rows = side::device_rows(&bench.app, kind_of(IPS));
+        let rows = side::device_rows(bench.inst(IPS));
         let labels: Vec<_> = rows.iter().map(|row| (row.label, row.cut)).collect();
         let info: Vec<_> = INFO
             .device_rows

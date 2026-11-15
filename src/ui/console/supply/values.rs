@@ -116,12 +116,15 @@ pub fn metered(value: f64, unit: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kinds::supply::SupplyField;
+    use crate::devices::{fnirsi, hanmatek};
+    use crate::kinds::supply::{SupplyField, SupplyInfo};
     use crate::ui::console::format::digit_size;
-    use crate::ui::console::testing::{HM, IPS, kind_of};
 
-    fn spec(id: &str, field: SupplyField) -> FieldSpec {
-        let info = kind_of(id).info();
+    const HM: &SupplyInfo = &hanmatek::INFO;
+    const IPS: &SupplyInfo = &fnirsi::INFO;
+
+    /// The spec of `field` with the limits of `info`.
+    fn spec(info: &SupplyInfo, field: SupplyField) -> FieldSpec {
         info.field_spec(field, info.limits)
     }
 
@@ -131,18 +134,18 @@ mod tests {
         let ips_a = f64::from(8.2_f32);
         let ips_w = f64::from(36.0_f32 * 8.2_f32);
         let rows = [
-            (HM, Voltage, 0.01, 0.1, 30.0, 2, "V"),
-            (HM, Current, 0.001, 0.01, 10.0, 3, "A"),
-            (HM, Ovp, 0.01, 0.1, 30.0, 2, "V"),
-            (HM, Ocp, 0.01, 0.01, 10.0, 2, "A"),
-            (HM, Opp, 0.01, 1.0, 300.0, 2, "W"),
-            (IPS, Voltage, 0.01, 0.1, 36.0, 2, "V"),
-            (IPS, Current, 0.001, 0.01, ips_a, 3, "A"),
-            (IPS, Ovp, 0.01, 0.1, 36.0, 2, "V"),
-            (IPS, Ocp, 0.001, 0.01, ips_a, 3, "A"),
-            (IPS, Opp, 0.1, 1.0, ips_w, 1, "W"),
+            ("HM310T", HM, Voltage, 0.01, 0.1, 30.0, 2, "V"),
+            ("HM310T", HM, Current, 0.001, 0.01, 10.0, 3, "A"),
+            ("HM310T", HM, Ovp, 0.01, 0.1, 30.0, 2, "V"),
+            ("HM310T", HM, Ocp, 0.01, 0.01, 10.0, 2, "A"),
+            ("HM310T", HM, Opp, 0.01, 1.0, 300.0, 2, "W"),
+            ("IPS3608", IPS, Voltage, 0.01, 0.1, 36.0, 2, "V"),
+            ("IPS3608", IPS, Current, 0.001, 0.01, ips_a, 3, "A"),
+            ("IPS3608", IPS, Ovp, 0.01, 0.1, 36.0, 2, "V"),
+            ("IPS3608", IPS, Ocp, 0.001, 0.01, ips_a, 3, "A"),
+            ("IPS3608", IPS, Opp, 0.1, 1.0, ips_w, 1, "W"),
         ];
-        for (id, field, resolution, step, max, decimals, unit) in rows {
+        for (name, info, field, resolution, step, max, decimals, unit) in rows {
             let expected = FieldSpec {
                 resolution,
                 step,
@@ -150,7 +153,7 @@ mod tests {
                 decimals,
                 unit,
             };
-            assert_eq!(spec(id, field), expected, "{id} {field:?}");
+            assert_eq!(spec(info, field), expected, "{name} {field:?}");
         }
     }
 

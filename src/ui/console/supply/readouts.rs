@@ -1,5 +1,6 @@
 //! The readouts of a supply page: voltage, current and power as large digits with headroom bars,
-//! the CV and CC lamps and the energy and charge of the IPS3608, and the output switch.
+//! the CV and CC lamps of a supply that reports its regulation mode, the energy and charge of one
+//! that counts them, and the output switch.
 
 use std::sync::Arc;
 
@@ -9,13 +10,13 @@ use eframe::egui::{
     UiBuilder, pos2, vec2,
 };
 
-use super::kind::SupplyKind;
+use super::NOT_CONNECTED;
 use super::layout::{self, Size};
 use super::setpoint;
 use super::values;
-use super::{NOT_CONNECTED, act, inst, ui_of};
-use crate::app::BenchControlApp;
-use crate::kinds::supply::{Regulation, SupplyAction, SupplyData, SupplyField};
+use crate::app::instrument::Shell;
+use crate::app::supply::SupplyInstrument;
+use crate::kinds::supply::{Regulation, SupplyAction, SupplyData, SupplyField, SupplyInfo};
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, DigitSlot, tip};
 use crate::ui::console::format::reading;
@@ -56,13 +57,13 @@ pub struct Readout {
     pub slot_chars: usize,
     /// The supply is not live: last values in `text3`.
     pub dim: bool,
-    /// IPS3608 only: ("CV" or "CC", lit).
+    /// A supply with a regulation mode only: ("CV" or "CC", lit).
     pub lamp: Option<(&'static str, bool)>,
     /// `values::headroom` of the measured value in the protection value.
     pub fill: f32,
     /// Where the setpoint sits in the bar, 0 to 1; none for power or without data.
     pub tick: Option<f32>,
-    /// The current bar while the IPS3608 limits the current.
+    /// The current bar while the supply limits the current (CC).
     pub amber: bool,
     /// "OVP 13.00 V", "OCP 2.50 A", "OPP 60.00 W"; empty without data.
     pub scale: String,
@@ -73,7 +74,7 @@ pub struct ReadoutsModel {
     pub voltage: Readout,
     pub current: Readout,
     pub power: Readout,
-    /// IPS3608: [("Energy", "2.1045 Wh"), ("Charge", "0.4213 Ah")]; HM310T: empty.
+    /// A supply with totals: [("Energy", "2.1045 Wh"), ("Charge", "0.4213 Ah")]; else empty.
     pub stats: Vec<(&'static str, String)>,
     /// "ON", "OFF" or "--".
     pub output: &'static str,
@@ -93,8 +94,8 @@ struct Measure {
     setpoint: Option<SupplyField>,
 }
 
-pub fn model(app: &BenchControlApp, kind: SupplyKind) -> ReadoutsModel {
-    let supply = inst(app, kind);
+pub(crate) fn model(supply: &SupplyInstrument) -> ReadoutsModel {
+    let info = supply.info();
     let data = supply.data.clone();
     let live = supply.live();
     // Lamps and the amber bar only while the output of a live supply is on (deviation 13).
@@ -102,13 +103,10 @@ pub fn model(app: &BenchControlApp, kind: SupplyKind) -> ReadoutsModel {
         .as_ref()
         .filter(|data| live && data.output_on)
         .and_then(|data| data.regulation.clone());
-    let fnirsi = kind == SupplyKind::Fnirsi;
+    let lamps = info.has_regulation;
     let cv = mode == Some(Regulation::Cv);
     let cc = mode == Some(Regulation::Cc);
-    let voltage_decimals = match kind {
-        SupplyKind::Hanmatek => 2,
-        SupplyKind::Fnirsi => 3,
-    };
+    let [voltage_decimals, current_decimals, power_decimals] = info.readout_decimals;
 
     let readout = |measure: Measure, lamp: Option<(&'static str, bool)>, amber: bool| {
         let mut readout = Readout {
@@ -128,7 +126,7 @@ pub fn model(app: &BenchControlApp, kind: SupplyKind) -> ReadoutsModel {
             readout.tick = measure.setpoint.map(|setpoint| {
                 values::headroom(data.value(setpoint), data.value(measure.protection))
             });
-            readout.scale = scale(kind, data, measure.protection);
+            readout.scale = scale(info, data, measure.protection);
         }
         readout
     };
@@ -143,25 +141,25 @@ pub fn model(app: &BenchControlApp, kind: SupplyKind) -> ReadoutsModel {
             protection: SupplyField::Ovp,
             setpoint: Some(SupplyField::Voltage),
         },
-        fnirsi.then_some(("CV", cv)),
+        lamps.then_some(("CV", cv)),
         false,
     );
     let current = readout(
         Measure {
             measured: measured(|data| data.current),
-            decimals: 3,
+            decimals: current_decimals,
             unit: "A",
             slot_chars: 6,
             protection: SupplyField::Ocp,
             setpoint: Some(SupplyField::Current),
         },
-        fnirsi.then_some(("CC", cc)),
+        lamps.then_some(("CC", cc)),
         cc,
     );
     let power = readout(
         Measure {
             measured: measured(|data| data.power),
-            decimals: 3,
+            decimals: power_decimals,
             unit: "W",
             slot_chars: 7,
             protection: SupplyField::Opp,
@@ -171,7 +169,7 @@ pub fn model(app: &BenchControlApp, kind: SupplyKind) -> ReadoutsModel {
         false,
     );
 
-    let stats = if kind.info().has_totals {
+    let stats = if info.has_totals {
         let totals = data.as_ref().and_then(|data| data.totals);
         let metered = |value: Option<f64>, unit| {
             value.map_or_else(|| "--".to_string(), |value| values::metered(value, unit))
@@ -212,8 +210,8 @@ pub fn model(app: &BenchControlApp, kind: SupplyKind) -> ReadoutsModel {
 }
 
 /// "OVP 13.00 V": the protection value `field` with the decimals of its field.
-fn scale(kind: SupplyKind, data: &SupplyData, field: SupplyField) -> String {
-    let spec = kind.info().field_spec(field, data.limits);
+fn scale(info: &SupplyInfo, data: &SupplyData, field: SupplyField) -> String {
+    let spec = info.field_spec(field, data.limits);
     format!(
         "{} {}",
         field.label(),
@@ -290,8 +288,8 @@ fn state_size(size: Size) -> f32 {
 
 /// The readouts in `ui.max_rect()`: Voltage, Current and Power columns and the output switch, at
 /// the size step `size` of the page (`layout::size` of the page width, from `supply::show`).
-pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, size: Size) {
-    let model = model(app, kind);
+pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, size: Size) {
+    let model = model(inst);
     let p = palette();
     let columns = layout::columns(ui.max_rect(), size);
 
@@ -322,10 +320,10 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, size: Size
                 continue;
             }
         };
-        setpoint::row(app, ui, kind, field, label, SETPOINT_LABEL, rows.setpoint);
+        setpoint::row(inst, shell, ui, field, label, SETPOINT_LABEL, rows.setpoint);
     }
 
-    output_switch(app, ui, columns.output, size, kind, &model);
+    output_switch(inst, shell, ui, columns.output, size, &model);
 }
 
 /// The section label at the left, the lamp at the right.
@@ -432,7 +430,7 @@ fn scale_row(ui: &Ui, rect: Rect, readout: &Readout) {
     ui.painter().galley(pos, scale, p.text3);
 }
 
-/// Energy and charge of the IPS3608 under the power readout: a section label over each value.
+/// Energy and charge under the power readout: a section label over each value.
 fn stats(ui: &mut Ui, row: Rect, stats: &[(&'static str, String)], dim: bool) {
     let p = palette();
     let color = if dim { p.text3 } else { p.text };
@@ -456,15 +454,15 @@ fn stats(ui: &mut Ui, row: Rect, stats: &[(&'static str, String)], dim: bool) {
 /// The output switch: `supply.output`. A click on it while the supply is live sends what
 /// `output_click` says.
 fn output_switch(
-    app: &mut BenchControlApp,
+    inst: &mut SupplyInstrument,
+    shell: &mut Shell<'_>,
     ui: &mut Ui,
     column: Rect,
     size: Size,
-    kind: SupplyKind,
     model: &ReadoutsModel,
 ) {
     let p = palette();
-    let live = inst(app, kind).live();
+    let live = inst.live();
     let rect = column.shrink(OUTPUT_INSET);
     let name = "supply.output";
     let mut response = ui.interact(rect, controls::id(name), Sense::CLICK);
@@ -513,18 +511,18 @@ fn output_switch(
     if !response.clicked() || !live {
         return;
     }
-    let Some(output_on) = inst(app, kind).data.as_ref().map(|data| data.output_on) else {
+    let Some(output_on) = inst.data.as_ref().map(|data| data.output_on) else {
         return;
     };
     let now = ui.input(|input| input.time);
-    let state = ui_of(app, kind);
+    let state = &mut inst.ui;
     let send = output_click(output_on, state.output_clicked, now);
     state.output_clicked = Some(now);
     if let Some(on) = send {
         if on {
             state.switched_on = Some(now);
         }
-        act(app, kind, SupplyAction::Output(on));
+        inst.act(shell, SupplyAction::Output(on));
     }
 }
 
@@ -534,12 +532,12 @@ mod tests {
     use crate::app::capture::DemoState;
     use crate::ui::console::supply::layout;
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, kind_of, supply_benches,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_PSU, assert_region_fits, supply_benches,
         supply_ids,
     };
 
     fn model_of(id: &str, states: &[DemoState]) -> ReadoutsModel {
-        model(&Bench::supply(id, [1440.0, 900.0], states).app, kind_of(id))
+        model(Bench::supply(id, [1440.0, 900.0], states).inst(id))
     }
 
     fn digits(model: &ReadoutsModel) -> [&str; 3] {
@@ -598,6 +596,20 @@ mod tests {
     }
 
     #[test]
+    fn the_readouts_take_their_decimals_from_the_contract() {
+        for (id, voltage) in [(HM, "12.00"), (IPS, "4.862")] {
+            let bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            assert_eq!(model(bench.inst(id)).voltage.digits, voltage, "{id}");
+        }
+        // A made-up supply with decimals of its own for all three: 1, 2 and 2.
+        let bench = Bench::with_extra(&TEST_PSU, [1440.0, 900.0], &[]);
+        assert_eq!(
+            digits(&model(bench.inst(TEST_PSU.id))),
+            ["5.0", "0.25", "1.25"]
+        );
+    }
+
+    #[test]
     fn a_supply_that_is_not_connected_shows_its_last_values_dimmed_and_no_green() {
         for id in REAL_SUPPLIES {
             let demo = model_of(id, &[]);
@@ -620,7 +632,7 @@ mod tests {
             }
 
             let mixed = Bench::supply_mixed(id, [1440.0, 900.0]);
-            let none = model(&mixed.app, kind_of(id));
+            let none = model(mixed.inst(id));
             assert_eq!(digits(&none), ["--", "--", "--"], "{id}");
             for readout in [&none.voltage, &none.current, &none.power] {
                 assert_eq!(readout.scale, "", "{id}");
@@ -632,7 +644,7 @@ mod tests {
 
         let mut bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
         bench.report_output(IPS, false);
-        let switched_off = model(&bench.app, kind_of(IPS));
+        let switched_off = model(bench.inst(IPS));
         assert_eq!(switched_off.voltage.lamp, Some(("CV", false)));
         assert_eq!(switched_off.current.lamp, Some(("CC", false)));
         assert!(!switched_off.current.amber);
@@ -662,14 +674,14 @@ mod tests {
     fn a_reading_beyond_its_slot_shrinks_and_garbage_shows_dashes() {
         let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
         garbage(&mut bench, HM);
-        let hm = model(&bench.app, kind_of(HM));
+        let hm = model(bench.inst(HM));
         assert_eq!(hm.voltage.digits, "655.35");
         assert_eq!(hm.power.digits.chars().count(), 10, "{}", hm.power.digits);
         assert_eq!(hm.power.slot_chars, 7);
 
         let mut bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
         garbage(&mut bench, IPS);
-        let ips = model(&bench.app, kind_of(IPS));
+        let ips = model(bench.inst(IPS));
         assert_eq!(ips.current.digits, "-0.002");
         assert_eq!(ips.voltage.digits, "--");
         assert_eq!(ips.power.digits, "--");

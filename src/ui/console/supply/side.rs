@@ -4,11 +4,11 @@ use eframe::egui::{
     Align, Color32, DragValue, FontId, Layout, Rect, Sense, TextEdit, Ui, UiBuilder, pos2, vec2,
 };
 
-use super::kind::SupplyKind;
 use super::setpoint;
-use super::{NOT_CONNECTED, act, connect_or_disconnect, header, inst, inst_mut, paint_from};
-use crate::app::BenchControlApp;
-use crate::kinds::supply::{ConnectionValues, SupplyAction, SupplyField};
+use super::{NOT_CONNECTED, connect_or_disconnect, header, paint_from};
+use crate::app::instrument::Shell;
+use crate::app::supply::SupplyInstrument;
+use crate::kinds::supply::{ConnectionValues, ParamKind, SupplyAction, SupplyField};
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, MONO, UI, UI_SEMIBOLD, palette};
 use crate::ui::console::widgets::{
@@ -27,15 +27,16 @@ const PROTECTION_LABEL: f32 = 40.0;
 /// A row of a label and a value.
 const KV_ROW: f32 = 24.0;
 const FIELD_ROW: f32 = 30.0;
-/// The slot of `Port`, `Path`, `Baud`, `Timeout`.
+/// The slot of `Port`, `Path` and the label of a number in a row of its own.
 const FIELD_LABEL: f32 = 58.0;
 const FIELD_HEIGHT: f32 = 26.0;
-/// Width of the Baud and the Timeout field.
+/// Width of a number field in a row of its own.
 const NUMBER_FIELD: f32 = 80.0;
-/// Between the Baud field and the `Slave` label.
-const SLAVE_GAP: f32 = 12.0;
-const SLAVE_LABEL: f32 = 40.0;
-const SLAVE_FIELD: f32 = 56.0;
+/// Between a number field and the label of the number beside it.
+const BESIDE_GAP: f32 = 12.0;
+/// The label and the field of a number beside the one before.
+const BESIDE_LABEL: f32 = 40.0;
+const BESIDE_FIELD: f32 = 56.0;
 const BUTTON_ROW: f32 = 34.0;
 const BUTTON_WIDTH: f32 = 92.0;
 const BUTTON_GAP: f32 = 8.0;
@@ -46,14 +47,13 @@ const SWITCH_WIDTH: f32 = 28.0;
 const NO_DATA: &str = "--";
 const NO_PORTS: &str = "No ports found";
 const SELECT_PORT: &str = "Select port";
-const HINT: &str = "Disconnect hands control back to the front panel.";
 
-/// The read-only rows of Protection, as label and value: the supply's protection rows (OTP and
-/// LVP of the IPS3608) with the values it reported.
-pub fn protection_rows(app: &BenchControlApp, kind: SupplyKind) -> Vec<(&'static str, String)> {
-    let data = inst(app, kind).data.as_ref();
+/// The read-only rows of Protection, as label and value: the supply's protection rows with the
+/// values it reported.
+pub(crate) fn protection_rows(supply: &SupplyInstrument) -> Vec<(&'static str, String)> {
+    let data = supply.data.as_ref();
     let values = data.map(|data| data.protection_values.as_slice());
-    let labels = kind.info().protection_rows.iter();
+    let labels = supply.info().protection_rows.iter();
     let rows = labels
         .enumerate()
         .map(|(index, label)| (*label, value_at(values, index)));
@@ -65,16 +65,16 @@ pub fn protection_rows(app: &BenchControlApp, kind: SupplyKind) -> Vec<(&'static
 pub struct DeviceRow {
     pub label: &'static str,
     pub value: String,
-    /// The value is a text the supply reports (the IPS3608's model): it may be cut and shows in
-    /// full on hover.
+    /// The value is a text the supply reports (a model name): it may be cut and shows in full on
+    /// hover.
     pub cut: bool,
 }
 
 /// The rows of the Device section; a value the supply has not reported reads "--".
-pub fn device_rows(app: &BenchControlApp, kind: SupplyKind) -> Vec<DeviceRow> {
-    let data = inst(app, kind).data.as_ref();
+pub(crate) fn device_rows(supply: &SupplyInstrument) -> Vec<DeviceRow> {
+    let data = supply.data.as_ref();
     let values = data.map(|data| data.device_values.as_slice());
-    let rows = kind.info().device_rows.iter().enumerate();
+    let rows = supply.info().device_rows.iter().enumerate();
     rows.map(|(index, row)| DeviceRow {
         label: row.label,
         value: value_at(values, index),
@@ -89,29 +89,29 @@ fn value_at(values: Option<&[String]>, index: usize) -> String {
     value.map_or_else(|| NO_DATA.to_string(), String::clone)
 }
 
-/// HM310T with data: `Some(reported)`, or `None` if the supply does not expose the buzzer.
-pub fn buzzer(app: &BenchControlApp) -> Option<bool> {
-    let data = inst(app, SupplyKind::Hanmatek).data.as_ref();
+/// With data: `Some(reported)`, or `None` if the supply does not expose its buzzer.
+pub(crate) fn buzzer(supply: &SupplyInstrument) -> Option<bool> {
+    let data = supply.data.as_ref();
     data.and_then(|data| data.buzzer)
 }
 
 /// The column in `ui.max_rect()`: Protection, Connection and Device, one below the other.
-pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
+pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
     let area = ui.max_rect();
     let mut rows = Rows {
         x: area.left() + PAD_X..=area.right() - PAD_X,
         y: area.top(),
     };
-    protection(app, ui, kind, &mut rows);
+    protection(inst, shell, ui, &mut rows);
     widgets::separator(ui, area.x_range(), rows.y);
-    connection(app, ui, kind, &mut rows);
+    connection(inst, shell, ui, &mut rows);
     widgets::separator(ui, area.x_range(), rows.y);
-    device(app, ui, kind, &mut rows);
+    device(inst, shell, ui, &mut rows);
 }
 
-fn protection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Rows) {
-    let model = header::model(app, kind);
-    let live = inst(app, kind).live();
+fn protection(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, rows: &mut Rows) {
+    let model = header::model(inst);
+    let live = inst.live();
     let chip = model.protection.as_ref();
     let name = "supply.side.protection";
     section_header(
@@ -121,7 +121,7 @@ fn protection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &m
         chip.map(|chip| (name, chip)),
     );
     if chip.is_some() {
-        tip(ui, &[controls::id(name)], model.provisional);
+        tip(ui, &[controls::id(name)], model.note);
     }
     for (field, label) in [
         (SupplyField::Ovp, "OVP"),
@@ -132,15 +132,15 @@ fn protection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &m
         // The label is painted here, in the font of "Sizes, Side"; the row gets an empty one.
         let label_rect = Rect::from_min_size(rect.min, vec2(PROTECTION_LABEL, rect.height()));
         protection_label(ui, label_rect, label, live);
-        if field == SupplyField::Opp && model.provisional.is_some() {
+        if field == SupplyField::Opp && model.note.is_some() {
             let label_id = controls::id("supply.side.opp");
             ui.interact(label_rect, label_id, Sense::hover());
-            tip(ui, &[label_id], model.provisional);
+            tip(ui, &[label_id], model.note);
         }
-        setpoint::row(app, ui, kind, field, "", PROTECTION_LABEL, rect);
+        setpoint::row(inst, shell, ui, field, "", PROTECTION_LABEL, rect);
     }
     let color = value_color(live);
-    for (label, value) in protection_rows(app, kind) {
+    for (label, value) in protection_rows(inst) {
         kv_row(ui, rows.next(KV_ROW), label, &value, mono(), color);
     }
     rows.next(SECTION_END);
@@ -162,8 +162,12 @@ fn protection_label(ui: &mut Ui, rect: Rect, label: &str, live: bool) {
     paint_from(&child, rect, galley);
 }
 
-fn connection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Rows) {
-    let model = header::model(app, kind);
+/// The connection parameters of the supply in their order: a port as the Port list and the Path
+/// field; a number in a row of its own, or `beside` in the row of the number before it. Then Scan
+/// ports (with a port) and Connect / Disconnect, and the supply's hint.
+fn connection(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, rows: &mut Rows) {
+    let model = header::model(inst);
+    let info = inst.info();
     let chip = Chip {
         text: model.state.to_string(),
         kind: match model.dot {
@@ -176,10 +180,108 @@ fn connection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &m
     let name = "supply.side.connection";
     section_header(ui, rows.next(HEADER_ROW), "Connection", Some((name, &chip)));
 
-    // Port: the ports of the last scan; with none, one row that does nothing.
-    let field = field_slot(ui, rows.next(FIELD_ROW), "Port", FIELD_LABEL, None);
-    let ports = inst(app, kind).ports.clone();
-    let saved = port_mut(app, kind).clone();
+    let mut changed = false;
+    // The row and the field of the last number in a row of its own, for one beside it.
+    let mut last_number: Option<(Rect, Rect)> = None;
+    for param in info.connection {
+        match param.kind {
+            ParamKind::Port => {
+                port_rows(inst, ui, rows, param.label, &mut changed);
+                last_number = None;
+            }
+            ParamKind::Number {
+                min,
+                max,
+                speed,
+                suffix,
+                ..
+            } => {
+                let control = format!("supply.{}", param.key);
+                let field = match last_number {
+                    Some((row, before)) if param.beside => {
+                        let rest = before.right() + BESIDE_GAP..=row.right();
+                        let rest = Rect::from_x_y_ranges(rest, row.y_range());
+                        field_slot(ui, rest, param.label, BESIDE_LABEL, Some(BESIDE_FIELD))
+                    }
+                    _ => {
+                        let row = rows.next(FIELD_ROW);
+                        let label = param.label;
+                        let field = field_slot(ui, row, label, FIELD_LABEL, Some(NUMBER_FIELD));
+                        last_number = Some((row, field));
+                        field
+                    }
+                };
+                let value = DragValue::new(number_mut(&mut inst.values, param.key))
+                    .speed(speed)
+                    .range(min..=max)
+                    .suffix(suffix);
+                changed |= number(ui, field, &control, value);
+            }
+        }
+    }
+    if changed {
+        shell.mark_settings_changed();
+    }
+
+    // Scan ports, with a port, and Connect / Disconnect.
+    let row = rows.next(BUTTON_ROW);
+    let button = |x: f32| {
+        Rect::from_min_size(
+            pos2(x, row.center().y - FIELD_HEIGHT / 2.0),
+            vec2(BUTTON_WIDTH, FIELD_HEIGHT),
+        )
+    };
+    let mut left = row.left();
+    if info.has_port() {
+        let scan = button(left);
+        slot(ui, scan, "supply.side.scan", true, |ui| {
+            let clicked =
+                controls::button(ui, "supply.scan", "Scan ports", BUTTON_WIDTH, Look::Plain)
+                    .clicked();
+            if clicked {
+                inst.act(shell, SupplyAction::ScanPorts);
+            }
+        });
+        left = scan.right() + BUTTON_GAP;
+    }
+    let connect = button(left);
+    slot(
+        ui,
+        connect,
+        "supply.side.connect",
+        model.connect_enabled,
+        |ui| {
+            let label = model.connect_label;
+            let clicked =
+                controls::button(ui, "supply.side.connect", label, BUTTON_WIDTH, Look::Plain)
+                    .clicked();
+            if clicked {
+                connect_or_disconnect(inst, shell);
+            }
+        },
+    );
+
+    if let Some(hint) = info.connection_hint {
+        let rect = rows.next(HINT_ROW);
+        let p = palette();
+        let galley = controls::fitted(ui, hint, theme::font(UI, 11.0), p.text3, rect.width());
+        paint_from(ui, rect, galley);
+    }
+    rows.next(SECTION_END);
+}
+
+/// The Port list (`label`, the ports of the last scan; with none, one row that does nothing) and
+/// the Path field, both on the saved port. Sets `changed` when either changed it.
+fn port_rows(
+    inst: &mut SupplyInstrument,
+    ui: &mut Ui,
+    rows: &mut Rows,
+    label: &str,
+    changed: &mut bool,
+) {
+    let field = field_slot(ui, rows.next(FIELD_ROW), label, FIELD_LABEL, None);
+    let ports = inst.ports.clone();
+    let saved = inst.values.port.clone();
     let list = if ports.is_empty() {
         vec![NO_PORTS.to_string()]
     } else {
@@ -201,107 +303,18 @@ fn connection(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &m
         selected,
     );
     if let Some(port) = picked.and_then(|index| ports.get(index)) {
-        *port_mut(app, kind) = port.clone();
-        app.mark_settings_dirty();
+        inst.values.port = port.clone();
+        *changed = true;
     }
 
     // Path: the same setting, typed.
     let field = field_slot(ui, rows.next(FIELD_ROW), "Path", FIELD_LABEL, None);
     ui.interact(field, controls::id("supply.path"), Sense::hover());
     let mut child = field_ui(ui, field, "supply.side.path");
-    let edit = TextEdit::singleline(port_mut(app, kind))
+    let edit = TextEdit::singleline(&mut inst.values.port)
         .id(controls::id("supply.path").with("edit"))
         .vertical_align(Align::Center);
-    let mut changed = child.add_sized(field.size(), edit).changed();
-
-    // Baud, Slave and Timeout as number fields, each held to its range.
-    let values = &mut inst_mut(app, kind).values;
-    match kind {
-        SupplyKind::Hanmatek => {
-            let row = rows.next(FIELD_ROW);
-            let baud = field_slot(ui, row, "Baud", FIELD_LABEL, Some(NUMBER_FIELD));
-            let value = DragValue::new(number_mut(values, "baud")).range(1_200..=115_200);
-            changed |= number(ui, baud, "supply.baud", value);
-            let rest = Rect::from_x_y_ranges(baud.right() + SLAVE_GAP..=row.right(), row.y_range());
-            let slave = field_slot(ui, rest, "Slave", SLAVE_LABEL, Some(SLAVE_FIELD));
-            let value = DragValue::new(number_mut(values, "slave")).range(1..=247);
-            changed |= number(ui, slave, "supply.slave", value);
-
-            let field = field_slot(
-                ui,
-                rows.next(FIELD_ROW),
-                "Timeout",
-                FIELD_LABEL,
-                Some(NUMBER_FIELD),
-            );
-            let value = DragValue::new(number_mut(values, "timeout_ms"))
-                .speed(10)
-                .range(100..=5_000)
-                .suffix(" ms");
-            changed |= number(ui, field, "supply.timeout", value);
-        }
-        SupplyKind::Fnirsi => {
-            let field = field_slot(
-                ui,
-                rows.next(FIELD_ROW),
-                "Timeout",
-                FIELD_LABEL,
-                Some(NUMBER_FIELD),
-            );
-            let value = DragValue::new(number_mut(values, "timeout_ms"))
-                .speed(10)
-                .range(200..=5_000)
-                .suffix(" ms");
-            changed |= number(ui, field, "supply.timeout", value);
-        }
-    }
-    if changed {
-        app.mark_settings_dirty();
-    }
-
-    // Scan ports and Connect / Disconnect.
-    let row = rows.next(BUTTON_ROW);
-    let button = |x: f32| {
-        Rect::from_min_size(
-            pos2(x, row.center().y - FIELD_HEIGHT / 2.0),
-            vec2(BUTTON_WIDTH, FIELD_HEIGHT),
-        )
-    };
-    let scan = button(row.left());
-    let connect = button(scan.right() + BUTTON_GAP);
-    slot(ui, scan, "supply.side.scan", true, |ui| {
-        if controls::button(ui, "supply.scan", "Scan ports", BUTTON_WIDTH, Look::Plain).clicked() {
-            act(app, kind, SupplyAction::ScanPorts);
-        }
-    });
-    slot(
-        ui,
-        connect,
-        "supply.side.connect",
-        model.connect_enabled,
-        |ui| {
-            let label = model.connect_label;
-            let clicked =
-                controls::button(ui, "supply.side.connect", label, BUTTON_WIDTH, Look::Plain)
-                    .clicked();
-            if clicked {
-                connect_or_disconnect(app, kind);
-            }
-        },
-    );
-
-    if kind == SupplyKind::Fnirsi {
-        let rect = rows.next(HINT_ROW);
-        let p = palette();
-        let galley = controls::fitted(ui, HINT, theme::font(UI, 11.0), p.text3, rect.width());
-        paint_from(ui, rect, galley);
-    }
-    rows.next(SECTION_END);
-}
-
-/// The saved port of the supply: what the Port list picked or the Path field holds.
-fn port_mut(app: &mut BenchControlApp, kind: SupplyKind) -> &mut String {
-    &mut inst_mut(app, kind).values.port
+    *changed |= child.add_sized(field.size(), edit).changed();
 }
 
 /// The saved number `key` of the supply; its values hold every number of its parameters.
@@ -341,33 +354,40 @@ fn number(ui: &mut Ui, rect: Rect, name: &str, value: DragValue<'_>) -> bool {
     child.add_sized(rect.size(), value).changed()
 }
 
-fn device(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut Rows) {
-    let live = inst(app, kind).live();
+/// The Device rows of the supply, a row whose value may be cut as `supply.side.cut.<index>`, and
+/// the buzzer of a supply that has one.
+fn device(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, rows: &mut Rows) {
+    let live = inst.live();
     let color = value_color(live);
     section_header(ui, rows.next(HEADER_ROW), "Device", None);
-    for row in device_rows(app, kind) {
+    for (index, row) in device_rows(inst).into_iter().enumerate() {
         let rect = rows.next(KV_ROW);
         if row.cut {
-            // A value the supply reports as text (the IPS3608's model): it may be cut and shows in
-            // full on hover.
+            // A value the supply reports as text: it may be cut and shows in full on hover.
             let value = row.value.as_str();
-            let name = "supply.side.model";
-            cut_row(ui, rect, name, row.label, value, Some(value), color);
+            let name = format!("supply.side.cut.{index}");
+            cut_row(ui, rect, &name, row.label, value, Some(value), color);
         } else {
             kv_row(ui, rect, row.label, &row.value, mono(), color);
         }
     }
-    if kind == SupplyKind::Hanmatek {
-        buzzer_row(app, ui, rows.next(KV_ROW), live);
+    if inst.info().has_buzzer {
+        buzzer_row(inst, shell, ui, rows.next(KV_ROW), live);
     }
     rows.next(SECTION_END);
 }
 
-/// The buzzer of the HM310T: a switch while the supply exposes it, else a text.
-fn buzzer_row(app: &mut BenchControlApp, ui: &mut Ui, rect: Rect, live: bool) {
+/// The buzzer: a switch while the supply exposes it, else a text.
+fn buzzer_row(
+    inst: &mut SupplyInstrument,
+    shell: &mut Shell<'_>,
+    ui: &mut Ui,
+    rect: Rect,
+    live: bool,
+) {
     let p = palette();
-    let Some(on) = buzzer(app) else {
-        let (value, font, color) = match inst(app, SupplyKind::Hanmatek).data {
+    let Some(on) = buzzer(inst) else {
+        let (value, font, color) = match inst.data {
             Some(_) => ("not available", theme::font(UI, 12.0), p.text3),
             None => (NO_DATA, mono(), value_color(live)),
         };
@@ -380,7 +400,7 @@ fn buzzer_row(app: &mut BenchControlApp, ui: &mut Ui, rect: Rect, live: bool) {
     slot(ui, switch, "supply.side.buzzer", live, |ui| {
         let clicked = controls::switch(ui, "supply.buzzer", "", on).clicked();
         if clicked && live {
-            act(app, SupplyKind::Hanmatek, SupplyAction::Buzzer(!on));
+            inst.act(shell, SupplyAction::Buzzer(!on));
         }
     });
     let off = (!live).then_some(NOT_CONNECTED);
@@ -406,10 +426,11 @@ mod tests {
     use crate::kinds::supply::SupplyField;
     use crate::ui::console::controls;
     use crate::ui::console::supply::pending::Pending;
+    use crate::ui::console::supply::readouts;
     use crate::ui::console::supply::setpoint::row_model;
-    use crate::ui::console::supply::tests::{pending, warnings};
+    use crate::ui::console::supply::tests::{buzzer_shown, connection_controls, pending, warnings};
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, kind_of, supply_benches,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_PSU, assert_region_fits, supply_benches,
         supply_ids,
     };
 
@@ -480,24 +501,21 @@ mod tests {
     fn the_column_lists_the_device_and_protection_rows() {
         let hm = Bench::supply(HM, [1440.0, 900.0], &[]);
         assert_eq!(
-            pairs(device_rows(&hm.app, kind_of(HM))),
+            pairs(device_rows(hm.inst(HM))),
             rows(&[("Model", "3010"), ("Comm address", "1")])
         );
-        assert_eq!(
-            cut_labels(device_rows(&hm.app, kind_of(HM))),
-            Vec::<&str>::new()
-        );
-        assert_eq!(buzzer(&hm.app), Some(true));
-        assert_eq!(protection_rows(&hm.app, kind_of(HM)), Vec::new());
+        assert_eq!(cut_labels(device_rows(hm.inst(HM))), Vec::<&str>::new());
+        assert_eq!(buzzer(hm.inst(HM)), Some(true));
+        assert_eq!(protection_rows(hm.inst(HM)), Vec::new());
 
         let ips = Bench::supply(IPS, [1440.0, 900.0], &[]);
         assert_eq!(
-            protection_rows(&ips.app, kind_of(IPS)),
+            protection_rows(ips.inst(IPS)),
             rows(&[("OTP", "80 \u{00B0}C"), ("LVP", "10.0 V")])
         );
-        assert_eq!(cut_labels(device_rows(&ips.app, kind_of(IPS))), ["Model"]);
+        assert_eq!(cut_labels(device_rows(ips.inst(IPS))), ["Model"]);
         assert_eq!(
-            pairs(device_rows(&ips.app, kind_of(IPS))),
+            pairs(device_rows(ips.inst(IPS))),
             rows(&[
                 ("Model", "IPS3608"),
                 ("Limits", "36.0 V / 8.00 A"),
@@ -510,19 +528,116 @@ mod tests {
         );
 
         for id in supply_ids() {
-            let kind = kind_of(id);
             let mixed = Bench::supply_mixed(id, [1440.0, 900.0]);
             let all = [
-                protection_rows(&mixed.app, kind),
-                pairs(device_rows(&mixed.app, kind)),
+                protection_rows(mixed.inst(id)),
+                pairs(device_rows(mixed.inst(id))),
             ]
             .concat();
-            assert!(!device_rows(&mixed.app, kind).is_empty(), "{id}");
+            let info = mixed.inst(id).info();
+            let count = info.protection_rows.len() + info.device_rows.len();
+            assert_eq!(all.len(), count, "{id}");
             assert!(all.iter().all(|(_, value)| value == "--"), "{id}: {all:?}");
-            assert_eq!(buzzer(&mixed.app), None, "{id}");
+            assert_eq!(buzzer(mixed.inst(id)), None, "{id}");
         }
         let mixed = Bench::supply_mixed(IPS, [1440.0, 900.0]);
-        assert_eq!(protection_rows(&mixed.app, kind_of(IPS)).len(), 2);
+        assert_eq!(protection_rows(mixed.inst(IPS)).len(), 2);
+    }
+
+    /// After the pointer rested on the control `name` for 2 s: the texts painted, its hover text
+    /// among them. The pointer moves away afterwards.
+    fn hover_texts(bench: &mut Bench, name: &str) -> Vec<String> {
+        let over = bench.rect(name).center();
+        bench.step(vec![Event::PointerMoved(over)], DT);
+        for _ in 0..20 {
+            bench.step(vec![], 0.1);
+        }
+        let texts = bench.painted_texts();
+        bench.step(vec![Event::PointerGone], DT);
+        bench.frames(2);
+        texts
+    }
+
+    #[test]
+    fn the_page_asks_the_contract_not_the_name() {
+        let id = TEST_PSU.id;
+        let mut bench = Bench::with_extra(&TEST_PSU, [1440.0, 900.0], &[]);
+        let info = bench.inst(id).info();
+        let note = info.note.unwrap();
+        // No port: no Port list, no Path field, no Scan button; Connect is there.
+        for name in ["supply.port", "supply.path", "supply.scan"] {
+            assert!(!bench.shown(name), "{name}");
+        }
+        assert!(bench.shown("supply.side.connect"));
+        // Its one number field, named by its key, and no other.
+        assert!(bench.shown("supply.unit"));
+        for name in ["supply.baud", "supply.slave", "supply.timeout_ms"] {
+            assert!(!bench.shown(name), "{name}");
+        }
+        // The free rows with the values it reported, the first device row cut.
+        assert_eq!(
+            protection_rows(bench.inst(id)),
+            rows(&[("OTP", "70 \u{00B0}C")])
+        );
+        assert_eq!(
+            pairs(device_rows(bench.inst(id))),
+            rows(&[("Model", "TEST-1 rev B"), ("Firmware", "1.0")])
+        );
+        assert_eq!(cut_labels(device_rows(bench.inst(id))), ["Model"]);
+        assert!(bench.shown("supply.side.cut.0") && !bench.shown("supply.side.cut.1"));
+        let texts = bench.painted_texts();
+        for text in [
+            "OTP",
+            "70 \u{00B0}C",
+            "Model",
+            "TEST-1 rev B",
+            "Firmware",
+            "1.0",
+        ] {
+            assert!(texts.iter().any(|painted| painted == text), "{text}");
+        }
+        // The buzzer, Energy and Charge; no CV or CC lamp.
+        assert!(bench.shown("supply.buzzer"));
+        let readouts = readouts::model(bench.inst(id));
+        let stats: Vec<&str> = readouts.stats.iter().map(|(label, _)| *label).collect();
+        assert_eq!(stats, ["Energy", "Charge"]);
+        assert_eq!((readouts.voltage.lamp, readouts.current.lamp), (None, None));
+        // The stats' labels are section labels, in capitals.
+        for text in ["Buzzer", "ENERGY", "CHARGE"] {
+            assert!(texts.iter().any(|painted| painted == text), "{text}");
+        }
+        // No lamp in the readouts (the tab of the IPS3608 shows its "CC").
+        let readouts = bench.rect("supply.region.readouts");
+        let painted = bench.painted_rects().into_iter();
+        let lamps: Vec<_> = painted
+            .filter(|(text, rect)| readouts.contains_rect(*rect) && (text == "CV" || text == "CC"))
+            .collect();
+        assert_eq!(lamps, Vec::new());
+        // Three memory tiles.
+        for n in 1..=3 {
+            assert!(bench.shown(&format!("supply.memory.{n}")), "M{n}");
+        }
+        assert!(!bench.shown("supply.memory.4"));
+        // The note is the hover text of both Protection chips.
+        for chip in ["supply.header.protection", "supply.side.protection"] {
+            let texts = hover_texts(&mut bench, chip);
+            assert!(texts.iter().any(|text| text == note), "{chip}: {texts:?}");
+        }
+
+        // Before the first data every row reads "--".
+        bench.inst_mut(id).data = None;
+        bench.frame();
+        let all = [
+            protection_rows(bench.inst(id)),
+            pairs(device_rows(bench.inst(id))),
+        ]
+        .concat();
+        assert_eq!(all.len(), 3);
+        assert!(all.iter().all(|(_, value)| value == "--"), "{all:?}");
+        for label in ["OTP", "Model", "Firmware", "Buzzer"] {
+            let texts = bench.painted_texts();
+            assert!(texts.iter().any(|painted| painted == label), "{label}");
+        }
     }
 
     #[test]
@@ -620,8 +735,8 @@ mod tests {
             ("supply.baud", "5", |b| number_of(b, HM, "baud"), 1_200),
             ("supply.slave", "300", |b| number_of(b, HM, "slave"), 247),
             ("supply.slave", "0", |b| number_of(b, HM, "slave"), 1),
-            ("supply.timeout", "1", |b| timeout(b, HM), 100),
-            ("supply.timeout", "99999", |b| timeout(b, HM), 5_000),
+            ("supply.timeout_ms", "1", |b| timeout(b, HM), 100),
+            ("supply.timeout_ms", "99999", |b| timeout(b, HM), 5_000),
         ];
         for (name, text, read, expected) in hm_cases {
             let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
@@ -631,7 +746,7 @@ mod tests {
         }
         for (text, expected) in [("1", 200), ("99999", 5_000)] {
             let mut bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
-            type_number(&mut bench, "supply.timeout", text);
+            type_number(&mut bench, "supply.timeout_ms", text);
             assert_eq!(timeout(&bench, IPS), expected, "{text}");
             assert_eq!(bench.sent_to(IPS), Vec::<String>::new(), "{text}");
         }
@@ -639,13 +754,12 @@ mod tests {
 
     /// Plus on the voltage, then a click on the Port list and one frame.
     fn step_and_open_the_list(bench: &mut Bench, id: &str) {
-        let kind = kind_of(id);
         bench.click_part("supply.set.voltage", "plus");
         bench.click("supply.port");
         bench.frame();
         assert!(list_open(bench), "{id}");
         assert!(
-            !row_model(&bench.app, kind, SupplyField::Voltage).active,
+            !row_model(bench.inst(id), SupplyField::Voltage).active,
             "{id}"
         );
         bench.inst_mut(id).ui.active = Some(SupplyField::Voltage);
@@ -655,6 +769,11 @@ mod tests {
     fn enter_and_escape_do_nothing_while_the_port_list_is_open() {
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            // A supply without a port has no list.
+            if !bench.inst(id).info().has_port() {
+                assert!(!bench.shown("supply.port"), "{id}");
+                continue;
+            }
             step_and_open_the_list(&mut bench, id);
             bench.key(Key::Escape);
             assert!(!list_open(&bench), "{id}");
@@ -672,6 +791,11 @@ mod tests {
         let twelve: Vec<String> = (0..12).map(|n| format!("/dev/cu.port{n:02}")).collect();
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            // A supply without a port has no list.
+            if !bench.inst(id).info().has_port() {
+                assert!(!bench.shown("supply.port"), "{id}");
+                continue;
+            }
             let saved = port(&bench, id);
             set_ports(&mut bench, id, twelve.clone());
             bench.click_part("supply.set.voltage", "plus");
@@ -722,26 +846,37 @@ mod tests {
     fn enter_in_the_path_or_a_number_field_applies_nothing() {
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
-            bench.click_part("supply.set.voltage", "plus");
-            bench.click("supply.path");
-            bench.frame();
-            bench.step(vec![Event::Text("x".to_string())], DT);
-            bench.key(Key::Enter);
-            bench.frames(2);
-            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
-            assert!(edited(&bench, id, SupplyField::Voltage), "{id}");
-            assert!(port(&bench, id).contains('x'), "{id}");
+            let info = bench.inst(id).info();
+            if info.has_port() {
+                bench.click_part("supply.set.voltage", "plus");
+                bench.click("supply.path");
+                bench.frame();
+                bench.step(vec![Event::Text("x".to_string())], DT);
+                bench.key(Key::Enter);
+                bench.frames(2);
+                assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
+                assert!(edited(&bench, id, SupplyField::Voltage), "{id}");
+                assert!(port(&bench, id).contains('x'), "{id}");
+            }
 
-            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
-            bench.click_part("supply.set.voltage", "plus");
-            bench.click("supply.timeout");
-            bench.frame();
-            bench.step(vec![Event::Text("300".to_string())], DT);
-            bench.key(Key::Enter);
-            bench.frames(2);
-            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
-            assert!(edited(&bench, id, SupplyField::Voltage), "{id}");
-            assert_eq!(timeout(&bench, id), 300, "{id}");
+            // Each number of the supply, typed in the middle of its range.
+            for param in info.connection {
+                let ParamKind::Number { min, max, .. } = param.kind else {
+                    continue;
+                };
+                let (key, value) = (param.key, min + (max - min) / 2);
+                let what = format!("{id} {key}");
+                let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+                bench.click_part("supply.set.voltage", "plus");
+                bench.click(&format!("supply.{key}"));
+                bench.frame();
+                bench.step(vec![Event::Text(value.to_string())], DT);
+                bench.key(Key::Enter);
+                bench.frames(2);
+                assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{what}");
+                assert!(edited(&bench, id, SupplyField::Voltage), "{what}");
+                assert_eq!(number_of(&bench, id, key), value, "{what}");
+            }
         }
     }
 
@@ -758,27 +893,26 @@ mod tests {
         ] {
             for (label, id, mut bench) in supply_benches(states) {
                 let what = format!("{label} {states:?}");
-                let mut names = vec![
+                let mut names = [
                     "supply.set.ovp",
                     "supply.set.ocp",
                     "supply.set.opp",
-                    "supply.port",
-                    "supply.path",
-                    "supply.timeout",
-                    "supply.scan",
                     "supply.side.connect",
-                ];
-                if id == HM {
-                    names.extend(["supply.baud", "supply.slave", "supply.buzzer"]);
+                ]
+                .map(String::from)
+                .to_vec();
+                // The controls of its connection parameters, and the buzzer it exposes.
+                names.extend(connection_controls(bench.inst(id).info()));
+                if buzzer_shown(bench.inst(id)) {
+                    names.push("supply.buzzer".to_string());
                 }
                 if states.contains(&DemoState::SupplyPending) {
-                    names.extend([
-                        "supply.set.ovp.apply",
-                        "supply.set.ovp.discard",
-                        "supply.set.opp.apply",
-                        "supply.set.opp.discard",
-                    ]);
+                    for field in ["ovp", "opp"] {
+                        names.push(format!("supply.set.{field}.apply"));
+                        names.push(format!("supply.set.{field}.discard"));
+                    }
                 }
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 assert_region_fits(&mut bench, region, &names, &what);
                 let screen = bench.ctx().screen_rect();
                 if screen.width() == 1200.0 && screen.height() == 740.0 {
