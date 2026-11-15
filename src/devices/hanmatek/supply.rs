@@ -636,6 +636,38 @@ mod contract {
         let (mut supply, _) = connected();
         let data = supply.read(Depth::Full).unwrap();
 
+        // What the page showed of `DEMO_REGISTERS`: the demo snapshot of
+        // `src/app/demo.rs` (`hanmatek_snapshot`), as the f32 the driver reads.
+        let f = f64::from;
+        let presets = [
+            (3.3_f32, 1.0_f32),
+            (5.0, 2.0),
+            (9.0, 1.0),
+            (12.0, 2.0),
+            (15.0, 1.5),
+            (24.0, 1.0),
+        ];
+        let expected = SupplyData {
+            output_on: true,
+            voltage: f(12.0_f32),
+            current: f(0.482_f32),
+            power: f(5.784_f32),
+            values: [12.0_f32, 2.0, 13.0, 2.5, 60.0].map(f64::from),
+            presets: presets.map(|(volts, amps)| (f(volts), f(amps))).to_vec(),
+            trips: Vec::new(),
+            regulation: None,
+            limits: Limits {
+                voltage: 30.0,
+                current: 10.0,
+                power: 300.0,
+            },
+            totals: None,
+            buzzer: Some(true),
+            protection_values: Vec::new(),
+            device_values: vec!["3010".to_string(), "1".to_string()],
+        };
+        assert_eq!(data, expected);
+
         // The HM310T's own worker: `DeviceExtras::read`, then `read_snapshot`
         // with its getters in its order.
         let fake = FakeModbusDevice::new(1, DEMO_REGISTERS);

@@ -74,7 +74,7 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 - Demo mode never reaches a device: `BenchControlApp::new` gives every instrument an idle handle
   (`RigolRuntimeHandle::idle()` and the like: no worker thread). It neither reads nor writes the
   settings and opens no file dialog.
-- Nothing switches an output without a user action. `SetOutput` is sent only by a click on a
+- Nothing switches an output without a user action. `Write::Output` is sent only by a click on a
   supply's output switch and by "All outputs off"; a memory recall sets voltage and current only.
 - Hardware tests are `#[ignore]` (three today) and only read or restore what they change: the
   IPS3608 test refuses to run with the output on and restores the voltage it nudges; the two FNB58

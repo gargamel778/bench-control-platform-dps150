@@ -14,8 +14,9 @@ crate's source or documentation and has not been run.
   made the copy, the new file held every value of the old one, and the old
   file was left unchanged.
 - Serial ports: macOS lists every USB serial device twice, as `/dev/cu.*`
-  and `/dev/tty.*`. The IPS3608 auto-detection by USB ID (`2E3C:5740`)
-  prefers the `/dev/cu.*` port (`src/devices/fnirsi/runtime.rs`). Tried.
+  and `/dev/tty.*`. The IPS3608 auto-detection by USB ID (`2E3C:5740`, in
+  `INFO` of `src/devices/fnirsi/supply.rs`) prefers the `/dev/cu.*` port
+  (`scan` in `src/kinds/supply/worker.rs`). Tried.
 - FNB58: hidapi opens HID devices exclusively on macOS, its default there,
   and the code keeps it. While the app holds the meter, no other program can
   open it: close the app before the FNB58 hardware tests and run them one at
