@@ -275,7 +275,7 @@ pub(crate) fn supply_data(snapshot: &HanmatekSnapshot) -> SupplyData {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -287,7 +287,7 @@ mod tests {
 
     /// Today's demo snapshot (`snapshot` in `src/devices/hanmatek/demo.rs`) as the
     /// contents of the HM310T's registers (`driver.rs`).
-    pub(super) const DEMO_REGISTERS: &[(u16, u16)] = &[
+    pub(crate) const DEMO_REGISTERS: &[(u16, u16)] = &[
         (0x0001, 1),    // output on
         (0x0002, 0),    // protection status OK
         (0x0003, 3010), // model
@@ -319,7 +319,7 @@ mod tests {
 
     /// The requests of `hm310t_requests_are_pinned`, as today's driver sends them
     /// (pasted from its first run, checked against the register map of `driver.rs`).
-    pub(super) const HM310T_REQUESTS: &[&[u8]] = &[
+    pub(crate) const HM310T_REQUESTS: &[&[u8]] = &[
         // Connect: the probe of `HanmatekHm310t::connect`
         &[0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0xD5, 0xCA], // read output
         // The full read: model, buzzer, M1 to M6, then the snapshot

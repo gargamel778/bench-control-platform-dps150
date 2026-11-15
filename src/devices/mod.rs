@@ -10,6 +10,8 @@ use crate::kinds::supply::{Connect, SupplyInfo};
 pub mod fnb58;
 pub mod fnirsi;
 pub mod hanmatek;
+#[cfg(test)]
+mod hm310t_profile;
 pub mod rigol;
 pub mod sim_psu;
 

@@ -1,0 +1,76 @@
+# hanmatek-hm310t.toml: the Hanmatek HM310T bench supply over USB serial, Modbus RTU.
+# The register map follows pyHM310T (https://github.com/joeyda3rd/modbus-power-supply),
+# license MIT, as docs/devices/hanmatek-hm310t.md says.
+format = 1
+id = "hanmatek-hm310t"
+name = "HM310T"
+maker = "Hanmatek"
+status = "verified"
+protocol = "modbus-rtu"
+transport = "USB serial, Modbus RTU"
+note = "HM310T: OPP and protection decoding are provisional"
+
+[serial]
+baud = 9600
+slave = 1
+timeout_ms = 400
+
+# Constants of the supply, not read from it: OPP up to 30 V x 10 A.
+[limits]
+voltage = 30.0
+current = 10.0
+power = 300.0
+
+# 1 on, 0 off.
+[output]
+register = 0x0001
+
+# The display: 0.01 V, 0.001 A, and the power in two registers, high word first, 0.001 W.
+[measured]
+voltage = { register = 0x0010, scale = 100 }
+current = { register = 0x0011, scale = 1000 }
+power = { register = 0x0012, scale = 1000, words = 2 }
+
+# OCP is kept in steps of 0.01 A, the current setpoint in 0.001 A; OPP in two registers, 0.01 W.
+[set]
+voltage = { register = 0x0030, scale = 100 }
+current = { register = 0x0031, scale = 1000 }
+ovp = { register = 0x0020, scale = 100 }
+ocp = { register = 0x0021, scale = 100, step = 0.01 }
+opp = { register = 0x0022, scale = 100, words = 2, step = 1.0 }
+
+# Bit 0 OVP to bit 4 SCP; any higher bit shows as UNKNOWN.
+[protection]
+register = 0x0002
+bits = ["OVP", "OCP", "OPP", "OTP", "SCP"]
+
+# M1 to M6, 0x10 apart: the voltage, then the current in the next register.
+[presets]
+count = 6
+base = 0x1000
+stride = 0x10
+voltage = { offset = 0, scale = 100 }
+current = { offset = 1, scale = 1000 }
+
+# Some units answer for it only through the hidden config menu; then it shows as not available.
+[buzzer]
+register = 0x8804
+
+# Shown as numbers, nothing checked.
+[[info]]
+label = "Model"
+register = 0x0003
+
+[[info]]
+label = "Comm address"
+register = 0x9999
+
+# The values of the UI mockups: 12 V at 0.482 A, the load at 0.3 A before 40 % of the trend.
+[demo]
+output = true
+measured = { voltage = 12.0, current = 0.482, power = 5.784 }
+set = { voltage = 12.0, current = 2.0, ovp = 13.0, ocp = 2.5, opp = 60.0 }
+presets = [[3.3, 1.0], [5.0, 2.0], [9.0, 1.0], [12.0, 2.0], [15.0, 1.5], [24.0, 1.0]]
+buzzer = true
+info = [3010, 1]
+trend = { current_before = 0.300, at = 0.4 }
