@@ -6,6 +6,7 @@ use std::fmt;
 
 pub mod demo;
 mod model;
+pub mod profile;
 pub mod worker;
 
 pub use model::*;

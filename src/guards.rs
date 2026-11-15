@@ -22,19 +22,35 @@ fn read(relative: impl AsRef<Path>) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// The text of a source file above its test module (the line `mod tests {` after
-/// `#[cfg(test)]`); the whole text if it has none.
+/// The text of a source file above its test module (the line `mod tests {`, `pub(crate) mod
+/// tests {` or `pub mod tests {` after `#[cfg(test)]`); the whole text if it has none.
 pub(crate) fn production_part(text: &str) -> &str {
+    const MODULES: [&str; 3] = ["mod tests {", "pub(crate) mod tests {", "pub mod tests {"];
     let mut start = 0;
     let mut previous = "";
     for line in text.split_inclusive('\n') {
-        if line.trim() == "mod tests {" && previous.trim() == "#[cfg(test)]" {
+        if MODULES.contains(&line.trim()) && previous.trim() == "#[cfg(test)]" {
             return &text[..start];
         }
         previous = line;
         start += line.len();
     }
     text
+}
+
+#[test]
+fn the_production_part_ends_at_any_test_module() {
+    for module in ["mod tests {", "pub(crate) mod tests {", "pub mod tests {"] {
+        let text = format!(
+            "fn shipped() {{}}\n\n#[cfg(test)]\n    {module}\n    const NAME: &str = \"x\";\n}}\n"
+        );
+        let shipped = "fn shipped() {}\n\n#[cfg(test)]\n";
+        assert_eq!(production_part(&text), shipped, "{module}");
+    }
+    // Only after `#[cfg(test)]`, and only a module named `tests`.
+    for text in ["mod tests {\n}\n", "#[cfg(test)]\nmod fake {\n}\n"] {
+        assert_eq!(production_part(text), text);
+    }
 }
 
 /// The Rust files under `dir`, in all its folders.

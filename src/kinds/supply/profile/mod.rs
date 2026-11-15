@@ -1,0 +1,520 @@
+//! A supply profile: a file of the profile format (`format.rs`) that passed every check, the
+//! `SupplyInfo` that follows from it and its mark, a checksum of its values.
+
+pub mod format;
+
+use format::{ProfileFile, Serial};
+
+use super::{FieldFormat, InfoRow, Limits, Param, ParamKind, SupplyField, SupplyInfo};
+
+/// A checked profile and what follows from it, kept for the whole run.
+#[derive(Debug)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the device list takes the profiles once the build finds them"
+    )
+)]
+pub struct Profile {
+    pub file: ProfileFile,
+    info: SupplyInfo,
+    mark: String,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the device list takes the profiles once the build finds them"
+    )
+)]
+impl Profile {
+    /// Reads the profile `id` (its file name without `.toml`) from `text`, checks it and derives
+    /// its `SupplyInfo` and its mark; the profile stays for the rest of the run.
+    pub fn load(id: &str, text: &str) -> Result<&'static Profile, Vec<String>> {
+        let file = format::read(id, text)?;
+        let mark = mark(text).map_err(|problem| vec![problem])?;
+        let info = info(&file);
+        Ok(Box::leak(Box::new(Profile { file, info, mark })))
+    }
+
+    pub fn info(&'static self) -> &'static SupplyInfo {
+        &self.info
+    }
+
+    /// `profile ` and 16 hex digits: the checksum of the file's values. Comments, blank lines
+    /// and the order of keys do not count; every value does.
+    pub fn mark(&self) -> &str {
+        &self.mark
+    }
+}
+
+/// FNV-1a, 64 bits: std has no stable hash, this one is a few lines.
+pub(crate) fn fnv1a64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+/// FNV-1a 64 of the file parsed as a table and written out again: the table sorts its keys and
+/// keeps neither comments nor blank lines.
+fn mark(text: &str) -> Result<String, String> {
+    let table: toml::Table =
+        toml::from_str(text).map_err(|error| format!("mark: {}", error.message()))?;
+    let values = toml::to_string(&table).map_err(|error| format!("mark: {error}"))?;
+    Ok(format!("profile {:016x}", fnv1a64(values.as_bytes())))
+}
+
+/// The format of a field the profile lacks: never drawn or sent.
+const LACKING: FieldFormat = FieldFormat {
+    resolution: 1.0,
+    step: 1.0,
+    decimals: 0,
+};
+
+/// The decimals of a scale, a power of ten.
+fn decimals(scale: u32) -> usize {
+    scale.ilog10() as usize
+}
+
+/// `text` for the rest of the run.
+fn keep(text: &str) -> &'static str {
+    text.to_owned().leak()
+}
+
+/// What the supply page and the worker need of the profile.
+fn info(file: &ProfileFile) -> SupplyInfo {
+    let set_value = |field: SupplyField| {
+        let mut values = file.set.values().into_iter();
+        values.find_map(|(key, value)| value.filter(|_| key == field.key()))
+    };
+    let fields = SupplyField::ALL.map(|field| match set_value(field) {
+        Some(value) => FieldFormat {
+            resolution: 1.0 / f64::from(value.scale),
+            step: value.step(),
+            decimals: decimals(value.scale),
+        },
+        None => LACKING,
+    });
+    let protection = [SupplyField::Ovp, SupplyField::Ocp, SupplyField::Opp];
+    let missing: Vec<SupplyField> = protection
+        .into_iter()
+        .filter(|&field| set_value(field).is_none())
+        .collect();
+    let voltage = decimals(file.measured.voltage.scale);
+    let current = decimals(file.measured.current.scale);
+    let power = file.measured.power.as_ref();
+    let power = power.map_or(voltage.max(current), |power| decimals(power.scale));
+    let device_rows: Vec<InfoRow> = file
+        .info
+        .iter()
+        .map(|row| InfoRow {
+            label: keep(&row.label),
+            cut: false,
+        })
+        .collect();
+    SupplyInfo {
+        limits: Limits {
+            voltage: file.limits.voltage,
+            current: file.limits.current,
+            power: file.limits.power(),
+        },
+        limits_reported: false,
+        fields,
+        missing: missing.leak(),
+        readout_decimals: [voltage, current, power],
+        slots: file.presets.as_ref().map_or(0, |presets| presets.count),
+        has_regulation: false,
+        has_totals: false,
+        has_buzzer: file.buzzer.is_some(),
+        has_trips: file.protection.is_some(),
+        protection_rows: &[],
+        device_rows: device_rows.leak(),
+        connection: connection(&file.serial).leak(),
+        usb_ids: None,
+        connection_hint: None,
+        note: file.note.as_deref().map(keep),
+    }
+}
+
+/// The port and the three numbers of a Modbus RTU supply, with the profile's defaults.
+fn connection(serial: &Serial) -> Vec<Param> {
+    let number = |default: u32, range: std::ops::RangeInclusive<u32>, speed, suffix| {
+        let (min, max) = range.into_inner();
+        ParamKind::Number {
+            default: u64::from(default),
+            min: u64::from(min),
+            max: u64::from(max),
+            speed,
+            suffix,
+        }
+    };
+    vec![
+        Param {
+            key: "port",
+            label: "Port",
+            kind: ParamKind::Port,
+            beside: false,
+        },
+        Param {
+            key: "baud",
+            label: "Baud",
+            kind: number(serial.baud, format::BAUD, 1.0, ""),
+            beside: false,
+        },
+        Param {
+            key: "slave",
+            label: "Slave",
+            kind: number(serial.slave, format::SLAVE, 1.0, ""),
+            beside: true,
+        },
+        Param {
+            key: "timeout_ms",
+            label: "Timeout",
+            kind: number(serial.timeout_ms, format::TIMEOUT_MS, 10.0, " ms"),
+            beside: false,
+        },
+    ]
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::format::{Demo, read};
+    use super::*;
+    use crate::kinds::supply::MAX_SLOTS;
+
+    /// A made-up supply that uses every key of the format.
+    pub(crate) const ACME_PS6010: &str = include_str!("testdata/acme-ps6010.toml");
+    /// A made-up supply with only what the format requires.
+    pub(crate) const ACME_PS3005: &str = include_str!("testdata/acme-ps3005.toml");
+
+    /// `ACME_PS6010` with `from`, which it holds exactly once, replaced by `to`.
+    pub(crate) fn edited(from: &str, to: &str) -> String {
+        let count = ACME_PS6010.matches(from).count();
+        assert_eq!(count, 1, "{from:?} is in the test profile {count} times");
+        ACME_PS6010.replacen(from, to, 1)
+    }
+
+    #[test]
+    fn the_test_profiles_read() {
+        let full =
+            read("acme-ps6010", ACME_PS6010).unwrap_or_else(|problems| panic!("{problems:#?}"));
+        assert_eq!(full.measured.voltage.words, 2);
+        assert_eq!(full.set.ovp.as_ref().and_then(|ovp| ovp.step), Some(0.5));
+        assert_eq!(full.limits.power(), 600.0);
+        assert_eq!(full.info.len(), 2);
+        assert_eq!(full.info[0].expect, Some(6010));
+        assert_eq!(full.demo.presets.as_ref().map(Vec::len), Some(4));
+
+        let bare =
+            read("acme-ps3005", ACME_PS3005).unwrap_or_else(|problems| panic!("{problems:#?}"));
+        assert_eq!(bare.measured.voltage.words, 1);
+        assert_eq!(bare.set.voltage.step(), 0.1);
+        assert_eq!(bare.limits.power(), 150.0);
+        assert!(bare.set.ovp.is_none() && bare.set.ocp.is_none() && bare.set.opp.is_none());
+        assert!(bare.protection.is_none() && bare.presets.is_none() && bare.buzzer.is_none());
+        assert!(bare.info.is_empty());
+        assert_eq!(bare.demo, Demo::default());
+    }
+
+    /// `read` refuses `text` as the file `id`, with a problem that starts with `path`; every
+    /// problem is one line.
+    fn assert_refused(id: &str, text: &str, path: &str) {
+        let problems = match read(id, text) {
+            Ok(_) => panic!("{path}: no problem"),
+            Err(problems) => problems,
+        };
+        let start = format!("{path}: ");
+        let found = problems.iter().any(|problem| problem.starts_with(&start));
+        assert!(found, "{path}: {problems:#?}");
+        let one_line = problems.iter().all(|problem| !problem.contains('\n'));
+        assert!(one_line, "{problems:#?}");
+    }
+
+    #[test]
+    fn every_check_refuses_its_mistake() {
+        const ID: &str = "acme-ps6010";
+        let bits: Vec<String> = (0..17).map(|bit| format!("\"B{bit}\"")).collect();
+        let bits = format!("bits = [{}]", bits.join(", "));
+        let rows =
+            (3..=7).map(|row| format!("[[info]]\nlabel = \"Row {row}\"\nregister = {row}\n\n"));
+        let seven_rows = format!("{}[demo]", rows.collect::<String>());
+        // Each an edit of the full test profile, `from` to `to`, and the path of its problem; one
+        // case per line, which rustfmt would split.
+        #[rustfmt::skip]
+        let cases = [
+            ("format = 1", "format = 2", "format"),
+            ("id = \"acme-ps6010\"", "id = \"acme-ps6011\"", "id"),
+            ("status = \"verified\"", "status = \"beta\"", "status"),
+            ("protocol = \"modbus-rtu\"", "protocol = \"scpi\"", "protocol"),
+            ("baud = 19200", "baud = 300", "serial.baud"),
+            ("slave = 7", "slave = 0", "serial.slave"),
+            ("timeout_ms = 300", "timeout_ms = 50", "serial.timeout_ms"),
+            ("voltage = 60.0", "voltage = 0.0", "limits.voltage"),
+            ("voltage = 60.0", "voltage = -1.0", "limits.voltage"),
+            ("voltage = 60.0", "voltage = nan", "limits.voltage"),
+            ("[limits]\nvoltage = 60.0\ncurrent = 10.0\npower = 600.0\n", "", "limits"),
+            ("0x0120, scale = 100 }", "0x0120, scale = 3 }", "set.voltage.scale"),
+            ("1000, words = 2 }", "1000, words = 3 }", "measured.voltage.words"),
+            ("step = 0.5", "step = 0.0", "set.ovp.step"),
+            ("step = 0.5", "step = 0.001", "set.ovp.step"),
+            // The measured voltage fits its two words (700000), the set voltage's one word not.
+            ("voltage = 60.0", "voltage = 700.0", "set.voltage"),
+            ("register = 0x0122", "register = 0x0120", "set.ovp.register"),
+            // Its second word 0x0112 is the register of the measured current.
+            ("register = 0x0110", "register = 0x0111", "measured.current.register"),
+            ("count = 4", "count = 7", "presets.count"),
+            ("count = 4", "count = 0", "presets.count"),
+            ("stride = 4", "stride = 2", "presets.stride"),
+            ("offset = 2", "offset = 0", "presets.current.offset"),
+            // The voltage of the first slot on the output register.
+            ("base = 0x0200", "base = 0x0100", "presets.voltage"),
+            ("bits = [\"OVP\", \"OCP\", \"OTP\"]", &bits, "protection.bits"),
+            ("\"OCP\"", "\"\"", "protection.bits"),
+            ("[demo]", &seven_rows, "info"),
+            ("register = 0x0001", "register = 0x0001\nexpect = 112", "info"),
+            ("set = { voltage = 24.0", "set = { voltage = 70.0", "demo.set.voltage"),
+            (", [48.0, 1.0]]", "]", "demo.presets"),
+            ("info = [6010, 112]", "info = [6010]", "demo.info"),
+            ("at = 0.25", "at = 1.5", "demo.trend.at"),
+        ];
+        // The other checks of the format.
+        #[rustfmt::skip]
+        let more = [
+            ("name = \"PS6010\"", "name = \"PS6010-ABCD\"", "name"),
+            ("maker = \"Acme\"", "maker = \"\"", "maker"),
+            ("transport = \"USB serial, Modbus RTU\"", "transport = \"\"", "transport"),
+            ("note = \"A made-up supply for the tests\"", "note = \"\"", "note"),
+            ("power = 600.0", "power = 0.0", "limits.power"),
+            ("register = 0x0113", "register = 0xFFFF", "measured.power.register"),
+            ("base = 0x0200", "base = 0xFFF8", "presets.base"),
+            ("offset = 0, scale = 100 }", "offset = 4, scale = 100 }", "presets.voltage.offset"),
+            ("offset = 0, scale = 100 }", "offset = 0, scale = 50 }", "presets.voltage.scale"),
+            // 60 V times 10000 does not fit the one register of a slot.
+            ("offset = 0, scale = 100 }", "offset = 0, scale = 10000 }", "presets.voltage.scale"),
+            ("port = \"/dev/cu.usbserial-AC01\"", "port = \"\"", "demo.port"),
+            ("measured = { voltage = 24.0", "measured = { voltage = -1.0", "demo.measured.voltage"),
+            ("ovp = { register = 0x0122, scale = 100, step = 0.5 }\n", "", "demo.set.ovp"),
+            ("[48.0, 1.0]]", "[48.0, 1.0, 9.0]]", "demo.presets"),
+            ("current_before = 0.5", "current_before = 11.0", "demo.trend.current_before"),
+        ];
+        for (from, to, path) in cases.into_iter().chain(more) {
+            assert_refused(ID, &edited(from, to), path);
+        }
+        // An id that is the file name but not kebab case.
+        assert_refused(
+            "Acme",
+            &edited("id = \"acme-ps6010\"", "id = \"Acme\""),
+            "id",
+        );
+
+        // A key the format does not know: the parse fails, and its one problem names the key.
+        let problems = read(ID, &edited("[set]\nvoltage =", "[set]\nvoltge =")).unwrap_err();
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(problems[0].contains("voltge"), "{problems:#?}");
+    }
+
+    #[test]
+    fn all_problems_of_a_file_are_listed() {
+        let text = edited("format = 1", "format = 2").replacen("slave = 7", "slave = 0", 1);
+        let problems = read("acme-ps6010", &text).unwrap_err();
+        assert_eq!(problems.len(), 2, "{problems:#?}");
+        assert!(problems[0].starts_with("format: "), "{problems:#?}");
+        assert!(problems[1].starts_with("serial.slave: "), "{problems:#?}");
+
+        // What is checked against a limit that fails its own check is not listed again.
+        let problems = read("acme-ps6010", &edited("voltage = 60.0", "voltage = nan")).unwrap_err();
+        assert_eq!(
+            problems,
+            ["limits.voltage: NaN is not a finite number above 0"]
+        );
+    }
+
+    #[test]
+    fn a_parse_error_starts_with_the_key_path_of_its_place() {
+        let problem = |from: &str, to: &str| {
+            let problems = read("acme-ps6010", &edited(from, to)).unwrap_err();
+            assert_eq!(problems.len(), 1, "{problems:#?}");
+            problems[0].clone()
+        };
+        assert_eq!(
+            problem("scale = 1000, words = 2 }", "scale = 1000, wrds = 2 }"),
+            "measured.voltage: unknown field `wrds`, expected one of `register`, `scale`, `words` \
+             (line 25)"
+        );
+        assert_eq!(
+            problem("ovp = 26.0", "ovp = \"26\""),
+            "demo.set: invalid type: string \"26\", expected f64 (line 64)"
+        );
+        assert_eq!(
+            problem("label = \"Firmware\"\n", ""),
+            "info.label: missing field `label` (line 55)"
+        );
+        assert_eq!(
+            problem("slave = 7\n", ""),
+            "serial.slave: missing field `slave` (line 11)"
+        );
+    }
+
+    const fn field(resolution: f64, step: f64, decimals: usize) -> FieldFormat {
+        FieldFormat {
+            resolution,
+            step,
+            decimals,
+        }
+    }
+
+    const fn number(
+        default: u64,
+        min: u64,
+        max: u64,
+        speed: f64,
+        suffix: &'static str,
+    ) -> ParamKind {
+        ParamKind::Number {
+            default,
+            min,
+            max,
+            speed,
+            suffix,
+        }
+    }
+
+    #[test]
+    fn the_info_follows_the_profile() {
+        const EXPECTED: SupplyInfo = SupplyInfo {
+            limits: Limits {
+                voltage: 60.0,
+                current: 10.0,
+                power: 600.0,
+            },
+            limits_reported: false,
+            fields: [
+                field(0.01, 0.1, 2),
+                field(0.001, 0.01, 3),
+                field(0.01, 0.5, 2),
+                field(0.001, 0.01, 3),
+                field(0.1, 10.0, 1),
+            ],
+            missing: &[],
+            readout_decimals: [3, 3, 2],
+            slots: 4,
+            has_regulation: false,
+            has_totals: false,
+            has_buzzer: true,
+            has_trips: true,
+            protection_rows: &[],
+            device_rows: &[
+                InfoRow {
+                    label: "Model",
+                    cut: false,
+                },
+                InfoRow {
+                    label: "Firmware",
+                    cut: false,
+                },
+            ],
+            connection: &[
+                Param {
+                    key: "port",
+                    label: "Port",
+                    kind: ParamKind::Port,
+                    beside: false,
+                },
+                Param {
+                    key: "baud",
+                    label: "Baud",
+                    kind: number(19_200, 1_200, 115_200, 1.0, ""),
+                    beside: false,
+                },
+                Param {
+                    key: "slave",
+                    label: "Slave",
+                    kind: number(7, 1, 247, 1.0, ""),
+                    beside: true,
+                },
+                Param {
+                    key: "timeout_ms",
+                    label: "Timeout",
+                    kind: number(300, 100, 5_000, 10.0, " ms"),
+                    beside: false,
+                },
+            ],
+            usb_ids: None,
+            connection_hint: None,
+            note: Some("A made-up supply for the tests"),
+        };
+        let profile = Profile::load("acme-ps6010", ACME_PS6010).unwrap();
+        assert_eq!(*profile.info(), EXPECTED);
+        assert_eq!(profile.file.id, "acme-ps6010");
+    }
+
+    #[test]
+    fn a_bare_profile_lacks_what_it_does_not_name() {
+        use SupplyField::*;
+        let info = Profile::load("acme-ps3005", ACME_PS3005).unwrap().info();
+        assert_eq!(info.missing, [Ovp, Ocp, Opp]);
+        for lacking in [Ovp, Ocp, Opp] {
+            assert_eq!(
+                info.fields[lacking.index()],
+                field(1.0, 1.0, 0),
+                "{lacking:?}"
+            );
+        }
+        assert_eq!(info.fields[Voltage.index()], field(0.01, 0.1, 2));
+        assert_eq!(info.fields[Current.index()], field(0.001, 0.01, 3));
+        assert_eq!(info.slots, 0);
+        assert!(!info.has_buzzer && !info.has_trips);
+        assert!(info.device_rows.is_empty());
+        assert_eq!(info.limits.power, 150.0);
+        assert_eq!(info.readout_decimals, [2, 3, 3]);
+        assert_eq!(info.note, None);
+        let defaults = info.defaults().numbers.into_iter().collect::<Vec<_>>();
+        assert_eq!(
+            defaults,
+            [("baud", 9_600), ("slave", 1), ("timeout_ms", 500)]
+        );
+    }
+
+    #[test]
+    fn the_format_allows_the_slots_the_page_shows() {
+        assert_eq!(format::MAX_SLOTS, MAX_SLOTS);
+    }
+
+    #[test]
+    fn the_mark_is_a_checksum_of_the_values() {
+        assert_eq!(fnv1a64(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a64(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(fnv1a64(b"foobar"), 0x8594_4171_f739_67e8);
+
+        let mark = |text: &str| {
+            let profile = Profile::load("acme-ps6010", text);
+            let profile = profile.unwrap_or_else(|problems| panic!("{problems:#?}"));
+            profile.mark().to_string()
+        };
+        let base = mark(ACME_PS6010);
+        let hex = base
+            .strip_prefix("profile ")
+            .unwrap_or_else(|| panic!("{base}"));
+        let lower_hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
+        assert!(hex.len() == 16 && hex.bytes().all(lower_hex), "{base}");
+        // Pinned: an update of the toml crate that wrote a table otherwise would change the mark
+        // of every profile.
+        assert_eq!(base, "profile 97ae91df0652e9f6");
+
+        // Comments, blank lines and the order of keys do not count.
+        assert_eq!(mark(&format!("# Another comment.\n{ACME_PS6010}")), base);
+        assert_eq!(mark(&ACME_PS6010.replace("\n\n", "\n\n\n")), base);
+        let swapped = edited(
+            "name = \"PS6010\"\nmaker = \"Acme\"",
+            "maker = \"Acme\"\nname = \"PS6010\"",
+        );
+        assert_eq!(mark(&swapped), base);
+        // Every value does.
+        assert_ne!(
+            mark(&edited("name = \"PS6010\"", "name = \"PS6011\"")),
+            base
+        );
+    }
+}
