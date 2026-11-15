@@ -389,8 +389,8 @@ mod tests {
         bench.ctx().input(|input| input.time)
     }
 
-    /// The supplies of the list with at least `slots` slots, which a test of the tile `slots` runs
-    /// over; each other one shows no such tile.
+    /// The supplies of `supply_ids()` with at least `slots` slots, which a test of the tile `slots`
+    /// runs over; each other one shows no such tile.
     fn with_slots(slots: usize) -> Vec<&'static str> {
         let mut ids = supply_ids();
         ids.retain(|id| {

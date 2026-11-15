@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::devices::{DeviceEntry, STARTER, Source, SupplyEntry, devices, find};
 use crate::kinds::supply::profile::tests::ACME_PS6010;
 use crate::kinds::supply::{MAX_SLOTS, ParamKind, SupplyField, SupplyInfo};
-use crate::ui::console::testing::TEST_BARE;
+use crate::ui::console::testing::{TEST_BARE, supply_entry, supply_ids};
 
 /// The checkout, the folder of `Cargo.toml`.
 fn root() -> &'static Path {
@@ -753,14 +753,14 @@ pub(crate) fn contract_problems(id: &str, supply: &SupplyEntry) -> Vec<String> {
 
 #[test]
 fn every_supply_entry_passes_the_contract_checks() {
-    let supplies: Vec<_> = devices()
-        .iter()
-        .filter_map(|entry| Some((entry.id, entry.kind.supply()?)))
-        .collect();
-    assert!(!supplies.is_empty(), "the list has no supply");
-    let wrong: Vec<String> = supplies
+    // Every supply of the list and the two test profiles (`supply_ids`), so that the checks also
+    // run on a supply that lacks every part a supply may lack.
+    let ids = supply_ids();
+    let listed = ids.iter().filter(|id| find(id).is_some()).count();
+    assert!(listed > 0, "the list has no supply");
+    let wrong: Vec<String> = ids
         .into_iter()
-        .flat_map(|(id, supply)| contract_problems(id, supply))
+        .flat_map(|id| contract_problems(id, supply_entry(id)))
         .collect();
     assert!(wrong.is_empty(), "supply contract:\n{}", wrong.join("\n"));
 }

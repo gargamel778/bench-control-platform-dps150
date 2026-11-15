@@ -551,7 +551,7 @@ mod tests {
     use crate::devices::{find, fnirsi};
     use crate::kinds::supply::Regulation;
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PROFILE, TEST_PSU,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PROFILE, TEST_PSU, bench_device,
         hm_read_with_trips, others, supply_entry, supply_ids,
     };
 
@@ -566,7 +566,7 @@ mod tests {
     #[test]
     fn the_spec_takes_the_limits_of_the_data_else_those_of_the_info() {
         for id in supply_ids() {
-            let mut inst = SupplyInstrument::new(find(id).unwrap(), None);
+            let mut inst = SupplyInstrument::new(bench_device(id).unwrap(), None);
             let info = inst.info();
             for field in SupplyField::ALL {
                 assert_eq!(
@@ -804,19 +804,20 @@ mod tests {
         let control = |entry: &'static DeviceEntry| SupplyInstrument::new(entry, None).control;
         assert_eq!(TEST_PROFILE.status, crate::devices::Status::Experimental);
         assert_eq!(control(&TEST_PROFILE), Control::Locked);
-        // Every supply of the list is free but an experimental one: the owner's two and the
-        // simulated one are free.
+        // Every supply of the list and the test profiles is free but an experimental one: the
+        // owner's two and the simulated one are free.
         let ids = supply_ids();
         for id in [HM, IPS, "sim-psu"] {
             assert!(ids.contains(&id), "{id} is not in {ids:?}");
             assert_eq!(control(find(id).unwrap()), Control::Free, "{id}");
         }
         for id in ids {
-            if find(id).unwrap().status == Status::Experimental {
-                assert_eq!(control(find(id).unwrap()), Control::Locked, "{id}");
+            let entry = bench_device(id).unwrap();
+            if entry.status == Status::Experimental {
+                assert_eq!(control(entry), Control::Locked, "{id}");
                 continue;
             }
-            assert_eq!(control(find(id).unwrap()), Control::Free, "{id}");
+            assert_eq!(control(entry), Control::Free, "{id}");
         }
         assert_eq!(control(&TEST_PSU), Control::Free);
         // The settings of a start without an unlock keep it so.

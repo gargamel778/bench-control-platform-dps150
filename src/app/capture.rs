@@ -791,11 +791,47 @@ mod tests {
         }
     }
 
+    /// `ids` in as few groups as fit the tab bar, `MAX_ACTIVE_DEVICES` each, dealt out in turn so
+    /// that each has two or more where `ids` has two or more.
+    fn tab_groups<'a>(ids: &[&'a str]) -> Vec<Vec<&'a str>> {
+        use crate::ui::console::tab_bar::MAX_ACTIVE_DEVICES;
+        let count = ids.len().div_ceil(MAX_ACTIVE_DEVICES);
+        (0..count)
+            .map(|first| ids.iter().copied().skip(first).step_by(count).collect())
+            .collect()
+    }
+
+    #[test]
+    fn the_groups_of_supplies_fit_the_tab_bar() {
+        use crate::ui::console::tab_bar::MAX_ACTIVE_DEVICES;
+
+        // Made-up lists of two ids up to three full bars and one more. A group is all a bench of
+        // `Bench::with_devices` activates, so the bar takes it whole.
+        let names: Vec<String> = (1..=3 * MAX_ACTIVE_DEVICES + 1)
+            .map(|n| format!("made-up-{n:02}"))
+            .collect();
+        for len in 2..=names.len() {
+            let ids: Vec<&str> = names[..len].iter().map(String::as_str).collect();
+            let groups = tab_groups(&ids);
+            assert_eq!(groups.len(), len.div_ceil(MAX_ACTIVE_DEVICES), "{len} ids");
+            for group in &groups {
+                let fits = (2..=MAX_ACTIVE_DEVICES).contains(&group.len());
+                assert!(fits, "{len} ids: {group:?}");
+            }
+            // Each id in exactly one group.
+            let mut grouped = groups.concat();
+            grouped.sort_unstable();
+            assert_eq!(grouped, ids, "{len} ids");
+            if len <= MAX_ACTIVE_DEVICES {
+                assert_eq!(groups, [ids], "{len} ids: one group, in their order");
+            }
+        }
+    }
+
     #[test]
     fn supply_locked_locks_every_active_supply() {
         use crate::app::instrument::Instrument;
         use crate::app::supply::Control;
-        use crate::ui::console::tab_bar::MAX_ACTIVE_DEVICES;
         use crate::ui::console::testing::{Bench, TEST_PROFILE, TEST_PSU, supply_ids};
 
         let size = [1440.0, 900.0];
@@ -808,14 +844,11 @@ mod tests {
                 .map(|instrument| instrument.entry().id);
             supplies.map(|id| (id, bench.inst(id).control)).collect()
         };
-        // Every supply of the list, at once where they fit the tab bar, else in as few groups as
-        // fit it, dealt out in turn so that each has two or more; and the starter devices with a
-        // free and an experimental extra one.
+        // Every supply of the list and the test profiles, at once where they fit the tab bar,
+        // else in as few groups as fit it (`tab_groups`); and the starter devices with a free and
+        // an experimental extra one.
         let ids = supply_ids();
-        let count = ids.len().div_ceil(MAX_ACTIVE_DEVICES);
-        let groups: Vec<Vec<&str>> = (0..count)
-            .map(|first| ids.iter().copied().skip(first).step_by(count).collect())
-            .collect();
+        let groups = tab_groups(&ids);
         let all: Vec<Bench> = groups
             .iter()
             .map(|group| Bench::with_devices(group, AppTab::Device(group[0]), size, &locked))
@@ -834,7 +867,7 @@ mod tests {
         for (all, group) in all.iter().zip(&groups) {
             assert_eq!(all.app.instruments.len(), group.len());
         }
-        // Each supply of the list in one group.
+        // Each supply in one group.
         let mut grouped = groups.concat();
         grouped.sort_unstable();
         assert_eq!(grouped, ids);

@@ -605,7 +605,6 @@ fn apply_wide(app: &mut BenchControlApp) {
 mod tests {
     use super::*;
     use crate::core::logging::LogEntry;
-    use crate::devices::find;
     use crate::devices::rigol::model::RunState;
     use crate::kinds::supply::Regulation;
     use crate::ui::console::testing::{Bench, HM, IPS, supply_entry, supply_ids};
@@ -726,7 +725,7 @@ mod tests {
     fn the_supply_histories_end_at_the_demo_data() {
         for id in supply_ids() {
             let app = supply_app(id, &[]);
-            let supply = find(id).and_then(|entry| entry.kind.supply()).unwrap();
+            let supply = supply_entry(id);
             let samples = supply.demo().history;
             let shown = app.supply(id).unwrap();
             assert!(shown.history.iter().eq(samples.iter()), "{id}");

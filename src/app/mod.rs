@@ -2361,7 +2361,7 @@ port = "/dev/cu.usbserial-88"
     }
 
     /// What every supply was sent since the last call, as `sent_to` writes it, each with its
-    /// supply's id: the supplies of the list and an active one outside it.
+    /// supply's id: the supplies of `supply_ids()` and an active one outside them.
     fn sent_to_all(bench: &mut crate::ui::console::testing::Bench) -> Vec<(&'static str, String)> {
         use crate::ui::console::testing::supply_ids;
         let mut ids = supply_ids();
@@ -2412,19 +2412,16 @@ port = "/dev/cu.usbserial-88"
         use super::{demo, starter_devices};
         use crate::app::supply::Control;
         use crate::core::types::{AppTab, ConnectionState};
-        use crate::devices::{Status, find};
+        use crate::devices::Status;
         use crate::kinds::supply::worker::SupplyEvent;
         use crate::kinds::supply::{SupplyAction, SupplyField};
-        use crate::ui::console::testing::{Bench, Driver, TEST_PROFILE, supply_ids};
+        use crate::ui::console::testing::{Bench, Driver, bench_device, supply_ids};
 
         let size = [1440.0, 900.0];
         // The bench of the supply `id` with its control as the app made it: the starter devices
-        // and a supply of the list (`with_devices`), or the experimental test profile after them
-        // (`with_extra`), which starts locked.
+        // and a supply of the list or a test profile (`with_devices`), which an experimental one
+        // starts locked in.
         let open = |id: &'static str| -> Bench {
-            if id == TEST_PROFILE.id {
-                return Bench::with_extra(&TEST_PROFILE, size, &[]);
-            }
             let mut ids: Vec<&str> = starter_devices().iter().map(|entry| entry.id).collect();
             if !ids.contains(&id) {
                 ids.push(id);
@@ -2444,17 +2441,12 @@ port = "/dev/cu.usbserial-88"
             bench.report_output(id, true);
             bench
         };
-        let mut cases = supply_ids();
-        cases.push(TEST_PROFILE.id);
-        for id in cases {
+        for id in supply_ids() {
             let made = open(id).inst(id).control;
-            // An experimental supply of the list starts locked too.
-            let experimental = find(id).is_some_and(|entry| entry.status == Status::Experimental);
-            assert_eq!(
-                made == Control::Locked,
-                id == TEST_PROFILE.id || experimental,
-                "{id}"
-            );
+            // An experimental supply starts locked, the bare test profile among them.
+            let experimental =
+                bench_device(id).is_some_and(|entry| entry.status == Status::Experimental);
+            assert_eq!(made == Control::Locked, experimental, "{id}");
 
             // Every demo variant and state, put in after the bench's probes, so that whatever
             // they sent would show.
@@ -2610,7 +2602,7 @@ port = "/dev/cu.usbserial-88"
                     let sent = sent_without_output(&mut bench, &what);
                     assert!(reached(&sent), "{what} sent nothing");
                 }
-                // The tab bar acts on the devices of the list; the test profile is none.
+                // The tab bar acts on the devices of the list; the test profiles are none.
                 let connect = in_the_tab_bar(&bench, |text| text == "Connect");
                 bench.click_at(connect.center());
                 let what = format!("{id} {as_made}: the tab's Connect");

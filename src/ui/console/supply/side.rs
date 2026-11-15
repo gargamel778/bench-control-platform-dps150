@@ -496,7 +496,7 @@ mod tests {
     use crate::app::capture::DemoState;
     use crate::app::supply::Control;
     use crate::core::types::ConnectionState;
-    use crate::devices::{Status, find};
+    use crate::devices::Status;
     use crate::kinds::supply::SupplyField;
     use crate::ui::console::controls;
     use crate::ui::console::supply::pending::Pending;
@@ -1210,7 +1210,7 @@ mod tests {
     fn a_free_supply_has_no_line_and_no_unlock() {
         for id in supply_ids() {
             let bench = Bench::supply(id, [1440.0, 900.0], &[]);
-            if find(id).unwrap().status == Status::Experimental {
+            if bench.inst(id).entry.status == Status::Experimental {
                 // Not free: the bench unlocks it, so it has Unlock and the line that says so.
                 assert_eq!(bench.inst(id).control, Control::Unlocked, "{id}");
                 assert_eq!(unlock_label(&bench), ["Unlocked"], "{id}");
