@@ -46,22 +46,22 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 |---|---|
 | `src/transport/` | `tcp.rs` (`TcpConnection`), `serial.rs` (`SerialTransport`, the `Transport` trait, `open_port`), `hid.rs` (`HidPort`, the `ReportPort` trait) |
 | `src/protocol/` | `scpi.rs` (`ScpiClient`), `modbus.rs` (`ModbusClient`; `FakeTransport` and `FakeModbusDevice` in test builds), `fnirsi.rs` (IPS3608 frames), `fnb58.rs` (FNB58 reports) |
-| `src/devices/` | a folder per instrument (`rigol`, `hanmatek`, `fnirsi` is the IPS3608, `fnb58`): `model.rs`, `driver.rs`, `runtime.rs` (its worker thread); the two supplies also have `supply.rs` (`INFO`, `connect`, the driver behind the supply contract), the FNB58 `recorder.rs` |
-| `src/kinds/` | `supply/`: the supply kind; `mod.rs` the contract `SupplyDriver`, `model.rs` `SupplyInfo`, `SupplyData` and the other shared types |
+| `src/devices/` | a folder per instrument (`rigol`, `hanmatek`, `fnirsi` is the IPS3608, `fnb58`): `model.rs`, `driver.rs`; the scope and the meter `runtime.rs` (their worker thread), the FNB58 also `recorder.rs`; the two supplies `supply.rs` (`INFO`, `connect`, the driver behind the supply contract) |
+| `src/kinds/` | `supply/`: the supply kind; `mod.rs` the contract `SupplyDriver`, `model.rs` `SupplyInfo`, `SupplyData` and the other shared types, `worker.rs` the one worker of every supply (`SupplyHandle`) |
 | `src/app/` | `mod.rs`: the state `BenchControlApp`, the commands to the workers, the event draining, the settings save; `supplies.rs` (`SupplyKind`), `demo.rs`, `capture.rs`, `consoles.rs` |
 | `src/ui/console/` | the pages (`scope/`, `supply/`, `meter/`, `logs.rs`), `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`, helpers; `testing.rs` in test builds |
 | `src/core/` | `settings.rs` (`settings.toml`), `logging.rs` (`LogStore`), `types.rs` (`AppTab`, `ConnectionState`) |
 
 ## Hard rules
 - The UI thread never talks to an instrument. All instrument I/O runs on the instrument's worker
-  thread (`runtime.rs`); the app sends it commands over a channel and drains its events every frame
-  with `try_recv`. The UI thread does local file work itself (it copies, loads and saves
-  `settings.toml`, writes a fetched screenshot on "Save PNG" and, in demo mode, the `BCP_CAPTURE`
-  PNG) and blocks in the native save dialog (`pick_save_file`). Add no other blocking call to it.
+  thread (`runtime.rs`; a supply's: `src/kinds/supply/worker.rs`); the app sends it commands over a
+  channel and drains its events every frame with `try_recv`. The UI thread does local file work (it
+  copies, loads and saves `settings.toml`, writes a fetched screenshot on "Save PNG" and, in demo
+  mode, the `BCP_CAPTURE` PNG) and blocks in the native save dialog (`pick_save_file`). Add no other
+  blocking call to it.
 - Protocol details (frames, registers, SCPI commands) stay in `src/protocol/` and `src/devices/`.
   `src/app/`, `src/ui/` and `src/core/` import nothing from `crate::protocol`; they send typed
-  commands (`RigolCommand`, `HanmatekCommand`, `FnirsiCommand`, `Fnb58Command`). The SCPI console
-  sends the text the user typed.
+  commands (`RigolCommand`, `SupplyCommand`, `Fnb58Command`). The SCPI console sends typed text.
 - Pages draw from the app's state, which `drain_runtime_events` fills from the workers' events, and
   write fields of it directly (settings, inputs, view flags). Only the app sends to a worker
   (`connect_fnirsi`, `supply_act` and the like); no page holds a worker handle.
@@ -99,7 +99,7 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   `src/ui/console/axis.rs`: value axes of trends; `src/ui/console/plotting.rs`: the trend plots.
 - `src/ui/console/arming.rs`: the click hold and the two-click arming of an action without undo.
 - The supply page: `supply::show(app, ctx, kind)` serves every `SupplyKind` (`src/app/supplies.rs`:
-  name, `info()`, its data, a command per `SupplyAction`); its driver implements `SupplyDriver`.
+  name, `info()`, data, a command per `SupplyAction`); its `SupplyDriver` runs on `SupplyHandle`.
 - `src/ui/console/testing.rs`: `Bench` runs the whole app on a page without a window; a test clicks
   a control by its name and reads what went to a worker.
 
@@ -117,18 +117,18 @@ rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src |
 |---|---|
 | `src/core/types.rs` | its page, `AppTab::Fnirsi` |
 | `src/core/settings.rs` | the keys `fnirsi_port` and `fnirsi_timeout_ms` |
-| `src/app/mod.rs` | handle, connection, ports, snapshot; spawn or idle handle; `connect_fnirsi` and the other commands; its events |
-| `src/app/supplies.rs` | `SupplyKind::Fnirsi`: name, `info()` (`fnirsi::INFO`), its limits rule, `SupplyData::from_fnirsi`, a `FnirsiCommand` per `SupplyAction` |
+| `src/app/mod.rs` | handle, connection, ports, data; spawn or idle handle; `connect_fnirsi` (its settings as `ConnectionValues`) |
+| `src/app/supplies.rs` | `SupplyKind::Fnirsi`: name, `info()` (`fnirsi::INFO`), its connector (`fnirsi::connect`), its limits rule, which of the app's fields are its own |
 | `src/app/capture.rs` | `BCP_TAB=fnirsi` |
 | `src/app/demo.rs` | its demo data and states |
 | `src/devices/mod.rs`, `src/protocol/mod.rs` | `pub mod fnirsi;`; in devices also `TransportKind::SerialFnirsi` and its entry in `supported_devices()`, which no code calls |
 | `src/ui/console/mod.rs` | its page: `supply::show(app, ctx, SupplyKind::Fnirsi)` |
 | `src/ui/console/tab_bar.rs` | its tab: `fnirsi_summary` and Connect |
-| `src/ui/console/supply/readouts.rs` | the CV and CC lamps, energy and charge |
-| `src/ui/console/supply/side.rs` | OTP and LVP, its Device rows, the port and timeout fields |
+| `src/ui/console/supply/readouts.rs` | the CV and CC lamps, the third voltage decimal |
+| `src/ui/console/supply/side.rs` | the port and timeout fields, the hint below the buttons |
 | `src/ui/console/supply/header.rs` | the header without data, the saved port |
 | `src/ui/console/supply/mod.rs` | the module comment, and tests |
-| `src/ui/console/testing.rs` | the test bench's handle and events (test builds) |
+| `src/ui/console/testing.rs` | the test bench's id and handle (test builds) |
 | `src/ui/console/meter/mod.rs`, `src/ui/console/scope/mod.rs`, `src/ui/console/supply/trend.rs` | tests only |
 
 A device of another kind also needs a page of its own: `src/ui/console/mod.rs` picks the page by

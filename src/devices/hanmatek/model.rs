@@ -1,21 +1,6 @@
-//! Hanmatek device configuration and snapshot types.
+//! Hanmatek device snapshot types.
 
 use std::fmt;
-use std::time::Duration;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HanmatekConfig {
-    pub port: String,
-    pub baud: u32,
-    pub slave: u8,
-    pub timeout_ms: u64,
-}
-
-impl HanmatekConfig {
-    pub fn timeout(&self) -> Duration {
-        Duration::from_millis(self.timeout_ms)
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProtectionStatus {

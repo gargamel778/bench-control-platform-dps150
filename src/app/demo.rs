@@ -14,14 +14,16 @@ use crate::core::types::ConnectionState;
 use crate::devices::fnb58::model::{Fnb58Reading, Totals};
 use crate::devices::fnb58::recorder::RecordingStatus;
 use crate::devices::fnirsi::model::{self as fnirsi, FnirsiSnapshot, RegulationMode};
+use crate::devices::fnirsi::supply as fnirsi_supply;
 use crate::devices::hanmatek::model::{self as hanmatek, HanmatekSnapshot};
+use crate::devices::hanmatek::supply as hanmatek_supply;
 use crate::devices::rigol::model::{
     AcquireType, BandwidthLimit, ChannelCoupling, ChannelSnapshot, Field, InstrumentIdentity,
     MeasurementKind, MeasurementResult, MeasurementSlotConfig, MeasurementSlotResult, MemoryDepth,
     RigolSnapshot, RigolWaveform, RunState, TimebaseSnapshot, TriggerSlope, TriggerSnapshot,
     TriggerSource, TriggerSweep, default_measurement_slots,
 };
-use crate::kinds::supply::{SupplyField, SupplySample};
+use crate::kinds::supply::{SupplyData, SupplyField, SupplySample};
 use crate::transport::hid::HidDeviceSummary;
 use crate::ui::console::scope::InspectorTab;
 use crate::ui::console::supply::pending::Pending;
@@ -383,6 +385,16 @@ pub(crate) fn fnirsi_snapshot() -> FnirsiSnapshot {
     }
 }
 
+/// The HM310T's demo snapshot as the supply reports it.
+pub(crate) fn hanmatek_data() -> SupplyData {
+    hanmatek_supply::supply_data(&hanmatek_snapshot())
+}
+
+/// The IPS3608's demo snapshot as the supply reports it.
+pub(crate) fn fnirsi_data() -> SupplyData {
+    fnirsi_supply::supply_data(&fnirsi_snapshot())
+}
+
 /// One minute of readings: a steady load with short bursts and one pause.
 pub(crate) fn fnb58_readings() -> Vec<Fnb58Reading> {
     let totals = Totals {
@@ -518,12 +530,12 @@ pub(crate) fn apply(app: &mut BenchControlApp, variant: DemoVariant) {
     app.rigol_waveform_time_cursors = [Some(-500e-6), Some(500e-6)];
 
     if all_connected {
-        app.hanmatek_snapshot = Some(hanmatek_snapshot());
+        app.hanmatek_data = Some(hanmatek_data());
         app.hanmatek_connection = ConnectionState::Connected;
         app.supply_fresh[SupplyKind::Hanmatek.index()] = true;
         app.record("hanmatek", LogLevel::Info, "Connected");
 
-        app.fnirsi_snapshot = Some(fnirsi_snapshot());
+        app.fnirsi_data = Some(fnirsi_data());
         app.fnirsi_connection = ConnectionState::Connected;
         app.supply_fresh[SupplyKind::Fnirsi.index()] = true;
         app.record("fnirsi", LogLevel::Info, "Connected");
@@ -702,50 +714,62 @@ fn apply_meter_wide(app: &mut BenchControlApp) {
         .collect();
 }
 
-/// Both supplies at values as long as they get: everything at its limit.
+/// Both supplies at values as long as they get: everything at its limit. A trip stays.
 fn apply_supply_wide(app: &mut BenchControlApp) {
-    if let Some(hm) = app.hanmatek_snapshot.as_mut() {
+    if let Some(hm) = app.hanmatek_data.as_mut() {
+        let mut wide = hanmatek_snapshot();
         let preset = hanmatek::MemoryPreset {
             voltage: 30.0,
             current: 10.0,
         };
-        hm.output_enabled = true;
-        hm.voltage_display = 30.0;
-        hm.current_display = 10.0;
-        hm.power_display = 300.0;
-        hm.voltage_setpoint = 30.0;
-        hm.current_setpoint = 10.0;
-        hm.ovp = 30.0;
-        hm.ocp = 10.0;
-        hm.opp = 300.0;
-        hm.presets = [preset; 6];
+        wide.output_enabled = true;
+        wide.voltage_display = 30.0;
+        wide.current_display = 10.0;
+        wide.power_display = 300.0;
+        wide.voltage_setpoint = 30.0;
+        wide.current_setpoint = 10.0;
+        wide.ovp = 30.0;
+        wide.ocp = 10.0;
+        wide.opp = 300.0;
+        wide.presets = [preset; 6];
+        let trips = std::mem::take(&mut hm.trips);
+        *hm = SupplyData {
+            trips,
+            ..hanmatek_supply::supply_data(&wide)
+        };
     }
     app.settings.hanmatek_port = HANMATEK_PORT_WIDE.to_string();
     app.hanmatek_ports = vec![HANMATEK_PORT_WIDE.to_string()];
 
-    if let Some(ips) = app.fnirsi_snapshot.as_mut() {
+    if let Some(ips) = app.fnirsi_data.as_mut() {
+        let mut wide = fnirsi_snapshot();
         let preset = fnirsi::MemoryPreset {
             voltage: 36.0,
             current: 8.2,
         };
-        ips.regulation_mode = RegulationMode::ConstantVoltage;
-        ips.output_enabled = true;
-        ips.voltage_output = 36.0;
-        ips.current_output = 8.2;
-        ips.power_output = 295.2;
-        ips.voltage_setpoint = 36.0;
-        ips.current_setpoint = 8.2;
-        ips.ovp = 36.0;
-        ips.ocp = 8.2;
-        ips.opp = 295.2;
-        ips.otp = 100.0;
-        ips.lvp = 48.0;
-        ips.energy_wh = 1234.5678;
-        ips.capacity_ah = 1234.5678;
-        ips.temperature = 85.5;
-        ips.max_voltage = 36.0;
-        ips.max_current = 8.2;
-        ips.presets = [preset; 6];
+        wide.regulation_mode = RegulationMode::ConstantVoltage;
+        wide.output_enabled = true;
+        wide.voltage_output = 36.0;
+        wide.current_output = 8.2;
+        wide.power_output = 295.2;
+        wide.voltage_setpoint = 36.0;
+        wide.current_setpoint = 8.2;
+        wide.ovp = 36.0;
+        wide.ocp = 8.2;
+        wide.opp = 295.2;
+        wide.otp = 100.0;
+        wide.lvp = 48.0;
+        wide.energy_wh = 1234.5678;
+        wide.capacity_ah = 1234.5678;
+        wide.temperature = 85.5;
+        wide.max_voltage = 36.0;
+        wide.max_current = 8.2;
+        wide.presets = [preset; 6];
+        let trips = std::mem::take(&mut ips.trips);
+        *ips = SupplyData {
+            trips,
+            ..fnirsi_supply::supply_data(&wide)
+        };
     }
     app.settings.fnirsi_port = FNIRSI_PORT_WIDE.to_string();
     app.fnirsi_ports = vec![FNIRSI_PORT_WIDE.to_string()];
@@ -785,20 +809,23 @@ fn apply_supply_pending(app: &mut BenchControlApp) {
 /// Both supplies tripped: every protection bit of the HM310T, OCP on the
 /// IPS3608, outputs off.
 fn apply_supply_trip(app: &mut BenchControlApp) {
-    if let Some(hm) = app.hanmatek_snapshot.as_mut() {
-        hm.protection_status = hanmatek::ProtectionStatus::new(0b1_1111);
-        hm.output_enabled = false;
-        hm.voltage_display = 0.0;
-        hm.current_display = 0.0;
-        hm.power_display = 0.0;
+    if let Some(hm) = app.hanmatek_data.as_mut() {
+        let status = hanmatek::ProtectionStatus::new(0b1_1111);
+        let trips = status.active_labels().into_iter().map(str::to_string);
+        trip(hm, trips.collect());
     }
-    if let Some(ips) = app.fnirsi_snapshot.as_mut() {
-        ips.protection = fnirsi::ProtectionState::new(2);
-        ips.output_enabled = false;
-        ips.voltage_output = 0.0;
-        ips.current_output = 0.0;
-        ips.power_output = 0.0;
+    if let Some(ips) = app.fnirsi_data.as_mut() {
+        trip(ips, vec![fnirsi::ProtectionState::new(2).to_string()]);
     }
+}
+
+/// `data` with the protection trips `trips`, the output off and nothing measured.
+fn trip(data: &mut SupplyData, trips: Vec<String>) {
+    data.trips = trips;
+    data.output_on = false;
+    data.voltage = 0.0;
+    data.current = 0.0;
+    data.power = 0.0;
 }
 
 /// What the app does when the scope reports `state` after a disconnect.

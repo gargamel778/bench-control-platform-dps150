@@ -11,14 +11,14 @@ use egui_material_icons::icons::{ICON_POWER_SETTINGS_NEW, ICON_RECEIPT_LONG};
 use super::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_MEDIUM, UI_SEMIBOLD, palette};
 use super::widgets::{self, Chip, ChipKind, Dot};
 use crate::app::BenchControlApp;
+use crate::app::supplies::SupplyKind;
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::model::Fnb58Reading;
 use crate::devices::fnb58::recorder::RecordingStatus;
-use crate::devices::fnirsi::model::{FnirsiSnapshot, RegulationMode};
-use crate::devices::hanmatek::model::HanmatekSnapshot;
 use crate::devices::rigol::model::{
     MeasurementKind, RigolSnapshot, RunState, format_measurement_value, format_sample_rate,
 };
+use crate::kinds::supply::{Regulation, SupplyData};
 use crate::ui::console::format::compact_time;
 
 pub const TAB_BAR_HEIGHT: f32 = 52.0;
@@ -171,66 +171,53 @@ pub fn rigol_summary(connection: &ConnectionState, snapshot: Option<&RigolSnapsh
     )
 }
 
-pub fn hanmatek_summary(
-    connection: &ConnectionState,
-    snapshot: Option<&HanmatekSnapshot>,
-) -> TabSummary {
-    let data = snapshot.map(|snapshot| {
-        let mut chips = Vec::new();
-        if !snapshot.protection_status.is_ok() {
-            chips.push(chip(&snapshot.protection_status.to_string(), ChipKind::Bad));
-        }
-        chips.push(output_chip(snapshot.output_enabled));
-        (
-            chips,
-            vec![
-                format!("{:.2} V", snapshot.voltage_display),
-                format!("{:.3} A", snapshot.current_display),
-                format!("{:.3} W", snapshot.power_display),
-            ],
-        )
-    });
+/// A supply's chips (its trips, its regulation mode if it reports one, the output) and its
+/// readings with `decimals` (voltage, current, power).
+fn supply_values(data: &SupplyData, decimals: [usize; 3]) -> (Vec<Chip>, Vec<String>) {
+    let mut chips = Vec::new();
+    if !data.trips.is_empty() {
+        chips.push(chip(&data.trips.join(" | "), ChipKind::Bad));
+    }
+    if let Some(regulation) = &data.regulation {
+        chips.push(match regulation {
+            Regulation::Cv => chip("CV", ChipKind::Ok),
+            Regulation::Cc => chip("CC", ChipKind::Warn),
+            Regulation::Unknown(mode) => chip(mode, ChipKind::Neutral),
+        });
+    }
+    chips.push(output_chip(data.output_on));
+    let [volts, amps, watts] = decimals;
+    (
+        chips,
+        vec![
+            format!("{:.volts$} V", data.voltage),
+            format!("{:.amps$} A", data.current),
+            format!("{:.watts$} W", data.power),
+        ],
+    )
+}
+
+pub fn hanmatek_summary(connection: &ConnectionState, data: Option<&SupplyData>) -> TabSummary {
+    let decimals = SupplyKind::Hanmatek.info().readout_decimals;
     summary(
         AppTab::Hanmatek,
         "HM310T",
         "Supply",
         connection,
         NOT_CONNECTED,
-        data,
+        data.map(|data| supply_values(data, decimals)),
     )
 }
 
-pub fn fnirsi_summary(
-    connection: &ConnectionState,
-    snapshot: Option<&FnirsiSnapshot>,
-) -> TabSummary {
-    let data = snapshot.map(|snapshot| {
-        let mut chips = Vec::new();
-        if !snapshot.protection.is_ok() {
-            chips.push(chip(&snapshot.protection.to_string(), ChipKind::Bad));
-        }
-        chips.push(match snapshot.regulation_mode {
-            RegulationMode::ConstantVoltage => chip("CV", ChipKind::Ok),
-            RegulationMode::ConstantCurrent => chip("CC", ChipKind::Warn),
-            mode @ RegulationMode::Unknown(_) => chip(&mode.to_string(), ChipKind::Neutral),
-        });
-        chips.push(output_chip(snapshot.output_enabled));
-        (
-            chips,
-            vec![
-                format!("{:.3} V", snapshot.voltage_output),
-                format!("{:.3} A", snapshot.current_output),
-                format!("{:.3} W", snapshot.power_output),
-            ],
-        )
-    });
+pub fn fnirsi_summary(connection: &ConnectionState, data: Option<&SupplyData>) -> TabSummary {
+    let decimals = SupplyKind::Fnirsi.info().readout_decimals;
     summary(
         AppTab::Fnirsi,
         "IPS3608",
         "Supply",
         connection,
         NOT_CONNECTED,
-        data,
+        data.map(|data| supply_values(data, decimals)),
     )
 }
 
@@ -294,8 +281,8 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     let p = palette();
     let summaries = [
         rigol_summary(&app.rigol_connection, app.rigol_snapshot.as_ref()),
-        hanmatek_summary(&app.hanmatek_connection, app.hanmatek_snapshot.as_ref()),
-        fnirsi_summary(&app.fnirsi_connection, app.fnirsi_snapshot.as_ref()),
+        hanmatek_summary(&app.hanmatek_connection, app.hanmatek_data.as_ref()),
+        fnirsi_summary(&app.fnirsi_connection, app.fnirsi_data.as_ref()),
         fnb58_summary(
             &app.fnb58_connection,
             !app.fnb58_devices.is_empty(),
@@ -583,7 +570,9 @@ mod tests {
     use super::*;
     use crate::app::demo;
     use crate::devices::fnirsi::model::ProtectionState;
+    use crate::devices::fnirsi::supply::supply_data as fnirsi_data;
     use crate::devices::hanmatek::model::ProtectionStatus;
+    use crate::devices::hanmatek::supply::supply_data as hanmatek_data;
     use crate::devices::rigol::model::Field;
     use eframe::egui::Pos2;
 
@@ -621,11 +610,11 @@ mod tests {
 
     #[test]
     fn supply_tabs_show_readings_output_and_mode() {
-        let hm = hanmatek_summary(&ON, Some(&demo::hanmatek_snapshot()));
+        let hm = hanmatek_summary(&ON, Some(&demo::hanmatek_data()));
         assert_eq!(hm.chips, vec![chip("ON", ChipKind::OkSolid)]);
         assert_eq!(hm.line, values(&["12.00 V", "0.482 A", "5.784 W"]));
 
-        let ips = fnirsi_summary(&ON, Some(&demo::fnirsi_snapshot()));
+        let ips = fnirsi_summary(&ON, Some(&demo::fnirsi_data()));
         assert_eq!(
             ips.chips,
             vec![chip("CC", ChipKind::Warn), chip("ON", ChipKind::OkSolid)]
@@ -639,7 +628,7 @@ mod tests {
         ips.output_enabled = false;
         ips.protection = ProtectionState::new(2);
         assert_eq!(
-            fnirsi_summary(&ON, Some(&ips)).chips,
+            fnirsi_summary(&ON, Some(&fnirsi_data(&ips))).chips,
             vec![
                 chip("OCP", ChipKind::Bad),
                 chip("CC", ChipKind::Warn),
@@ -650,7 +639,7 @@ mod tests {
         let mut hm = demo::hanmatek_snapshot();
         hm.protection_status = ProtectionStatus::new(0b11);
         assert_eq!(
-            hanmatek_summary(&ON, Some(&hm)).chips,
+            hanmatek_summary(&ON, Some(&hanmatek_data(&hm))).chips,
             vec![
                 chip("OVP | OCP", ChipKind::Bad),
                 chip("ON", ChipKind::OkSolid)
@@ -660,7 +649,7 @@ mod tests {
 
     #[test]
     fn tabs_reflect_the_connection_not_a_stale_snapshot() {
-        let stale = demo::hanmatek_snapshot();
+        let stale = demo::hanmatek_data();
         let s = hanmatek_summary(&ConnectionState::Disconnected, Some(&stale));
         assert_eq!(s.dot, Dot::Off);
         assert!(s.chips.is_empty());
@@ -785,7 +774,7 @@ mod tests {
         // Name, role, chips, values and notes are all part of the tab.
         for summary in [
             rigol_summary(&ON, Some(&demo::rigol_snapshot())),
-            fnirsi_summary(&ON, Some(&demo::fnirsi_snapshot())),
+            fnirsi_summary(&ON, Some(&demo::fnirsi_data())),
             hanmatek_summary(&ConnectionState::Connecting, None),
         ] {
             let missed: Vec<Pos2> = click_all_over(&summary)

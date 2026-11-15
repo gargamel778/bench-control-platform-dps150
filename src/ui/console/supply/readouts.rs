@@ -170,27 +170,23 @@ pub fn model(app: &BenchControlApp, kind: SupplyKind) -> ReadoutsModel {
         false,
     );
 
-    let stats = match kind {
-        SupplyKind::Hanmatek => Vec::new(),
-        SupplyKind::Fnirsi => {
-            let snapshot = app.fnirsi_snapshot.as_ref();
-            let metered = |value: Option<f32>, unit| {
-                value.map_or_else(
-                    || "--".to_string(),
-                    |value| values::metered(f64::from(value), unit),
-                )
-            };
-            vec![
-                (
-                    "Energy",
-                    metered(snapshot.map(|snapshot| snapshot.energy_wh), "Wh"),
-                ),
-                (
-                    "Charge",
-                    metered(snapshot.map(|snapshot| snapshot.capacity_ah), "Ah"),
-                ),
-            ]
-        }
+    let stats = if kind.info().has_totals {
+        let totals = data.as_ref().and_then(|data| data.totals);
+        let metered = |value: Option<f64>, unit| {
+            value.map_or_else(|| "--".to_string(), |value| values::metered(value, unit))
+        };
+        vec![
+            (
+                "Energy",
+                metered(totals.map(|totals| totals.energy_wh), "Wh"),
+            ),
+            (
+                "Charge",
+                metered(totals.map(|totals| totals.charge_ah), "Ah"),
+            ),
+        ]
+    } else {
+        Vec::new()
     };
 
     let on = data.as_ref().map(|data| data.output_on);
@@ -647,15 +643,15 @@ mod tests {
     fn garbage(bench: &mut Bench, id: &str) {
         match id {
             HM => {
-                let hm = bench.app.hanmatek_snapshot.as_mut().unwrap();
-                hm.voltage_display = 655.35;
-                hm.power_display = 123_456.79;
+                let hm = bench.app.hanmatek_data.as_mut().unwrap();
+                hm.voltage = f64::from(655.35_f32);
+                hm.power = f64::from(123_456.79_f32);
             }
             IPS => {
-                let ips = bench.app.fnirsi_snapshot.as_mut().unwrap();
-                ips.current_output = -0.002;
-                ips.voltage_output = f32::NAN;
-                ips.power_output = f32::INFINITY;
+                let ips = bench.app.fnirsi_data.as_mut().unwrap();
+                ips.current = f64::from(-0.002_f32);
+                ips.voltage = f64::NAN;
+                ips.power = f64::INFINITY;
             }
             _ => unreachable!("{id}"),
         }

@@ -1,7 +1,9 @@
-//! What the supply console needs from the app: both supplies' snapshots in
-//! one shape, their limits, one way to send to either, and their history.
+//! What the supply console needs from the app: both supplies' data in one
+//! shape, their limits, their workers, one way to send to either, and their
+//! history.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui::Context;
@@ -9,14 +11,10 @@ use eframe::egui::Context;
 use super::BenchControlApp;
 use crate::core::logging::LogLevel;
 use crate::core::types::ConnectionState;
-use crate::devices::fnirsi::model::{FnirsiSnapshot, RegulationMode};
-use crate::devices::fnirsi::runtime::FnirsiCommand;
-use crate::devices::hanmatek::model::HanmatekSnapshot;
-use crate::devices::hanmatek::runtime::HanmatekCommand;
 use crate::devices::{fnirsi, hanmatek};
+use crate::kinds::supply::worker::{Connector, SupplyCommand, SupplyEvent, SupplyHandle, Wake};
 use crate::kinds::supply::{
-    Limits, Regulation, SupplyAction, SupplyData, SupplyField, SupplyInfo, SupplySample, Totals,
-    push_sample,
+    Limits, SupplyAction, SupplyData, SupplyField, SupplyInfo, SupplySample, Write, push_sample,
 };
 use crate::ui::console::supply::pending::{self, CONFIRM_TIMEOUT, Outcome, Pending};
 use crate::ui::console::supply::values;
@@ -76,110 +74,16 @@ impl SupplyKind {
             Self::Fnirsi => &fnirsi::INFO,
         }
     }
-}
 
-/// Today's page reads the snapshots through these; each fills every field the
-/// way its driver's `supply_data` does.
-impl SupplyData {
-    pub(crate) fn from_hanmatek(snapshot: &HanmatekSnapshot) -> Self {
-        Self {
-            output_on: snapshot.output_enabled,
-            voltage: f64::from(snapshot.voltage_display),
-            current: f64::from(snapshot.current_display),
-            power: f64::from(snapshot.power_display),
-            values: [
-                snapshot.voltage_setpoint,
-                snapshot.current_setpoint,
-                snapshot.ovp,
-                snapshot.ocp,
-                snapshot.opp,
-            ]
-            .map(f64::from),
-            presets: snapshot
-                .presets
-                .iter()
-                .map(|preset| (f64::from(preset.voltage), f64::from(preset.current)))
-                .collect(),
-            trips: snapshot
-                .protection_status
-                .active_labels()
-                .into_iter()
-                .map(str::to_string)
-                .collect(),
-            regulation: None,
-            limits: supply_limits(SupplyKind::Hanmatek, None),
-            totals: None,
-            buzzer: snapshot.buzzer_enabled,
-            protection_values: Vec::new(),
-            device_values: vec![
-                snapshot.model_id.to_string(),
-                snapshot.communication_address.to_string(),
-            ],
-        }
-    }
-
-    pub(crate) fn from_fnirsi(snapshot: &FnirsiSnapshot) -> Self {
-        let trips = if snapshot.protection.is_ok() {
-            Vec::new()
-        } else {
-            vec![snapshot.protection.to_string()]
+    /// The supply's worker; each of its events asks `ctx` for a repaint.
+    pub(crate) fn spawn(self, ctx: &Context) -> SupplyHandle {
+        let connect: Connector = match self {
+            Self::Hanmatek => Box::new(hanmatek::connect),
+            Self::Fnirsi => Box::new(fnirsi::connect),
         };
-        let regulation = match snapshot.regulation_mode {
-            RegulationMode::ConstantVoltage => Regulation::Cv,
-            RegulationMode::ConstantCurrent => Regulation::Cc,
-            mode @ RegulationMode::Unknown(_) => Regulation::Unknown(mode.to_string()),
-        };
-        Self {
-            output_on: snapshot.output_enabled,
-            voltage: f64::from(snapshot.voltage_output),
-            current: f64::from(snapshot.current_output),
-            power: f64::from(snapshot.power_output),
-            values: [
-                snapshot.voltage_setpoint,
-                snapshot.current_setpoint,
-                snapshot.ovp,
-                snapshot.ocp,
-                snapshot.opp,
-            ]
-            .map(f64::from),
-            presets: snapshot
-                .presets
-                .iter()
-                .map(|preset| (f64::from(preset.voltage), f64::from(preset.current)))
-                .collect(),
-            trips,
-            regulation: Some(regulation),
-            limits: supply_limits(
-                SupplyKind::Fnirsi,
-                Some((snapshot.max_voltage, snapshot.max_current)),
-            ),
-            totals: Some(Totals {
-                energy_wh: f64::from(snapshot.energy_wh),
-                charge_ah: f64::from(snapshot.capacity_ah),
-            }),
-            buzzer: None,
-            protection_values: vec![
-                format!("{:.0} \u{00B0}C", snapshot.otp),
-                format!("{:.1} V", snapshot.lvp),
-            ],
-            device_values: vec![
-                snapshot.model.clone(),
-                format!(
-                    "{:.1} V / {:.2} A",
-                    snapshot.max_voltage, snapshot.max_current
-                ),
-                format!("{:.2} V", snapshot.input_voltage),
-                format!("{:.1} \u{00B0}C", snapshot.temperature),
-                snapshot.brightness.to_string(),
-                snapshot.volume.to_string(),
-                if snapshot.metering_enabled {
-                    "ON"
-                } else {
-                    "OFF"
-                }
-                .to_string(),
-            ],
-        }
+        let ctx = ctx.clone();
+        let wake: Wake = Arc::new(move || ctx.request_repaint());
+        SupplyHandle::spawn(self.name(), self.info(), connect, wake)
     }
 }
 
@@ -199,18 +103,51 @@ impl BenchControlApp {
         }
     }
 
-    /// The last snapshot of `kind`, also one of an earlier connection.
-    pub(crate) fn supply_data(&self, kind: SupplyKind) -> Option<SupplyData> {
+    fn supply_connection_mut(&mut self, kind: SupplyKind) -> &mut ConnectionState {
         match kind {
-            SupplyKind::Hanmatek => self
-                .hanmatek_snapshot
-                .as_ref()
-                .map(SupplyData::from_hanmatek),
-            SupplyKind::Fnirsi => self.fnirsi_snapshot.as_ref().map(SupplyData::from_fnirsi),
+            SupplyKind::Hanmatek => &mut self.hanmatek_connection,
+            SupplyKind::Fnirsi => &mut self.fnirsi_connection,
         }
     }
 
-    /// Connected, and a snapshot arrived since the supply last connected (deviation 31).
+    pub(crate) fn supply_handle(&self, kind: SupplyKind) -> &SupplyHandle {
+        match kind {
+            SupplyKind::Hanmatek => &self.hanmatek_runtime,
+            SupplyKind::Fnirsi => &self.fnirsi_runtime,
+        }
+    }
+
+    fn supply_ports_mut(&mut self, kind: SupplyKind) -> &mut Vec<String> {
+        match kind {
+            SupplyKind::Hanmatek => &mut self.hanmatek_ports,
+            SupplyKind::Fnirsi => &mut self.fnirsi_ports,
+        }
+    }
+
+    /// The port of `kind` in the settings.
+    fn supply_port_mut(&mut self, kind: SupplyKind) -> &mut String {
+        match kind {
+            SupplyKind::Hanmatek => &mut self.settings.hanmatek_port,
+            SupplyKind::Fnirsi => &mut self.settings.fnirsi_port,
+        }
+    }
+
+    /// What `kind` reported last, also in an earlier connection.
+    pub(crate) fn supply_data(&self, kind: SupplyKind) -> Option<SupplyData> {
+        match kind {
+            SupplyKind::Hanmatek => self.hanmatek_data.clone(),
+            SupplyKind::Fnirsi => self.fnirsi_data.clone(),
+        }
+    }
+
+    pub(crate) fn supply_data_mut(&mut self, kind: SupplyKind) -> &mut Option<SupplyData> {
+        match kind {
+            SupplyKind::Hanmatek => &mut self.hanmatek_data,
+            SupplyKind::Fnirsi => &mut self.fnirsi_data,
+        }
+    }
+
+    /// Connected, and data arrived since the supply last connected (deviation 31).
     pub(crate) fn supply_live(&self, kind: SupplyKind) -> bool {
         *self.supply_connection(kind) == ConnectionState::Connected
             && self.supply_fresh[kind.index()]
@@ -220,7 +157,7 @@ impl BenchControlApp {
         &self.supply_history[kind.index()]
     }
 
-    /// The readings of the snapshot of `kind` as one entry at `now` (egui time).
+    /// The readings of the data of `kind` as one entry at `now` (egui time).
     pub(crate) fn record_supply_sample(&mut self, kind: SupplyKind, now: f64) {
         let Some(data) = self.supply_data(kind) else {
             return;
@@ -232,6 +169,60 @@ impl BenchControlApp {
             power: data.power,
         };
         push_sample(&mut self.supply_history[kind.index()], sample);
+    }
+
+    /// Takes every pending event of the worker of `kind`. Several reports of data in one frame
+    /// give one history entry, the newest.
+    pub(crate) fn drain_supply_events(&mut self, kind: SupplyKind, ctx: &Context) {
+        let source = kind.log_source();
+        let mut sampled = false;
+        while let Ok(event) = self.supply_handle(kind).receiver().try_recv() {
+            match event {
+                SupplyEvent::ConnectionStateChanged(state) => {
+                    match &state {
+                        ConnectionState::Error(message) => {
+                            self.record(source, LogLevel::Error, message);
+                        }
+                        ConnectionState::Connected => {
+                            self.supply_fresh[kind.index()] = false;
+                            self.supply_history[kind.index()].clear();
+                            sampled = false;
+                            self.record(source, LogLevel::Info, "Connected");
+                        }
+                        ConnectionState::Disconnected => {
+                            self.record(source, LogLevel::Info, "Disconnected");
+                        }
+                        ConnectionState::Connecting => {
+                            self.record(source, LogLevel::Info, "Connecting");
+                        }
+                    }
+                    *self.supply_connection_mut(kind) = state;
+                }
+                SupplyEvent::PortsUpdated { ports, detected } => {
+                    *self.supply_ports_mut(kind) = ports;
+                    if let Some(port) = detected
+                        && self.supply_port_mut(kind).trim().is_empty()
+                    {
+                        let message = format!("Detected {} on {port}", kind.name());
+                        self.record(source, LogLevel::Info, message);
+                        *self.supply_port_mut(kind) = port;
+                        self.mark_settings_dirty();
+                    }
+                }
+                SupplyEvent::DataUpdated(data) => {
+                    *self.supply_data_mut(kind) = Some(*data);
+                    self.supply_fresh[kind.index()] = true;
+                    sampled = true;
+                }
+                SupplyEvent::Notice(message) => {
+                    self.record(source, LogLevel::Info, message);
+                }
+            }
+        }
+        if sampled {
+            let now = ctx.input(|input| input.time);
+            self.record_supply_sample(kind, now);
+        }
     }
 
     /// Ends the pending values of both supplies that are confirmed or timed out, and all of a
@@ -280,61 +271,63 @@ impl BenchControlApp {
     }
 
     pub(crate) fn supply_act(&mut self, kind: SupplyKind, action: SupplyAction) {
-        match (kind, action) {
-            (SupplyKind::Hanmatek, SupplyAction::ScanPorts) => self.refresh_hanmatek_ports(),
-            (SupplyKind::Hanmatek, SupplyAction::Connect) => self.connect_hanmatek(),
-            (SupplyKind::Hanmatek, SupplyAction::Disconnect) => self.disconnect_hanmatek(),
-            (SupplyKind::Hanmatek, SupplyAction::Refresh) => self.refresh_hanmatek(),
-            (SupplyKind::Hanmatek, SupplyAction::Output(on)) => self.set_hanmatek_output(on),
-            (SupplyKind::Hanmatek, SupplyAction::Recall(slot)) => self.recall_hanmatek_preset(slot),
-            (SupplyKind::Hanmatek, SupplyAction::Store(slot)) => self.save_hanmatek_preset(slot),
-            (SupplyKind::Hanmatek, SupplyAction::Buzzer(on)) => self.set_hanmatek_buzzer(on),
-            (SupplyKind::Fnirsi, SupplyAction::ScanPorts) => self.refresh_fnirsi_ports(),
-            (SupplyKind::Fnirsi, SupplyAction::Connect) => self.connect_fnirsi(),
-            (SupplyKind::Fnirsi, SupplyAction::Disconnect) => self.disconnect_fnirsi(),
-            (SupplyKind::Fnirsi, SupplyAction::Refresh) => self.refresh_fnirsi(),
-            (SupplyKind::Fnirsi, SupplyAction::Output(on)) => self.set_fnirsi_output(on),
-            (SupplyKind::Fnirsi, SupplyAction::Recall(slot)) => self.recall_fnirsi_preset(slot),
-            (SupplyKind::Fnirsi, SupplyAction::Store(slot)) => self.save_fnirsi_preset(slot),
-            // The IPS3608 has no buzzer the driver can switch.
-            (SupplyKind::Fnirsi, SupplyAction::Buzzer(_)) => {}
-            (kind, SupplyAction::Set(field, value)) => self.send_supply_value(kind, field, value),
-        }
+        let command = match action {
+            SupplyAction::ScanPorts => SupplyCommand::RefreshPorts,
+            SupplyAction::Connect => {
+                match kind {
+                    SupplyKind::Hanmatek => self.connect_hanmatek(),
+                    SupplyKind::Fnirsi => self.connect_fnirsi(),
+                }
+                return;
+            }
+            SupplyAction::Disconnect => SupplyCommand::Disconnect,
+            SupplyAction::Refresh => SupplyCommand::Refresh,
+            SupplyAction::Output(on) => SupplyCommand::Write(Write::Output(on)),
+            SupplyAction::Set(field, value) => {
+                self.send_supply_value(kind, field, value);
+                return;
+            }
+            SupplyAction::Recall(slot) => SupplyCommand::Write(Write::Recall(slot)),
+            // The set values of the data become the preset; nothing without data.
+            SupplyAction::Store(slot) => {
+                let Some(data) = self.supply_data(kind) else {
+                    return;
+                };
+                SupplyCommand::Write(Write::Store {
+                    slot,
+                    voltage: data.value(SupplyField::Voltage),
+                    current: data.value(SupplyField::Current),
+                })
+            }
+            // A supply without a buzzer the driver can switch gets nothing.
+            SupplyAction::Buzzer(on) if kind.info().has_buzzer => {
+                SupplyCommand::Write(Write::Buzzer(on))
+            }
+            SupplyAction::Buzzer(_) => return,
+        };
+        self.supply_handle(kind).send(command);
     }
 
     /// Send `value` as `field` of `kind`, unless the drivers would reject it:
-    /// not finite or sign-negative (`-0.0` included) as the `f32` they get.
+    /// not finite or sign-negative (`-0.0` included) as the `f32` they write.
     fn send_supply_value(&mut self, kind: SupplyKind, field: SupplyField, value: f64) {
-        let value = value as f32;
-        if !value.is_finite() || value.is_sign_negative() {
+        let written = value as f32;
+        if !written.is_finite() || written.is_sign_negative() {
             return;
         }
-        match kind {
-            SupplyKind::Hanmatek => self.hanmatek_runtime.send(match field {
-                SupplyField::Voltage => HanmatekCommand::SetVoltage(value),
-                SupplyField::Current => HanmatekCommand::SetCurrent(value),
-                SupplyField::Ovp => HanmatekCommand::SetOvp(value),
-                SupplyField::Ocp => HanmatekCommand::SetOcp(value),
-                SupplyField::Opp => HanmatekCommand::SetOpp(value),
-            }),
-            SupplyKind::Fnirsi => self.fnirsi_runtime.send(match field {
-                SupplyField::Voltage => FnirsiCommand::SetVoltage(value),
-                SupplyField::Current => FnirsiCommand::SetCurrent(value),
-                SupplyField::Ovp => FnirsiCommand::SetOvp(value),
-                SupplyField::Ocp => FnirsiCommand::SetOcp(value),
-                SupplyField::Opp => FnirsiCommand::SetOpp(value),
-            }),
-        }
+        let command = SupplyCommand::Write(Write::Set(field, value));
+        self.supply_handle(kind).send(command);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::demo;
     use crate::core::types::ConnectionState;
     use crate::devices::fnirsi::model::ProtectionState;
     use crate::devices::hanmatek::model::ProtectionStatus;
-    use crate::devices::hanmatek::runtime::HanmatekEvent;
+    use crate::kinds::supply::Regulation;
     use crate::ui::console::testing::{Bench, Driver, HM, IPS, REAL_SUPPLIES, kind_of, supply_ids};
 
     #[test]
@@ -375,19 +368,12 @@ mod tests {
 
     #[test]
     fn trips_and_missing_data() {
-        let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
-        bench
-            .app
-            .hanmatek_snapshot
-            .as_mut()
-            .unwrap()
-            .protection_status = ProtectionStatus::new(0b101);
-        bench.app.fnirsi_snapshot.as_mut().unwrap().protection = ProtectionState::new(2);
-        assert_eq!(
-            bench.app.supply_data(kind_of(HM)).unwrap().trips,
-            ["OVP", "OPP"]
-        );
-        assert_eq!(bench.app.supply_data(kind_of(IPS)).unwrap().trips, ["OCP"]);
+        let mut hm = demo::hanmatek_snapshot();
+        hm.protection_status = ProtectionStatus::new(0b101);
+        assert_eq!(hanmatek::supply::supply_data(&hm).trips, ["OVP", "OPP"]);
+        let mut ips = demo::fnirsi_snapshot();
+        ips.protection = ProtectionState::new(2);
+        assert_eq!(fnirsi::supply::supply_data(&ips).trips, ["OCP"]);
 
         let mixed = Bench::supply_mixed(HM, [1440.0, 900.0]);
         for id in supply_ids() {
@@ -436,24 +422,18 @@ mod tests {
         let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
         let kind = kind_of(HM);
         assert_eq!(bench.app.supply_history(kind).len(), 1800);
-        let mut snapshot = bench.app.hanmatek_snapshot.clone().unwrap();
-        // Two snapshots read in one frame (a readback right after a poll): one entry, the newest.
-        snapshot.voltage_display = 8.0;
-        bench
-            .hanmatek_events
-            .send(HanmatekEvent::SnapshotUpdated(snapshot.clone()))
-            .unwrap();
-        snapshot.voltage_display = 9.0;
-        bench
-            .hanmatek_events
-            .send(HanmatekEvent::SnapshotUpdated(snapshot))
-            .unwrap();
+        let mut data = bench.app.supply_data(kind).unwrap();
+        // Two reports read in one frame (a readback right after a poll): one entry, the newest.
+        data.voltage = 8.0;
+        bench.deliver_data(HM, data.clone());
+        data.voltage = 9.0;
+        bench.deliver_data(HM, data);
         bench.frame();
         let now = bench.ctx().input(|input| input.time);
         let last = *bench.app.supply_history(kind).back().unwrap();
         assert_eq!((last.t, last.voltage), (now, 9.0));
         assert_eq!(bench.app.supply_history(kind).len(), 1801);
-        // A frame without a snapshot adds nothing.
+        // A frame without data adds nothing.
         bench.frame();
         assert_eq!(bench.app.supply_history(kind).len(), 1801);
         // The other supply's history is its own.
@@ -524,5 +504,74 @@ mod tests {
             assert_eq!(bench.sent_to(id), Vec::<String>::new());
             assert_eq!(bench.sent_to(other), Vec::<String>::new());
         }
+    }
+
+    #[test]
+    fn connect_sends_the_settings_as_connection_values() {
+        let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
+        bench.app.settings.hanmatek_baud = 19_200;
+        bench.app.settings.hanmatek_slave = 7;
+        bench.app.settings.hanmatek_timeout_ms = 650;
+        bench.app.settings.fnirsi_port = " /dev/cu.usbmodem99 ".to_string();
+        bench.app.settings.fnirsi_timeout_ms = 1_500;
+        bench.app.supply_act(kind_of(HM), SupplyAction::Connect);
+        bench.app.supply_act(kind_of(IPS), SupplyAction::Connect);
+        let numbers = r#"{"baud": 19200, "slave": 7, "timeout_ms": 650}"#;
+        let port = r#""/dev/cu.usbserial-1420""#;
+        let hm = format!("Connect(ConnectionValues {{ port: {port}, numbers: {numbers} }})");
+        assert_eq!(bench.sent_to(HM), [hm]);
+        let ips = r#"Connect(ConnectionValues { port: "/dev/cu.usbmodem99", numbers: {"timeout_ms": 1500} })"#;
+        assert_eq!(bench.sent_to(IPS), [ips]);
+        // Every number the drivers' `connect` reads.
+        for id in REAL_SUPPLIES {
+            let info = kind_of(id).info();
+            let keys: Vec<_> = info.defaults().numbers.into_keys().collect();
+            let expected = match id {
+                HM => vec!["baud", "slave", "timeout_ms"],
+                IPS => vec!["timeout_ms"],
+                _ => unreachable!("{id}"),
+            };
+            assert_eq!(keys, expected, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_scan_fills_an_empty_port_with_the_detected_one() {
+        let mut bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
+        let ports = vec![
+            "/dev/cu.usbmodem7".to_string(),
+            "/dev/cu.usbmodem8".to_string(),
+        ];
+        let found = |detected: &str| SupplyEvent::PortsUpdated {
+            ports: ports.clone(),
+            detected: Some(detected.to_string()),
+        };
+        // A saved port stays.
+        bench.deliver(IPS, found("/dev/cu.usbmodem8"));
+        bench.frame();
+        assert_eq!(bench.app.fnirsi_ports, ports);
+        assert_eq!(bench.app.settings.fnirsi_port, "/dev/cu.usbmodem14201");
+
+        bench.app.settings.fnirsi_port.clear();
+        bench.deliver(IPS, found("/dev/cu.usbmodem8"));
+        bench.frame();
+        assert_eq!(bench.app.settings.fnirsi_port, "/dev/cu.usbmodem8");
+        let last = &bench.app.logs.entries().back().unwrap();
+        assert_eq!(
+            (last.source.as_str(), last.message.as_str()),
+            ("fnirsi", "Detected IPS3608 on /dev/cu.usbmodem8")
+        );
+
+        // The same for the HM310T (its worker detects none: it has no USB ids).
+        bench.app.settings.hanmatek_port.clear();
+        let none = SupplyEvent::PortsUpdated {
+            ports: ports.clone(),
+            detected: None,
+        };
+        bench.deliver(HM, none);
+        bench.deliver(HM, found("/dev/cu.usbmodem7"));
+        bench.frame();
+        assert_eq!(bench.app.hanmatek_ports, ports);
+        assert_eq!(bench.app.settings.hanmatek_port, "/dev/cu.usbmodem7");
     }
 }

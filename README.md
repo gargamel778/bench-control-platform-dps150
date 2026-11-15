@@ -132,8 +132,10 @@ Rust 2024 with eframe and egui 0.31, drawn with wgpu. Seven layers:
 
 - `src/transport/`: TCP, serial ports and USB HID.
 - `src/protocol/`: SCPI, Modbus RTU and the two FNIRSI formats.
-- `src/devices/<device>/`: model, driver and worker thread of each instrument.
-- `src/kinds/`: the supply contract, which both supply drivers implement.
+- `src/devices/<device>/`: model and driver of each instrument, the worker
+  thread of the scope and the meter.
+- `src/kinds/`: the supply contract, which both supply drivers implement, and
+  the supply worker, one thread per supply.
 - `src/app/`: the app state, the commands to the workers, demo mode.
 - `src/ui/console/`: the pages, the tab bar, the status bar, the theme.
 - `src/core/`: the settings file, the log and shared types.

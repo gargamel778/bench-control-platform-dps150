@@ -447,8 +447,9 @@ mod tests {
         &[0x01, 0x03, 0x00, 0x22, 0x00, 0x02, 0x64, 0x01], // read OPP, 2 words
     ];
 
-    /// `read_snapshot` of today's worker (`runtime.rs:459-479`): every poll and
-    /// the read-back after an output or value write.
+    /// `read_snapshot` of the HM310T's own worker (its `runtime.rs` until the
+    /// shared supply worker): every poll and the read-back after an output or
+    /// value write.
     fn fast(device: &mut Device) {
         device.is_output_enabled().unwrap();
         device.get_voltage_setpoint().unwrap();
@@ -463,8 +464,8 @@ mod tests {
         device.get_opp().unwrap();
     }
 
-    /// `DeviceExtras::read` (`runtime.rs:180-186`), then `read_snapshot`: on
-    /// connect, on Refresh and after a preset or buzzer write.
+    /// `DeviceExtras::read` of that worker, then `read_snapshot`: on connect, on
+    /// Refresh and after a preset or buzzer write.
     fn full(device: &mut Device) {
         device.get_model().unwrap();
         device.try_get_buzzer().unwrap();
@@ -472,12 +473,11 @@ mod tests {
         fast(device);
     }
 
-    /// The driver calls of today's worker (`runtime.rs`), in its order:
-    /// Connect (220-267: the probe of `HanmatekHm310t::connect`, then the full
-    /// read), one poll (142-163), SetVoltage and SetOpp (310-313, 326-329) with
-    /// the read-back of `with_device` (367-408), then SavePreset, RecallPreset
-    /// and SetBuzzer (330-362) with that of `with_device_refresh_extras`
-    /// (413-457).
+    /// The driver calls of that worker, in its order: Connect (the probe of
+    /// `HanmatekHm310t::connect`, then the full read), one poll (`worker_loop`),
+    /// SetVoltage and SetOpp with the read-back of `with_device`, then
+    /// SavePreset, RecallPreset and SetBuzzer with that of
+    /// `with_device_refresh_extras`.
     #[test]
     fn hm310t_requests_are_pinned() {
         let fake = FakeModbusDevice::new(1, DEMO_REGISTERS);
@@ -520,9 +520,12 @@ mod contract {
     use crate::core::settings::AppSettings;
     use crate::devices::hanmatek::driver::HanmatekHm310t;
     use crate::devices::hanmatek::model::HanmatekSnapshot;
+    use crate::kinds::supply::worker::{
+        Connector, SupplyCommand, SupplyEvent, SupplyHandle, until_data,
+    };
     use crate::kinds::supply::{
-        Depth, FieldFormat, InfoRow, Limits, Param, ParamKind, SupplyData, SupplyDriver,
-        SupplyField, Write, Written,
+        ConnectionValues, Depth, FieldFormat, InfoRow, Limits, Param, ParamKind, SupplyData,
+        SupplyDriver, SupplyField, Write, Written,
     };
     use crate::protocol::modbus::FakeModbusDevice;
 
@@ -570,13 +573,71 @@ mod contract {
         assert_eq!(*log.lock().unwrap(), HM310T_REQUESTS);
     }
 
+    /// The same sequence through the one supply worker: Connect, one poll, then each write
+    /// right after the last event of the command before it. A command restarts the 500 ms
+    /// wait, so no other poll falls between them.
+    #[test]
+    fn the_hm310t_sends_the_pinned_requests_through_the_worker() {
+        let fake = FakeModbusDevice::new(1, DEMO_REGISTERS);
+        let log = Arc::clone(&fake.log);
+        let fake = Mutex::new(Some(fake));
+        let connector: Connector = Box::new(move |_: &ConnectionValues| {
+            let fake = fake.lock().unwrap().take().expect("one connect");
+            let mut device = HanmatekHm310t::new(fake, 1, TIMEOUT);
+            // The probe of `HanmatekHm310t::connect`.
+            device.is_output_enabled()?;
+            Ok(Box::new(Hm310tSupply::new(device)) as Box<dyn SupplyDriver>)
+        });
+        let handle = SupplyHandle::spawn("HM310T", &INFO, connector, Arc::new(|| {}));
+
+        handle.send(SupplyCommand::Connect(INFO.defaults()));
+        let connected = until_data(&handle);
+        assert_eq!(connected.len(), 3, "{connected:?}");
+        // The poll.
+        assert_eq!(until_data(&handle).len(), 1);
+        let store = Write::Store {
+            slot: 3,
+            voltage: 12.0,
+            current: 2.0,
+        };
+        let mut notices = Vec::new();
+        for write in [
+            Write::Set(SupplyField::Voltage, 12.1),
+            Write::Set(SupplyField::Opp, 61.0),
+            store,
+            Write::Recall(2),
+            Write::Buzzer(false),
+        ] {
+            handle.send(SupplyCommand::Write(write));
+            notices.extend(until_data(&handle));
+        }
+        drop(handle);
+
+        assert_eq!(*log.lock().unwrap(), HM310T_REQUESTS);
+        let notice = |text: &str| SupplyEvent::Notice(text.to_string());
+        let notices: Vec<_> = notices
+            .into_iter()
+            .filter(|event| matches!(event, SupplyEvent::Notice(_)))
+            .collect();
+        assert_eq!(
+            notices,
+            [
+                notice("Voltage setpoint applied: 12.10 V"),
+                notice("OPP applied: 61.00 W"),
+                notice("Preset M4 saved: 12.00 V / 2.000 A"),
+                notice("Preset M3 recalled: 9.00 V / 1.000 A"),
+                notice("Buzzer disabled"),
+            ]
+        );
+    }
+
     #[test]
     fn the_hm310t_reads_what_the_page_got_before() {
         let (mut supply, _) = connected();
         let data = supply.read(Depth::Full).unwrap();
 
-        // Today's worker: `DeviceExtras::read`, then `read_snapshot` with its
-        // getters in its order (`runtime.rs:180-186`, `463-478`).
+        // The HM310T's own worker: `DeviceExtras::read`, then `read_snapshot`
+        // with its getters in its order.
         let fake = FakeModbusDevice::new(1, DEMO_REGISTERS);
         let mut device = HanmatekHm310t::new(fake, 1, TIMEOUT);
         let model_id = device.get_model().unwrap();
@@ -598,7 +659,7 @@ mod contract {
             buzzer_enabled,
             presets,
         };
-        let page = SupplyData::from_hanmatek(&snapshot);
+        let page = super::supply_data(&snapshot);
 
         assert_eq!(data.output_on, page.output_on);
         let readings = |data: &SupplyData| (data.voltage, data.current, data.power);

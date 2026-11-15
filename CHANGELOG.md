@@ -1,4 +1,18 @@
 # Changelog
+## 2026-11-15
+
+### One worker for both supplies
+
+- The HM310T and the IPS3608 run on one supply worker
+  (`src/kinds/supply/worker.rs`), a thread per supply, instead of a worker
+  of their own each. What they send, in which order and how often stays the
+  same: a poll after 500 ms without a command while connected, a read-back
+  after every write. A Connect while connected, which no control sends,
+  ends the HM310T's old connection before it opens the new one, as for the
+  IPS3608.
+- A command that reaches the HM310T's worker without a connection logs
+  "HM310T is not connected", was "Hanmatek is not connected".
+
 ## 2026-11-14
 
 ### Version 0.6.0

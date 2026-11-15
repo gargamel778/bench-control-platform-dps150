@@ -1,21 +1,8 @@
-//! FNIRSI IPS3608 configuration and snapshot types.
+//! FNIRSI IPS3608 snapshot types.
 
 use std::fmt;
-use std::time::Duration;
 
 use crate::protocol::fnirsi::read_f32;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FnirsiConfig {
-    pub port: String,
-    pub timeout_ms: u64,
-}
-
-impl FnirsiConfig {
-    pub fn timeout(&self) -> Duration {
-        Duration::from_millis(self.timeout_ms)
-    }
-}
 
 /// Number of memory preset slots on the device.
 pub const PRESET_COUNT: usize = 6;

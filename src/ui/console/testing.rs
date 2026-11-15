@@ -19,10 +19,9 @@ use crate::app::supplies::SupplyKind;
 use crate::app::{BenchControlApp, DevOptions};
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
-use crate::devices::fnirsi::runtime::{FnirsiCommand, FnirsiEvent, FnirsiRuntimeHandle};
-use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
 use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
-use crate::kinds::supply::SupplyField;
+use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, SupplyHandle};
+use crate::kinds::supply::{SupplyData, SupplyField, Write};
 use crate::ui::console::controls::{self, id};
 use crate::ui::console::theme;
 
@@ -282,13 +281,9 @@ enum Probe {
     Rigol {
         commands: Receiver<RigolCommand>,
     },
-    Hanmatek {
-        commands: Receiver<HanmatekCommand>,
-        events: Sender<HanmatekEvent>,
-    },
-    Fnirsi {
-        commands: Receiver<FnirsiCommand>,
-        events: Sender<FnirsiEvent>,
+    Supply {
+        commands: Receiver<SupplyCommand>,
+        events: Sender<SupplyEvent>,
     },
     Fnb58 {
         commands: Receiver<Fnb58Command>,
@@ -301,12 +296,6 @@ enum Probe {
 /// `BenchControlApp::update`.
 pub(crate) struct Bench {
     pub app: BenchControlApp,
-    /// Events delivered here reach the app as if the HM310T's worker sent them; for the tests
-    /// that build a snapshot of the HM310T themselves.
-    pub hanmatek_events: Sender<HanmatekEvent>,
-    /// Events delivered here reach the app as if the IPS3608's worker sent them; for the tests
-    /// that build a snapshot of the IPS3608 themselves.
-    pub fnirsi_events: Sender<FnirsiEvent>,
     /// Events delivered here reach the app as if the FNB58's worker sent them.
     pub meter_events: Sender<Fnb58Event>,
     ctx: egui::Context,
@@ -395,22 +384,18 @@ impl Bench {
         let (handle, commands) = RigolRuntimeHandle::probe();
         app.rigol_runtime = handle;
         let scope = Probe::Rigol { commands };
-        let (handle, commands, hanmatek_events) = HanmatekRuntimeHandle::probe();
+        let (handle, commands, events) = SupplyHandle::probe();
         app.hanmatek_runtime = handle;
-        let events = hanmatek_events.clone();
-        let hanmatek = Probe::Hanmatek { commands, events };
-        let (handle, commands, fnirsi_events) = FnirsiRuntimeHandle::probe();
+        let hanmatek = Probe::Supply { commands, events };
+        let (handle, commands, events) = SupplyHandle::probe();
         app.fnirsi_runtime = handle;
-        let events = fnirsi_events.clone();
-        let fnirsi = Probe::Fnirsi { commands, events };
+        let fnirsi = Probe::Supply { commands, events };
         let (handle, commands, meter_events) = Fnb58RuntimeHandle::probe();
         app.fnb58_runtime = handle;
         let meter = Probe::Fnb58 { commands };
 
         let mut bench = Self {
             app,
-            hanmatek_events,
-            fnirsi_events,
             meter_events,
             ctx,
             frame: eframe::Frame::_new_kittest(),
@@ -453,102 +438,55 @@ impl Bench {
         commands.try_iter().collect()
     }
 
-    /// The commands sent to the supply `id` since the last call, each as its `Debug` text:
-    /// "SetVoltage(12.1)".
+    /// The commands sent to the supply `id` since the last call, each in the text of the commands
+    /// the supplies had before their one worker (`supply_text`): "SetVoltage(12.1)".
     pub fn sent_to(&mut self, id: &str) -> Vec<String> {
         match self.probe(id) {
-            Some(Probe::Hanmatek { commands, .. }) => debug_texts(commands.try_iter()),
-            Some(Probe::Fnirsi { commands, .. }) => debug_texts(commands.try_iter()),
+            Some(Probe::Supply { commands, .. }) => commands.try_iter().map(supply_text).collect(),
             _ => panic!("unknown supply {id}"),
         }
     }
 
+    /// Deliver `event` to the app as the worker of the supply `id` sends it.
+    pub fn deliver(&mut self, id: &str, event: SupplyEvent) {
+        let Some(Probe::Supply { events, .. }) = self.probe(id) else {
+            panic!("unknown supply {id}");
+        };
+        events
+            .send(event)
+            .expect("the app holds the supply's events");
+    }
+
     /// Deliver `state` to the app as the worker of the supply `id` sends it.
     pub fn deliver_connection(&mut self, id: &str, state: ConnectionState) {
-        match self.probe(id) {
-            Some(Probe::Hanmatek { events, .. }) => {
-                let event = HanmatekEvent::ConnectionStateChanged(state);
-                events
-                    .send(event)
-                    .expect("the app holds the HM310T's events");
-            }
-            Some(Probe::Fnirsi { events, .. }) => {
-                let event = FnirsiEvent::ConnectionStateChanged(state);
-                events
-                    .send(event)
-                    .expect("the app holds the IPS3608's events");
-            }
-            _ => panic!("unknown supply {id}"),
-        }
+        self.deliver(id, SupplyEvent::ConnectionStateChanged(state));
+    }
+
+    /// Deliver `data` to the app as a new report of the worker of the supply `id`.
+    pub fn deliver_data(&mut self, id: &str, data: SupplyData) {
+        self.deliver(id, SupplyEvent::DataUpdated(Box::new(data)));
     }
 
     /// Deliver the current data of the supply `id` to the app again, as a new report of its
     /// worker.
     pub fn deliver_same_data(&mut self, id: &str) {
-        match self.probe(id) {
-            Some(Probe::Hanmatek { events, .. }) => {
-                let snapshot = self.app.hanmatek_snapshot.clone();
-                let snapshot = snapshot.expect("the HM310T has no snapshot");
-                let event = HanmatekEvent::SnapshotUpdated(snapshot);
-                events
-                    .send(event)
-                    .expect("the app holds the HM310T's events");
-            }
-            Some(Probe::Fnirsi { events, .. }) => {
-                let snapshot = self.app.fnirsi_snapshot.clone();
-                let snapshot = snapshot.expect("the IPS3608 has no snapshot");
-                let event = FnirsiEvent::SnapshotUpdated(snapshot);
-                events
-                    .send(event)
-                    .expect("the app holds the IPS3608's events");
-            }
-            _ => panic!("unknown supply {id}"),
-        }
+        let data = self.app.supply_data(kind_of(id));
+        let data = data.unwrap_or_else(|| panic!("{id} has no data"));
+        self.deliver_data(id, data);
     }
 
-    /// Change what the supply `id` reported last (its snapshot in the app).
+    /// Change what the supply `id` reported last (its data in the app), as the `f32` the drivers
+    /// read.
     pub fn report(&mut self, id: &str, field: SupplyField, value: f64) {
-        let value = value as f32;
-        match kind_of(id) {
-            SupplyKind::Hanmatek => {
-                let snapshot = self.app.hanmatek_snapshot.as_mut();
-                let snapshot = snapshot.expect("the HM310T has no snapshot");
-                *match field {
-                    SupplyField::Voltage => &mut snapshot.voltage_setpoint,
-                    SupplyField::Current => &mut snapshot.current_setpoint,
-                    SupplyField::Ovp => &mut snapshot.ovp,
-                    SupplyField::Ocp => &mut snapshot.ocp,
-                    SupplyField::Opp => &mut snapshot.opp,
-                } = value;
-            }
-            SupplyKind::Fnirsi => {
-                let snapshot = self.app.fnirsi_snapshot.as_mut();
-                let snapshot = snapshot.expect("the IPS3608 has no snapshot");
-                *match field {
-                    SupplyField::Voltage => &mut snapshot.voltage_setpoint,
-                    SupplyField::Current => &mut snapshot.current_setpoint,
-                    SupplyField::Ovp => &mut snapshot.ovp,
-                    SupplyField::Ocp => &mut snapshot.ocp,
-                    SupplyField::Opp => &mut snapshot.opp,
-                } = value;
-            }
-        }
+        let data = self.app.supply_data_mut(kind_of(id)).as_mut();
+        let data = data.unwrap_or_else(|| panic!("{id} has no data"));
+        data.values[field.index()] = f64::from(value as f32);
     }
 
     /// Change the output state the supply `id` reported last.
     pub fn report_output(&mut self, id: &str, on: bool) {
-        match kind_of(id) {
-            SupplyKind::Hanmatek => {
-                let snapshot = self.app.hanmatek_snapshot.as_mut();
-                snapshot.expect("the HM310T has no snapshot").output_enabled = on;
-            }
-            SupplyKind::Fnirsi => {
-                let snapshot = self.app.fnirsi_snapshot.as_mut();
-                snapshot
-                    .expect("the IPS3608 has no snapshot")
-                    .output_enabled = on;
-            }
-        }
+        let data = self.app.supply_data_mut(kind_of(id)).as_mut();
+        data.unwrap_or_else(|| panic!("{id} has no data")).output_on = on;
     }
 
     /// Modifier keys held in every frame from now on.
@@ -678,8 +616,40 @@ impl Drop for TempDir {
     }
 }
 
-fn debug_texts<T: std::fmt::Debug>(items: impl Iterator<Item = T>) -> Vec<String> {
-    items.map(|item| format!("{item:?}")).collect()
+/// `command` in the `Debug` text of the commands the two supplies had before their one worker,
+/// so that the page tests keep their expectations: "SetVoltage(12.1)", "RecallPreset(2)",
+/// "RefreshNow".
+fn supply_text(command: SupplyCommand) -> String {
+    match command {
+        SupplyCommand::RefreshPorts => "RefreshPorts".to_string(),
+        SupplyCommand::Connect(values) => format!("Connect({values:?})"),
+        SupplyCommand::Disconnect => "Disconnect".to_string(),
+        SupplyCommand::Refresh => "RefreshNow".to_string(),
+        SupplyCommand::Write(Write::Output(on)) => format!("SetOutput({on:?})"),
+        SupplyCommand::Write(Write::Set(field, value)) => {
+            let name = match field {
+                SupplyField::Voltage => "SetVoltage",
+                SupplyField::Current => "SetCurrent",
+                SupplyField::Ovp => "SetOvp",
+                SupplyField::Ocp => "SetOcp",
+                SupplyField::Opp => "SetOpp",
+            };
+            format!("{name}({:?})", value as f32)
+        }
+        SupplyCommand::Write(Write::Store {
+            slot,
+            voltage,
+            current,
+        }) => {
+            let (voltage, current) = (voltage as f32, current as f32);
+            format!(
+                "SavePreset({slot}, MemoryPreset {{ voltage: {voltage:?}, current: {current:?} }})"
+            )
+        }
+        SupplyCommand::Write(Write::Recall(slot)) => format!("RecallPreset({slot})"),
+        SupplyCommand::Write(Write::Buzzer(on)) => format!("SetBuzzer({on:?})"),
+        SupplyCommand::Shutdown => "Shutdown".to_string(),
+    }
 }
 
 /// The texts a shape paints, each with the rect of its galley on the screen.

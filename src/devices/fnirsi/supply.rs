@@ -269,12 +269,12 @@ mod tests {
         replies
     }
 
-    /// The driver calls of today's worker (`runtime.rs`), in its order:
-    /// Connect (193-222: `FnirsiIps3608::connect` opens the session, then one
-    /// snapshot), SetVoltage (248-251) with the read-back of `with_device`
-    /// (296-327), RecallPreset (279-289: the preset comes from a snapshot) and
-    /// SavePreset (268-278), each with its read-back, then Disconnect
-    /// (223-230), which drops the driver and so closes the session.
+    /// The driver calls of the IPS3608's own worker (its `runtime.rs` until the
+    /// shared supply worker), in its order: Connect (`FnirsiIps3608::connect`
+    /// opens the session, then one snapshot), SetVoltage with the read-back of
+    /// `with_device`, RecallPreset (the preset comes from a snapshot) and
+    /// SavePreset, each with its read-back, then Disconnect, which drops the
+    /// driver and so closes the session.
     #[test]
     fn ips3608_frames_are_pinned() {
         let (mut device, written) = fake_device(replies());
@@ -302,14 +302,19 @@ mod tests {
 
 #[cfg(test)]
 mod contract {
+    use std::sync::{Arc, Mutex};
+
     use super::tests::{IPS3608_FRAMES, replies};
     use super::{INFO, supply_data};
     use crate::app::demo;
     use crate::core::settings::AppSettings;
     use crate::devices::fnirsi::fake::fake_device;
+    use crate::kinds::supply::worker::{
+        Connector, SupplyCommand, SupplyEvent, SupplyHandle, until_data,
+    };
     use crate::kinds::supply::{
-        Depth, FieldFormat, InfoRow, Limits, Param, ParamKind, SupplyData, SupplyDriver,
-        SupplyField, Totals, Write, Written,
+        ConnectionValues, Depth, FieldFormat, InfoRow, Limits, Param, ParamKind, Regulation,
+        SupplyDriver, SupplyField, Totals, Write, Written,
     };
     use crate::ui::console::supply::side;
     use crate::ui::console::testing::{Bench, IPS, kind_of};
@@ -346,12 +351,71 @@ mod contract {
         assert_eq!(recalled, preset);
     }
 
+    /// The same sequence through the one supply worker: Connect, then each write right after
+    /// the last event of the command before it, so no poll falls between them; dropping the
+    /// handle stops the worker, which drops the driver and so closes the session.
+    #[test]
+    fn the_ips3608_sends_the_pinned_frames_through_the_worker() {
+        let (device, written) = fake_device(replies());
+        let device = Mutex::new(Some(device));
+        let connector: Connector = Box::new(move |_: &ConnectionValues| {
+            let mut device = device.lock().unwrap().take().expect("one connect");
+            // What `FnirsiIps3608::connect` does after opening the port.
+            device.open_session()?;
+            Ok(Box::new(device) as Box<dyn SupplyDriver>)
+        });
+        let handle = SupplyHandle::spawn("IPS3608", &INFO, connector, Arc::new(|| {}));
+
+        handle.send(SupplyCommand::Connect(INFO.defaults()));
+        let connected = until_data(&handle);
+        assert_eq!(connected.len(), 3, "{connected:?}");
+        let store = Write::Store {
+            slot: 3,
+            voltage: 12.0,
+            current: 2.0,
+        };
+        let mut notices = Vec::new();
+        for write in [
+            Write::Set(SupplyField::Voltage, 5.1),
+            Write::Recall(2),
+            store,
+        ] {
+            handle.send(SupplyCommand::Write(write));
+            notices.extend(until_data(&handle));
+        }
+        drop(handle);
+
+        assert_eq!(*written.borrow(), IPS3608_FRAMES);
+        let notice = |text: &str| SupplyEvent::Notice(text.to_string());
+        let notices: Vec<_> = notices
+            .into_iter()
+            .filter(|event| matches!(event, SupplyEvent::Notice(_)))
+            .collect();
+        assert_eq!(
+            notices,
+            [
+                notice("Voltage setpoint applied: 5.10 V"),
+                // M3 of `replies()`.
+                notice("Preset M3 recalled: 9.00 V / 2.000 A"),
+                notice("Preset M4 saved: 12.00 V / 2.000 A"),
+            ]
+        );
+    }
+
     #[test]
     fn the_ips3608_reads_what_the_page_got_before() {
         let snapshot = demo::fnirsi_snapshot();
         let data = supply_data(&snapshot);
 
-        assert_eq!(data, SupplyData::from_fnirsi(&snapshot));
+        // What the page read of the snapshot before (`SupplyData::from_fnirsi`).
+        assert!(data.output_on && data.trips.is_empty());
+        let readings = (data.voltage, data.current, data.power);
+        let f = f64::from;
+        assert_eq!(readings, (f(4.862_f32), f(1.2_f32), f(5.834_f32)));
+        assert_eq!(data.values, [5.0_f32, 1.2, 6.0, 1.5, 50.0].map(f64::from));
+        assert_eq!((data.presets.len(), data.presets[4]), (6, (19.5, 3.25)));
+        assert_eq!(data.regulation, Some(Regulation::Cc));
+        assert_eq!(data.limits, super::limits(Some((36.0, 8.0))));
         let totals = Totals {
             energy_wh: f64::from(2.1045_f32),
             charge_ah: f64::from(0.4213_f32),
@@ -359,9 +423,9 @@ mod contract {
         assert_eq!(data.totals, Some(totals));
         assert_eq!(data.buzzer, None);
 
-        // The rows of today's page, drawn from the same snapshot.
+        // The rows of the page, drawn from the data the demo keeps.
         let bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
-        assert_eq!(bench.app.fnirsi_snapshot.as_ref(), Some(&snapshot));
+        assert_eq!(bench.app.fnirsi_data.as_ref(), Some(&data));
         let (labels, values): (Vec<_>, Vec<_>) = side::protection_rows(&bench.app, kind_of(IPS))
             .into_iter()
             .unzip();

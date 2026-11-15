@@ -8,7 +8,6 @@ use super::setpoint;
 use super::{NOT_CONNECTED, connect_or_disconnect, header, paint_from};
 use crate::app::BenchControlApp;
 use crate::app::supplies::SupplyKind;
-use crate::devices::fnirsi::model::FnirsiSnapshot;
 use crate::kinds::supply::{SupplyAction, SupplyField};
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, MONO, UI, UI_SEMIBOLD, palette};
@@ -49,24 +48,16 @@ const NO_PORTS: &str = "No ports found";
 const SELECT_PORT: &str = "Select port";
 const HINT: &str = "Disconnect hands control back to the front panel.";
 
-/// The read-only rows of Protection, as label and value: OTP and LVP of the IPS3608.
+/// The read-only rows of Protection, as label and value: the supply's protection rows (OTP and
+/// LVP of the IPS3608) with the values it reported.
 pub fn protection_rows(app: &BenchControlApp, kind: SupplyKind) -> Vec<(&'static str, String)> {
-    match kind {
-        SupplyKind::Hanmatek => Vec::new(),
-        SupplyKind::Fnirsi => {
-            let snapshot = app.fnirsi_snapshot.as_ref();
-            vec![
-                (
-                    "OTP",
-                    or_dashes(snapshot.map(|s| format!("{:.0} \u{00B0}C", s.otp))),
-                ),
-                (
-                    "LVP",
-                    or_dashes(snapshot.map(|s| format!("{:.1} V", s.lvp))),
-                ),
-            ]
-        }
-    }
+    let data = app.supply_data(kind);
+    let values = data.as_ref().map(|data| data.protection_values.as_slice());
+    let labels = kind.info().protection_rows.iter();
+    let rows = labels
+        .enumerate()
+        .map(|(index, label)| (*label, value_at(values, index)));
+    rows.collect()
 }
 
 /// A row of the Device section.
@@ -81,57 +72,26 @@ pub struct DeviceRow {
 
 /// The rows of the Device section; a value the supply has not reported reads "--".
 pub fn device_rows(app: &BenchControlApp, kind: SupplyKind) -> Vec<DeviceRow> {
-    let row = |label, value, cut| DeviceRow { label, value, cut };
-    match kind {
-        SupplyKind::Hanmatek => {
-            let snapshot = app.hanmatek_snapshot.as_ref();
-            vec![
-                row(
-                    "Model",
-                    or_dashes(snapshot.map(|s| s.model_id.to_string())),
-                    false,
-                ),
-                row(
-                    "Comm address",
-                    or_dashes(snapshot.map(|s| s.communication_address.to_string())),
-                    false,
-                ),
-            ]
-        }
-        SupplyKind::Fnirsi => {
-            let snapshot = app.fnirsi_snapshot.as_ref();
-            let reported = |label, value: fn(&FnirsiSnapshot) -> String| {
-                row(label, or_dashes(snapshot.map(value)), true)
-            };
-            let row = |label, value: fn(&FnirsiSnapshot) -> String| {
-                row(label, or_dashes(snapshot.map(value)), false)
-            };
-            vec![
-                reported("Model", |s| s.model.clone()),
-                row("Limits", |s| {
-                    format!("{:.1} V / {:.2} A", s.max_voltage, s.max_current)
-                }),
-                row("Internal rail", |s| format!("{:.2} V", s.input_voltage)),
-                row("Temperature", |s| format!("{:.1} \u{00B0}C", s.temperature)),
-                row("Brightness", |s| s.brightness.to_string()),
-                row("Volume", |s| s.volume.to_string()),
-                row("Metering", |s| {
-                    if s.metering_enabled { "ON" } else { "OFF" }.to_string()
-                }),
-            ]
-        }
-    }
+    let data = app.supply_data(kind);
+    let values = data.as_ref().map(|data| data.device_values.as_slice());
+    let rows = kind.info().device_rows.iter().enumerate();
+    rows.map(|(index, row)| DeviceRow {
+        label: row.label,
+        value: value_at(values, index),
+        cut: row.cut,
+    })
+    .collect()
 }
 
-fn or_dashes(value: Option<String>) -> String {
-    value.unwrap_or_else(|| NO_DATA.to_string())
+/// The value `index` of `values`, or "--".
+fn value_at(values: Option<&[String]>, index: usize) -> String {
+    let value = values.and_then(|values| values.get(index));
+    value.map_or_else(|| NO_DATA.to_string(), String::clone)
 }
 
 /// HM310T with data: `Some(reported)`, or `None` if the supply does not expose the buzzer.
 pub fn buzzer(app: &BenchControlApp) -> Option<bool> {
-    app.hanmatek_snapshot
-        .as_ref()
-        .and_then(|snapshot| snapshot.buzzer_enabled)
+    app.hanmatek_data.as_ref().and_then(|data| data.buzzer)
 }
 
 /// The column in `ui.max_rect()`: Protection, Connection and Device, one below the other.
@@ -405,7 +365,7 @@ fn device(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, rows: &mut R
 fn buzzer_row(app: &mut BenchControlApp, ui: &mut Ui, rect: Rect, live: bool) {
     let p = palette();
     let Some(on) = buzzer(app) else {
-        let (value, font, color) = match app.hanmatek_snapshot {
+        let (value, font, color) = match app.hanmatek_data {
             Some(_) => ("not available", theme::font(UI, 12.0), p.text3),
             None => (NO_DATA, mono(), value_color(live)),
         };
@@ -777,7 +737,7 @@ mod tests {
         assert_eq!(bench.sent_to(HM), ["SetBuzzer(false)"]);
 
         let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
-        bench.app.hanmatek_snapshot.as_mut().unwrap().buzzer_enabled = None;
+        bench.app.hanmatek_data.as_mut().unwrap().buzzer = None;
         bench.frame();
         assert!(!bench.shown("supply.buzzer"));
 

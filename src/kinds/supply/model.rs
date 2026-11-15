@@ -265,6 +265,7 @@ impl ConnectionValues {
 }
 
 /// The most presets a supply page shows.
+#[expect(dead_code, reason = "nothing checks a supply's slots against it yet")]
 pub const MAX_SLOTS: usize = 6;
 
 /// What a supply is: its limits, fields, rows and connection.
@@ -312,6 +313,7 @@ impl SupplyInfo {
         }
     }
 
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests ask it so far"))]
     pub fn has_port(&self) -> bool {
         self.connection
             .iter()
@@ -319,6 +321,7 @@ impl SupplyInfo {
     }
 
     /// No port, and the default of every number.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests ask it so far"))]
     pub fn defaults(&self) -> ConnectionValues {
         let numbers = self
             .connection

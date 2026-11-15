@@ -22,10 +22,6 @@ use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::model::Fnb58Reading;
 use crate::devices::fnb58::recorder::RecordingStatus;
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
-use crate::devices::fnirsi::model::{FnirsiConfig, FnirsiSnapshot};
-use crate::devices::fnirsi::runtime::{FnirsiCommand, FnirsiEvent, FnirsiRuntimeHandle};
-use crate::devices::hanmatek::model::{HanmatekConfig, HanmatekSnapshot};
-use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
 use crate::devices::rigol::model::{
     AcquireType, BandwidthLimit, ChannelCoupling, MAX_SECONDS_PER_DIV, MAX_VOLTS_PER_DIV,
     MIN_SECONDS_PER_DIV, MIN_VOLTS_PER_DIV, MeasurementSlotConfig, MemoryDepth, RigolConfig,
@@ -33,7 +29,8 @@ use crate::devices::rigol::model::{
     step_trigger_level,
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
-use crate::kinds::supply::SupplySample;
+use crate::kinds::supply::worker::{SupplyCommand, SupplyHandle};
+use crate::kinds::supply::{ConnectionValues, SupplyAction, SupplyData, SupplySample};
 use crate::transport::hid::HidDeviceSummary;
 use crate::ui;
 
@@ -174,16 +171,16 @@ pub struct BenchControlApp {
     pub(crate) screenshot_auto_refresh: bool,
     pub(crate) screenshot_png_cache: Option<Vec<u8>>,
     // Hanmatek
-    pub(crate) hanmatek_runtime: HanmatekRuntimeHandle,
+    pub(crate) hanmatek_runtime: SupplyHandle,
     pub(crate) hanmatek_connection: ConnectionState,
     pub(crate) hanmatek_ports: Vec<String>,
-    pub(crate) hanmatek_snapshot: Option<HanmatekSnapshot>,
+    pub(crate) hanmatek_data: Option<SupplyData>,
     // FNIRSI IPS3608
-    pub(crate) fnirsi_runtime: FnirsiRuntimeHandle,
+    pub(crate) fnirsi_runtime: SupplyHandle,
     pub(crate) fnirsi_connection: ConnectionState,
     pub(crate) fnirsi_ports: Vec<String>,
-    pub(crate) fnirsi_snapshot: Option<FnirsiSnapshot>,
-    /// By `SupplyKind::index`: a snapshot arrived since this supply last connected.
+    pub(crate) fnirsi_data: Option<SupplyData>,
+    /// By `SupplyKind::index`: data arrived since this supply last connected.
     pub(crate) supply_fresh: [bool; 2],
     /// By `SupplyKind::index`: the last 15 minutes of readings, oldest first, for the trend.
     pub(crate) supply_history: [VecDeque<SupplySample>; 2],
@@ -251,15 +248,15 @@ impl BenchControlApp {
         let (rigol_runtime, hanmatek_runtime, fnirsi_runtime, fnb58_runtime) = if demo {
             (
                 RigolRuntimeHandle::idle(),
-                HanmatekRuntimeHandle::idle(),
-                FnirsiRuntimeHandle::idle(),
+                SupplyHandle::idle(),
+                SupplyHandle::idle(),
                 Fnb58RuntimeHandle::idle(),
             )
         } else {
             (
                 RigolRuntimeHandle::spawn(ctx.clone()),
-                HanmatekRuntimeHandle::spawn(ctx.clone()),
-                FnirsiRuntimeHandle::spawn(ctx.clone()),
+                supplies::SupplyKind::Hanmatek.spawn(ctx),
+                supplies::SupplyKind::Fnirsi.spawn(ctx),
                 Fnb58RuntimeHandle::spawn(ctx.clone()),
             )
         };
@@ -304,11 +301,11 @@ impl BenchControlApp {
             hanmatek_runtime,
             hanmatek_connection: ConnectionState::Disconnected,
             hanmatek_ports: Vec::new(),
-            hanmatek_snapshot: None,
+            hanmatek_data: None,
             fnirsi_runtime,
             fnirsi_connection: ConnectionState::Disconnected,
             fnirsi_ports: Vec::new(),
-            fnirsi_snapshot: None,
+            fnirsi_data: None,
             supply_fresh: [false; 2],
             supply_history: [VecDeque::new(), VecDeque::new()],
             fnb58_runtime,
@@ -336,8 +333,8 @@ impl BenchControlApp {
                 app.rigol_runtime.send(RigolCommand::SetMeasurementSlots(
                     app.settings.rigol_measurement_slots.clone(),
                 ));
-                app.hanmatek_runtime.send(HanmatekCommand::RefreshPorts);
-                app.fnirsi_runtime.send(FnirsiCommand::RefreshPorts);
+                app.hanmatek_runtime.send(SupplyCommand::RefreshPorts);
+                app.fnirsi_runtime.send(SupplyCommand::RefreshPorts);
                 app.fnb58_runtime.send(Fnb58Command::RefreshDevices);
             }
         }
@@ -380,12 +377,12 @@ impl BenchControlApp {
     }
 
     fn hanmatek_output_live(&self) -> bool {
-        let output = self.hanmatek_snapshot.as_ref().map(|s| s.output_enabled);
+        let output = self.hanmatek_data.as_ref().map(|data| data.output_on);
         output_is_live(&self.hanmatek_connection, output)
     }
 
     fn fnirsi_output_live(&self) -> bool {
-        let output = self.fnirsi_snapshot.as_ref().map(|s| s.output_enabled);
+        let output = self.fnirsi_data.as_ref().map(|data| data.output_on);
         output_is_live(&self.fnirsi_connection, output)
     }
 
@@ -397,11 +394,12 @@ impl BenchControlApp {
     /// Switch off the output of every connected supply that has it on.
     pub(crate) fn all_outputs_off(&mut self) {
         let (hanmatek, fnirsi) = (self.hanmatek_output_live(), self.fnirsi_output_live());
+        let off = SupplyAction::Output(false);
         if hanmatek {
-            self.set_hanmatek_output(false);
+            self.supply_act(supplies::SupplyKind::Hanmatek, off);
         }
         if fnirsi {
-            self.set_fnirsi_output(false);
+            self.supply_act(supplies::SupplyKind::Fnirsi, off);
         }
         if hanmatek || fnirsi {
             self.record("app", LogLevel::Info, "All outputs off");
@@ -866,20 +864,21 @@ impl BenchControlApp {
         }
     }
 
-    // --- Hanmatek ---
+    // --- Supplies ---
 
-    pub(crate) fn refresh_hanmatek_ports(&mut self) {
-        self.hanmatek_runtime.send(HanmatekCommand::RefreshPorts);
-    }
-
+    /// Connects the HM310T with the port, baud rate, slave address and timeout of the settings.
     pub(crate) fn connect_hanmatek(&mut self) {
-        let config = HanmatekConfig {
-            port: self.settings.hanmatek_port.trim().to_string(),
-            baud: self.settings.hanmatek_baud,
-            slave: self.settings.hanmatek_slave,
-            timeout_ms: self.settings.hanmatek_timeout_ms,
+        let settings = &self.settings;
+        let values = ConnectionValues {
+            port: settings.hanmatek_port.trim().to_string(),
+            numbers: [
+                ("baud", u64::from(settings.hanmatek_baud)),
+                ("slave", u64::from(settings.hanmatek_slave)),
+                ("timeout_ms", settings.hanmatek_timeout_ms),
+            ]
+            .into(),
         };
-        if config.port.is_empty() {
+        if values.port.is_empty() {
             self.record(
                 "hanmatek",
                 LogLevel::Warn,
@@ -887,55 +886,16 @@ impl BenchControlApp {
             );
             return;
         }
-        self.hanmatek_runtime.send(HanmatekCommand::Connect(config));
+        self.hanmatek_runtime.send(SupplyCommand::Connect(values));
     }
 
-    pub(crate) fn disconnect_hanmatek(&mut self) {
-        self.hanmatek_runtime.send(HanmatekCommand::Disconnect);
-    }
-
-    pub(crate) fn refresh_hanmatek(&mut self) {
-        self.hanmatek_runtime.send(HanmatekCommand::RefreshNow);
-    }
-
-    pub(crate) fn set_hanmatek_output(&mut self, enabled: bool) {
-        self.hanmatek_runtime
-            .send(HanmatekCommand::SetOutput(enabled));
-    }
-
-    pub(crate) fn set_hanmatek_buzzer(&mut self, enabled: bool) {
-        self.hanmatek_runtime
-            .send(HanmatekCommand::SetBuzzer(enabled));
-    }
-
-    pub(crate) fn save_hanmatek_preset(&mut self, slot: u8) {
-        if let Some(snapshot) = &self.hanmatek_snapshot {
-            let preset = crate::devices::hanmatek::model::MemoryPreset {
-                voltage: snapshot.voltage_setpoint,
-                current: snapshot.current_setpoint,
-            };
-            self.hanmatek_runtime
-                .send(HanmatekCommand::SavePreset(slot, preset));
-        }
-    }
-
-    pub(crate) fn recall_hanmatek_preset(&mut self, slot: u8) {
-        self.hanmatek_runtime
-            .send(HanmatekCommand::RecallPreset(slot));
-    }
-
-    // --- FNIRSI IPS3608 ---
-
-    pub(crate) fn refresh_fnirsi_ports(&mut self) {
-        self.fnirsi_runtime.send(FnirsiCommand::RefreshPorts);
-    }
-
+    /// Connects the IPS3608 with the port and timeout of the settings.
     pub(crate) fn connect_fnirsi(&mut self) {
-        let config = FnirsiConfig {
+        let values = ConnectionValues {
             port: self.settings.fnirsi_port.trim().to_string(),
-            timeout_ms: self.settings.fnirsi_timeout_ms,
+            numbers: [("timeout_ms", self.settings.fnirsi_timeout_ms)].into(),
         };
-        if config.port.is_empty() {
+        if values.port.is_empty() {
             self.record(
                 "fnirsi",
                 LogLevel::Warn,
@@ -943,34 +903,7 @@ impl BenchControlApp {
             );
             return;
         }
-        self.fnirsi_runtime.send(FnirsiCommand::Connect(config));
-    }
-
-    pub(crate) fn disconnect_fnirsi(&mut self) {
-        self.fnirsi_runtime.send(FnirsiCommand::Disconnect);
-    }
-
-    pub(crate) fn refresh_fnirsi(&mut self) {
-        self.fnirsi_runtime.send(FnirsiCommand::RefreshNow);
-    }
-
-    pub(crate) fn set_fnirsi_output(&mut self, enabled: bool) {
-        self.fnirsi_runtime.send(FnirsiCommand::SetOutput(enabled));
-    }
-
-    pub(crate) fn save_fnirsi_preset(&mut self, slot: u8) {
-        if let Some(snapshot) = &self.fnirsi_snapshot {
-            let preset = crate::devices::fnirsi::model::MemoryPreset {
-                voltage: snapshot.voltage_setpoint,
-                current: snapshot.current_setpoint,
-            };
-            self.fnirsi_runtime
-                .send(FnirsiCommand::SavePreset(slot, preset));
-        }
-    }
-
-    pub(crate) fn recall_fnirsi_preset(&mut self, slot: u8) {
-        self.fnirsi_runtime.send(FnirsiCommand::RecallPreset(slot));
+        self.fnirsi_runtime.send(SupplyCommand::Connect(values));
     }
 
     // --- FNIRSI FNB58 ---
@@ -1143,98 +1076,8 @@ impl BenchControlApp {
             }
         }
 
-        // Several snapshots of one supply in one frame give one history entry, the newest.
-        let mut hanmatek_sampled = false;
-        while let Ok(event) = self.hanmatek_runtime.receiver().try_recv() {
-            match event {
-                HanmatekEvent::ConnectionStateChanged(state) => {
-                    match &state {
-                        ConnectionState::Error(message) => {
-                            self.record("hanmatek", LogLevel::Error, message);
-                        }
-                        ConnectionState::Connected => {
-                            self.supply_fresh[supplies::SupplyKind::Hanmatek.index()] = false;
-                            self.supply_history[supplies::SupplyKind::Hanmatek.index()].clear();
-                            hanmatek_sampled = false;
-                            self.record("hanmatek", LogLevel::Info, "Connected");
-                        }
-                        ConnectionState::Disconnected => {
-                            self.record("hanmatek", LogLevel::Info, "Disconnected");
-                        }
-                        ConnectionState::Connecting => {
-                            self.record("hanmatek", LogLevel::Info, "Connecting");
-                        }
-                    }
-                    self.hanmatek_connection = state;
-                }
-                HanmatekEvent::PortsUpdated(ports) => {
-                    self.hanmatek_ports = ports;
-                }
-                HanmatekEvent::SnapshotUpdated(snapshot) => {
-                    self.hanmatek_snapshot = Some(snapshot);
-                    self.supply_fresh[supplies::SupplyKind::Hanmatek.index()] = true;
-                    hanmatek_sampled = true;
-                }
-                HanmatekEvent::Notice(message) => {
-                    self.record("hanmatek", LogLevel::Info, message);
-                }
-            }
-        }
-        if hanmatek_sampled {
-            let now = ctx.input(|input| input.time);
-            self.record_supply_sample(supplies::SupplyKind::Hanmatek, now);
-        }
-
-        let mut fnirsi_sampled = false;
-        while let Ok(event) = self.fnirsi_runtime.receiver().try_recv() {
-            match event {
-                FnirsiEvent::ConnectionStateChanged(state) => {
-                    match &state {
-                        ConnectionState::Error(message) => {
-                            self.record("fnirsi", LogLevel::Error, message);
-                        }
-                        ConnectionState::Connected => {
-                            self.supply_fresh[supplies::SupplyKind::Fnirsi.index()] = false;
-                            self.supply_history[supplies::SupplyKind::Fnirsi.index()].clear();
-                            fnirsi_sampled = false;
-                            self.record("fnirsi", LogLevel::Info, "Connected");
-                        }
-                        ConnectionState::Disconnected => {
-                            self.record("fnirsi", LogLevel::Info, "Disconnected");
-                        }
-                        ConnectionState::Connecting => {
-                            self.record("fnirsi", LogLevel::Info, "Connecting");
-                        }
-                    }
-                    self.fnirsi_connection = state;
-                }
-                FnirsiEvent::PortsUpdated { ports, detected } => {
-                    self.fnirsi_ports = ports;
-                    if let Some(port) = detected
-                        && self.settings.fnirsi_port.trim().is_empty()
-                    {
-                        self.record(
-                            "fnirsi",
-                            LogLevel::Info,
-                            format!("Detected IPS3608 on {port}"),
-                        );
-                        self.settings.fnirsi_port = port;
-                        self.mark_settings_dirty();
-                    }
-                }
-                FnirsiEvent::SnapshotUpdated(snapshot) => {
-                    self.fnirsi_snapshot = Some(snapshot);
-                    self.supply_fresh[supplies::SupplyKind::Fnirsi.index()] = true;
-                    fnirsi_sampled = true;
-                }
-                FnirsiEvent::Notice(message) => {
-                    self.record("fnirsi", LogLevel::Info, message);
-                }
-            }
-        }
-        if fnirsi_sampled {
-            let now = ctx.input(|input| input.time);
-            self.record_supply_sample(supplies::SupplyKind::Fnirsi, now);
+        for kind in supplies::SupplyKind::ALL {
+            self.drain_supply_events(kind, ctx);
         }
 
         while let Ok(event) = self.fnb58_runtime.receiver().try_recv() {

@@ -7,9 +7,9 @@ Bench power supply over a USB serial port with Modbus RTU. The driver is
 client `src/protocol/modbus.rs` on the serial transport
 `src/transport/serial.rs`. `Hm310tSupply` in `src/devices/hanmatek/supply.rs`
 puts it behind the supply contract `SupplyDriver` of `src/kinds/supply/`,
-with the model, buzzer and presets of the last full read; the worker in
-`runtime.rs` still calls the driver itself. How the page works is in the
-[manual](../manual/supplies.md).
+with the model, buzzer and presets of the last full read; the supply worker
+shared by both supplies (`src/kinds/supply/worker.rs`) drives it. How the
+page works is in the [manual](../manual/supplies.md).
 
 ## Status
 
@@ -31,7 +31,7 @@ later.
 
 | Parameter | Value | In the code |
 |---|---|---|
-| Link | serial port, chosen from a scan of all ports or entered by hand | `src/devices/hanmatek/runtime.rs` |
+| Link | serial port, chosen from a scan of all ports or entered by hand | `scan` in `src/kinds/supply/worker.rs` |
 | Protocol | Modbus RTU | `src/protocol/modbus.rs` |
 | Baud rate | 9600 by default (1200 to 115200 on the page) | `src/core/settings.rs`, `src/ui/console/supply/side.rs` |
 | Slave address | 1 by default (1 to 247 on the page) | `src/core/settings.rs`, `src/ui/console/supply/side.rs` |
@@ -39,7 +39,7 @@ later.
 | Timeout | 400 ms by default (100 to 5000 ms on the page), for each exchange | `src/core/settings.rs`, `src/ui/console/supply/side.rs` |
 | Exchange | clear both buffers, write, read until the expected length or the timeout; a timeout after some bytes ends the frame, and the CRC decides | `src/transport/serial.rs` |
 | Connect check | a read of register `0x0001` | `src/devices/hanmatek/driver.rs` |
-| Polling | every 500 ms while connected | `src/devices/hanmatek/runtime.rs` |
+| Polling | after 500 ms without a command while connected, by the shared supply worker | `src/kinds/supply/worker.rs` |
 
 ## Protocol
 
@@ -76,13 +76,17 @@ shows as UNKNOWN; 0 is OK.
 Each poll reads output, setpoints, displays, power, protection status,
 address, OVP, OCP and OPP. Model id, buzzer and presets are read on
 connect, on Refresh and after a buzzer or preset command, not on every
-poll (`src/devices/hanmatek/runtime.rs`). A recall reads the preset's two
+poll: the shared supply worker asks for a full read then, and
+`Hm310tSupply` keeps them for the fast reads of the polls
+(`src/devices/hanmatek/supply.rs`). A recall reads the preset's two
 registers and writes them as the voltage and current setpoints.
 
 ## Quirks and timing
 
-- Every write is followed by a read of the whole status, so the page shows
-  any value the supply clamped or normalized.
+- The shared supply worker (`src/kinds/supply/worker.rs`) follows every
+  write with a read of the whole status, so the page shows any value the
+  supply clamped or normalized; a command restarts the 500 ms wait for the
+  next poll.
 - OPP and each preset are written as two single-register writes (high and
   low word, voltage and current), not as one multi-register write.
 - Some models expose the buzzer register only through the hidden config
@@ -90,7 +94,8 @@ registers and writes them as the voltage and current setpoints.
   buzzer register as not exposed instead of failing.
 - OCP is read and written in steps of 0.01 A, the current setpoint in
   steps of 0.001 A, as in the register map the driver assumes.
-- A failed poll ends the connection with an error.
+- A failed poll ends the connection with an error. Connect closes the
+  port of an earlier connection before it opens the new one.
 
 ## Limits
 
