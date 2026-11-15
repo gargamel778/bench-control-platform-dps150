@@ -2,8 +2,9 @@
 
 # benchControlPlatform
 
-A desktop app that controls bench instruments: an oscilloscope, two power
-supplies and a USB meter.
+A desktop app that controls bench instruments, and an open source base for
+adding your own. It comes with four, the instruments this project started
+with: an oscilloscope, two power supplies and a USB meter.
 
 <img src="docs/images/scope.png" alt="The oscilloscope page in demo mode" width="720">
 
@@ -13,6 +14,52 @@ supplies and a USB meter.
 [pipeline-badge]: https://gitlab.com/commanderk33n/bench-control-platform/badges/dev/pipeline.svg
 [pipelines]: https://gitlab.com/commanderk33n/bench-control-platform/-/pipelines
 [license-badge]: https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg
+
+## Add your instrument
+
+The four instruments in the table below are examples: the ones on the
+owner's bench. The aim of the project is that you add yours. What there is
+to build on:
+
+- Transports for TCP, serial ports and USB HID, and clients for SCPI and
+  Modbus RTU.
+- One supply page that serves every power supply, so a new supply needs no
+  page of its own. Another kind of instrument does.
+- The controls, the widgets and the trend plots of the pages.
+- Demo mode, to look at a page without the instrument, and a test bench
+  that runs the whole app on a page without a window.
+
+To be honest about the state: adding an instrument today means changes in
+several central files, not only a folder of its own. A guide and a simpler
+way are planned. Until then:
+
+- [CONTRIBUTING.md](CONTRIBUTING.md#devices) says what a device needs.
+- [docs/architecture.md](docs/architecture.md#how-a-supply-reaches-the-screen-the-ips3608)
+  follows one supply through the files that name it.
+- [AGENTS.md](AGENTS.md#you-want-to-add-a-device) lists those files, and
+  above them what to reuse before you write.
+
+Please send your instrument back as a merge request, also when it is not
+finished: it is welcome as `experimental`, and nobody has to integrate it a
+second time.
+
+Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
+
+## Supported instruments
+
+| Device | Kind | Transport | Status | Tested on |
+|---|---|---|---|---|
+| [Rigol DHO924S](docs/devices/rigol-dho924s.md) | oscilloscope | LAN, SCPI over TCP | `verified` | macOS 26.7.3; firmware 00.01.02, revision not recorded |
+| [Hanmatek HM310T](docs/devices/hanmatek-hm310t.md) | power supply | USB serial, Modbus RTU | `verified` | macOS 26.7.3; revision and firmware not recorded |
+| [FNIRSI IPS3608](docs/devices/fnirsi-ips3608.md) | power supply | USB CDC serial, FNIRSI binary protocol | `verified` | macOS 26.7.3; revision and firmware not recorded |
+| [FNIRSI FNB58](docs/devices/fnirsi-fnb58.md) | USB power meter | USB HID | `verified` | macOS 26.7.3; revision and firmware not recorded |
+
+These four are the examples: each shows one transport and protocol at work.
+All four are `verified`: the project's owner runs each of them with the app.
+In general a device is `verified` when its merge request has everything the
+`Device` template asks for, as [CONTRIBUTING.md](CONTRIBUTING.md#devices)
+says. Each device page lists the protocol, the timing, the limits and what
+is not supported or not confirmed.
 
 ## What it does
 
@@ -29,21 +76,6 @@ supplies and a USB meter.
 
 The app switches real power supplies, and it comes without any warranty
 (see the [license](#license)).
-
-## Supported instruments
-
-| Device | Kind | Transport | Status | Tested on |
-|---|---|---|---|---|
-| [Rigol DHO924S](docs/devices/rigol-dho924s.md) | oscilloscope | LAN, SCPI over TCP | `verified` | macOS 26.7.3; firmware 00.01.02, revision not recorded |
-| [Hanmatek HM310T](docs/devices/hanmatek-hm310t.md) | power supply | USB serial, Modbus RTU | `verified` | macOS 26.7.3; revision and firmware not recorded |
-| [FNIRSI IPS3608](docs/devices/fnirsi-ips3608.md) | power supply | USB CDC serial, FNIRSI binary protocol | `verified` | macOS 26.7.3; revision and firmware not recorded |
-| [FNIRSI FNB58](docs/devices/fnirsi-fnb58.md) | USB power meter | USB HID | `verified` | macOS 26.7.3; revision and firmware not recorded |
-
-All four are `verified`: the project's owner runs each of them with the app.
-In general a device is `verified` when its merge request has everything the
-`Device` template asks for, as [CONTRIBUTING.md](CONTRIBUTING.md#devices)
-says. Each device page lists the protocol, the timing, the limits and what
-is not supported or not confirmed.
 
 ## Try it without hardware
 
@@ -93,17 +125,6 @@ The meter page: three trend strips, session totals and a running recording.
 <img src="docs/images/mixed.png" alt="The HM310T page with mixed states in demo mode" width="720">
 
 The tab bar with mixed states: a disconnected, a failed and a missing instrument.
-
-## Add your instrument
-
-Adding an instrument today means changes in several central files, not only
-a folder of its own. [CONTRIBUTING.md](CONTRIBUTING.md) says what a device
-needs, and [docs/architecture.md](docs/architecture.md#how-a-supply-reaches-the-screen-the-ips3608)
-follows one supply through the files that name it. Please send your
-instrument back as a merge request, also when it is not finished: it is
-welcome as `experimental`, and nobody has to integrate it a second time.
-
-Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
 
 ## How it is built
 
