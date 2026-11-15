@@ -41,11 +41,13 @@ does not have yet is [at the end](#what-format-1-does-not-have).
    the maker and the model in lower case, in kebab case, for example
    `acme-ps3005`, and it is the file name without `.toml`. It never
    changes once used: the settings keep the supply's values under it.
-2. Set `status = "experimental"` and change every value to your supply's:
-   its registers, scales and limits, the defaults of the connection and
-   the demo values. Leave out what your supply does not have: OVP, OCP and
-   OPP, `[protection]`, `[presets]`, `[buzzer]`, `[[info]]` and `[demo]`
-   are optional (see [the format](#the-format-version-1)).
+2. Set `status = "experimental"` (the copy says `verified`, which would
+   let the app write from the first click) and change every value to your
+   supply's: its registers, scales and limits, the defaults of the
+   connection and the demo values. Leave out what your supply does not
+   have: OVP, OCP and OPP, `[protection]`, `[presets]`, `[buzzer]`,
+   `[[info]]` and `[demo]` are optional (see
+   [the format](#the-format-version-1)).
 3. Write its page `docs/devices/<id>.md`: the head table under its README
    link, as on [the HM310T's page](devices/hanmatek-hm310t.md), then what
    you know of its protocol, its limits and the sources of its register
@@ -97,14 +99,15 @@ what was tried on the hardware, a capture of its page with the real
 supply, the source of the register map and the captured bytes. A profile
 has no test of its own, so its captured bytes are the app's debug log of
 one session with the supply. With the supply on its port, start the app
-with
+with a tab for the profile (`BCP_DEVICES` gives it one, as
+`active_devices` in the settings does):
 
 ```bash
-RUST_LOG=bench_control_platform::protocol::modbus=debug cargo run
+RUST_LOG=bench_control_platform::protocol::modbus=debug BCP_DEVICES=<id> cargo run
 ```
 
-connect, unlock control, try what the template lists and add the log to
-the merge request. Each exchange that completes is one line with the
+Then connect, unlock control, try what the template lists and add the log
+to the merge request. Each exchange that completes is one line with the
 request and the response in hex bytes. This is a normal start: it loads
 your settings and talks to the instrument.
 
@@ -224,9 +227,9 @@ The engine keeps what a full read got: a fast read shows the info rows,
 the buzzer and the presets of the last full read, and before the first
 full read a fast read reads fully. A read keeps its answers only when every
 request of it succeeded; a failed request fails the read, and a failed poll
-ends the connection with its error. The one exception is the buzzer: a
-supply that refuses its read shows the buzzer as "not available", and the
-read goes on.
+ends the connection with its error. The one exception is the buzzer: when
+its read fails, because the supply does not answer or refuses it, the
+buzzer shows as "not available", and the read goes on.
 
 What the registers mean:
 
@@ -291,7 +294,7 @@ registers would show, rounded to their scales.
 - `BCP_STATE=supply-wide`: every reading, set value and preset at its
   limit, with `wide_port` as the port.
 - `BCP_STATE=supply-trip`: every label of `bits` tripped at once, the
-  output off.
+  output off and the readings at 0.
 - `BCP_DEMO=mixed`: the supply is disconnected.
 - The trend: 15 minutes, two samples a second, at the demo's measured
   voltage and current (not rounded to their registers), with a small

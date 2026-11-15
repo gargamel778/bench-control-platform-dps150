@@ -20,6 +20,11 @@
   says that an `experimental` supply starts in readings only until the
   user unlocks control at the bench, and that the unlock is kept until the
   profile's values or the driver's `revision` change.
+- The guides that say to copy a supply also say to set the copy's status to
+  `experimental` (`status = "experimental"` in a profile,
+  `Status::Experimental` in a driver's `ENTRY`): the HM310T's profile is
+  `verified` and `sim-psu` is `simulated`, so a copy left as it is would
+  not start in readings only.
 - The `Device` merge request template asks for "Captured bytes": a
   driver's test, or a profile's debug log of one session with the
   instrument; its checklist has a line for a profile's two files.

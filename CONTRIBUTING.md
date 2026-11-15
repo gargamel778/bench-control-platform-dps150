@@ -59,7 +59,8 @@ starts at [AGENTS.md](AGENTS.md).
 - A profile has no test of its own: `every_profile_runs_through_the_worker`
   runs every profile through the supply worker against a fake. Its
   captured bytes are the app's debug log of one session with the
-  instrument (`RUST_LOG=bench_control_platform::protocol::modbus=debug`),
+  instrument
+  (`RUST_LOG=bench_control_platform::protocol::modbus=debug BCP_DEVICES=<id> cargo run`),
   in the merge request, as
   [docs/profiles.md](docs/profiles.md#from-experimental-to-verified) says.
 - A new device brings its page `docs/devices/<id>.md`. Under the README link
@@ -89,7 +90,10 @@ its entry in the device list, `model.rs` the supply in memory, `driver.rs`
 its `INFO`, its `connect` and its implementation of the supply contract
 `SupplyDriver`, and `demo.rs` its demo data. The IPS3608 keeps that
 contract code in `supply.rs`, next to a `driver.rs` that speaks its
-protocol.
+protocol. Either way, set the status of the copy to `experimental`
+(`status = "experimental"` in a profile, `Status::Experimental` in a
+driver's `ENTRY`): the HM310T's profile is `verified` and `sim-psu` is
+`simulated`, and only an `experimental` supply starts in readings only.
 
 To be honest about the rest: a new kind of instrument needs a page of its
 own and changes in several central files. Another oscilloscope or meter

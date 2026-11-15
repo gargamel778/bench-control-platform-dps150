@@ -29,7 +29,7 @@
 
 ## Captured bytes
 
-<!-- A driver: the test built from bytes captured from the real instrument. A profile: the app's debug log of one session with the instrument (`RUST_LOG=bench_control_platform::protocol::modbus=debug cargo run`), see docs/profiles.md. -->
+<!-- A driver: the test built from bytes captured from the real instrument. A profile: the app's debug log of one session with the instrument (`RUST_LOG=bench_control_platform::protocol::modbus=debug BCP_DEVICES=<id> cargo run`), see docs/profiles.md. -->
 
 ## Checklist
 

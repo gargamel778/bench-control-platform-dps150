@@ -51,11 +51,13 @@ needs its page in `docs/devices/`, like
 `src/devices/mod.rs`, its module and its entry in the device list. To see
 the simulated one: `BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run`.
 
-Either way, `BCP_DEVICES` or `active_devices` in the settings give the new
-supply a tab, and the tests that run for every supply of the list run for
-it too. A new supply starts as `experimental`, and the app starts such a
-supply in readings only: it reads it and sends it nothing until you unlock
-control on its page.
+Either way, a new supply's status is `experimental`: set it in the copy,
+`status = "experimental"` in a profile or `Status::Experimental` in a
+driver's `ENTRY`, since the HM310T is `verified` and `sim-psu` is
+`simulated`. The app starts an `experimental` supply in readings only: it
+sends it no write until you unlock control on its page. `BCP_DEVICES` or
+`active_devices` in the settings give the new supply a tab, and the tests
+that run for every supply of the list run for it too.
 
 To be honest about the rest: a new kind of instrument needs a page of its
 own and changes in several central files. Another oscilloscope or USB meter

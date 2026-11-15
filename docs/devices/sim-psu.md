@@ -10,6 +10,10 @@ A power supply that lives in memory: no instrument, no port, no protocol.
 It is the supply to copy when you add your own. A new supply is a folder
 like `src/devices/sim_psu/`, a page like this one and two lines in
 `src/devices/mod.rs`: its `pub mod` and its `ENTRY` in the device list.
+Its `ENTRY` gets the status `Status::Experimental`, not this one's
+`Status::Simulated`, so that it starts in readings only. A supply that
+speaks Modbus RTU with plain registers is a profile instead (see
+[the profile guide](../profiles.md)).
 `SimSupply` in `src/devices/sim_psu/model.rs` is the supply;
 `src/devices/sim_psu/driver.rs` puts it behind the supply contract
 `SupplyDriver` of `src/kinds/supply/`. The supply worker shared by every

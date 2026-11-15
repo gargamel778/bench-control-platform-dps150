@@ -114,16 +114,16 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 
 ## You want to add a supply
 
-A Modbus RTU supply with plain registers is a profile, without code: `profiles/<id>.toml`, a copy of
+A Modbus RTU supply with plain registers is a profile, no code: `profiles/<id>.toml`, a copy of
 `profiles/hanmatek-hm310t.toml`, and `docs/devices/<id>.md` with its head table, as in
 `docs/devices/hanmatek-hm310t.md`; [docs/profiles.md](docs/profiles.md) has every key, the reads and
-the writes. A supply with its own protocol is a driver: copy `src/devices/sim_psu/` (`sim-psu`):
-`mod.rs` holds its `ENTRY` (a `DeviceEntry` of `Kind::Supply`) and a test through the worker,
-`model.rs` the supply in memory, `driver.rs` its `INFO`, `connect` and the `SupplyDriver` impl,
-`demo.rs` its `SupplyDemo`. Then two lines in `src/devices/mod.rs`, `pub mod <folder>;` and
-`<folder>::ENTRY,` in id order, and its doc page, as `docs/devices/sim-psu.md`. Either way it starts
-`experimental`, in readings only until the user unlocks it, and gets no README row.
-`BCP_DEMO=1 BCP_DEVICES=<id> cargo run` shows it. For free, through `supply_ids()` and
+the writes. A supply with its own protocol is a driver: copy `src/devices/sim_psu/`: `mod.rs` holds
+its `ENTRY` (a `DeviceEntry` of `Kind::Supply`) and a test through the worker, `model.rs` the supply
+in memory, `driver.rs` its `INFO`, `connect` and the `SupplyDriver` impl, `demo.rs` its
+`SupplyDemo`. Then two lines in `src/devices/mod.rs`, `pub mod <folder>;` and `<folder>::ENTRY,` in
+id order, and its doc page, as `docs/devices/sim-psu.md`. Either way replace the copied status:
+`status = "experimental"` or `Status::Experimental` in its `ENTRY`; it starts in readings only until
+unlocked. `BCP_DEMO=1 BCP_DEVICES=<id> cargo run` shows it. For free, through `supply_ids()` and
 `src/guards.rs`: the page fit at every size and scale, the region checks, the name and import scans,
 the contract checks and the output-safety test; a profile also runs through the worker.
 
@@ -138,7 +138,7 @@ is planned. The FNB58's: `src/app/mod.rs` (fields, commands, events), `src/app/{
   README rows, the profile reference, the name and import scans and the supply contract checks.
 - A capture of every page the change touches, in the demo states it changes, looked at.
 - `README.md`, `docs/manual/`, `docs/devices/`, `docs/profiles.md` and `CHANGELOG.md` are true for
-  the change (a new device's `CHANGELOG.md` line is the maintainer's).
+  the change (a new device gets no README row; its `CHANGELOG.md` line is the maintainer's).
 - New text is English with ASCII punctuation (`-`, `->`, straight quotes); only the degree sign
   stays where the app shows it. A commit message is one plain sentence without prefix or trailer.
 
