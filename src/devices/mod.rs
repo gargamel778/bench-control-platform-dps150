@@ -1,5 +1,6 @@
 //! The device list: one entry per device folder (its `ENTRY`), in the order of
-//! the ids, and `STARTER`, the devices the app shows and their tab order.
+//! the ids, and `STARTER`, the devices that get a tab, in tab order, when neither
+//! `BCP_DEVICES` nor `active_devices` in the settings names a device of the list.
 
 use crate::kinds::supply::demo::SupplyDemo;
 use crate::kinds::supply::{Connect, SupplyInfo};
@@ -16,7 +17,10 @@ pub enum Status {
     /// Its owner tried it on the instrument.
     Verified,
     /// Nobody confirmed it on the instrument.
-    #[expect(dead_code, reason = "no device of the list is experimental")]
+    #[allow(
+        dead_code,
+        reason = "no device of the list is experimental; a contributed device starts experimental"
+    )]
     Experimental,
     /// No instrument: it runs in memory.
     Simulated,
@@ -136,7 +140,8 @@ pub fn find(id: &str) -> Option<&'static DeviceEntry> {
     devices().iter().find(|entry| entry.id == id)
 }
 
-/// The devices the app shows, in their tab order.
+/// The fallback when neither `BCP_DEVICES` nor `active_devices` in the settings names a device
+/// of the list: the devices that get a tab, in tab order. Each has its row in the README's table.
 pub const STARTER: [&str; 4] = [
     "rigol-dho924s",
     "hanmatek-hm310t",

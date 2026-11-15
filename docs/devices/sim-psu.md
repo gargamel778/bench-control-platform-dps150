@@ -38,8 +38,10 @@ supply of the device list, this one included.
   off and the page shows the trip. The next switch of the output, on or
   off, clears it; while the load still draws too much, switching on trips
   again at once.
-- A recall sets the voltage and current setpoints from the preset; the
-  output and the protection values stay.
+- A recall sets the voltage and current setpoints from the preset and
+  leaves the protection values as they are. The output stays as it was,
+  unless the new setpoints take the reading above a protection value: then
+  that protection trips, as after any setting.
 - Connect opens nothing and always succeeds. Each connect starts a new
   supply: 5 V and 1 A, the protections at the limits, the output off.
   Nothing is kept after Disconnect.

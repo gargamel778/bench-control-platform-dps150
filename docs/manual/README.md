@@ -13,7 +13,8 @@ entries have its device id as the source (`hanmatek-hm310t`,
 app's own `app`. Each instrument has its own page.
 
 - [Oscilloscope page](oscilloscope.md): Rigol DHO924S
-- [Supply pages](supplies.md): Hanmatek HM310T and FNIRSI IPS3608
+- [Supply pages](supplies.md): Hanmatek HM310T and FNIRSI IPS3608, and the
+  simulated supply [sim-psu](../devices/sim-psu.md)
 - [FNB58 page](meter.md): FNIRSI FNB58
 
 The window cannot be made smaller than 1200 x 740, at any zoom (Cmd and +
@@ -61,9 +62,11 @@ in which order:
 
 1. `BCP_DEVICES`, comma-separated device ids, for example
    `BCP_DEVICES=fnirsi-ips3608,hanmatek-hm310t`. It works in demo mode and in
-   a normal start, and the app never writes it into the settings. An unknown
-   id (`all` is one), an id named twice, no id or more than five ids end the
-   start with exit code 2 and one line that says which.
+   a normal start, and the app never writes it into the settings. An empty
+   value (`BCP_DEVICES=` or only blanks) counts as unset, as for every `BCP_`
+   variable. An unknown id (`all` is one), an id named twice, commas without
+   any id (`BCP_DEVICES=" , "`) or more than five ids end the start with exit
+   code 2 and one line that says which.
 2. Else `active_devices` in `settings.toml`, for example
    `active_devices = ["fnirsi-ips3608", "fnirsi-fnb58"]`. The app keeps it
    as it is. An unknown or repeated id there is left out with a warning on
@@ -129,7 +132,9 @@ keys with the same values, so an older build of the app keeps working with
 the file: it reads the older keys and ignores the tables. A value an older key
 cannot hold, such as `slave = 300`, stays in the table only. Tables with
 other names, and keys in a supply's table that the app does not use, are kept
-as they are.
+as they are. An older build drops all the tables at its next save, and with
+them every value that no older key holds, such as `slave = 300`, the keys
+the app does not use and the tables with other names.
 
 ## Hardware tests
 

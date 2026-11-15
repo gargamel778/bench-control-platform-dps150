@@ -104,7 +104,8 @@ impl SimSupply {
     }
 
     /// Sets the voltage and current setpoints from the preset `slot` (from 0) and returns them;
-    /// the output and the protections stay. `None` for a slot the supply does not have.
+    /// the protection values stay, and so does the output unless the new setpoints trip a
+    /// protection. `None` for a slot the supply does not have.
     pub fn recall(&mut self, slot: usize) -> Option<(f64, f64)> {
         let (voltage, current) = *self.presets.get(slot)?;
         self.values[SupplyField::Voltage.index()] = voltage;

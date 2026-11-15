@@ -2,7 +2,8 @@
 
 How the code is built today. `src/main.rs` reads the developer options
 (`app::DevOptions::from_env`), opens the window (wgpu, at least 1200 x 740
-points) and creates `BenchControlApp`. The rest lives in seven folders.
+points) and creates `BenchControlApp`. The rest lives in seven folders; the
+guard rails, tests of the device list against the files, in `src/guards.rs`.
 
 ## Layers
 
@@ -11,17 +12,12 @@ points) and creates `BenchControlApp`. The rest lives in seven folders.
 | `src/transport/` | `tcp.rs`: `TcpConnection`. `serial.rs`: `SerialTransport`, the `Transport` trait and `open_port`. `hid.rs`: `HidPort` and the `ReportPort` trait, so that drivers can be tested with fakes |
 | `src/protocol/` | `scpi.rs`: `ScpiClient`, bound to `TcpConnection`. `modbus.rs`: Modbus RTU, `ModbusClient<T: Transport>`, with a `FakeTransport` in test builds. `fnirsi.rs`: the DPS-150 frames of the IPS3608. `fnb58.rs`: the FNB58's 64-byte HID reports |
 | `src/devices/mod.rs` | The device list: `devices()` holds each folder's `ENTRY`, in the order of the ids; `find(id)`; `STARTER`, the tabs when neither `BCP_DEVICES` nor `active_devices` names others, in tab order. A `DeviceEntry` has `id` (`fnirsi-ips3608`), `name`, `maker`, `kind` (`Scope`, `Supply` with its `SupplyInfo`, `connect` and `demo`, or `Meter`), `transport` (the README's text), `status` and `legacy` (its old tab names, its `BCP_TAB` token, its flat settings keys) |
-| `src/devices/<device>/` | `rigol`, `hanmatek`, `fnirsi` (the IPS3608) and `fnb58`, each with `mod.rs` (its `ENTRY`), `model.rs` (snapshots and values) and `driver.rs` (the instrument's operations); the scope and the meter also have `runtime.rs` (their worker thread), the FNB58 `recorder.rs` (the CSV recording); the two supplies have `supply.rs` (`INFO`, `connect` and the driver behind the supply contract; the HM310T's `Hm310tSupply` keeps model, buzzer and presets between full reads) and `demo.rs` (their `SupplyDemo`) |
+| `src/devices/<device>/` | `rigol`, `hanmatek`, `fnirsi` (the IPS3608) and `fnb58`, each with `mod.rs` (its `ENTRY`), `model.rs` (snapshots and values) and `driver.rs` (the instrument's operations: `Dho900` over `ScpiClient`, `HanmatekHm310t<T: Transport>` over `ModbusClient`, `FnirsiIps3608<P: Read + Write>` on the serial port, `Fnb58<P: ReportPort>`; the tests of the last three use fake ports, one Rigol driver test talks to a fake scope on a local TCP port); the scope and the meter also have `runtime.rs` (their worker thread), the FNB58 `recorder.rs` (the CSV recording); the two real supplies have `supply.rs` (`INFO`, `connect` and the driver behind the supply contract; the HM310T's `Hm310tSupply` keeps model, buzzer and presets between full reads) and `demo.rs` (their `SupplyDemo`). `sim_psu` is the simulated supply `sim-psu`, the one to copy: `mod.rs` (its `ENTRY`), `model.rs` (`SimSupply`, the supply in memory), `driver.rs` (`INFO`, `connect` and `SupplyDriver` on `SimSupply`) and `demo.rs`. The supply worker calls every supply's driver through `SupplyDriver` |
 | `src/kinds/` | `supply/`: the supply kind: the contract `SupplyDriver`, `SupplyInfo`, `SupplyData` (`mod.rs`, with the shared types of `model.rs`), `worker.rs`, the one worker of every supply (`SupplyHandle`), and `demo.rs` (`SupplyDemo`, `history`) |
 | `src/app/` | `mod.rs`: the shell `BenchControlApp` (`active`: the entries with a tab, from `BCP_DEVICES`, else the settings' `active_devices` (`active_from_settings`, which leaves out what it cannot use with a warning), else `STARTER`; `selected`: the page, changed by `select`; `instruments`: one per active supply, in tab order), the scope's and the meter's state and commands (an inactive one keeps an idle handle and gets no tab, no demo data and no first command), the event draining, the settings save. `instrument.rs`: the `Instrument` trait and the `Shell` the shell lends to each call (the log, the settings' changed flag, the keys pause, demo mode). `supply.rs`: `SupplyInstrument`, a supply's handle, data, history, page state and connection values. `demo.rs`: the demo data of the scope and the meter. `capture.rs`: `DevOptions` from the `BCP_` variables (`parse_devices` first, then `BCP_TAB` and `BCP_STATE` against the devices of the run), and the window capture. `consoles.rs`: scope values for the oscilloscope page |
 | `src/ui/console/` | The pages (`scope/`, `supply/`, `meter/`, `logs.rs`; `mod.rs` picks the one of the selected entry's `Kind`, a supply's through its instrument's `show`), `tab_bar.rs` (a tab per active device), `status_bar.rs`, the controls (`controls.rs`), small shared pieces (`widgets.rs`), the theme (`theme.rs`) and helpers (`format.rs`, `axis.rs`, `arming.rs`, `plotting.rs`). `testing.rs` drives the app without a window, in test builds only |
 | `src/core/` | `settings.rs`: the settings file. `logging.rs`: `LogStore`, the entries of the Logs page and the status bar. `types.rs`: `AppTab` (`Device(id)` or `Logs`), `ConnectionState` |
-
-The drivers are `Dho900` (Rigol) over `ScpiClient`, `HanmatekHm310t<T:
-Transport>` over `ModbusClient`, `FnirsiIps3608<P: Read + Write>` on the serial
-port and `Fnb58<P: ReportPort>`; the supply worker calls both supply drivers
-through `SupplyDriver`. The tests of the last three use fake ports; one Rigol
-driver test talks to a fake scope on a local TCP port.
+| `src/guards.rs` | Test builds only: the guard rails of the device list, so that a new device's mistake fails `cargo test`. The ids unique, kebab case and in order; for each id `docs/devices/<id>.md` with the head table the list gives, and no page without a device; a README row for each `STARTER` id; no supply's id, name or folder, nor the maker `fnirsi`, in the shell (`src/app/{mod,demo,capture}.rs`, `src/ui/console/{mod,tab_bar,status_bar}.rs`, `src/core/types.rs`); no device folder importing another, `kinds` no device, `protocol` and `transport` neither `devices` nor `kinds`, `ui` neither `protocol` nor `transport` but the meter page's `transport::hid`; for each supply its slots against the page's six tiles, its connection params, and its demo data against its `SupplyInfo`. The supply page's tests add, for every supply of the list (`supply_ids()`), the page fit at every size and scale and the regions, and scan the page, `src/kinds/`, `src/app/supply.rs` and `src/app/instrument.rs` for any id, name, maker or folder of the list; the output safety (`only_the_switch_and_all_outputs_off_send_an_output_write`) runs for every supply too |
 
 ### What each layer imports
 
@@ -32,7 +28,7 @@ lines of test modules and counts `src/ui/console/testing.rs`.
 |---|---|
 | `transport` | nothing |
 | `protocol` | `transport` (`scpi.rs` takes `tcp`, `modbus.rs` takes `serial`) |
-| `devices` | `protocol`, `transport`, its own modules, `kinds::supply` in `mod.rs` and the supplies' `supply.rs` and `demo.rs`, and `core::types::ConnectionState` in the two runtimes |
+| `devices` | `protocol`, `transport`, its own modules, `kinds::supply` in `mod.rs`, the real supplies' `supply.rs` and `demo.rs` and `sim_psu`'s `model.rs`, `driver.rs` and `demo.rs`, and `core::types::ConnectionState` in the two runtimes |
 | `kinds` | `core::types` and `transport::serial`, in the supply worker |
 | `app` | `core`, `devices`, `kinds`, `transport::hid` and `ui` |
 | `ui/console` | `app`, `core`, `devices`, `kinds` and `transport::hid` |

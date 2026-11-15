@@ -31,20 +31,30 @@ to build on:
 - Demo mode, to look at a page without the instrument, and a test bench
   that runs the whole app on a page without a window.
 
-To be honest about the state: a power supply is a folder of its own in
-`src/devices/` with a driver for the supply contract `SupplyDriver`, its
-page in `docs/devices/` and two lines in `src/devices/mod.rs`, its module
-and its entry in the device list; `BCP_DEVICES` or `active_devices` in the
-settings give it a tab. Another kind of instrument still means changes in
-several central files: the app's shell wires the oscilloscope and the USB
-meter itself until milestone 5. A guide is planned. Until then:
+A power supply needs no central file. The one to copy is
+`src/devices/sim_psu/`, the simulated supply `sim-psu`, which runs in
+memory without hardware: `mod.rs` holds its entry in the device list,
+`model.rs` the supply in memory, `driver.rs` its `INFO`, its `connect` and
+the supply contract `SupplyDriver`, and `demo.rs` its demo data. The two
+real supplies keep that contract code in `supply.rs`, next to a `driver.rs`
+that speaks their protocol. Besides its folder, a new supply needs its page
+in `docs/devices/`, like [the one of sim-psu](docs/devices/sim-psu.md), and
+two lines in `src/devices/mod.rs`, its module and its entry in the device
+list. `BCP_DEVICES` or `active_devices` in the settings give it a tab, and
+the tests that run for every supply of the list run for it too. To see the
+simulated one: `BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run`.
+
+To be honest about the rest: a new kind of instrument needs a page of its
+own and changes in several central files. Another oscilloscope or USB meter
+needs such changes too, because the app's shell wires these two kinds
+itself until milestone 5. A guide for them is planned. Until then:
 
 - [CONTRIBUTING.md](CONTRIBUTING.md#devices) says what a device needs.
 - [docs/architecture.md](docs/architecture.md#how-a-supply-reaches-the-screen-the-ips3608)
   follows one supply through the files that name it.
-- [AGENTS.md](AGENTS.md#you-want-to-add-a-device) lists the files a supply
-  copies and those another kind needs, and above them what to reuse before
-  you write.
+- [AGENTS.md](AGENTS.md#you-want-to-add-a-supply) lists the steps for a
+  supply, the tests it gets for free and the files another kind needs, and
+  above them what to reuse before you write.
 
 Please send your instrument back as a merge request, also when it is not
 finished: it is welcome as `experimental`, and nobody has to integrate it a
@@ -66,7 +76,9 @@ All four are `verified`: the project's owner runs each of them with the app.
 In general a device is `verified` when its merge request has everything the
 `Device` template asks for, as [CONTRIBUTING.md](CONTRIBUTING.md#devices)
 says. Each device page lists the protocol, the timing, the limits and what
-is not supported or not confirmed.
+is not supported or not confirmed. The table lists only the four the app
+starts with; every other device, such as the simulated supply `sim-psu`, has
+just its page in [docs/devices/](docs/devices/).
 
 ## What it does
 
@@ -91,13 +103,15 @@ The app switches real power supplies, and it comes without any warranty
 BCP_DEMO=1 cargo run
 BCP_DEMO=mixed cargo run
 BCP_DEMO=1 BCP_DEVICES=fnirsi-ips3608,fnirsi-fnb58 cargo run
+BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run
 ```
 
 Demo mode fills the app with fixed sample data, reaches no instrument, and
 neither reads nor writes the settings file. `mixed` shows a disconnected, a
 failed and a missing instrument. `BCP_DEVICES` names the instruments that get
 a tab, in tab order, by the ids their pages in `docs/devices/` have:
-`rigol-dho924s`, `hanmatek-hm310t`, `fnirsi-ips3608` and `fnirsi-fnb58`. The
+`rigol-dho924s`, `hanmatek-hm310t`, `fnirsi-ips3608`, `fnirsi-fnb58` and
+`sim-psu`, the simulated supply, which gets a tab only when named. The
 variables for the start page, the window size, a capture and the demo states
 are in the [demo section of the manual](docs/manual/README.md#demo-mode), the
 choice of instruments in [Active devices](docs/manual/README.md#active-devices).
@@ -146,8 +160,8 @@ Rust 2024 with eframe and egui 0.31, drawn with wgpu. Seven layers:
 - `src/protocol/`: SCPI, Modbus RTU and the two FNIRSI formats.
 - `src/devices/<device>/`: model and driver of each instrument, the worker
   thread of the scope and the meter.
-- `src/kinds/`: the supply contract, which both supply drivers implement, and
-  the supply worker, one thread per supply.
+- `src/kinds/`: the supply contract, which every supply driver implements,
+  and the supply worker, one thread per supply.
 - `src/app/`: the app state, the commands to the workers, demo mode.
 - `src/ui/console/`: the pages, the tab bar, the status bar, the theme.
 - `src/core/`: the settings file, the log and shared types.

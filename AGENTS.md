@@ -51,7 +51,8 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 |---|---|
 | `src/transport/` | `tcp.rs` (`TcpConnection`), `serial.rs` (`SerialTransport`, the `Transport` trait, `open_port`), `hid.rs` (`HidPort`, the `ReportPort` trait) |
 | `src/protocol/` | `scpi.rs` (`ScpiClient`), `modbus.rs` (`ModbusClient`; `FakeTransport` and `FakeModbusDevice` in test builds), `fnirsi.rs` (IPS3608 frames), `fnb58.rs` (FNB58 reports) |
-| `src/devices/` | `mod.rs`: the device list (`devices()`, `find(id)`, `STARTER` in tab order); a folder per instrument (`rigol`, `hanmatek`, `fnirsi` is the IPS3608, `fnb58`): `mod.rs` (its `ENTRY`, a `DeviceEntry`), `model.rs`, `driver.rs`; the scope and the meter `runtime.rs` (their worker thread), the FNB58 also `recorder.rs`; the two supplies `supply.rs` (`INFO`, `connect`, the driver behind the supply contract) and `demo.rs` (`SupplyDemo`) |
+| `src/devices/` | `mod.rs`: the device list (`devices()`, `find(id)`; `STARTER`, the tabs, in order, when neither `BCP_DEVICES` nor `active_devices` names a device); a folder per device (`rigol`, `hanmatek`, `fnirsi` is the IPS3608, `fnb58`, `sim_psu` the simulated supply `sim-psu`): `mod.rs` (its `ENTRY`, a `DeviceEntry`), `model.rs`, `driver.rs`; the scope and the meter `runtime.rs` (their worker thread), the FNB58 also `recorder.rs`; the two real supplies `supply.rs` (`INFO`, `connect`, the driver behind the supply contract) and `demo.rs` (`SupplyDemo`); `sim_psu` has that contract code in `driver.rs`, the supply in memory in `model.rs`, and `demo.rs` |
+| `src/guards.rs` | test builds: the guard rails of the device list (see the definition of done) |
 | `src/kinds/` | `supply/`: the supply kind; `mod.rs` the contract `SupplyDriver`, `model.rs` `SupplyInfo`, `SupplyData` and the other shared types, `worker.rs` the one worker of every supply (`SupplyHandle`), `demo.rs` (`SupplyDemo`, `history`) |
 | `src/app/` | `mod.rs`: the shell `BenchControlApp` (`instruments`: one per active supply; the scope's and meter's own fields), the event draining, the settings save; `instrument.rs` (the `Instrument` trait, the `Shell` it lends), `supply.rs` (`SupplyInstrument`: a supply's handle, data, history, page state, settings), `demo.rs`, `capture.rs`, `consoles.rs` |
 | `src/ui/console/` | the pages (`scope/`, `supply/`, `meter/`, `logs.rs`), `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`, helpers; `testing.rs` in test builds |
@@ -111,27 +112,31 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   a control by its name and reads what went to a worker. `Bench::with_extra(&TEST_PSU, ..)` adds a
   made-up supply without a port; `Bench::with_devices(ids, ..)` activates exactly `ids`.
 
-## You want to add a device
+## You want to add a supply
 
-A power supply needs no central file. Copy the layout of the IPS3608's `src/devices/fnirsi/`:
-`mod.rs` with its `ENTRY` (a `DeviceEntry` of `Kind::Supply`), `driver.rs` and `model.rs`,
-`supply.rs` with its `INFO` (`SupplyInfo`), its `connect` and its driver for `SupplyDriver`
-(`src/kinds/supply/mod.rs`), `demo.rs` with its `SupplyDemo`; its protocol goes into the folder or
-uses a client of `src/protocol/` (`ModbusClient`, `ScpiClient`). Then two lines in
-`src/devices/mod.rs` (`pub mod <folder>;` and `<folder>::ENTRY,`, each in id order), its page in
-`docs/devices/`, its README row, the manual and `CHANGELOG.md`. `BCP_DEMO=1 BCP_DEVICES=<id>`
-shows it; the tests over `supply_ids()` (page fit, regions, the scan for device names) take it
-unchanged.
+A supply needs no central file. Copy `src/devices/sim_psu/`, the simulated supply `sim-psu`:
+`mod.rs` holds its `ENTRY` (a `DeviceEntry` of `Kind::Supply`) and a test through the worker,
+`model.rs` the supply in memory (yours: its device's state), `driver.rs` its `INFO` (`SupplyInfo`),
+`connect` and the `SupplyDriver` impl (`src/kinds/supply/mod.rs`), `demo.rs` its `SupplyDemo`. The
+HM310T and IPS3608 keep that contract code in `supply.rs`, next to a `driver.rs` with their
+protocol; a protocol goes into the folder or uses `ModbusClient` or `ScpiClient`. Yours starts as
+`Status::Experimental`. Then two lines in `src/devices/mod.rs` (`pub mod <folder>;`,
+`<folder>::ENTRY,` in the list's id order) and `docs/devices/<id>.md` with the head table under
+its README link, as in `docs/devices/sim-psu.md`; no README row (only the starter devices have
+one), and the maintainer adds the `CHANGELOG.md` line. `BCP_DEMO=1 BCP_DEVICES=<id> cargo run`
+shows it. For free, through `supply_ids()` and `src/guards.rs`: the page fit at every size and
+scale, the region checks, the name and import scans, the contract checks and the output-safety
+test.
 
-A scope or a meter still means central files: the shell wires these two kinds itself until
-milestone 5. For the FNB58 that is `src/app/mod.rs` (its fields, commands and events),
-`src/app/demo.rs` and `src/app/capture.rs` (its demo data and states), `src/devices/mod.rs` (its
-`Kind`), `src/ui/console/mod.rs` (its page by `Kind`), `src/ui/console/tab_bar.rs` (its tab) and
-`src/ui/console/testing.rs` (its probe), besides its page in `src/ui/console/meter/`. The rules for
-devices are in [CONTRIBUTING.md](CONTRIBUTING.md#devices).
+Other kinds still mean central files: the shell wires the scope and the meter itself until
+milestone 5. The FNB58's: `src/app/mod.rs` (fields, commands, events), `src/app/{demo,capture}.rs`
+(demo data, states), `src/devices/mod.rs` (`Kind`), `src/ui/console/{mod,tab_bar,testing}.rs` (page
+by `Kind`, tab, probe) and its page `src/ui/console/meter/`. A new kind also needs a `Kind` and a
+page of its own. Rules for devices: [CONTRIBUTING.md](CONTRIBUTING.md#devices).
 
 ## Definition of done
-- The four checks pass.
+- The four checks pass, among them the guard rails of `src/guards.rs`: ids, the head tables of
+  `docs/devices/`, the README rows, the name and import scans and the supply contract checks.
 - A capture of every page the change touches, in the demo states it changes, looked at.
 - `README.md`, `docs/manual/`, `docs/devices/` and `CHANGELOG.md` are true for the change.
 - New text is English with ASCII punctuation (`-`, `->`, straight quotes); only the degree sign

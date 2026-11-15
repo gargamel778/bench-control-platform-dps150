@@ -1,6 +1,28 @@
 # Changelog
 ## 2026-11-15
 
+### The simulated supply sim-psu
+
+- `sim-psu` is a power supply in memory, with no instrument and no port:
+  voltage and current setpoints, OVP, OCP and OPP, an output, six presets
+  and a fixed 10 ohm load, in CV or CC, and a trip when a reading goes above
+  a protection value. It is `simulated`, has its page
+  `docs/devices/sim-psu.md`, and gets a tab only when `BCP_DEVICES` or
+  `active_devices` names it, for example
+  `BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run`.
+- The guides point at `src/devices/sim_psu/` as the supply to copy: a new
+  supply is its folder, its page in `docs/devices/` and two lines in
+  `src/devices/mod.rs` (`README.md`, `AGENTS.md`, `CONTRIBUTING.md`,
+  `docs/architecture.md`). Tests check the device list against the device
+  pages' head tables, the README rows of the four starter devices, the
+  names the shell may not mention, the imports between the layers and each
+  supply's contract. The `Device` merge request template asks for the
+  device page.
+- `CONTRIBUTING.md`: a change to the registers or writes of a `verified`
+  device needs the `Device` template's evidence again, or sets the device
+  back to `experimental`. The maintainer adds a new device's line here when
+  merging.
+
 ### The active devices
 
 - `BCP_DEVICES` names the devices that get a tab, by id and in tab order,
@@ -9,8 +31,9 @@
   the four of before. A device that is not active has no tab, no worker, no
   port scan and no demo data, and "All outputs off" leaves it alone; its
   settings stay as they are.
-- In `BCP_DEVICES` an unknown or repeated id, no id or more than five end the
-  start with exit code 2 and one line. In `active_devices` an unknown or
+- In `BCP_DEVICES` an unknown or repeated id, commas without any id or more
+  than five ids end the start with exit code 2 and one line; an empty
+  `BCP_DEVICES` counts as unset. In `active_devices` an unknown or
   repeated id, and any after the fifth, is left out with a warning on the
   Logs page.
 - `BCP_TAB` takes a device id, and still the old names (`rigol`, `hanmatek`,
@@ -32,7 +55,8 @@
   (`hanmatek_port` to `fnirsi_timeout_ms`), then the default, so a file of
   before loads with every value. It writes the older keys alongside with the
   same values, so a build of before still loads the file. Tables with other
-  names are kept as read.
+  names are kept as read. A build of before drops the tables when it saves,
+  and with them every value only a table holds, such as `slave = 300`.
 
 ### One supply instrument per supply
 

@@ -34,23 +34,41 @@ starts at [AGENTS.md](AGENTS.md).
 
 - A device is `verified` when its merge request has everything the `Device`
   merge request template asks for, otherwise it is `experimental`. The
-  status is set in review.
-- Every driver has at least one test built from bytes captured from the real
-  instrument. The example is `accepts_info_report_captured_from_fnb58` in
-  `src/protocol/fnb58.rs`.
-- A new device brings its page in `docs/devices/` and its row in the
-  README's table of [supported instruments](README.md#supported-instruments).
+  status is set in review. A device without an instrument, such as
+  `sim-psu`, is `simulated`.
+- A change to the registers or the writes of a `verified` device needs that
+  evidence again, with the `Device` template, or sets its status back to
+  `experimental`: no test can tell whether the instrument still agrees.
+- Every driver of a real instrument has at least one test built from bytes
+  captured from it. The example is `accepts_info_report_captured_from_fnb58`
+  in `src/protocol/fnb58.rs`.
+- A new device brings its page `docs/devices/<id>.md`. Under the README link
+  at its top comes a table of one row: maker, model, kind, status and
+  transport, as the device's entry in the list has them; a test compares
+  the two. The README's table of
+  [supported instruments](README.md#supported-instruments) lists only the
+  four the app starts with, so a new device adds no row there.
+- A new supply's merge request adds its folder in `src/devices/`, its page
+  and two lines in `src/devices/mod.rs`, its `pub mod` and its `ENTRY` in
+  the device list, which is kept in the order of the ids, and changes no
+  other shared file. The maintainer adds its line to `CHANGELOG.md` when merging, so that
+  two open merge requests do not conflict.
 - Protocol knowledge taken from another project is credited in the device's
   page, in its section "Sources and licenses". Code is ported only from a
   source whose license allows its use under this project's license.
 
-To be honest about the state: a power supply needs no central file, only its
-folder in `src/devices/` with a driver for `SupplyDriver`, its page in
-`docs/devices/` and two lines in `src/devices/mod.rs`, as
-[AGENTS.md](AGENTS.md#you-want-to-add-a-device) says. Another kind of
-instrument still means changes in several central files: the app's shell
-wires the oscilloscope and the meter itself until milestone 5. A guide is
-planned.
+A power supply needs no central file: copy the simulated supply in
+`src/devices/sim_psu/`, as [AGENTS.md](AGENTS.md#you-want-to-add-a-supply)
+says. Its `mod.rs` holds its entry in the device list, `model.rs` the supply
+in memory, `driver.rs` its `INFO`, its `connect` and the supply contract
+`SupplyDriver`, and `demo.rs` its demo data. The HM310T and the IPS3608 keep
+that contract code in `supply.rs`, next to a `driver.rs` that speaks their
+protocol.
+
+To be honest about the rest: a new kind of instrument needs a page of its
+own and changes in several central files. Another oscilloscope or meter
+needs such changes too, because the app's shell wires these two kinds
+itself until milestone 5. A guide for them is planned.
 
 ## Issues
 
