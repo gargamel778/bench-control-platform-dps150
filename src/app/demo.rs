@@ -838,11 +838,11 @@ mod tests {
     use crate::app::supplies::Regulation;
     use crate::devices::fnirsi::model::RegulationMode;
     use crate::devices::rigol::model::RunState;
-    use crate::ui::console::testing::Bench;
+    use crate::ui::console::testing::{Bench, HM, IPS, kind_of, supply_ids};
 
     /// The app in demo mode with all instruments connected and `states` applied.
     fn app(states: &[DemoState]) -> BenchControlApp {
-        Bench::supply(SupplyKind::Hanmatek, [1440.0, 900.0], states).app
+        Bench::supply(HM, [1440.0, 900.0], states).app
     }
 
     /// The app in demo mode on the meter's page, all instruments connected, `states` applied.
@@ -902,14 +902,14 @@ mod tests {
 
     #[test]
     fn the_supply_histories_end_at_the_demo_snapshots() {
-        for kind in SupplyKind::ALL {
-            let history = supply_history(kind);
+        for id in supply_ids() {
+            let history = supply_history(kind_of(id));
             assert_eq!(history.len(), 1800);
             assert_eq!((history[0].t, history[1799].t), (-899.5, 0.0));
-            let data = app(&[]).supply_data(kind).unwrap();
+            let data = app(&[]).supply_data(kind_of(id)).unwrap();
             let last = history[1799];
-            assert!((last.voltage - data.voltage).abs() < 0.01, "{kind:?}");
-            assert!((last.current - data.current).abs() < 0.01, "{kind:?}");
+            assert!((last.voltage - data.voltage).abs() < 0.01, "{id}");
+            assert!((last.current - data.current).abs() < 0.01, "{id}");
             assert!(
                 history
                     .iter()
@@ -917,7 +917,7 @@ mod tests {
             );
         }
         // The IPS3608 goes into current limit: 5 V first, 1.2 A at the end.
-        let ips = supply_history(SupplyKind::Fnirsi);
+        let ips = supply_history(kind_of(IPS));
         assert!((ips[0].voltage - 5.0).abs() < 0.01 && (ips[0].current - 0.35).abs() < 0.02);
         assert!(ips.iter().all(|s| s.current <= 1.21));
     }
@@ -925,9 +925,9 @@ mod tests {
     #[test]
     fn supply_states_put_the_demo_in_rare_views() {
         let wide = app(&[DemoState::SupplyWide]);
-        let hm = wide.supply_data(SupplyKind::Hanmatek).unwrap();
+        let hm = wide.supply_data(kind_of(HM)).unwrap();
         assert_eq!((hm.voltage, hm.current, hm.power), (30.0, 10.0, 300.0));
-        let ips = wide.supply_data(SupplyKind::Fnirsi).unwrap();
+        let ips = wide.supply_data(kind_of(IPS)).unwrap();
         assert_eq!(ips.regulation, Some(Regulation::Cv));
         assert_eq!(
             (ips.voltage as f32, ips.current as f32, ips.power as f32),
@@ -936,16 +936,17 @@ mod tests {
 
         let off = app(&[DemoState::SupplyOff]);
         let trip = app(&[DemoState::SupplyTrip]);
-        for kind in SupplyKind::ALL {
-            assert!(!off.supply_live(kind) && off.supply_data(kind).is_some());
-            assert_eq!(off.supply_history(kind).len(), 1800);
+        for id in supply_ids() {
+            let kind = kind_of(id);
+            assert!(
+                !off.supply_live(kind) && off.supply_data(kind).is_some(),
+                "{id}"
+            );
+            assert_eq!(off.supply_history(kind).len(), 1800, "{id}");
             let data = trip.supply_data(kind).unwrap();
-            assert!(!data.output_on && !data.trips.is_empty());
+            assert!(!data.output_on && !data.trips.is_empty(), "{id}");
         }
-        assert_eq!(
-            trip.supply_data(SupplyKind::Hanmatek).unwrap().trips.len(),
-            5
-        );
+        assert_eq!(trip.supply_data(kind_of(HM)).unwrap().trips.len(), 5);
     }
 
     #[test]

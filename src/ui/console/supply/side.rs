@@ -445,10 +445,11 @@ mod tests {
     use crate::ui::console::supply::pending::Pending;
     use crate::ui::console::supply::setpoint::row_model;
     use crate::ui::console::supply::tests::{pending, warnings};
-    use crate::ui::console::testing::{Bench, Driver, assert_region_fits, supply_benches};
+    use crate::ui::console::testing::{
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, kind_of, supply_benches,
+        supply_ids,
+    };
 
-    const HM: SupplyKind = SupplyKind::Hanmatek;
-    const IPS: SupplyKind = SupplyKind::Fnirsi;
     const DT: f64 = 1.0 / 60.0;
 
     fn rows(pairs: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
@@ -470,37 +471,41 @@ mod tests {
             .collect()
     }
 
-    fn port(bench: &Bench, kind: SupplyKind) -> String {
-        match kind {
-            SupplyKind::Hanmatek => bench.app.settings.hanmatek_port.clone(),
-            SupplyKind::Fnirsi => bench.app.settings.fnirsi_port.clone(),
+    fn port(bench: &Bench, id: &str) -> String {
+        match id {
+            HM => bench.app.settings.hanmatek_port.clone(),
+            IPS => bench.app.settings.fnirsi_port.clone(),
+            _ => panic!("unknown supply {id}"),
         }
     }
 
-    fn set_port(bench: &mut Bench, kind: SupplyKind, port: &str) {
-        match kind {
-            SupplyKind::Hanmatek => bench.app.settings.hanmatek_port = port.to_string(),
-            SupplyKind::Fnirsi => bench.app.settings.fnirsi_port = port.to_string(),
+    fn set_port(bench: &mut Bench, id: &str, port: &str) {
+        match id {
+            HM => bench.app.settings.hanmatek_port = port.to_string(),
+            IPS => bench.app.settings.fnirsi_port = port.to_string(),
+            _ => panic!("unknown supply {id}"),
         }
     }
 
-    fn set_ports(bench: &mut Bench, kind: SupplyKind, ports: Vec<String>) {
-        match kind {
-            SupplyKind::Hanmatek => bench.app.hanmatek_ports = ports,
-            SupplyKind::Fnirsi => bench.app.fnirsi_ports = ports,
+    fn set_ports(bench: &mut Bench, id: &str, ports: Vec<String>) {
+        match id {
+            HM => bench.app.hanmatek_ports = ports,
+            IPS => bench.app.fnirsi_ports = ports,
+            _ => panic!("unknown supply {id}"),
         }
         bench.frame();
     }
 
-    fn timeout(bench: &Bench, kind: SupplyKind) -> u64 {
-        match kind {
-            SupplyKind::Hanmatek => bench.app.settings.hanmatek_timeout_ms,
-            SupplyKind::Fnirsi => bench.app.settings.fnirsi_timeout_ms,
+    fn timeout(bench: &Bench, id: &str) -> u64 {
+        match id {
+            HM => bench.app.settings.hanmatek_timeout_ms,
+            IPS => bench.app.settings.fnirsi_timeout_ms,
+            _ => panic!("unknown supply {id}"),
         }
     }
 
-    fn edited(bench: &Bench, kind: SupplyKind, field: SupplyField) -> bool {
-        matches!(pending(bench, kind, field), Some(Pending::Edited(_)))
+    fn edited(bench: &Bench, id: &str, field: SupplyField) -> bool {
+        matches!(pending(bench, id, field), Some(Pending::Edited(_)))
     }
 
     fn list_open(bench: &Bench) -> bool {
@@ -520,21 +525,24 @@ mod tests {
     fn the_column_lists_the_device_and_protection_rows() {
         let hm = Bench::supply(HM, [1440.0, 900.0], &[]);
         assert_eq!(
-            pairs(device_rows(&hm.app, HM)),
+            pairs(device_rows(&hm.app, kind_of(HM))),
             rows(&[("Model", "3010"), ("Comm address", "1")])
         );
-        assert_eq!(cut_labels(device_rows(&hm.app, HM)), Vec::<&str>::new());
+        assert_eq!(
+            cut_labels(device_rows(&hm.app, kind_of(HM))),
+            Vec::<&str>::new()
+        );
         assert_eq!(buzzer(&hm.app), Some(true));
-        assert_eq!(protection_rows(&hm.app, HM), Vec::new());
+        assert_eq!(protection_rows(&hm.app, kind_of(HM)), Vec::new());
 
         let ips = Bench::supply(IPS, [1440.0, 900.0], &[]);
         assert_eq!(
-            protection_rows(&ips.app, IPS),
+            protection_rows(&ips.app, kind_of(IPS)),
             rows(&[("OTP", "80 \u{00B0}C"), ("LVP", "10.0 V")])
         );
-        assert_eq!(cut_labels(device_rows(&ips.app, IPS)), ["Model"]);
+        assert_eq!(cut_labels(device_rows(&ips.app, kind_of(IPS))), ["Model"]);
         assert_eq!(
-            pairs(device_rows(&ips.app, IPS)),
+            pairs(device_rows(&ips.app, kind_of(IPS))),
             rows(&[
                 ("Model", "IPS3608"),
                 ("Limits", "36.0 V / 8.00 A"),
@@ -546,89 +554,89 @@ mod tests {
             ])
         );
 
-        for kind in SupplyKind::ALL {
-            let mixed = Bench::supply_mixed(kind, [1440.0, 900.0]);
+        for id in supply_ids() {
+            let kind = kind_of(id);
+            let mixed = Bench::supply_mixed(id, [1440.0, 900.0]);
             let all = [
                 protection_rows(&mixed.app, kind),
                 pairs(device_rows(&mixed.app, kind)),
             ]
             .concat();
-            assert!(!device_rows(&mixed.app, kind).is_empty(), "{kind:?}");
-            assert!(
-                all.iter().all(|(_, value)| value == "--"),
-                "{kind:?}: {all:?}"
-            );
-            assert_eq!(buzzer(&mixed.app), None, "{kind:?}");
+            assert!(!device_rows(&mixed.app, kind).is_empty(), "{id}");
+            assert!(all.iter().all(|(_, value)| value == "--"), "{id}: {all:?}");
+            assert_eq!(buzzer(&mixed.app), None, "{id}");
         }
         let mixed = Bench::supply_mixed(IPS, [1440.0, 900.0]);
-        assert_eq!(protection_rows(&mixed.app, IPS).len(), 2);
+        assert_eq!(protection_rows(&mixed.app, kind_of(IPS)).len(), 2);
     }
 
     #[test]
     fn protection_values_are_sent_only_after_apply() {
-        for kind in SupplyKind::ALL {
-            let (ovp, ocp) = match kind {
-                SupplyKind::Hanmatek => ("SetOvp(13.1)", "SetOcp(2.51)"),
-                SupplyKind::Fnirsi => ("SetOvp(6.1)", "SetOcp(1.51)"),
+        for id in REAL_SUPPLIES {
+            let (ovp, ocp) = match id {
+                HM => ("SetOvp(13.1)", "SetOcp(2.51)"),
+                IPS => ("SetOvp(6.1)", "SetOcp(1.51)"),
+                _ => unreachable!("{id}"),
             };
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click_part("supply.set.ovp", "plus");
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
-            assert!(bench.shown("supply.set.ovp.apply"), "{kind:?}");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
+            assert!(bench.shown("supply.set.ovp.apply"), "{id}");
             bench.wait(1.0);
             bench.click("supply.set.ovp.apply");
-            assert_eq!(bench.sent_to(kind), [ovp], "{kind:?}");
+            assert_eq!(bench.sent_to(id), [ovp], "{id}");
             bench.wait(1.0);
             bench.type_into("supply.set.opp", "40");
-            assert_eq!(bench.sent_to(kind), ["SetOpp(40.0)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOpp(40.0)"], "{id}");
 
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click_part("supply.set.ocp", "plus");
             bench.key(Key::Enter);
-            assert_eq!(bench.sent_to(kind), [ocp], "{kind:?}");
+            assert_eq!(bench.sent_to(id), [ocp], "{id}");
         }
     }
 
     #[test]
     fn the_connection_section_works_without_a_connection() {
-        for kind in SupplyKind::ALL {
+        for id in REAL_SUPPLIES {
             let off = &[DemoState::SupplyOff];
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], off);
-            let saved = port(&bench, kind);
-            set_ports(&mut bench, kind, vec![saved, "/dev/cu.other".to_string()]);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], off);
+            let saved = port(&bench, id);
+            set_ports(&mut bench, id, vec![saved, "/dev/cu.other".to_string()]);
             bench.pick("supply.port", 1);
-            assert_eq!(port(&bench, kind), "/dev/cu.other", "{kind:?}");
+            assert_eq!(port(&bench, id), "/dev/cu.other", "{id}");
             bench.wait(1.0);
             bench.click("supply.scan");
-            assert_eq!(bench.sent_to(kind), ["RefreshPorts"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["RefreshPorts"], "{id}");
             bench.wait(1.0);
             bench.click("supply.side.connect");
-            let sent = bench.sent_to(kind);
+            let sent = bench.sent_to(id);
             assert!(
                 sent.len() == 1
                     && sent[0].starts_with("Connect(")
                     && sent[0].contains("/dev/cu.other"),
-                "{kind:?}: {sent:?}"
+                "{id}: {sent:?}"
             );
 
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], off);
-            set_port(&mut bench, kind, "");
+            let mut bench = Bench::supply(id, [1440.0, 900.0], off);
+            set_port(&mut bench, id, "");
             bench.frame();
             bench.click("supply.side.connect");
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
-            let expected = match kind {
-                SupplyKind::Hanmatek => "Choose a Hanmatek serial port first.",
-                SupplyKind::Fnirsi => "Choose an IPS3608 serial port first.",
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
+            let expected = match id {
+                HM => "Choose a Hanmatek serial port first.",
+                IPS => "Choose an IPS3608 serial port first.",
+                _ => unreachable!("{id}"),
             };
-            assert_eq!(warnings(&bench), [expected], "{kind:?}");
+            assert_eq!(warnings(&bench), [expected], "{id}");
 
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click("supply.side.connect");
-            assert_eq!(bench.sent_to(kind), ["Disconnect"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["Disconnect"], "{id}");
 
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], off);
-            let saved = port(&bench, kind);
-            set_ports(&mut bench, kind, Vec::new());
+            let mut bench = Bench::supply(id, [1440.0, 900.0], off);
+            let saved = port(&bench, id);
+            set_ports(&mut bench, id, Vec::new());
             bench.click("supply.port");
             bench.frame();
             assert!(
@@ -636,11 +644,11 @@ mod tests {
                     .painted_texts()
                     .iter()
                     .any(|text| text == "No ports found"),
-                "{kind:?}"
+                "{id}"
             );
             bench.click_item("supply.port", 0);
-            assert_eq!(port(&bench, kind), saved, "{kind:?}");
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
+            assert_eq!(port(&bench, id), saved, "{id}");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
         }
     }
 
@@ -700,63 +708,64 @@ mod tests {
     }
 
     /// Plus on the voltage, then a click on the Port list and one frame.
-    fn step_and_open_the_list(bench: &mut Bench, kind: SupplyKind) {
+    fn step_and_open_the_list(bench: &mut Bench, id: &str) {
+        let kind = kind_of(id);
         bench.click_part("supply.set.voltage", "plus");
         bench.click("supply.port");
         bench.frame();
-        assert!(list_open(bench), "{kind:?}");
+        assert!(list_open(bench), "{id}");
         assert!(
             !row_model(&bench.app, kind, SupplyField::Voltage).active,
-            "{kind:?}"
+            "{id}"
         );
         bench.app.console.supplies[kind.index()].active = Some(SupplyField::Voltage);
     }
 
     #[test]
     fn enter_and_escape_do_nothing_while_the_port_list_is_open() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            step_and_open_the_list(&mut bench, kind);
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            step_and_open_the_list(&mut bench, id);
             bench.key(Key::Escape);
-            assert!(!list_open(&bench), "{kind:?}");
-            assert!(edited(&bench, kind, SupplyField::Voltage), "{kind:?}");
+            assert!(!list_open(&bench), "{id}");
+            assert!(edited(&bench, id, SupplyField::Voltage), "{id}");
 
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            step_and_open_the_list(&mut bench, kind);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            step_and_open_the_list(&mut bench, id);
             bench.key(Key::Enter);
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
         }
     }
 
     #[test]
     fn with_twelve_ports_the_list_scrolls_and_the_page_stays_quiet() {
         let twelve: Vec<String> = (0..12).map(|n| format!("/dev/cu.port{n:02}")).collect();
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            let saved = port(&bench, kind);
-            set_ports(&mut bench, kind, twelve.clone());
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            let saved = port(&bench, id);
+            set_ports(&mut bench, id, twelve.clone());
             bench.click_part("supply.set.voltage", "plus");
             bench.click("supply.port");
             bench.frame();
             bench.key(Key::Tab);
             bench.frames(2);
             let focused = bench.ctx().memory(|memory| memory.focused());
-            let focused = focused.unwrap_or_else(|| panic!("{kind:?}: nothing has the focus"));
+            let focused = focused.unwrap_or_else(|| panic!("{id}: nothing has the focus"));
             assert!(
                 TextEdit::load_state(bench.ctx(), focused).is_none(),
-                "{kind:?}: a text input has the focus"
+                "{id}: a text input has the focus"
             );
-            assert_eq!(controls::name_of(focused), None, "{kind:?}");
+            assert_eq!(controls::name_of(focused), None, "{id}");
             bench.key(Key::Enter);
             bench.key(Key::Space);
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
-            assert!(edited(&bench, kind, SupplyField::Voltage), "{kind:?}");
-            assert_eq!(port(&bench, kind), saved, "{kind:?}");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
+            assert!(edited(&bench, id, SupplyField::Voltage), "{id}");
+            assert_eq!(port(&bench, id), saved, "{id}");
 
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            set_ports(&mut bench, kind, twelve.clone());
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            set_ports(&mut bench, id, twelve.clone());
             bench.pick("supply.port", 1);
-            assert_eq!(port(&bench, kind), twelve[1], "{kind:?}");
+            assert_eq!(port(&bench, id), twelve[1], "{id}");
         }
     }
 
@@ -781,28 +790,28 @@ mod tests {
 
     #[test]
     fn enter_in_the_path_or_a_number_field_applies_nothing() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click_part("supply.set.voltage", "plus");
             bench.click("supply.path");
             bench.frame();
             bench.step(vec![Event::Text("x".to_string())], DT);
             bench.key(Key::Enter);
             bench.frames(2);
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
-            assert!(edited(&bench, kind, SupplyField::Voltage), "{kind:?}");
-            assert!(port(&bench, kind).contains('x'), "{kind:?}");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
+            assert!(edited(&bench, id, SupplyField::Voltage), "{id}");
+            assert!(port(&bench, id).contains('x'), "{id}");
 
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click_part("supply.set.voltage", "plus");
             bench.click("supply.timeout");
             bench.frame();
             bench.step(vec![Event::Text("300".to_string())], DT);
             bench.key(Key::Enter);
             bench.frames(2);
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
-            assert!(edited(&bench, kind, SupplyField::Voltage), "{kind:?}");
-            assert_eq!(timeout(&bench, kind), 300, "{kind:?}");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
+            assert!(edited(&bench, id, SupplyField::Voltage), "{id}");
+            assert_eq!(timeout(&bench, id), 300, "{id}");
         }
     }
 
@@ -817,7 +826,7 @@ mod tests {
             &[DemoState::SupplyPending][..],
             &[DemoState::SupplyWide, DemoState::SupplyPending][..],
         ] {
-            for (label, kind, mut bench) in supply_benches(states) {
+            for (label, id, mut bench) in supply_benches(states) {
                 let what = format!("{label} {states:?}");
                 let mut names = vec![
                     "supply.set.ovp",
@@ -829,7 +838,7 @@ mod tests {
                     "supply.scan",
                     "supply.side.connect",
                 ];
-                if kind == HM {
+                if id == HM {
                     names.extend(["supply.baud", "supply.slave", "supply.buzzer"]);
                 }
                 if states.contains(&DemoState::SupplyPending) {

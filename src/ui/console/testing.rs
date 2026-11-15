@@ -17,7 +17,7 @@ use eframe::egui::{
 use crate::app::capture::{DemoState, DemoVariant};
 use crate::app::supplies::{SupplyField, SupplyKind};
 use crate::app::{BenchControlApp, DevOptions};
-use crate::core::types::AppTab;
+use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::fnirsi::runtime::{FnirsiCommand, FnirsiEvent, FnirsiRuntimeHandle};
 use crate::devices::hanmatek::runtime::{HanmatekCommand, HanmatekEvent, HanmatekRuntimeHandle};
@@ -248,24 +248,70 @@ pub(crate) const SIZES: [[f32; 2]; 4] = [
     [1920.0, 1080.0],
 ];
 
+/// The device id of the HM310T.
+pub(crate) const HM: &str = "hanmatek-hm310t";
+/// The device id of the IPS3608.
+pub(crate) const IPS: &str = "fnirsi-ips3608";
+/// The owner's two supplies: the tests whose expectations differ per device run over these.
+pub(crate) const REAL_SUPPLIES: [&str; 2] = [HM, IPS];
+
+/// The device id of the oscilloscope.
+const SCOPE: &str = "rigol-dho924s";
+/// The device id of the FNB58.
+const METER: &str = "fnirsi-fnb58";
+
+/// Every supply the app has: the tests of a property every supply has run over these.
+pub(crate) fn supply_ids() -> Vec<&'static str> {
+    REAL_SUPPLIES.to_vec()
+}
+
+/// The `SupplyKind` of the supply `id`, for the calls into the app and the pages that still take
+/// one; panics "unknown supply <id>" for an id that names no supply.
+pub(crate) fn kind_of(id: &str) -> SupplyKind {
+    match id {
+        HM => SupplyKind::Hanmatek,
+        IPS => SupplyKind::Fnirsi,
+        _ => panic!("unknown supply {id}"),
+    }
+}
+
+/// What the bench keeps of the handle it gave the app for one instrument: the commands the app
+/// sent to it and, for a supply, the way in for events as if its worker sent them.
+enum Probe {
+    Rigol {
+        commands: Receiver<RigolCommand>,
+    },
+    Hanmatek {
+        commands: Receiver<HanmatekCommand>,
+        events: Sender<HanmatekEvent>,
+    },
+    Fnirsi {
+        commands: Receiver<FnirsiCommand>,
+        events: Sender<FnirsiEvent>,
+    },
+    Fnb58 {
+        commands: Receiver<Fnb58Command>,
+    },
+}
+
 /// The whole app, headless: demo mode, the interface on one page, `states`
 /// applied, and handles for the scope, both supplies and the meter that
 /// record commands and have no worker. Every frame runs
 /// `BenchControlApp::update`.
 pub(crate) struct Bench {
     pub app: BenchControlApp,
-    /// Events delivered here reach the app as if the HM310T's worker sent them.
+    /// Events delivered here reach the app as if the HM310T's worker sent them; for the tests
+    /// that build a snapshot of the HM310T themselves.
     pub hanmatek_events: Sender<HanmatekEvent>,
-    /// Events delivered here reach the app as if the IPS3608's worker sent them.
+    /// Events delivered here reach the app as if the IPS3608's worker sent them; for the tests
+    /// that build a snapshot of the IPS3608 themselves.
     pub fnirsi_events: Sender<FnirsiEvent>,
     /// Events delivered here reach the app as if the FNB58's worker sent them.
     pub meter_events: Sender<Fnb58Event>,
     ctx: egui::Context,
     frame: eframe::Frame,
-    commands: Receiver<RigolCommand>,
-    hanmatek_commands: Receiver<HanmatekCommand>,
-    fnirsi_commands: Receiver<FnirsiCommand>,
-    meter_commands: Receiver<Fnb58Command>,
+    /// The probe of every instrument, by device id.
+    probes: Vec<(&'static str, Probe)>,
     size: Vec2,
     /// Native pixels per point of the display.
     scale: f32,
@@ -291,21 +337,22 @@ impl Bench {
         Self::open(size, states, scale, AppTab::Rigol, connected)
     }
 
-    /// The new interface on the page of `kind`, all instruments connected, at scale 1.
-    pub fn supply(kind: SupplyKind, size: [f32; 2], states: &[DemoState]) -> Self {
-        Self::supply_at(kind, size, states, 1.0)
+    /// The new interface on the page of the supply `id`, all instruments connected, at scale 1.
+    /// Panics "unknown supply <id>" for an id that names no supply.
+    pub fn supply(id: &str, size: [f32; 2], states: &[DemoState]) -> Self {
+        Self::supply_at(id, size, states, 1.0)
     }
 
     /// `supply` on a display with `scale` native pixels per point.
-    pub fn supply_at(kind: SupplyKind, size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
+    pub fn supply_at(id: &str, size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
         let connected = DemoVariant::Connected;
-        Self::open(size, states, scale, kind.tab(), connected)
+        Self::open(size, states, scale, kind_of(id).tab(), connected)
     }
 
     /// `DemoVariant::Mixed`: HM310T disconnected without data, IPS3608 failed to connect.
-    pub fn supply_mixed(kind: SupplyKind, size: [f32; 2]) -> Self {
+    pub fn supply_mixed(id: &str, size: [f32; 2]) -> Self {
         let mixed = DemoVariant::Mixed;
-        Self::open(size, &[], 1.0, kind.tab(), mixed)
+        Self::open(size, &[], 1.0, kind_of(id).tab(), mixed)
     }
 
     /// The new interface on the FNB58 page, all instruments connected, at scale 1.
@@ -346,12 +393,18 @@ impl Bench {
         );
         let (handle, commands) = RigolRuntimeHandle::probe();
         app.rigol_runtime = handle;
-        let (handle, hanmatek_commands, hanmatek_events) = HanmatekRuntimeHandle::probe();
+        let scope = Probe::Rigol { commands };
+        let (handle, commands, hanmatek_events) = HanmatekRuntimeHandle::probe();
         app.hanmatek_runtime = handle;
-        let (handle, fnirsi_commands, fnirsi_events) = FnirsiRuntimeHandle::probe();
+        let events = hanmatek_events.clone();
+        let hanmatek = Probe::Hanmatek { commands, events };
+        let (handle, commands, fnirsi_events) = FnirsiRuntimeHandle::probe();
         app.fnirsi_runtime = handle;
-        let (handle, meter_commands, meter_events) = Fnb58RuntimeHandle::probe();
+        let events = fnirsi_events.clone();
+        let fnirsi = Probe::Fnirsi { commands, events };
+        let (handle, commands, meter_events) = Fnb58RuntimeHandle::probe();
         app.fnb58_runtime = handle;
+        let meter = Probe::Fnb58 { commands };
 
         let mut bench = Self {
             app,
@@ -360,10 +413,12 @@ impl Bench {
             meter_events,
             ctx,
             frame: eframe::Frame::_new_kittest(),
-            commands,
-            hanmatek_commands,
-            fnirsi_commands,
-            meter_commands,
+            probes: vec![
+                (SCOPE, scope),
+                (HM, hanmatek),
+                (IPS, fnirsi),
+                (METER, meter),
+            ],
             size: Vec2::from(size),
             scale,
             modifiers: Modifiers::NONE,
@@ -375,38 +430,85 @@ impl Bench {
         bench
     }
 
+    /// The probe of the instrument `id`.
+    fn probe(&self, id: &str) -> Option<&Probe> {
+        let found = self.probes.iter().find(|(probe_id, _)| *probe_id == id);
+        found.map(|(_, probe)| probe)
+    }
+
     /// The commands sent to the Rigol worker since the last call.
     pub fn sent(&mut self) -> Vec<RigolCommand> {
-        self.commands.try_iter().collect()
-    }
-
-    /// The commands sent to the HM310T's worker since the last call.
-    pub fn hanmatek_sent(&mut self) -> Vec<HanmatekCommand> {
-        self.hanmatek_commands.try_iter().collect()
-    }
-
-    /// The commands sent to the IPS3608's worker since the last call.
-    pub fn fnirsi_sent(&mut self) -> Vec<FnirsiCommand> {
-        self.fnirsi_commands.try_iter().collect()
+        let Some(Probe::Rigol { commands }) = self.probe(SCOPE) else {
+            panic!("the bench has no probe for {SCOPE}");
+        };
+        commands.try_iter().collect()
     }
 
     /// The commands sent to the FNB58 worker since the last call.
     pub fn meter_sent(&mut self) -> Vec<Fnb58Command> {
-        self.meter_commands.try_iter().collect()
+        let Some(Probe::Fnb58 { commands }) = self.probe(METER) else {
+            panic!("the bench has no probe for {METER}");
+        };
+        commands.try_iter().collect()
     }
 
-    /// The commands sent to `kind` since the last call, each as its `Debug` text: "SetVoltage(12.1)".
-    pub fn sent_to(&mut self, kind: SupplyKind) -> Vec<String> {
-        match kind {
-            SupplyKind::Hanmatek => debug_texts(self.hanmatek_sent()),
-            SupplyKind::Fnirsi => debug_texts(self.fnirsi_sent()),
+    /// The commands sent to the supply `id` since the last call, each as its `Debug` text:
+    /// "SetVoltage(12.1)".
+    pub fn sent_to(&mut self, id: &str) -> Vec<String> {
+        match self.probe(id) {
+            Some(Probe::Hanmatek { commands, .. }) => debug_texts(commands.try_iter()),
+            Some(Probe::Fnirsi { commands, .. }) => debug_texts(commands.try_iter()),
+            _ => panic!("unknown supply {id}"),
         }
     }
 
-    /// Change what `kind` reported last (its snapshot in the app).
-    pub fn report(&mut self, kind: SupplyKind, field: SupplyField, value: f64) {
+    /// Deliver `state` to the app as the worker of the supply `id` sends it.
+    pub fn deliver_connection(&mut self, id: &str, state: ConnectionState) {
+        match self.probe(id) {
+            Some(Probe::Hanmatek { events, .. }) => {
+                let event = HanmatekEvent::ConnectionStateChanged(state);
+                events
+                    .send(event)
+                    .expect("the app holds the HM310T's events");
+            }
+            Some(Probe::Fnirsi { events, .. }) => {
+                let event = FnirsiEvent::ConnectionStateChanged(state);
+                events
+                    .send(event)
+                    .expect("the app holds the IPS3608's events");
+            }
+            _ => panic!("unknown supply {id}"),
+        }
+    }
+
+    /// Deliver the current data of the supply `id` to the app again, as a new report of its
+    /// worker.
+    pub fn deliver_same_data(&mut self, id: &str) {
+        match self.probe(id) {
+            Some(Probe::Hanmatek { events, .. }) => {
+                let snapshot = self.app.hanmatek_snapshot.clone();
+                let snapshot = snapshot.expect("the HM310T has no snapshot");
+                let event = HanmatekEvent::SnapshotUpdated(snapshot);
+                events
+                    .send(event)
+                    .expect("the app holds the HM310T's events");
+            }
+            Some(Probe::Fnirsi { events, .. }) => {
+                let snapshot = self.app.fnirsi_snapshot.clone();
+                let snapshot = snapshot.expect("the IPS3608 has no snapshot");
+                let event = FnirsiEvent::SnapshotUpdated(snapshot);
+                events
+                    .send(event)
+                    .expect("the app holds the IPS3608's events");
+            }
+            _ => panic!("unknown supply {id}"),
+        }
+    }
+
+    /// Change what the supply `id` reported last (its snapshot in the app).
+    pub fn report(&mut self, id: &str, field: SupplyField, value: f64) {
         let value = value as f32;
-        match kind {
+        match kind_of(id) {
             SupplyKind::Hanmatek => {
                 let snapshot = self.app.hanmatek_snapshot.as_mut();
                 let snapshot = snapshot.expect("the HM310T has no snapshot");
@@ -432,9 +534,9 @@ impl Bench {
         }
     }
 
-    /// Change the output state `kind` reported last.
-    pub fn report_output(&mut self, kind: SupplyKind, on: bool) {
-        match kind {
+    /// Change the output state the supply `id` reported last.
+    pub fn report_output(&mut self, id: &str, on: bool) {
+        match kind_of(id) {
             SupplyKind::Hanmatek => {
                 let snapshot = self.app.hanmatek_snapshot.as_mut();
                 snapshot.expect("the HM310T has no snapshot").output_enabled = on;
@@ -505,14 +607,16 @@ impl Driver for Bench {
     }
 }
 
-/// A bench for both supplies at every size of `SIZES` and scale of `SCALES`, with a text saying which.
-pub(crate) fn supply_benches(states: &[DemoState]) -> Vec<(String, SupplyKind, Bench)> {
+/// A bench for every supply of `supply_ids()` at every size of `SIZES` and scale of `SCALES`,
+/// with a text saying which.
+pub(crate) fn supply_benches(states: &[DemoState]) -> Vec<(String, &'static str, Bench)> {
     let mut benches = Vec::new();
-    for kind in SupplyKind::ALL {
+    for id in supply_ids() {
+        let name = kind_of(id).name();
         for size in SIZES {
             for scale in SCALES {
-                let label = format!("{} at {}x{}, scale {scale}", kind.name(), size[0], size[1]);
-                benches.push((label, kind, Bench::supply_at(kind, size, states, scale)));
+                let label = format!("{name} at {}x{}, scale {scale}", size[0], size[1]);
+                benches.push((label, id, Bench::supply_at(id, size, states, scale)));
             }
         }
     }
@@ -573,8 +677,8 @@ impl Drop for TempDir {
     }
 }
 
-fn debug_texts<T: std::fmt::Debug>(items: Vec<T>) -> Vec<String> {
-    items.iter().map(|item| format!("{item:?}")).collect()
+fn debug_texts<T: std::fmt::Debug>(items: impl Iterator<Item = T>) -> Vec<String> {
+    items.map(|item| format!("{item:?}")).collect()
 }
 
 /// The texts a shape paints, each with the rect of its galley on the screen.
@@ -737,26 +841,54 @@ mod tests {
 
     use eframe::egui::Modifiers;
 
-    use super::{Bench, Driver, SCALES, SIZES, Stage, TempDir, id, meter_benches, supply_benches};
+    use super::{
+        Bench, Driver, SCALES, SIZES, Stage, TempDir, id, kind_of, meter_benches, supply_benches,
+        supply_ids,
+    };
     use crate::app::WaveformStatus;
-    use crate::app::supplies::{SupplyField, SupplyKind};
-    use crate::core::types::AppTab;
+    use crate::app::supplies::SupplyField;
+    use crate::core::types::{AppTab, ConnectionState};
     use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
     use crate::devices::rigol::runtime::RigolCommand;
 
     #[test]
-    fn the_supply_bench_opens_on_its_page_and_holds_modifiers() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1200.0, 740.0], &[]);
-            assert_eq!(bench.app.settings.selected_tab, kind.tab());
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
-            bench.report(kind, SupplyField::Voltage, 7.5);
-            bench.report_output(kind, false);
-            let data = bench.app.supply_data(kind).unwrap();
+    fn the_bench_names_supplies_by_id_and_keeps_them_apart() {
+        for id in supply_ids() {
+            let other = supply_ids().into_iter().find(|other| *other != id).unwrap();
+            let mut bench = Bench::supply(id, [1200.0, 740.0], &[]);
+            assert_eq!(bench.sent_to(id), Vec::<String>::new());
+            bench.report(id, SupplyField::Voltage, 7.5);
+            bench.report_output(id, false);
+            let data = bench.app.supply_data(kind_of(id)).unwrap();
             assert_eq!(
                 (data.value(SupplyField::Voltage), data.output_on),
                 (7.5, false)
             );
+            assert!(bench.app.supply_data(kind_of(other)).unwrap().output_on);
+            bench.deliver_connection(id, ConnectionState::Connected);
+            bench.frame();
+            assert!(!bench.app.supply_live(kind_of(id)));
+            bench.deliver_same_data(id);
+            bench.frame();
+            assert!(bench.app.supply_live(kind_of(id)) && bench.app.supply_live(kind_of(other)));
+        }
+        assert_eq!(
+            supply_benches(&[]).len(),
+            supply_ids().len() * SIZES.len() * SCALES.len()
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown supply nope")]
+    fn an_unknown_supply_id_is_refused() {
+        Bench::supply("nope", [1200.0, 740.0], &[]);
+    }
+
+    #[test]
+    fn the_supply_bench_opens_on_its_page_and_holds_modifiers() {
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1200.0, 740.0], &[]);
+            assert_eq!(bench.app.settings.selected_tab, kind_of(id).tab());
             bench.hold_modifiers(Modifiers::SHIFT);
             bench.frame();
             assert!(bench.ctx().input(|input| input.modifiers.shift));
@@ -764,7 +896,6 @@ mod tests {
             bench.wait(3.0);
             assert!((bench.ctx().input(|input| input.time) - before - 3.0).abs() < 1e-9);
         }
-        assert_eq!(supply_benches(&[]).len(), 2 * SIZES.len() * SCALES.len());
     }
 
     #[test]

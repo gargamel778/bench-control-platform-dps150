@@ -365,17 +365,17 @@ mod tests {
     use crate::ui::console::supply::send_typed;
     use crate::ui::console::supply::setpoint::row_model;
     use crate::ui::console::supply::tests::{pending, warnings};
-    use crate::ui::console::testing::{Bench, Driver, assert_region_fits, supply_benches};
-
-    const HM: SupplyKind = SupplyKind::Hanmatek;
-    const IPS: SupplyKind = SupplyKind::Fnirsi;
+    use crate::ui::console::testing::{
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, kind_of, supply_benches,
+        supply_ids,
+    };
 
     fn now(bench: &Bench) -> f64 {
         bench.ctx().input(|input| input.time)
     }
 
-    fn armed(bench: &Bench, kind: SupplyKind) -> Option<(usize, f64)> {
-        bench.app.console.supplies[kind.index()].armed
+    fn armed(bench: &Bench, id: &str) -> Option<(usize, f64)> {
+        bench.app.console.supplies[kind_of(id).index()].armed
     }
 
     #[test]
@@ -448,11 +448,12 @@ mod tests {
 
     #[test]
     fn with_the_output_on_a_tile_needs_two_separate_clicks() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]); // the demo output is on
+        for id in supply_ids() {
+            let kind = kind_of(id);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]); // the demo output is on
             bench.click("supply.memory.3");
             bench.click("supply.memory.3"); // 0.05 s later: a double click
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
+            assert_eq!(bench.sent_to(id), Vec::<String>::new());
             let now = bench.ctx().input(|input| input.time);
             let tile = &tiles(&bench.app, kind, now)[2];
             assert!(tile.armed);
@@ -462,7 +463,7 @@ mod tests {
             );
             bench.wait(0.6);
             bench.click("supply.memory.3");
-            assert_eq!(bench.sent_to(kind), ["RecallPreset(2)"]);
+            assert_eq!(bench.sent_to(id), ["RecallPreset(2)"]);
 
             // The arming ends after 3 s, and a click on another tile moves it.
             bench.wait(1.0);
@@ -471,7 +472,7 @@ mod tests {
             bench.click("supply.memory.1");
             bench.wait(1.0);
             bench.click("supply.memory.5");
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
+            assert_eq!(bench.sent_to(id), Vec::<String>::new());
             assert_eq!(
                 bench.app.console.supplies[kind.index()]
                     .armed
@@ -483,72 +484,64 @@ mod tests {
 
     #[test]
     fn a_burst_of_clicks_on_a_tile_never_recalls() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]); // the demo output is on
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]); // the demo output is on
             bench.click("supply.memory.3");
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
             // Clicks 0.3 s apart (a click is three frames, 0.05 s): the third 0.6 s after the first.
             for _ in 0..2 {
                 bench.wait(0.25);
                 bench.click("supply.memory.3");
-                assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
-                assert_eq!(
-                    armed(&bench, kind).map(|(slot, _)| slot),
-                    Some(2),
-                    "{kind:?}"
-                );
+                assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
+                assert_eq!(armed(&bench, id).map(|(slot, _)| slot), Some(2), "{id}");
             }
             bench.wait(0.6);
             bench.click("supply.memory.3");
-            assert_eq!(bench.sent_to(kind), ["RecallPreset(2)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["RecallPreset(2)"], "{id}");
         }
     }
 
     #[test]
     fn with_the_output_off_one_click_recalls() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            bench.report_output(kind, false);
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, false);
             bench.frame();
             bench.click("supply.memory.2");
-            assert_eq!(bench.sent_to(kind), ["RecallPreset(1)"], "{kind:?}");
-            assert_eq!(armed(&bench, kind), None, "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["RecallPreset(1)"], "{id}");
+            assert_eq!(armed(&bench, id), None, "{id}");
         }
     }
 
     #[test]
     fn a_tile_only_arms_right_after_the_switch_sent_on() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            bench.report_output(kind, false);
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, false);
             bench.frame();
             bench.click("supply.output");
-            assert_eq!(bench.sent_to(kind), ["SetOutput(true)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(true)"], "{id}");
             // The supply still reports off.
             bench.click("supply.memory.2");
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
-            assert_eq!(
-                armed(&bench, kind).map(|(slot, _)| slot),
-                Some(1),
-                "{kind:?}"
-            );
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
+            assert_eq!(armed(&bench, id).map(|(slot, _)| slot), Some(1), "{id}");
             // A poll that was read before the write arrives (checked, statement 23).
-            bench.report_output(kind, false);
+            bench.report_output(id, false);
             bench.frame();
             bench.wait(0.6);
             bench.click("supply.memory.2");
-            assert_eq!(bench.sent_to(kind), ["RecallPreset(1)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["RecallPreset(1)"], "{id}");
 
             // 2 s after the switch sent ON, with the supply still reporting off: one click.
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            bench.report_output(kind, false);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, false);
             bench.frame();
             bench.click("supply.output");
-            assert_eq!(bench.sent_to(kind), ["SetOutput(true)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(true)"], "{id}");
             bench.wait(2.1);
             bench.click("supply.memory.2");
-            assert_eq!(bench.sent_to(kind), ["RecallPreset(1)"], "{kind:?}");
-            assert_eq!(armed(&bench, kind), None, "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["RecallPreset(1)"], "{id}");
+            assert_eq!(armed(&bench, id), None, "{id}");
         }
     }
 
@@ -559,7 +552,7 @@ mod tests {
     #[test]
     fn tiles_show_the_stored_values_and_outline_the_one_in_use() {
         let hm = Bench::supply(HM, [1440.0, 900.0], &[]);
-        let hm_tiles = tiles(&hm.app, HM, now(&hm));
+        let hm_tiles = tiles(&hm.app, kind_of(HM), now(&hm));
         assert_eq!(lines(&hm_tiles[3]), ["12.00 V", "2.000 A"]);
         let outlined: Vec<usize> = (0..6).filter(|&slot| hm_tiles[slot].outlined).collect();
         assert_eq!(outlined, [3]);
@@ -568,160 +561,140 @@ mod tests {
         assert!(hm_tiles.iter().all(|tile| !tile.armed));
 
         let ips = Bench::supply(IPS, [1440.0, 900.0], &[]);
-        let ips_tiles = tiles(&ips.app, IPS, now(&ips));
+        let ips_tiles = tiles(&ips.app, kind_of(IPS), now(&ips));
         assert_eq!(lines(&ips_tiles[1]), ["5.00 V", "1.200 A"]);
         let outlined: Vec<usize> = (0..6).filter(|&slot| ips_tiles[slot].outlined).collect();
         assert_eq!(outlined, [1]);
         let names: Vec<&str> = ips_tiles.iter().map(|tile| tile.name.as_str()).collect();
         assert_eq!(names, ["M1", "M2", "M3", "M4", "M5", "M6"]);
 
-        for kind in SupplyKind::ALL {
-            let off = Bench::supply(kind, [1440.0, 900.0], &[DemoState::SupplyOff]);
+        for id in REAL_SUPPLIES {
+            let kind = kind_of(id);
+            let off = Bench::supply(id, [1440.0, 900.0], &[DemoState::SupplyOff]);
             let off_tiles = tiles(&off.app, kind, now(&off));
-            assert!(off_tiles.iter().all(|tile| !tile.outlined), "{kind:?}");
-            let expected = match kind {
-                SupplyKind::Hanmatek => ["12.00 V", "2.000 A"],
-                SupplyKind::Fnirsi => ["12.00 V", "1.000 A"],
+            assert!(off_tiles.iter().all(|tile| !tile.outlined), "{id}");
+            let expected = match id {
+                HM => ["12.00 V", "2.000 A"],
+                IPS => ["12.00 V", "1.000 A"],
+                _ => unreachable!("{id}"),
             };
-            assert_eq!(lines(&off_tiles[3]), expected, "{kind:?}");
+            assert_eq!(lines(&off_tiles[3]), expected, "{id}");
             for tile in &off_tiles {
-                assert_eq!(tile.tip, NOT_CONNECTED, "{kind:?}");
-                assert_eq!(tile.store_tip, NOT_CONNECTED, "{kind:?}");
+                assert_eq!(tile.tip, NOT_CONNECTED, "{id}");
+                assert_eq!(tile.store_tip, NOT_CONNECTED, "{id}");
             }
 
-            let mixed = Bench::supply_mixed(kind, [1440.0, 900.0]);
+            let mixed = Bench::supply_mixed(id, [1440.0, 900.0]);
             for tile in tiles(&mixed.app, kind, now(&mixed)) {
-                assert_eq!(lines(&tile), ["--", "--"], "{kind:?}");
-                assert!(!tile.outlined, "{kind:?}");
+                assert_eq!(lines(&tile), ["--", "--"], "{id}");
+                assert!(!tile.outlined, "{id}");
             }
         }
 
         let mut hm = Bench::supply(HM, [1440.0, 900.0], &[]);
-        let tile = &tiles(&hm.app, HM, now(&hm))[2];
+        let tile = &tiles(&hm.app, kind_of(HM), now(&hm))[2];
         assert_eq!(
             tile.tip,
             "Recall M3: 9.00 V, 1.000 A (output is on: click twice)"
         );
         assert_eq!(tile.store_tip, "Store 12.00 V, 2.000 A in M3");
         hm.report_output(HM, false);
-        let tile = &tiles(&hm.app, HM, now(&hm))[2];
+        let tile = &tiles(&hm.app, kind_of(HM), now(&hm))[2];
         assert_eq!(tile.tip, "Recall M3: 9.00 V, 1.000 A");
     }
 
     #[test]
     fn store_writes_what_the_supply_reports_not_a_pending_value() {
-        for kind in SupplyKind::ALL {
-            let expected = match kind {
-                SupplyKind::Hanmatek => {
-                    "SavePreset(5, MemoryPreset { voltage: 12.0, current: 2.0 })"
-                }
-                SupplyKind::Fnirsi => "SavePreset(5, MemoryPreset { voltage: 5.0, current: 1.2 })",
+        for id in REAL_SUPPLIES {
+            let expected = match id {
+                HM => "SavePreset(5, MemoryPreset { voltage: 12.0, current: 2.0 })",
+                IPS => "SavePreset(5, MemoryPreset { voltage: 5.0, current: 1.2 })",
+                _ => unreachable!("{id}"),
             };
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click_part("supply.set.voltage", "plus");
             bench.click("supply.memory.6.store");
-            assert_eq!(bench.sent_to(kind), [expected], "{kind:?}");
+            assert_eq!(bench.sent_to(id), [expected], "{id}");
             assert!(
                 matches!(
-                    pending(&bench, kind, SupplyField::Voltage),
+                    pending(&bench, id, SupplyField::Voltage),
                     Some(Pending::Edited(_))
                 ),
-                "{kind:?}"
+                "{id}"
             );
-            assert_eq!(armed(&bench, kind), None, "{kind:?}");
+            assert_eq!(armed(&bench, id), None, "{id}");
         }
     }
 
     #[test]
     fn a_recall_drops_the_pending_setpoints() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            bench.report_output(kind, false);
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, false);
             bench.frame();
             bench.click_part("supply.set.voltage", "plus");
             bench.click_part("supply.set.current", "plus");
             bench.click_part("supply.set.ovp", "plus");
-            assert!(
-                pending(&bench, kind, SupplyField::Voltage).is_some(),
-                "{kind:?}"
-            );
-            assert!(
-                pending(&bench, kind, SupplyField::Current).is_some(),
-                "{kind:?}"
-            );
+            assert!(pending(&bench, id, SupplyField::Voltage).is_some(), "{id}");
+            assert!(pending(&bench, id, SupplyField::Current).is_some(), "{id}");
             bench.click("supply.memory.1");
-            assert_eq!(bench.sent_to(kind), ["RecallPreset(0)"], "{kind:?}");
-            assert_eq!(
-                pending(&bench, kind, SupplyField::Voltage),
-                None,
-                "{kind:?}"
-            );
-            assert_eq!(
-                pending(&bench, kind, SupplyField::Current),
-                None,
-                "{kind:?}"
-            );
+            assert_eq!(bench.sent_to(id), ["RecallPreset(0)"], "{id}");
+            assert_eq!(pending(&bench, id, SupplyField::Voltage), None, "{id}");
+            assert_eq!(pending(&bench, id, SupplyField::Current), None, "{id}");
             assert!(
                 matches!(
-                    pending(&bench, kind, SupplyField::Ovp),
+                    pending(&bench, id, SupplyField::Ovp),
                     Some(Pending::Edited(_))
                 ),
-                "{kind:?}"
+                "{id}"
             );
         }
     }
 
-    fn active(bench: &Bench, kind: SupplyKind) -> Option<SupplyField> {
-        bench.app.console.supplies[kind.index()].active
+    fn active(bench: &Bench, id: &str) -> Option<SupplyField> {
+        bench.app.console.supplies[kind_of(id).index()].active
     }
 
     #[test]
     fn a_recall_ends_the_set_and_limit_row_and_enter_sends_nothing_after_it() {
-        for kind in SupplyKind::ALL {
+        for id in supply_ids() {
+            let kind = kind_of(id);
             // Through the page: OVP stepped, Limit sent, Set stepped last (the active field).
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            bench.report_output(kind, false);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, false);
             bench.frame();
             bench.click_part("supply.set.ovp", "plus");
             let at = now(&bench);
             send_typed(&mut bench.app, kind, SupplyField::Current, 0.5, at);
             bench.wait(1.0);
             bench.click_part("supply.set.voltage", "plus");
-            assert_eq!(active(&bench, kind), Some(SupplyField::Voltage), "{kind:?}");
-            let _ = bench.sent_to(kind);
+            assert_eq!(active(&bench, id), Some(SupplyField::Voltage), "{id}");
+            let _ = bench.sent_to(id);
             bench.wait(1.0);
             bench.click("supply.memory.1");
-            assert_eq!(bench.sent_to(kind), ["RecallPreset(0)"], "{kind:?}");
-            assert_eq!(
-                pending(&bench, kind, SupplyField::Voltage),
-                None,
-                "{kind:?}"
-            );
-            assert_eq!(
-                pending(&bench, kind, SupplyField::Current),
-                None,
-                "{kind:?}"
-            );
-            assert_eq!(active(&bench, kind), None, "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["RecallPreset(0)"], "{id}");
+            assert_eq!(pending(&bench, id, SupplyField::Voltage), None, "{id}");
+            assert_eq!(pending(&bench, id, SupplyField::Current), None, "{id}");
+            assert_eq!(active(&bench, id), None, "{id}");
             bench.frame();
             bench.key(Key::Enter);
             bench.frames(2);
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
             assert!(
                 matches!(
-                    pending(&bench, kind, SupplyField::Ovp),
+                    pending(&bench, id, SupplyField::Ovp),
                     Some(Pending::Edited(_))
                 ),
-                "{kind:?}"
+                "{id}"
             );
 
             // The recall itself (a click on a tile also ends the row by its press, deviation 28):
             // an open text field of Set or Limit is closed and the field is no longer active.
             for field in [SupplyField::Voltage, SupplyField::Current] {
-                let what = format!("{kind:?} {field:?}");
+                let what = format!("{id} {field:?}");
                 let name = format!("supply.set.{}", field.key());
-                let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-                bench.report_output(kind, false);
+                let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+                bench.report_output(id, false);
                 bench.frame();
                 bench.click_part(&name, "plus");
                 bench.wait(1.0);
@@ -736,90 +709,83 @@ mod tests {
                 assert_eq!(state.active, Some(field), "{what}");
                 let at = now(&bench);
                 click_tile(&mut bench.app, kind, 0, at);
-                assert_eq!(bench.sent_to(kind), ["RecallPreset(0)"], "{what}");
+                assert_eq!(bench.sent_to(id), ["RecallPreset(0)"], "{what}");
                 let state = &bench.app.console.supplies[kind.index()];
                 assert!(state.edit.is_none(), "{what}");
                 assert_eq!(state.active, None, "{what}");
-                assert_eq!(pending(&bench, kind, field), None, "{what}");
+                assert_eq!(pending(&bench, id, field), None, "{what}");
                 bench.frames(2);
                 bench.key(Key::Enter);
                 bench.frames(2);
-                assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{what}");
+                assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{what}");
             }
         }
     }
 
     #[test]
     fn a_recall_drops_sent_set_and_limit_without_a_warning() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            bench.report_output(kind, false);
+        for id in supply_ids() {
+            let kind = kind_of(id);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, false);
             bench.frame();
             let at = now(&bench);
             send_typed(&mut bench.app, kind, SupplyField::Voltage, 3.3, at);
             send_typed(&mut bench.app, kind, SupplyField::Current, 0.5, at);
             send_typed(&mut bench.app, kind, SupplyField::Ovp, 13.3, at);
             assert_eq!(
-                bench.sent_to(kind),
+                bench.sent_to(id),
                 ["SetVoltage(3.3)", "SetCurrent(0.5)", "SetOvp(13.3)"],
-                "{kind:?}"
+                "{id}"
             );
             bench.click("supply.memory.1");
-            assert_eq!(bench.sent_to(kind), ["RecallPreset(0)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["RecallPreset(0)"], "{id}");
             for field in [SupplyField::Voltage, SupplyField::Current] {
-                assert_eq!(pending(&bench, kind, field), None, "{kind:?} {field:?}");
+                assert_eq!(pending(&bench, id, field), None, "{id} {field:?}");
                 let row = row_model(&bench.app, kind, field);
-                assert!(!row.amber, "{kind:?} {field:?}");
+                assert!(!row.amber, "{id} {field:?}");
             }
             assert!(
                 matches!(
-                    pending(&bench, kind, SupplyField::Ovp),
+                    pending(&bench, id, SupplyField::Ovp),
                     Some(Pending::Sent { .. })
                 ),
-                "{kind:?}"
+                "{id}"
             );
             bench.wait(3.1);
             bench.frame();
             let logged = warnings(&bench);
-            assert_eq!(logged.len(), 1, "{kind:?} {logged:?}");
+            assert_eq!(logged.len(), 1, "{id} {logged:?}");
             assert!(logged[0].contains("did not confirm the OVP "), "{logged:?}");
-            assert_eq!(pending(&bench, kind, SupplyField::Ovp), None, "{kind:?}");
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
+            assert_eq!(pending(&bench, id, SupplyField::Ovp), None, "{id}");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
         }
     }
 
     #[test]
     fn losing_the_connection_disarms_the_tile() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+        for id in supply_ids() {
+            let kind = kind_of(id);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click("supply.memory.3");
-            assert_eq!(
-                armed(&bench, kind).map(|(slot, _)| slot),
-                Some(2),
-                "{kind:?}"
-            );
-            match kind {
-                SupplyKind::Hanmatek => {
-                    bench.app.hanmatek_connection = ConnectionState::Disconnected
-                }
-                SupplyKind::Fnirsi => bench.app.fnirsi_connection = ConnectionState::Disconnected,
-            }
+            assert_eq!(armed(&bench, id).map(|(slot, _)| slot), Some(2), "{id}");
+            bench.deliver_connection(id, ConnectionState::Disconnected);
             bench.frame();
-            assert_eq!(armed(&bench, kind), None, "{kind:?}");
+            assert_eq!(armed(&bench, id), None, "{id}");
             bench.wait(0.6);
             bench.click("supply.memory.3");
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
-            assert_eq!(armed(&bench, kind), None, "{kind:?}");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
+            assert_eq!(armed(&bench, id), None, "{id}");
 
             // Leaving the page disarms too.
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click("supply.memory.3");
-            assert!(armed(&bench, kind).is_some(), "{kind:?}");
+            assert!(armed(&bench, id).is_some(), "{id}");
             bench.app.settings.selected_tab = AppTab::Logs;
             bench.frame();
             bench.app.settings.selected_tab = kind.tab();
             bench.frame();
-            assert_eq!(armed(&bench, kind), None, "{kind:?}");
+            assert_eq!(armed(&bench, id), None, "{id}");
         }
     }
 

@@ -427,32 +427,30 @@ mod tests {
     use super::*;
     use crate::core::types::ConnectionState;
     use crate::devices::fnirsi::model::ProtectionState;
-    use crate::devices::fnirsi::runtime::FnirsiEvent;
     use crate::devices::hanmatek::model::ProtectionStatus;
     use crate::devices::hanmatek::runtime::HanmatekEvent;
-    use crate::ui::console::testing::{Bench, Driver};
+    use crate::ui::console::testing::{Bench, Driver, HM, IPS, REAL_SUPPLIES, kind_of, supply_ids};
 
     #[test]
     fn limits_come_from_the_drivers_and_from_what_the_ips3608_reports() {
-        use SupplyKind::*;
-        let hm = supply_limits(Hanmatek, None);
+        let hm = supply_limits(kind_of(HM), None);
         assert_eq!((hm.voltage, hm.current, hm.power), (30.0, 10.0, 300.0));
-        assert_eq!(supply_limits(Hanmatek, Some((99.0, 99.0))), hm);
+        assert_eq!(supply_limits(kind_of(HM), Some((99.0, 99.0))), hm);
 
-        let ips = supply_limits(Fnirsi, None);
+        let ips = supply_limits(kind_of(IPS), None);
         assert_eq!(ips.voltage, 36.0);
         assert_eq!(ips.current, f64::from(8.2_f32));
         assert_eq!(ips.power, f64::from(36.0_f32 * 8.2_f32));
         // What the supply reports, but never more than the driver writes.
-        assert_eq!(supply_limits(Fnirsi, Some((36.0, 8.0))).current, 8.0);
-        assert_eq!(supply_limits(Fnirsi, Some((60.0, 15.0))), ips);
-        assert_eq!(supply_limits(Fnirsi, Some((0.0, f32::NAN))), ips);
+        assert_eq!(supply_limits(kind_of(IPS), Some((36.0, 8.0))).current, 8.0);
+        assert_eq!(supply_limits(kind_of(IPS), Some((60.0, 15.0))), ips);
+        assert_eq!(supply_limits(kind_of(IPS), Some((0.0, f32::NAN))), ips);
     }
 
     #[test]
     fn both_snapshots_read_as_one_shape() {
-        let bench = Bench::supply(SupplyKind::Hanmatek, [1440.0, 900.0], &[]);
-        let hm = bench.app.supply_data(SupplyKind::Hanmatek).unwrap();
+        let bench = Bench::supply(HM, [1440.0, 900.0], &[]);
+        let hm = bench.app.supply_data(kind_of(HM)).unwrap();
         assert!(hm.output_on && hm.trips.is_empty() && hm.regulation.is_none());
         assert_eq!(hm.values.map(|v| v as f32), [12.0, 2.0, 13.0, 2.5, 60.0]);
         assert_eq!(
@@ -460,9 +458,9 @@ mod tests {
             (12.0, 0.482, 5.784)
         );
         assert_eq!(hm.presets[3], (12.0, 2.0));
-        assert_eq!(hm.limits, supply_limits(SupplyKind::Hanmatek, None));
+        assert_eq!(hm.limits, supply_limits(kind_of(HM), None));
 
-        let ips = bench.app.supply_data(SupplyKind::Fnirsi).unwrap();
+        let ips = bench.app.supply_data(kind_of(IPS)).unwrap();
         assert_eq!(ips.values.map(|v| v as f32), [5.0, 1.2, 6.0, 1.5, 50.0]);
         assert_eq!(ips.regulation, Some(Regulation::Cc));
         assert_eq!((ips.limits.voltage, ips.limits.current), (36.0, 8.0)); // the demo reports 8 A
@@ -471,7 +469,7 @@ mod tests {
 
     #[test]
     fn trips_and_missing_data() {
-        let mut bench = Bench::supply(SupplyKind::Hanmatek, [1440.0, 900.0], &[]);
+        let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
         bench
             .app
             .hanmatek_snapshot
@@ -480,70 +478,51 @@ mod tests {
             .protection_status = ProtectionStatus::new(0b101);
         bench.app.fnirsi_snapshot.as_mut().unwrap().protection = ProtectionState::new(2);
         assert_eq!(
-            bench.app.supply_data(SupplyKind::Hanmatek).unwrap().trips,
+            bench.app.supply_data(kind_of(HM)).unwrap().trips,
             ["OVP", "OPP"]
         );
-        assert_eq!(
-            bench.app.supply_data(SupplyKind::Fnirsi).unwrap().trips,
-            ["OCP"]
-        );
+        assert_eq!(bench.app.supply_data(kind_of(IPS)).unwrap().trips, ["OCP"]);
 
-        let mixed = Bench::supply_mixed(SupplyKind::Hanmatek, [1440.0, 900.0]);
-        for kind in SupplyKind::ALL {
-            assert_eq!(mixed.app.supply_data(kind), None);
-            assert!(!mixed.app.supply_live(kind));
+        let mixed = Bench::supply_mixed(HM, [1440.0, 900.0]);
+        for id in supply_ids() {
+            assert_eq!(mixed.app.supply_data(kind_of(id)), None, "{id}");
+            assert!(!mixed.app.supply_live(kind_of(id)), "{id}");
         }
         // A snapshot alone is not live.
-        let mut stale = Bench::supply(SupplyKind::Fnirsi, [1440.0, 900.0], &[]);
+        let mut stale = Bench::supply(IPS, [1440.0, 900.0], &[]);
         stale.app.fnirsi_connection = ConnectionState::Disconnected;
-        assert!(stale.app.supply_data(SupplyKind::Fnirsi).is_some());
-        assert!(!stale.app.supply_live(SupplyKind::Fnirsi));
+        assert!(stale.app.supply_data(kind_of(IPS)).is_some());
+        assert!(!stale.app.supply_live(kind_of(IPS)));
     }
 
     #[test]
     fn a_supply_is_live_only_with_a_snapshot_of_this_connection() {
         // The worker reports "Connected" and then the first snapshot; a frame can fall between them.
-        let mut bench = Bench::supply(SupplyKind::Hanmatek, [1440.0, 900.0], &[]);
-        assert!(
-            bench.app.supply_live(SupplyKind::Hanmatek)
-                && bench.app.supply_live(SupplyKind::Fnirsi)
-        );
-        let connected = || ConnectionState::Connected;
+        for id in supply_ids() {
+            let other = supply_ids().into_iter().find(|other| *other != id).unwrap();
+            let live = |bench: &Bench, id: &str| bench.app.supply_live(kind_of(id));
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            assert!(live(&bench, id) && live(&bench, other), "{id}");
 
-        let snapshot = bench.app.hanmatek_snapshot.clone().unwrap();
-        bench
-            .hanmatek_events
-            .send(HanmatekEvent::ConnectionStateChanged(connected()))
-            .unwrap();
-        bench.frame();
-        assert!(!bench.app.supply_live(SupplyKind::Hanmatek));
-        assert!(bench.app.supply_data(SupplyKind::Hanmatek).is_some()); // the old values are still there
-        assert!(bench.app.supply_live(SupplyKind::Fnirsi));
-        bench
-            .hanmatek_events
-            .send(HanmatekEvent::SnapshotUpdated(snapshot))
-            .unwrap();
-        bench.frame();
-        assert!(bench.app.supply_live(SupplyKind::Hanmatek));
+            bench.deliver_connection(id, ConnectionState::Connected);
+            bench.frame();
+            assert!(!live(&bench, id), "{id}");
+            // The old values are still there.
+            assert!(bench.app.supply_data(kind_of(id)).is_some(), "{id}");
+            assert!(live(&bench, other), "{id}");
+            bench.deliver_same_data(id);
+            bench.frame();
+            assert!(live(&bench, id), "{id}");
 
-        let snapshot = bench.app.fnirsi_snapshot.clone().unwrap();
-        bench
-            .fnirsi_events
-            .send(FnirsiEvent::ConnectionStateChanged(connected()))
-            .unwrap();
-        bench.frame();
-        assert!(!bench.app.supply_live(SupplyKind::Fnirsi));
-        // Both in one frame, as the worker sends them: live at once.
-        bench
-            .fnirsi_events
-            .send(FnirsiEvent::ConnectionStateChanged(connected()))
-            .unwrap();
-        bench
-            .fnirsi_events
-            .send(FnirsiEvent::SnapshotUpdated(snapshot))
-            .unwrap();
-        bench.frame();
-        assert!(bench.app.supply_live(SupplyKind::Fnirsi));
+            bench.deliver_connection(id, ConnectionState::Connected);
+            bench.frame();
+            assert!(!live(&bench, id), "{id}");
+            // Both in one frame, as the worker sends them: live at once.
+            bench.deliver_connection(id, ConnectionState::Connected);
+            bench.deliver_same_data(id);
+            bench.frame();
+            assert!(live(&bench, id), "{id}");
+        }
     }
 
     #[test]
@@ -577,8 +556,8 @@ mod tests {
 
     #[test]
     fn a_snapshot_adds_one_entry_and_connecting_starts_the_history_again() {
-        let mut bench = Bench::supply(SupplyKind::Hanmatek, [1440.0, 900.0], &[]);
-        let kind = SupplyKind::Hanmatek;
+        let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
+        let kind = kind_of(HM);
         assert_eq!(bench.app.supply_history(kind).len(), 1800);
         let mut snapshot = bench.app.hanmatek_snapshot.clone().unwrap();
         // Two snapshots read in one frame (a readback right after a poll): one entry, the newest.
@@ -590,7 +569,7 @@ mod tests {
         snapshot.voltage_display = 9.0;
         bench
             .hanmatek_events
-            .send(HanmatekEvent::SnapshotUpdated(snapshot.clone()))
+            .send(HanmatekEvent::SnapshotUpdated(snapshot))
             .unwrap();
         bench.frame();
         let now = bench.ctx().input(|input| input.time);
@@ -601,36 +580,33 @@ mod tests {
         bench.frame();
         assert_eq!(bench.app.supply_history(kind).len(), 1801);
         // The other supply's history is its own.
-        assert_eq!(bench.app.supply_history(SupplyKind::Fnirsi).len(), 1800);
+        assert_eq!(bench.app.supply_history(kind_of(IPS)).len(), 1800);
 
-        let connected = HanmatekEvent::ConnectionStateChanged(ConnectionState::Connected);
-        bench.hanmatek_events.send(connected).unwrap();
-        bench
-            .hanmatek_events
-            .send(HanmatekEvent::SnapshotUpdated(snapshot))
-            .unwrap();
+        bench.deliver_connection(HM, ConnectionState::Connected);
+        bench.deliver_same_data(HM);
         bench.frame();
         assert_eq!(bench.app.supply_history(kind).len(), 1);
 
         // The same path for the IPS3608.
-        let snapshot = bench.app.fnirsi_snapshot.clone().unwrap();
-        bench
-            .fnirsi_events
-            .send(FnirsiEvent::SnapshotUpdated(snapshot))
-            .unwrap();
+        bench.deliver_same_data(IPS);
         bench.frame();
-        assert_eq!(bench.app.supply_history(SupplyKind::Fnirsi).len(), 1801);
+        assert_eq!(bench.app.supply_history(kind_of(IPS)).len(), 1801);
     }
 
     #[test]
     fn every_action_sends_its_command_to_its_supply_only() {
         use SupplyAction::*;
-        for kind in SupplyKind::ALL {
-            let other = SupplyKind::ALL[1 - kind.index()];
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            let (set_v, set_a) = match kind {
-                SupplyKind::Hanmatek => ("12.0", "2.0"),
-                SupplyKind::Fnirsi => ("5.0", "1.2"),
+        for id in REAL_SUPPLIES {
+            let other = REAL_SUPPLIES
+                .into_iter()
+                .find(|other| *other != id)
+                .unwrap();
+            let kind = kind_of(id);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            let (set_v, set_a) = match id {
+                HM => ("12.0", "2.0"),
+                IPS => ("5.0", "1.2"),
+                _ => unreachable!("{id}"),
             };
             let store =
                 format!("SavePreset(3, MemoryPreset {{ voltage: {set_v}, current: {set_a} }})");
@@ -649,26 +625,26 @@ mod tests {
             ];
             for (action, expected) in cases {
                 bench.app.supply_act(kind, action);
-                assert_eq!(bench.sent_to(kind), [expected], "{kind:?} {action:?}");
+                assert_eq!(bench.sent_to(id), [expected], "{id} {action:?}");
             }
             bench.app.supply_act(kind, Connect);
-            let sent = bench.sent_to(kind);
+            let sent = bench.sent_to(id);
             assert!(
                 sent.len() == 1 && sent[0].starts_with("Connect("),
                 "{sent:?}"
             );
             bench.app.supply_act(kind, Buzzer(false));
-            let buzzer: &[&str] = if kind == SupplyKind::Hanmatek {
-                &["SetBuzzer(false)"]
-            } else {
-                &[]
+            let buzzer: &[&str] = match id {
+                HM => &["SetBuzzer(false)"],
+                IPS => &[],
+                _ => unreachable!("{id}"),
             };
-            assert_eq!(bench.sent_to(kind), buzzer);
+            assert_eq!(bench.sent_to(id), buzzer);
             // Never a value the drivers would reject, and never the other supply.
             for bad in [f64::NAN, f64::INFINITY, -1.0, -0.0] {
                 bench.app.supply_act(kind, Set(SupplyField::Voltage, bad));
             }
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
+            assert_eq!(bench.sent_to(id), Vec::<String>::new());
             assert_eq!(bench.sent_to(other), Vec::<String>::new());
         }
     }

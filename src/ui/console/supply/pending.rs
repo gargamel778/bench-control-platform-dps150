@@ -77,16 +77,17 @@ pub fn check(pending: Pending, reported: f64, now: f64, spec: &FieldSpec) -> Out
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::supplies::{SupplyField, SupplyKind, supply_limits};
+    use crate::app::supplies::{SupplyField, supply_limits};
     use crate::ui::console::supply::values::field_spec;
+    use crate::ui::console::testing::{HM, kind_of};
 
     #[test]
     fn a_step_is_pending_a_step_back_is_not_and_a_sent_value_waits_3_s() {
         use StepSize::Normal;
         let v = field_spec(
-            SupplyKind::Hanmatek,
+            kind_of(HM),
             SupplyField::Voltage,
-            supply_limits(SupplyKind::Hanmatek, None),
+            supply_limits(kind_of(HM), None),
         );
         assert_eq!(shown(None, 12.0), (12.0, false));
 

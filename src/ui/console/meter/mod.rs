@@ -151,13 +151,12 @@ pub(crate) fn clear_click(app: &mut BenchControlApp) {
 mod tests {
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::supplies::SupplyKind;
     use crate::core::types::AppTab;
     use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::ui::console::controls;
     use crate::ui::console::testing::{
-        Bench, Driver, FRAME_DT, SIZES, TempDir, focused, meter_benches, tab,
+        Bench, Driver, FRAME_DT, SIZES, TempDir, focused, meter_benches, supply_ids, tab,
     };
     use eframe::egui::{Event, Key, Modifiers, Pos2, Rect, vec2};
 
@@ -377,9 +376,9 @@ mod tests {
             Vec::<RigolCommand>::new(),
             "{what}: the scope"
         );
-        for kind in SupplyKind::ALL {
-            let sent = bench.sent_to(kind);
-            assert_eq!(sent, Vec::<String>::new(), "{what}: {}", kind.name());
+        for id in supply_ids() {
+            let sent = bench.sent_to(id);
+            assert_eq!(sent, Vec::<String>::new(), "{what}: {id}");
         }
     }
 

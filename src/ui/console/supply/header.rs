@@ -225,13 +225,13 @@ mod tests {
     use super::*;
     use crate::app::capture::DemoState;
     use crate::ui::console::supply::tests::warnings;
-    use crate::ui::console::testing::{Bench, Driver, assert_region_fits, supply_benches};
+    use crate::ui::console::testing::{
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, kind_of, supply_benches,
+        supply_ids,
+    };
 
-    const HM: SupplyKind = SupplyKind::Hanmatek;
-    const IPS: SupplyKind = SupplyKind::Fnirsi;
-
-    fn model_of(kind: SupplyKind, states: &[DemoState]) -> HeaderModel {
-        model(&Bench::supply(kind, [1440.0, 900.0], states).app, kind)
+    fn model_of(id: &str, states: &[DemoState]) -> HeaderModel {
+        model(&Bench::supply(id, [1440.0, 900.0], states).app, kind_of(id))
     }
 
     fn chip(text: &str, kind: ChipKind) -> Option<Chip> {
@@ -239,13 +239,6 @@ mod tests {
             text: text.into(),
             kind,
         })
-    }
-
-    fn set_connection(bench: &mut Bench, kind: SupplyKind, state: ConnectionState) {
-        match kind {
-            SupplyKind::Hanmatek => bench.app.hanmatek_connection = state,
-            SupplyKind::Fnirsi => bench.app.fnirsi_connection = state,
-        }
     }
 
     #[test]
@@ -283,18 +276,18 @@ mod tests {
 
     #[test]
     fn a_supply_that_is_not_connected_has_no_chips_and_offers_connect() {
-        for kind in SupplyKind::ALL {
-            let off = model_of(kind, &[DemoState::SupplyOff]);
-            assert_eq!(off.state, "Not connected", "{kind:?}");
-            assert_eq!(off.dot, Dot::Off, "{kind:?}");
-            assert_eq!((off.mode, off.protection), (None, None), "{kind:?}");
-            assert!(!off.refresh_enabled, "{kind:?}");
-            assert_eq!(off.connect_label, "Connect", "{kind:?}");
-            assert!(off.connect_enabled, "{kind:?}");
+        for id in supply_ids() {
+            let off = model_of(id, &[DemoState::SupplyOff]);
+            assert_eq!(off.state, "Not connected", "{id}");
+            assert_eq!(off.dot, Dot::Off, "{id}");
+            assert_eq!((off.mode, off.protection), (None, None), "{id}");
+            assert!(!off.refresh_enabled, "{id}");
+            assert_eq!(off.connect_label, "Connect", "{id}");
+            assert!(off.connect_enabled, "{id}");
         }
 
         let mixed = Bench::supply_mixed(IPS, [1440.0, 900.0]);
-        let failed = model(&mixed.app, IPS);
+        let failed = model(&mixed.app, kind_of(IPS));
         assert_eq!(failed.state, "Error");
         assert_eq!(failed.dot, Dot::Error);
         let ConnectionState::Error(error) = &mixed.app.fnirsi_connection else {
@@ -304,82 +297,74 @@ mod tests {
         assert_eq!(failed.sub, "FNIRSI");
         assert!(failed.connect_enabled);
 
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            set_connection(&mut bench, kind, ConnectionState::Connecting);
-            let connecting = model(&bench.app, kind);
-            assert_eq!(connecting.state, "Connecting...", "{kind:?}");
-            assert_eq!(connecting.connect_label, "Connect", "{kind:?}");
-            assert!(!connecting.connect_enabled, "{kind:?}");
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.deliver_connection(id, ConnectionState::Connecting);
+            bench.frame();
+            let connecting = model(&bench.app, kind_of(id));
+            assert_eq!(connecting.state, "Connecting...", "{id}");
+            assert_eq!(connecting.connect_label, "Connect", "{id}");
+            assert!(!connecting.connect_enabled, "{id}");
         }
     }
 
     #[test]
     fn connected_with_only_the_snapshot_of_the_previous_connection_shows_no_chips() {
-        use crate::devices::fnirsi::runtime::FnirsiEvent;
-        use crate::devices::hanmatek::runtime::HanmatekEvent;
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             // The worker announces a connection and no snapshot follows (deviation 31).
-            let connected = ConnectionState::Connected;
-            match kind {
-                SupplyKind::Hanmatek => bench
-                    .hanmatek_events
-                    .send(HanmatekEvent::ConnectionStateChanged(connected))
-                    .unwrap(),
-                SupplyKind::Fnirsi => bench
-                    .fnirsi_events
-                    .send(FnirsiEvent::ConnectionStateChanged(connected))
-                    .unwrap(),
-            }
+            bench.deliver_connection(id, ConnectionState::Connected);
             bench.frames(2);
-            assert!(bench.app.supply_data(kind).is_some(), "{kind:?}");
-            assert!(!bench.app.supply_live(kind), "{kind:?}");
+            let kind = kind_of(id);
+            assert!(bench.app.supply_data(kind).is_some(), "{id}");
+            assert!(!bench.app.supply_live(kind), "{id}");
             let header = model(&bench.app, kind);
-            assert_eq!(header.state, "Connected", "{kind:?}");
-            assert_eq!((header.mode, header.protection), (None, None), "{kind:?}");
-            assert!(!bench.shown("supply.header.mode"), "{kind:?}");
-            assert!(!bench.shown("supply.header.protection"), "{kind:?}");
+            assert_eq!(header.state, "Connected", "{id}");
+            assert_eq!((header.mode, header.protection), (None, None), "{id}");
+            assert!(!bench.shown("supply.header.mode"), "{id}");
+            assert!(!bench.shown("supply.header.protection"), "{id}");
         }
     }
 
     #[test]
     fn the_header_buttons_send_what_the_table_says() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+        for id in REAL_SUPPLIES {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click("supply.refresh");
-            assert_eq!(bench.sent_to(kind), ["RefreshNow"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["RefreshNow"], "{id}");
             bench.click("supply.connect");
-            assert_eq!(bench.sent_to(kind), ["Disconnect"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["Disconnect"], "{id}");
 
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[DemoState::SupplyOff]);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[DemoState::SupplyOff]);
             bench.click("supply.connect");
-            let sent = bench.sent_to(kind);
+            let sent = bench.sent_to(id);
             assert!(
                 sent.len() == 1 && sent[0].starts_with("Connect("),
-                "{kind:?}: {sent:?}"
+                "{id}: {sent:?}"
             );
             bench.click("supply.refresh");
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
 
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            set_connection(&mut bench, kind, ConnectionState::Connecting);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.deliver_connection(id, ConnectionState::Connecting);
             bench.frame();
             bench.click("supply.connect");
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
 
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[DemoState::SupplyOff]);
-            match kind {
-                SupplyKind::Hanmatek => bench.app.settings.hanmatek_port = String::new(),
-                SupplyKind::Fnirsi => bench.app.settings.fnirsi_port = String::new(),
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[DemoState::SupplyOff]);
+            match id {
+                HM => bench.app.settings.hanmatek_port = String::new(),
+                IPS => bench.app.settings.fnirsi_port = String::new(),
+                _ => unreachable!("{id}"),
             }
             bench.click("supply.connect");
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?}");
-            let expected = match kind {
-                SupplyKind::Hanmatek => "Choose a Hanmatek serial port first.",
-                SupplyKind::Fnirsi => "Choose an IPS3608 serial port first.",
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
+            let expected = match id {
+                HM => "Choose a Hanmatek serial port first.",
+                IPS => "Choose an IPS3608 serial port first.",
+                _ => unreachable!("{id}"),
             };
-            assert_eq!(warnings(&bench), [expected], "{kind:?}");
+            assert_eq!(warnings(&bench), [expected], "{id}");
         }
     }
 
@@ -416,9 +401,9 @@ mod tests {
                 );
             }
         }
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply_mixed(kind, [1200.0, 740.0]);
-            let what = format!("{} mixed", kind.name());
+        for id in supply_ids() {
+            let mut bench = Bench::supply_mixed(id, [1200.0, 740.0]);
+            let what = format!("{id} mixed");
             assert_region_fits(&mut bench, region, &names, &what);
             let right = last_item_right(&bench);
             assert!(right < bench.rect("supply.refresh").left(), "{what}");

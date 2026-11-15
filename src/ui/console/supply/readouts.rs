@@ -535,13 +535,13 @@ mod tests {
     use super::*;
     use crate::app::capture::DemoState;
     use crate::ui::console::supply::layout;
-    use crate::ui::console::testing::{Bench, Driver, assert_region_fits, supply_benches};
+    use crate::ui::console::testing::{
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, kind_of, supply_benches,
+        supply_ids,
+    };
 
-    const HM: SupplyKind = SupplyKind::Hanmatek;
-    const IPS: SupplyKind = SupplyKind::Fnirsi;
-
-    fn model_of(kind: SupplyKind, states: &[DemoState]) -> ReadoutsModel {
-        model(&Bench::supply(kind, [1440.0, 900.0], states).app, kind)
+    fn model_of(id: &str, states: &[DemoState]) -> ReadoutsModel {
+        model(&Bench::supply(id, [1440.0, 900.0], states).app, kind_of(id))
     }
 
     fn digits(model: &ReadoutsModel) -> [&str; 3] {
@@ -601,43 +601,40 @@ mod tests {
 
     #[test]
     fn a_supply_that_is_not_connected_shows_its_last_values_dimmed_and_no_green() {
-        for kind in SupplyKind::ALL {
-            let demo = model_of(kind, &[]);
-            let off = model_of(kind, &[DemoState::SupplyOff]);
-            assert_eq!(digits(&off), digits(&demo), "{kind:?}");
-            assert!(
-                off.voltage.dim && off.current.dim && off.power.dim,
-                "{kind:?}"
-            );
+        for id in REAL_SUPPLIES {
+            let demo = model_of(id, &[]);
+            let off = model_of(id, &[DemoState::SupplyOff]);
+            assert_eq!(digits(&off), digits(&demo), "{id}");
+            assert!(off.voltage.dim && off.current.dim && off.power.dim, "{id}");
             // The bars are dimmed with the digits: the tick as the digits, the fill below it.
             let p = palette();
             for readout in [&off.voltage, &off.current, &off.power] {
-                assert_eq!(bar_colors(readout), (p.bg4, p.text3), "{kind:?}");
+                assert_eq!(bar_colors(readout), (p.bg4, p.text3), "{id}");
             }
-            assert_eq!(bar_colors(&demo.voltage), (p.text2, p.text), "{kind:?}");
-            assert_eq!(off.output, "ON", "{kind:?}");
-            assert!(!off.output_lit, "{kind:?}");
-            assert_eq!(off.caption, "not connected", "{kind:?}");
-            if kind == IPS {
+            assert_eq!(bar_colors(&demo.voltage), (p.text2, p.text), "{id}");
+            assert_eq!(off.output, "ON", "{id}");
+            assert!(!off.output_lit, "{id}");
+            assert_eq!(off.caption, "not connected", "{id}");
+            if id == IPS {
                 assert_eq!(off.voltage.lamp, Some(("CV", false)));
                 assert_eq!(off.current.lamp, Some(("CC", false)));
                 assert!(!off.current.amber);
             }
 
-            let mixed = Bench::supply_mixed(kind, [1440.0, 900.0]);
-            let none = model(&mixed.app, kind);
-            assert_eq!(digits(&none), ["--", "--", "--"], "{kind:?}");
+            let mixed = Bench::supply_mixed(id, [1440.0, 900.0]);
+            let none = model(&mixed.app, kind_of(id));
+            assert_eq!(digits(&none), ["--", "--", "--"], "{id}");
             for readout in [&none.voltage, &none.current, &none.power] {
-                assert_eq!(readout.scale, "", "{kind:?}");
-                assert_eq!(readout.tick, None, "{kind:?}");
-                assert_eq!(readout.fill, 0.0, "{kind:?}");
+                assert_eq!(readout.scale, "", "{id}");
+                assert_eq!(readout.tick, None, "{id}");
+                assert_eq!(readout.fill, 0.0, "{id}");
             }
-            assert_eq!(none.output, "--", "{kind:?}");
+            assert_eq!(none.output, "--", "{id}");
         }
 
         let mut bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
         bench.report_output(IPS, false);
-        let switched_off = model(&bench.app, IPS);
+        let switched_off = model(&bench.app, kind_of(IPS));
         assert_eq!(switched_off.voltage.lamp, Some(("CV", false)));
         assert_eq!(switched_off.current.lamp, Some(("CC", false)));
         assert!(!switched_off.current.amber);
@@ -646,19 +643,20 @@ mod tests {
     }
 
     /// Readings a supply should not be able to report.
-    fn garbage(bench: &mut Bench, kind: SupplyKind) {
-        match kind {
-            SupplyKind::Hanmatek => {
+    fn garbage(bench: &mut Bench, id: &str) {
+        match id {
+            HM => {
                 let hm = bench.app.hanmatek_snapshot.as_mut().unwrap();
                 hm.voltage_display = 655.35;
                 hm.power_display = 123_456.79;
             }
-            SupplyKind::Fnirsi => {
+            IPS => {
                 let ips = bench.app.fnirsi_snapshot.as_mut().unwrap();
                 ips.current_output = -0.002;
                 ips.voltage_output = f32::NAN;
                 ips.power_output = f32::INFINITY;
             }
+            _ => unreachable!("{id}"),
         }
     }
 
@@ -666,28 +664,28 @@ mod tests {
     fn a_reading_beyond_its_slot_shrinks_and_garbage_shows_dashes() {
         let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
         garbage(&mut bench, HM);
-        let hm = model(&bench.app, HM);
+        let hm = model(&bench.app, kind_of(HM));
         assert_eq!(hm.voltage.digits, "655.35");
         assert_eq!(hm.power.digits.chars().count(), 10, "{}", hm.power.digits);
         assert_eq!(hm.power.slot_chars, 7);
 
         let mut bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
         garbage(&mut bench, IPS);
-        let ips = model(&bench.app, IPS);
+        let ips = model(&bench.app, kind_of(IPS));
         assert_eq!(ips.current.digits, "-0.002");
         assert_eq!(ips.voltage.digits, "--");
         assert_eq!(ips.power.digits, "--");
 
-        for kind in SupplyKind::ALL {
+        for id in REAL_SUPPLIES {
             for size in [[1200.0, 740.0], [1440.0, 900.0]] {
                 for scale in [1.0, 2.0] {
-                    let mut bench = Bench::supply_at(kind, size, &[], scale);
-                    garbage(&mut bench, kind);
+                    let mut bench = Bench::supply_at(id, size, &[], scale);
+                    garbage(&mut bench, id);
                     bench.frame();
                     assert_eq!(
                         bench.clipped(),
                         Vec::<String>::new(),
-                        "{kind:?} {size:?} scale {scale}"
+                        "{id} {size:?} scale {scale}"
                     );
                 }
             }
@@ -710,8 +708,8 @@ mod tests {
         assert_eq!(output_click(false, Some(9.8), 10.0), None);
     }
 
-    fn switched_on(bench: &Bench, kind: SupplyKind) -> Option<f64> {
-        bench.app.console.supplies[kind.index()].switched_on
+    fn switched_on(bench: &Bench, id: &str) -> Option<f64> {
+        bench.app.console.supplies[kind_of(id).index()].switched_on
     }
 
     fn now(bench: &Bench) -> f64 {
@@ -720,31 +718,31 @@ mod tests {
 
     #[test]
     fn a_click_on_output_sends_the_opposite_of_what_the_supply_reports() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click("supply.output");
-            assert_eq!(bench.sent_to(kind), ["SetOutput(false)"], "{kind:?}");
-            assert_eq!(switched_on(&bench, kind), None, "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id}");
+            assert_eq!(switched_on(&bench, id), None, "{id}");
 
-            bench.report_output(kind, false);
+            bench.report_output(id, false);
             bench.wait(1.0);
             bench.click("supply.output");
-            assert_eq!(bench.sent_to(kind), ["SetOutput(true)"], "{kind:?}");
-            assert_eq!(switched_on(&bench, kind), Some(now(&bench)), "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(true)"], "{id}");
+            assert_eq!(switched_on(&bench, id), Some(now(&bench)), "{id}");
         }
     }
 
     #[test]
     fn two_clicks_before_the_readback_send_the_same_state_twice() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click("supply.output");
             bench.wait(0.6);
             bench.click("supply.output");
             assert_eq!(
-                bench.sent_to(kind),
+                bench.sent_to(id),
                 ["SetOutput(false)", "SetOutput(false)"],
-                "{kind:?}"
+                "{id}"
             );
         }
     }
@@ -763,89 +761,77 @@ mod tests {
 
     #[test]
     fn a_double_click_on_the_switch_counts_once() {
-        for kind in SupplyKind::ALL {
+        for id in supply_ids() {
             // Reported on; the readback arrives between the clicks.
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click("supply.output");
-            bench.report_output(kind, false);
+            bench.report_output(id, false);
             bench.frame();
             click_soon(&mut bench);
-            assert_eq!(bench.sent_to(kind), ["SetOutput(false)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id}");
             click_later(&mut bench);
-            assert_eq!(bench.sent_to(kind), ["SetOutput(true)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(true)"], "{id}");
 
             // Reported off; the readback arrives between the clicks.
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            bench.report_output(kind, false);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, false);
             bench.frame();
             bench.click("supply.output");
-            bench.report_output(kind, true);
+            bench.report_output(id, true);
             bench.frame();
             click_soon(&mut bench);
-            assert_eq!(bench.sent_to(kind), ["SetOutput(true)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(true)"], "{id}");
             click_later(&mut bench);
-            assert_eq!(bench.sent_to(kind), ["SetOutput(false)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id}");
 
             // Two clicks without a readback, from on and from off.
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click("supply.output");
             click_soon(&mut bench);
-            assert_eq!(bench.sent_to(kind), ["SetOutput(false)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id}");
 
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            bench.report_output(kind, false);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, false);
             bench.frame();
             bench.click("supply.output");
             click_soon(&mut bench);
-            assert_eq!(bench.sent_to(kind), ["SetOutput(true)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(true)"], "{id}");
         }
     }
 
     #[test]
     fn an_ignored_click_on_the_switch_counts_as_the_previous_one() {
-        for kind in SupplyKind::ALL {
+        for id in supply_ids() {
             // Reported on, no readback. A click is three frames (0.05 s): "x s after the click
             // before" is a wait of x - 0.05 s and a click.
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click("supply.output");
-            assert_eq!(bench.sent_to(kind), ["SetOutput(false)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id}");
             // 0.2 s after: ignored.
             bench.wait(0.15);
             bench.click("supply.output");
-            assert_eq!(
-                bench.sent_to(kind),
-                Vec::<String>::new(),
-                "{kind:?} at 0.2 s"
-            );
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id} at 0.2 s");
             // 0.4 s after the ignored click, 0.6 s after the first: ignored as well (deviation 27).
             bench.wait(0.35);
             bench.click("supply.output");
-            assert_eq!(
-                bench.sent_to(kind),
-                Vec::<String>::new(),
-                "{kind:?} at 0.6 s"
-            );
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id} at 0.6 s");
             // 0.6 s after that one: sent once more.
             bench.wait(0.55);
             bench.click("supply.output");
-            assert_eq!(
-                bench.sent_to(kind),
-                ["SetOutput(false)"],
-                "{kind:?} at 1.2 s"
-            );
+            assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id} at 1.2 s");
         }
     }
 
     #[test]
     fn the_output_switch_does_nothing_while_the_supply_is_not_live() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[DemoState::SupplyOff]);
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[DemoState::SupplyOff]);
             bench.click("supply.output");
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?} off");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id} off");
 
-            let mut bench = Bench::supply_mixed(kind, [1440.0, 900.0]);
+            let mut bench = Bench::supply_mixed(id, [1440.0, 900.0]);
             bench.click("supply.output");
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?} mixed");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id} mixed");
         }
     }
 
