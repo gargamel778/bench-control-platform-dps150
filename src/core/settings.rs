@@ -913,6 +913,47 @@ baud = 38400
     }
 
     #[test]
+    fn a_file_with_an_unlock_loads_in_a_build_of_today() {
+        use super::frozen::{SettingsAt20a0397, TabAt20a0397};
+        let unlock = "\n[devices.acme-ps3005]\nunlocked = \"profile 0123456789abcdef\"\n";
+        let file = format!("{FLAT}{HM_TABLE}{unlock}");
+        // This build reads the unlock into the supply's table and writes it back as it is.
+        let (settings, warnings) = read_settings(&file).unwrap();
+        assert_eq!(warnings, Vec::<String>::new());
+        let table = &settings.devices["acme-ps3005"];
+        let mark = table["unlocked"].as_str();
+        assert_eq!(mark, Some("profile 0123456789abcdef"));
+        let written = serialize_settings(&settings).unwrap();
+        assert!(written.contains(unlock), "{written}");
+        // A build of `20a0397` loads both files with the values of the flat keys.
+        let slot = |channel, kind| MeasurementSlotConfig { channel, kind };
+        let expected = SettingsAt20a0397 {
+            rigol_host: "192.0.2.10".to_string(),
+            rigol_port: 5025,
+            rigol_timeout_ms: 2800,
+            rigol_measurement_slots: vec![
+                slot(1, MeasurementKind::Frequency),
+                slot(2, MeasurementKind::Vpp),
+                slot(3, MeasurementKind::DutyCycle),
+                slot(4, MeasurementKind::RiseTime),
+            ],
+            rigol_waveform_rate_hz: 8,
+            hanmatek_port: "/dev/cu.usbserial-77".to_string(),
+            hanmatek_baud: 19_200,
+            hanmatek_slave: 7,
+            hanmatek_timeout_ms: 650,
+            fnirsi_port: "/dev/cu.usbmodem99".to_string(),
+            fnirsi_timeout_ms: 1500,
+            selected_tab: TabAt20a0397::Fnirsi,
+            export_dir: Some("/tmp/exports".into()),
+        };
+        for text in [file.as_str(), written.as_str()] {
+            let old: SettingsAt20a0397 = toml::from_str(text).unwrap();
+            assert_eq!(old, expected, "{text}");
+        }
+    }
+
+    #[test]
     fn a_well_formed_file_loads_without_a_warning() {
         let file = format!("{FLAT}{HM_TABLE}");
         assert_eq!(read_settings(&file), Ok((of_the_file(), Vec::new())));

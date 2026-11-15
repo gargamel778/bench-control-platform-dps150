@@ -516,18 +516,46 @@ impl BenchControlApp {
             .any(|instrument| instrument.output_live())
     }
 
-    /// Switch off the output of every connected supply that has it on.
+    /// The names of the instruments "All outputs off" would skip now: those in readings only
+    /// whose output is live.
+    pub(crate) fn outputs_off_skips(&self) -> Vec<&'static str> {
+        let skipped = self
+            .instruments
+            .iter()
+            .filter(|instrument| instrument.output_live() && instrument.readings_only());
+        skipped.map(|instrument| instrument.entry().name).collect()
+    }
+
+    /// Switch off the output of every connected supply that has it on; one that refuses is
+    /// skipped and named in the log line, never silently.
     pub(crate) fn all_outputs_off(&mut self) {
         let mut switched = false;
+        let mut skipped = Vec::new();
         for instrument in &mut self.instruments {
-            if instrument.output_live() {
-                instrument.switch_output_off();
-                switched = true;
+            if !instrument.output_live() {
+                continue;
+            }
+            match instrument.switch_output_off() {
+                Ok(()) => switched = true,
+                Err(reason) => skipped.push((instrument.entry().name, reason)),
             }
         }
-        if switched {
-            self.record("app", LogLevel::Info, "All outputs off");
-        }
+        let (level, message) = match (switched, skipped.is_empty()) {
+            (false, true) => return,
+            (true, true) => (LogLevel::Info, "All outputs off".to_string()),
+            (true, false) => (
+                LogLevel::Warn,
+                format!("All outputs off; skipped {}", skipped_text(&skipped)),
+            ),
+            (false, false) => (
+                LogLevel::Warn,
+                format!(
+                    "All outputs off switched nothing; skipped {}",
+                    skipped_text(&skipped)
+                ),
+            ),
+        };
+        self.record("app", level, message);
     }
 
     pub(crate) fn rigol_waveform_rate_hz(&self) -> u8 {
@@ -1647,6 +1675,23 @@ pub(crate) fn output_is_live(connection: &ConnectionState, output_enabled: Optio
     connection.is_connected() && output_enabled == Some(true)
 }
 
+/// The instruments "All outputs off" skipped, as `A, B: readings only`: their names in tab
+/// order, grouped by the reason each gave, the groups apart by "; ".
+fn skipped_text(skipped: &[(&str, &str)]) -> String {
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for &(name, reason) in skipped {
+        match groups.iter_mut().find(|(known, _)| *known == reason) {
+            Some((_, names)) => names.push(name),
+            None => groups.push((reason, vec![name])),
+        }
+    }
+    let texts: Vec<String> = groups
+        .iter()
+        .map(|(reason, names)| format!("{}: {reason}", names.join(", ")))
+        .collect();
+    texts.join("; ")
+}
+
 fn timestamp_string() -> String {
     OffsetDateTime::now_local()
         .unwrap_or_else(|_| OffsetDateTime::now_utc())
@@ -1832,6 +1877,85 @@ mod tests {
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
         }
         assert_eq!(bench.app.logs.entries().len(), logged);
+    }
+
+    /// The log lines of `bench` from the `logged`-th on: source and message.
+    fn lines_since(bench: &crate::ui::console::testing::Bench, logged: usize) -> Vec<(&str, &str)> {
+        let entries = bench.app.logs.entries().iter().skip(logged);
+        entries
+            .map(|entry| (entry.source.as_str(), entry.message.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn all_outputs_off_skips_a_locked_supply_and_names_it() {
+        use crate::ui::console::testing::{Bench, Driver, REAL_SUPPLIES, TEST_PROFILE};
+
+        let id = TEST_PROFILE.id;
+        let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
+        for supply in REAL_SUPPLIES.into_iter().chain([id]) {
+            let inst = bench.inst(supply);
+            assert!(
+                inst.live() && inst.data.as_ref().unwrap().output_on,
+                "{supply}"
+            );
+        }
+        assert!(bench.app.any_output_live());
+        let logged = bench.app.logs.entries().len();
+        bench.app.all_outputs_off();
+        for supply in REAL_SUPPLIES {
+            assert_eq!(bench.sent_to(supply), ["SetOutput(false)"], "{supply}");
+        }
+        assert_eq!(bench.sent_to(id), Vec::<String>::new());
+        let line = "All outputs off; skipped PS3005: readings only";
+        assert_eq!(lines_since(&bench, logged), [("app", line)]);
+        // The status bar shows it right after the click.
+        bench.frame();
+        let painted = bench.painted_texts();
+        assert!(painted.iter().any(|text| text == line), "{painted:?}");
+    }
+
+    #[test]
+    fn all_outputs_off_with_only_locked_supplies_switches_nothing_and_says_so() {
+        use crate::ui::console::testing::{Bench, Driver, REAL_SUPPLIES, TEST_PROFILE};
+
+        let id = TEST_PROFILE.id;
+        let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
+        for supply in REAL_SUPPLIES {
+            bench.report_output(supply, false);
+        }
+        // The locked supply's output keeps the button enabled.
+        assert!(bench.app.any_output_live());
+        let logged = bench.app.logs.entries().len();
+        bench.app.all_outputs_off();
+        for supply in REAL_SUPPLIES.into_iter().chain([id]) {
+            assert_eq!(bench.sent_to(supply), Vec::<String>::new(), "{supply}");
+        }
+        let line = "All outputs off switched nothing; skipped PS3005: readings only";
+        assert_eq!(lines_since(&bench, logged), [("app", line)]);
+        bench.frame();
+        let painted = bench.painted_texts();
+        assert!(painted.iter().any(|text| text == line), "{painted:?}");
+    }
+
+    #[test]
+    fn the_button_names_whom_it_would_skip() {
+        use crate::ui::console::testing::{Bench, TEST_PROFILE};
+
+        let id = TEST_PROFILE.id;
+        let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
+        assert_eq!(bench.app.outputs_off_skips(), ["PS3005"]);
+        // With its output off it would not act on it: it skips nobody.
+        bench.report_output(id, false);
+        assert_eq!(bench.app.outputs_off_skips(), Vec::<&str>::new());
+        bench.report_output(id, true);
+        assert_eq!(bench.app.outputs_off_skips(), ["PS3005"]);
+        bench.with_supply(id, |inst, shell| inst.unlock(shell));
+        assert_eq!(bench.app.outputs_off_skips(), Vec::<&str>::new());
+        // The supplies of the list are never skipped.
+        let bench = Bench::scope([1440.0, 900.0], &[]);
+        assert!(bench.app.any_output_live());
+        assert_eq!(bench.app.outputs_off_skips(), Vec::<&str>::new());
     }
 
     #[test]

@@ -5,6 +5,25 @@
 
 - The version is 0.7.0, was 0.6.0.
 
+### Readings only for an experimental supply
+
+- A supply whose device nobody has confirmed on the instrument
+  (`experimental`) starts in readings only: no write leaves the app for it,
+  whatever asks for one (output, set values, memory, buzzer); Refresh, Scan,
+  Connect and Disconnect still go out. It is unlocked only while its
+  settings table holds `unlocked` with the mark of what it runs on now
+  (`profile` and 16 hex digits, or `revision` and a number for a driver); a
+  mark that no longer matches locks it again and stays in the table until
+  the next unlock writes the new one. Its page looks as before; its writing
+  controls send nothing.
+- "All outputs off" skips a supply in readings only, never silently: its
+  hover text names whom it would skip, and its one log line, which the
+  status bar shows, names whom it skipped (`All outputs off; skipped
+  <names>: readings only`, or `All outputs off switched nothing; skipped
+  <names>: readings only` when no other output was on). It stays enabled
+  while such a supply's output is on.
+- No supply of the list is experimental, so nothing changes for them.
+
 ### The HM310T runs from its profile
 
 - The HM310T runs from its profile `profiles/hanmatek-hm310t.toml` through

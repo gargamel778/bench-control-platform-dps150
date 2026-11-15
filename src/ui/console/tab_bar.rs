@@ -11,6 +11,7 @@ use egui_material_icons::icons::{ICON_POWER_SETTINGS_NEW, ICON_RECEIPT_LONG};
 use super::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_MEDIUM, UI_SEMIBOLD, palette};
 use super::widgets::{self, Chip, ChipKind, Dot};
 use crate::app::BenchControlApp;
+use crate::app::instrument::READINGS_ONLY;
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::model::Fnb58Reading;
 use crate::devices::fnb58::recorder::RecordingStatus;
@@ -569,9 +570,10 @@ fn tools(ui: &mut Ui, rect: Rect, app: &mut BenchControlApp) -> Option<Click> {
         .fill(p.bad_bg)
         .stroke(Stroke::new(1.0, p.bad_line))
         .sense(Sense::CLICK);
+        let hover = all_off_hover(&app.outputs_off_skips());
         if ui
             .add_enabled(app.any_output_live(), all_off)
-            .on_hover_text("Switch off the output of every connected supply")
+            .on_hover_text(hover)
             .on_disabled_hover_text("No supply has its output on")
             .clicked()
         {
@@ -579,6 +581,16 @@ fn tools(ui: &mut Ui, rect: Rect, app: &mut BenchControlApp) -> Option<Click> {
         }
     });
     click
+}
+
+/// The hover text of "All outputs off": what it does, and the names of the supplies it would
+/// skip now (`skips`), before the click.
+fn all_off_hover(skips: &[&str]) -> String {
+    let text = "Switch off the output of every connected supply";
+    if skips.is_empty() {
+        return text.to_string();
+    }
+    format!("{text}\nSkips {}: {READINGS_ONLY}", skips.join(", "))
 }
 
 #[cfg(test)]
@@ -1012,6 +1024,47 @@ mod tests {
         let mut bench = Bench::with_extra(&TEST_PSU, [308.0, 200.0], &states);
         bench.frames(3);
         assert_eq!(bench.app.active.len(), MAX_ACTIVE_DEVICES);
+    }
+
+    #[test]
+    fn the_all_off_hover_names_the_skipped_supplies() {
+        use crate::ui::console::testing::{Bench, Driver, TEST_PROFILE};
+
+        let plain = "Switch off the output of every connected supply";
+        let skipping = format!("{plain}\nSkips PS3005: readings only");
+        assert_eq!(all_off_hover(&[]), plain);
+        assert_eq!(
+            all_off_hover(&["PS3005", "PS6010"]),
+            format!("{plain}\nSkips PS3005, PS6010: readings only")
+        );
+
+        // The pointer rests on the button for 2 s: its hover text is painted.
+        let hover = |bench: &mut Bench| {
+            let button = bench.painted_rects().into_iter().find(|(text, rect)| {
+                rect.max.y <= TAB_BAR_HEIGHT && text.ends_with("All outputs off")
+            });
+            let over = button.expect("the button is drawn").1.center();
+            bench.step(vec![egui::Event::PointerMoved(over)], 1.0 / 60.0);
+            for _ in 0..20 {
+                bench.step(vec![], 0.1);
+            }
+            let texts = bench.painted_texts();
+            bench.step(vec![egui::Event::PointerGone], 1.0 / 60.0);
+            bench.frames(2);
+            texts
+        };
+        // A locked supply with its output on.
+        let id = TEST_PROFILE.id;
+        let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
+        assert_eq!(all_off_hover(&bench.app.outputs_off_skips()), skipping);
+        let texts = hover(&mut bench);
+        assert!(texts.contains(&skipping), "{texts:?}");
+        // Unlocked, it is switched off like the others.
+        bench.with_supply(id, |inst, shell| inst.unlock(shell));
+        assert_eq!(all_off_hover(&bench.app.outputs_off_skips()), plain);
+        let texts = hover(&mut bench);
+        assert!(texts.iter().any(|text| text == plain), "{texts:?}");
+        assert!(!texts.contains(&skipping), "{texts:?}");
     }
 
     #[test]

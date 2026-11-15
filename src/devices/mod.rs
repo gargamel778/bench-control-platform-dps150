@@ -22,10 +22,6 @@ pub enum Status {
     /// Its owner tried it on the instrument.
     Verified,
     /// Nobody confirmed it on the instrument.
-    #[allow(
-        dead_code,
-        reason = "no device of the list is experimental; a contributed device starts experimental"
-    )]
     Experimental,
     /// No instrument: it runs in memory.
     Simulated,
@@ -81,14 +77,8 @@ impl SupplyEntry {
         }
     }
 
-    /// What the supply runs on: `revision <n>` of its driver, or the profile's mark.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the unlock of an experimental supply stores the mark it vouches for"
-        )
-    )]
+    /// What the supply runs on: `revision <n>` of its driver, or the profile's mark. The unlock of
+    /// an experimental supply vouches for it.
     pub fn mark(&self) -> String {
         match self.source {
             Source::Driver { revision, .. } => format!("revision {revision}"),
@@ -166,7 +156,7 @@ pub struct DeviceEntry {
         expect(dead_code, reason = "nothing shows the transport yet")
     )]
     pub transport: &'static str,
-    #[cfg_attr(not(test), expect(dead_code, reason = "nothing shows the status yet"))]
+    /// An experimental supply starts in readings only.
     pub status: Status,
     /// `None` for a device that came with the list or after it.
     pub legacy: Option<Legacy>,

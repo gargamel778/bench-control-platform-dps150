@@ -17,7 +17,7 @@ use eframe::egui::{
 
 use crate::app::capture::{DemoState, DemoVariant};
 use crate::app::instrument::Shell;
-use crate::app::supply::SupplyInstrument;
+use crate::app::supply::{Control, SupplyInstrument};
 use crate::app::{BenchControlApp, DevOptions, starter_devices};
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
@@ -665,7 +665,8 @@ impl Bench {
     }
 
     /// The new interface on the page of the supply `id`, all instruments connected, at scale 1:
-    /// the starter devices and `id`, last if the starter list does not have it. Panics "unknown
+    /// the starter devices and `id`, last if the starter list does not have it. A locked supply
+    /// starts unlocked, so that the tests of every supply reach its controls. Panics "unknown
     /// supply <id>" for an id that names no supply.
     pub fn supply(id: &str, size: [f32; 2], states: &[DemoState]) -> Self {
         Self::supply_at(id, size, states, 1.0)
@@ -675,30 +676,31 @@ impl Bench {
     pub fn supply_at(id: &str, size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
         let connected = DemoVariant::Connected;
         let tab = supply_tab(id);
-        Self::open_with(size, states, scale, tab, connected, starter_and(id))
+        Self::open_with(size, states, scale, tab, connected, starter_and(id), true)
     }
 
     /// `DemoVariant::Mixed`: HM310T disconnected without data, IPS3608 failed to connect.
     pub fn supply_mixed(id: &str, size: [f32; 2]) -> Self {
         let mixed = DemoVariant::Mixed;
         let tab = supply_tab(id);
-        Self::open_with(size, &[], 1.0, tab, mixed, starter_and(id))
+        Self::open_with(size, &[], 1.0, tab, mixed, starter_and(id), true)
     }
 
     /// Exactly the devices `ids`, in that order (`BCP_DEVICES`), all connected, on the page
-    /// `tab`, at scale 1. Only the active devices get a probe: an inactive scope or meter keeps
-    /// its idle handle. Panics "unknown device <id>" for an id the list does not have.
+    /// `tab`, at scale 1, each supply locked or not as the app made it. Only the active devices
+    /// get a probe: an inactive scope or meter keeps its idle handle. Panics "unknown device
+    /// <id>" for an id the list does not have.
     pub fn with_devices(ids: &[&str], tab: AppTab, size: [f32; 2], states: &[DemoState]) -> Self {
         let devices = ids.iter().map(|id| match find(id) {
             Some(entry) => entry,
             None => panic!("unknown device {id}"),
         });
         let connected = DemoVariant::Connected;
-        Self::open_with(size, states, 1.0, tab, connected, devices.collect())
+        Self::open_with(size, states, 1.0, tab, connected, devices.collect(), false)
     }
 
     /// The starter devices and the supply `entry`, which the list need not have, as its last tab;
-    /// all connected, on the page of `entry`, at scale 1.
+    /// all connected, on the page of `entry`, at scale 1, locked or not as the app made it.
     pub fn with_extra(entry: &'static DeviceEntry, size: [f32; 2], states: &[DemoState]) -> Self {
         Self::with_extra_at(entry, size, states, 1.0)
     }
@@ -714,7 +716,7 @@ impl Bench {
         let tab = AppTab::Device(entry.id);
         let mut devices = starter_devices();
         devices.push(entry);
-        Self::open_with(size, states, scale, tab, connected, devices)
+        Self::open_with(size, states, scale, tab, connected, devices, false)
     }
 
     /// The new interface on the FNB58 page, all instruments connected, at scale 1.
@@ -741,7 +743,7 @@ impl Bench {
         Self::open(size, &[], scale, AppTab::Logs, connected)
     }
 
-    /// `open_with` the starter devices.
+    /// `open_with` the starter devices, none of them unlocked by the bench.
     fn open(
         size: [f32; 2],
         states: &[DemoState],
@@ -749,11 +751,12 @@ impl Bench {
         tab: AppTab,
         variant: DemoVariant,
     ) -> Self {
-        Self::open_with(size, states, scale, tab, variant, starter_devices())
+        Self::open_with(size, states, scale, tab, variant, starter_devices(), false)
     }
 
     /// The app with `devices` active, as `BCP_DEVICES` gives them (an entry need not be in the
-    /// list); each active device gets a probe in place of its handle.
+    /// list); each active device gets a probe in place of its handle. With `unlock`, every locked
+    /// supply starts unlocked, as from settings that hold its unlock: nothing is logged.
     fn open_with(
         size: [f32; 2],
         states: &[DemoState],
@@ -761,6 +764,7 @@ impl Bench {
         tab: AppTab,
         variant: DemoVariant,
         devices: Vec<&'static DeviceEntry>,
+        unlock: bool,
     ) -> Self {
         let ctx = egui::Context::default();
         theme::install_fonts(&ctx);
@@ -787,9 +791,12 @@ impl Bench {
                 }
                 Kind::Supply(_) => {
                     let (handle, commands, events) = SupplyHandle::probe();
-                    match app.supply_mut(entry.id) {
-                        Some(supply) => supply.handle = handle,
-                        None => panic!("{} has no instrument", entry.id),
+                    let Some(supply) = app.supply_mut(entry.id) else {
+                        panic!("{} has no instrument", entry.id);
+                    };
+                    supply.handle = handle;
+                    if unlock && supply.control == Control::Locked {
+                        supply.control = Control::Unlocked;
                     }
                     probes.push((entry.id, Probe::Supply { commands, events }));
                 }
@@ -1423,6 +1430,50 @@ mod tests {
             .collect();
         assert!(!listed.is_empty(), "the list has no supply");
         assert_eq!(supply_ids(), listed);
+    }
+
+    #[test]
+    fn the_supply_benches_unlock_a_locked_supply_and_the_others_leave_it() {
+        use crate::app::capture::DemoVariant;
+        use crate::app::starter_devices;
+        use crate::app::supply::Control;
+
+        // No supply of the list is experimental: the benches of `Bench::supply` open the test
+        // profile the way they open one.
+        let id = TEST_PROFILE.id;
+        let mut devices = starter_devices();
+        devices.push(&TEST_PROFILE);
+        let tab = AppTab::Device(id);
+        let connected = DemoVariant::Connected;
+        let size = [1200.0, 740.0];
+        let bench = Bench::open_with(size, &[], 1.0, tab, connected, devices.clone(), true);
+        assert_eq!(bench.inst(id).control, Control::Unlocked);
+        // Nothing logged: the bench starts as if the settings held the unlock.
+        let unlocked = |bench: &Bench| {
+            let entries = bench.app.logs.entries();
+            entries
+                .iter()
+                .any(|entry| entry.message == "Control unlocked")
+        };
+        assert!(!unlocked(&bench));
+        let bench = Bench::open_with(size, &[], 1.0, tab, connected, devices, false);
+        assert_eq!(bench.inst(id).control, Control::Locked);
+        assert_eq!(
+            Bench::with_extra(&TEST_PROFILE, size, &[]).inst(id).control,
+            Control::Locked
+        );
+        let ids = [HM, IPS];
+        let bench = Bench::with_devices(&ids, AppTab::Device(HM), size, &[]);
+        for id in ids {
+            assert_eq!(bench.inst(id).control, Control::Free, "{id}");
+        }
+        for id in supply_ids() {
+            assert_eq!(
+                Bench::supply(id, size, &[]).inst(id).control,
+                Control::Free,
+                "{id}"
+            );
+        }
     }
 
     #[test]

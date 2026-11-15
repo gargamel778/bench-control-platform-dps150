@@ -6,7 +6,9 @@ The app has fixed pages with nothing to drag or resize. A tab bar shows
 the connection, state and key values of every active instrument (see
 [Active devices](#active-devices)) on every page, offers Connect for an
 instrument that is not connected, and has "All outputs off" for the
-supplies. The status bar shows the latest log entry, and there is a Logs
+supplies; it skips a supply in readings only (see
+[Settings](#settings-and-local-state)) and names it in its hover text and
+its log line. The status bar shows the latest log entry, and there is a Logs
 page: each entry with its time, level, source and message. A supply's
 entries have its device id as the source (`hanmatek-hm310t`,
 `fnirsi-ips3608`), the oscilloscope's `rigol`, the FNB58's `fnb58` and the
@@ -140,6 +142,20 @@ other names, and keys in a supply's table that the app does not use, are kept
 as they are. An older build drops all the tables at its next save, and with
 them every value that no older key holds, such as `slave = 300`, the keys
 the app does not use and the tables with other names.
+
+A supply whose device nobody has confirmed on the instrument
+(`experimental`; no supply of the list is one) starts in readings only: the
+app sends it no write, and "All outputs off" skips it and names it. It is
+unlocked only while its table holds the key `unlocked` with the mark of
+what it runs on now: `profile` and 16 hex digits for a profile, which change
+with any value of the profile but not with its comments, blank lines or key
+order, or `revision` and a number for a driver, for example
+`unlocked = "profile 0123456789abcdef"`. The app writes the key while the
+supply is unlocked. A mark that does not match, because the profile or the
+driver changed, starts the supply in readings only again and stays in the
+table until the next unlock writes the new one. A build of before the key
+keeps it in the table as read; a build of before the tables drops it with
+them.
 
 An entry of `devices` that is not a table, such as
 `devices.fnirsi-ips3608 = 5`, is left out with a warning on the Logs page,

@@ -12,6 +12,9 @@ use crate::core::settings::AppSettings;
 use crate::devices::DeviceEntry;
 use crate::ui::console::tab_bar::{TabAction, TabSummary};
 
+/// Why an instrument in readings only refuses a write.
+pub(crate) const READINGS_ONLY: &str = "readings only";
+
 /// What the shell lends an instrument for one call: the log, the flag that saves the settings,
 /// and what the frame knows.
 pub(crate) struct Shell<'a> {
@@ -66,6 +69,13 @@ pub(crate) trait Instrument: Any {
     fn output_live(&self) -> bool {
         false
     }
-    /// Switches its output off, for "All outputs off".
-    fn switch_output_off(&mut self) {}
+    /// It takes readings only and refuses every write: "All outputs off" skips it.
+    fn readings_only(&self) -> bool {
+        false
+    }
+    /// Switches its output off, for "All outputs off"; `Err` with the reason it refuses
+    /// (`READINGS_ONLY`).
+    fn switch_output_off(&mut self) -> Result<(), &'static str> {
+        Ok(())
+    }
 }

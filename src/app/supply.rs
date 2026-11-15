@@ -1,6 +1,7 @@
 //! A supply of the device list as the shell holds it: the handle of its worker, what the worker
-//! reported, the 15 minutes of its trend, the session state of its page and its connection
-//! settings. The log lines it writes carry its device id as the source.
+//! reported, the 15 minutes of its trend, the session state of its page, its connection
+//! settings and whether the app writes to it. The log lines it writes carry its device id as the
+//! source.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -8,12 +9,12 @@ use std::time::Duration;
 use eframe::egui::Context;
 
 use super::capture::{DemoState, DemoVariant};
-use super::instrument::{Instrument, Shell};
+use super::instrument::{Instrument, READINGS_ONLY, Shell};
 use super::output_is_live;
 use crate::core::logging::LogLevel;
 use crate::core::settings::AppSettings;
 use crate::core::types::ConnectionState;
-use crate::devices::{DeviceEntry, SupplyEntry};
+use crate::devices::{DeviceEntry, Status, SupplyEntry};
 use crate::kinds::supply::demo::SupplyDemo;
 use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, SupplyHandle, Wake};
 use crate::kinds::supply::{
@@ -25,6 +26,21 @@ use crate::ui::console::supply::trend::{TrendMode, TrendWindow};
 use crate::ui::console::supply::values::{self, StepSize, stepped};
 use crate::ui::console::supply::{self, SupplyUi};
 use crate::ui::console::tab_bar::{TabAction, TabSummary, supply_summary};
+
+/// Whether the app writes to a supply. A supply whose device nobody confirmed on the instrument
+/// starts locked: readings only, no write leaves the app for it until the user unlocks it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Control {
+    /// Verified, or running in memory: the app writes to it.
+    Free,
+    /// Experimental: readings only.
+    Locked,
+    /// Experimental, and the user unlocked it for the mark it runs on.
+    Unlocked,
+}
+
+/// The key of a supply's settings table that keeps the user's unlock: the mark it vouched for.
+pub(crate) const UNLOCK_KEY: &str = "unlocked";
 
 pub(crate) struct SupplyInstrument {
     pub(crate) entry: &'static DeviceEntry,
@@ -42,16 +58,25 @@ pub(crate) struct SupplyInstrument {
     pub(crate) ui: SupplyUi,
     /// Its settings: the port and the numbers of `SupplyInfo::connection`.
     pub(crate) values: ConnectionValues,
+    /// Whether the app writes to it; `act` and `switch_output_off` send no write while it is
+    /// locked.
+    pub(crate) control: Control,
 }
 
 impl SupplyInstrument {
     /// The supply `entry` with a worker that calls `wake` with every event; `None`: an idle
-    /// handle, no worker (demo mode). Its values are the defaults until `load_settings`.
+    /// handle, no worker (demo mode). Its values are the defaults and an experimental one is
+    /// locked until `load_settings`.
     pub(crate) fn new(entry: &'static DeviceEntry, wake: Option<Wake>) -> Self {
         let supply = supply_of(entry);
         let handle = match wake {
             Some(wake) => SupplyHandle::spawn(entry.name, supply.info, supply.connector(), wake),
             None => SupplyHandle::idle(),
+        };
+        let control = if entry.status == Status::Experimental {
+            Control::Locked
+        } else {
+            Control::Free
         };
         Self {
             entry,
@@ -63,6 +88,7 @@ impl SupplyInstrument {
             history: VecDeque::new(),
             ui: SupplyUi::default(),
             values: supply.info.defaults(),
+            control,
         }
     }
 
@@ -76,6 +102,33 @@ impl SupplyInstrument {
         self.connection == ConnectionState::Connected && self.fresh
     }
 
+    /// Live and not locked: a write would reach it.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the supply page disables its writing controls with it"
+        )
+    )]
+    pub(crate) fn writable(&self) -> bool {
+        self.live() && self.control != Control::Locked
+    }
+
+    /// The user unlocks a locked supply: the app writes to it from now on, and the next save keeps
+    /// the unlock with the mark of what it runs on. Nothing for a supply that is not locked.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the Unlock button of the supply page calls it")
+    )]
+    pub(crate) fn unlock(&mut self, shell: &mut Shell<'_>) {
+        if self.control != Control::Locked {
+            return;
+        }
+        self.control = Control::Unlocked;
+        shell.record(self.entry.id, LogLevel::Info, "Control unlocked");
+        shell.mark_settings_changed();
+    }
+
     /// The spec of `field` with the limits the supply reports, or the driver's before it did.
     pub(crate) fn spec(&self, field: SupplyField) -> FieldSpec {
         let limits = self
@@ -86,7 +139,7 @@ impl SupplyInstrument {
     }
 
     /// Sends what `action` asks of the supply to its worker; nothing for a field or a slot the
-    /// supply lacks.
+    /// supply lacks, and no write while it is locked.
     pub(crate) fn act(&mut self, shell: &mut Shell<'_>, action: SupplyAction) {
         let info = self.info();
         let lacks_slot = |slot: u8| usize::from(slot) >= info.slots;
@@ -99,8 +152,8 @@ impl SupplyInstrument {
             SupplyAction::Disconnect => SupplyCommand::Disconnect,
             SupplyAction::Refresh => SupplyCommand::Refresh,
             SupplyAction::Output(on) => SupplyCommand::Write(Write::Output(on)),
-            // Never a value the drivers would reject: not finite or sign-negative (`-0.0`
-            // included) as the `f32` they write (deviation 20).
+            // Nothing for a field the supply lacks, and never a value the drivers would reject:
+            // not finite or sign-negative (`-0.0` included) as the `f32` they write.
             SupplyAction::Set(field, value) => {
                 let written = value as f32;
                 if !info.has(field) || !written.is_finite() || written.is_sign_negative() {
@@ -125,6 +178,10 @@ impl SupplyInstrument {
             SupplyAction::Buzzer(on) if info.has_buzzer => SupplyCommand::Write(Write::Buzzer(on)),
             SupplyAction::Buzzer(_) => return,
         };
+        // A supply in readings only gets no write, whoever asks for it.
+        if self.control == Control::Locked && matches!(command, SupplyCommand::Write(_)) {
+            return;
+        }
         self.handle.send(command);
     }
 
@@ -356,7 +413,8 @@ impl Instrument for SupplyInstrument {
     }
 
     /// Each parameter from its table `[devices.<id>]`; one missing or mistyped there from the
-    /// flat key its entry maps it to (`Legacy::keys`), else its default.
+    /// flat key its entry maps it to (`Legacy::keys`), else its default. An experimental supply
+    /// is unlocked if its table's `unlocked` is the mark it runs on now, else locked.
     fn load_settings(&mut self, settings: &AppSettings) {
         let info = self.info();
         let table = settings.devices.get(self.entry.id);
@@ -372,10 +430,21 @@ impl Instrument for SupplyInstrument {
             }
         }
         self.values = values;
+        if self.control != Control::Free {
+            let stored = table.and_then(|table| table.get(UNLOCK_KEY));
+            let stored = stored.and_then(toml::Value::as_str);
+            let mark = supply_of(self.entry).mark();
+            self.control = if stored == Some(mark.as_str()) {
+                Control::Unlocked
+            } else {
+                Control::Locked
+            };
+        }
     }
 
     /// Each parameter into its table `[devices.<id>]`, whose other keys stay, and into the flat
-    /// key its entry maps it to; a value the flat key cannot hold leaves that key as it is.
+    /// key its entry maps it to; a value the flat key cannot hold leaves that key as it is. An
+    /// unlocked supply also writes its mark as `unlocked`; a locked one leaves what is there.
     fn store_settings(&self, settings: &mut AppSettings) {
         for param in self.info().connection {
             let Some(value) = self.stored_value(param) else {
@@ -386,6 +455,11 @@ impl Instrument for SupplyInstrument {
             }
             let table = settings.devices.entry(self.entry.id.to_string());
             table.or_default().insert(param.key.to_string(), value);
+        }
+        if self.control == Control::Unlocked {
+            let mark = toml::Value::String(supply_of(self.entry).mark());
+            let table = settings.devices.entry(self.entry.id.to_string());
+            table.or_default().insert(UNLOCK_KEY.to_string(), mark);
         }
     }
 
@@ -460,8 +534,16 @@ impl Instrument for SupplyInstrument {
         output_is_live(&self.connection, output)
     }
 
-    fn switch_output_off(&mut self) {
+    fn readings_only(&self) -> bool {
+        self.control == Control::Locked
+    }
+
+    fn switch_output_off(&mut self) -> Result<(), &'static str> {
+        if self.readings_only() {
+            return Err(READINGS_ONLY);
+        }
         self.handle.send(SupplyCommand::Write(Write::Output(false)));
+        Ok(())
     }
 }
 
@@ -477,8 +559,8 @@ mod tests {
     use crate::devices::{find, fnirsi};
     use crate::kinds::supply::Regulation;
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PSU, hm_read_with_trips, others,
-        supply_entry, supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PROFILE, TEST_PSU,
+        hm_read_with_trips, others, supply_entry, supply_ids,
     };
 
     /// Hands `action` to the supply `id` of `bench`, as the page does.
@@ -706,6 +788,218 @@ mod tests {
         let ocp = ui.pending[SupplyField::Ocp.index()];
         assert!(matches!(ocp, Some(Pending::Sent { .. })), "{ocp:?}");
         assert_eq!(ui.active, Some(SupplyField::Voltage));
+    }
+
+    /// The log lines of `bench` from the `logged`-th on: source, level and message.
+    fn lines_since(bench: &Bench, logged: usize) -> Vec<(String, LogLevel, String)> {
+        let entries = bench.app.logs.entries().iter().skip(logged);
+        let line = |entry: &crate::core::logging::LogEntry| {
+            (entry.source.clone(), entry.level, entry.message.clone())
+        };
+        entries.map(line).collect()
+    }
+
+    /// The instrument of `entry` with its values and its control loaded from the settings file
+    /// `text`.
+    fn loaded_from(entry: &'static DeviceEntry, text: &str) -> SupplyInstrument {
+        let mut inst = SupplyInstrument::new(entry, None);
+        inst.load_settings(&deserialize_settings(text).unwrap());
+        inst
+    }
+
+    #[test]
+    fn an_experimental_supply_starts_locked_and_the_others_free() {
+        let control = |entry: &'static DeviceEntry| SupplyInstrument::new(entry, None).control;
+        assert_eq!(TEST_PROFILE.status, crate::devices::Status::Experimental);
+        assert_eq!(control(&TEST_PROFILE), Control::Locked);
+        // Every supply of the list is free: the owner's two and the simulated one among them.
+        let ids = supply_ids();
+        for id in [HM, IPS, "sim-psu"] {
+            assert!(ids.contains(&id), "{id} is not in {ids:?}");
+        }
+        for id in ids {
+            assert_eq!(control(find(id).unwrap()), Control::Free, "{id}");
+        }
+        assert_eq!(control(&TEST_PSU), Control::Free);
+        // The settings of a start without an unlock keep it so.
+        let mut inst = SupplyInstrument::new(&TEST_PROFILE, None);
+        inst.load_settings(&AppSettings::default());
+        assert_eq!(inst.control, Control::Locked);
+        // So the app makes them; `with_extra` leaves the control as the app made it.
+        let bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
+        assert_eq!(bench.inst(TEST_PROFILE.id).control, Control::Locked);
+        for id in REAL_SUPPLIES {
+            assert_eq!(bench.inst(id).control, Control::Free, "{id}");
+        }
+    }
+
+    #[test]
+    fn the_unlock_is_kept_with_its_mark() {
+        let id = TEST_PROFILE.id;
+        let mark = supply_of(&TEST_PROFILE).mark();
+        assert!(mark.starts_with("profile "), "{mark}");
+        let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
+        bench.app.settings_dirty = false;
+        let logged = bench.app.logs.entries().len();
+        bench.with_supply(id, |inst, shell| inst.unlock(shell));
+        assert_eq!(bench.inst(id).control, Control::Unlocked);
+        assert!(bench.app.settings_dirty);
+        let unlocked = [(
+            id.to_string(),
+            LogLevel::Info,
+            "Control unlocked".to_string(),
+        )];
+        assert_eq!(lines_since(&bench, logged), unlocked);
+        // A second unlock does nothing.
+        bench.app.settings_dirty = false;
+        bench.with_supply(id, |inst, shell| inst.unlock(shell));
+        assert!(!bench.app.settings_dirty);
+        assert_eq!(lines_since(&bench, logged), unlocked);
+
+        // Stored in its table with the mark, beside a key it does not know.
+        let file = |tables: &str| format!("{FILE_OF_TODAY}\n{tables}");
+        let text = file(&format!("[devices.{id}]\nfoo = 1\n"));
+        let mut settings = deserialize_settings(&text).unwrap();
+        bench.inst(id).store_settings(&mut settings);
+        let table = &settings.devices[id];
+        assert_eq!(table[UNLOCK_KEY].as_str(), Some(mark.as_str()));
+        assert_eq!(table["foo"].as_integer(), Some(1));
+        let written = serialize_settings(&settings).unwrap();
+        assert!(
+            written.contains(&format!("\nunlocked = \"{mark}\"\n")),
+            "{written}"
+        );
+        // Loaded from it: unlocked.
+        assert_eq!(
+            loaded_from(&TEST_PROFILE, &written).control,
+            Control::Unlocked
+        );
+
+        // A mark of another state of its description, of a driver, mistyped or missing: locked.
+        let stale = "\"profile 0000000000000000\"";
+        for value in [stale, "\"revision 1\"", "true", ""] {
+            let line = if value.is_empty() {
+                String::new()
+            } else {
+                format!("unlocked = {value}\n")
+            };
+            let text = file(&format!("[devices.{id}]\n{line}foo = 1\n"));
+            let inst = loaded_from(&TEST_PROFILE, &text);
+            assert_eq!(inst.control, Control::Locked, "{value}");
+            // Its table keeps what it had until the next unlock.
+            let mut settings = deserialize_settings(&text).unwrap();
+            let before = settings.devices[id].clone();
+            inst.store_settings(&mut settings);
+            assert_eq!(settings.devices[id].get(UNLOCK_KEY), before.get(UNLOCK_KEY));
+        }
+        let text = file(&format!("[devices.{id}]\nunlocked = {stale}\n"));
+        let mut settings = deserialize_settings(&text).unwrap();
+        bench.inst(id).store_settings(&mut settings);
+        assert_eq!(
+            settings.devices[id][UNLOCK_KEY].as_str(),
+            Some(mark.as_str())
+        );
+
+        // A free supply writes no unlock, and one in its table does not change it.
+        for entry in [
+            find(HM).unwrap(),
+            find(IPS).unwrap(),
+            find("sim-psu").unwrap(),
+        ] {
+            let text = file(&format!(
+                "[devices.{}]\nunlocked = \"revision 1\"\n",
+                entry.id
+            ));
+            assert_eq!(
+                loaded_from(entry, &text).control,
+                Control::Free,
+                "{}",
+                entry.id
+            );
+            let mut settings = AppSettings::default();
+            SupplyInstrument::new(entry, None).store_settings(&mut settings);
+            let table = settings.devices.get(entry.id);
+            assert!(table.is_none_or(|table| !table.contains_key(UNLOCK_KEY)));
+        }
+    }
+
+    #[test]
+    fn a_locked_supply_sends_no_write() {
+        use SupplyAction::*;
+        let id = TEST_PROFILE.id;
+        let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
+        let inst = bench.inst(id);
+        assert!(inst.live() && inst.data.as_ref().unwrap().output_on);
+        assert_eq!(inst.control, Control::Locked);
+        let mut writes = vec![Output(true), Output(false)];
+        writes.extend(SupplyField::ALL.map(|field| Set(field, 1.0)));
+        writes.extend([Recall(0), Store(0), Buzzer(true)]);
+        for action in writes {
+            act(&mut bench, id, action);
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{action:?}");
+        }
+        let refused = bench.with_supply(id, |inst, _| inst.switch_output_off());
+        assert_eq!(refused, Err("readings only"));
+        assert_eq!(bench.sent_to(id), Vec::<String>::new());
+
+        // Reading and the connection go out.
+        for (action, expected) in [
+            (Refresh, "RefreshNow"),
+            (ScanPorts, "RefreshPorts"),
+            (Disconnect, "Disconnect"),
+        ] {
+            act(&mut bench, id, action);
+            assert_eq!(bench.sent_to(id), [expected], "{action:?}");
+        }
+        assert!(!bench.inst(id).values.port.is_empty());
+        act(&mut bench, id, Connect);
+        let sent = bench.sent_to(id);
+        assert!(
+            sent.len() == 1 && sent[0].starts_with("Connect("),
+            "{sent:?}"
+        );
+        for other in REAL_SUPPLIES {
+            assert_eq!(bench.sent_to(other), Vec::<String>::new(), "{other}");
+        }
+
+        // Unlocked, the writes of what it has go out: the lock held them back.
+        bench.with_supply(id, |inst, shell| inst.unlock(shell));
+        for (action, expected) in [
+            (Output(false), "SetOutput(false)"),
+            (Set(SupplyField::Voltage, 1.0), "SetVoltage(1.0)"),
+            (Set(SupplyField::Current, 1.0), "SetCurrent(1.0)"),
+        ] {
+            act(&mut bench, id, action);
+            assert_eq!(bench.sent_to(id), [expected], "{action:?}");
+        }
+        let done = bench.with_supply(id, |inst, _| inst.switch_output_off());
+        assert_eq!(done, Ok(()));
+        assert_eq!(bench.sent_to(id), ["SetOutput(false)"]);
+    }
+
+    #[test]
+    fn writable_needs_live_data_and_no_lock() {
+        let id = TEST_PROFILE.id;
+        let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
+        assert!(bench.inst(id).live());
+        assert!(!bench.inst(id).writable());
+        bench.with_supply(id, |inst, shell| inst.unlock(shell));
+        assert!(bench.inst(id).writable());
+        // A free supply while it is live.
+        assert!(bench.inst(HM).writable());
+
+        // Connected without data of this connection, then with it, then disconnected.
+        for supply in [id, HM] {
+            bench.deliver_connection(supply, ConnectionState::Connected);
+            bench.frame();
+            assert!(!bench.inst(supply).writable(), "{supply}");
+            bench.deliver_same_data(supply);
+            bench.frame();
+            assert!(bench.inst(supply).writable(), "{supply}");
+            bench.deliver_connection(supply, ConnectionState::Disconnected);
+            bench.frame();
+            assert!(!bench.inst(supply).writable(), "{supply}");
+        }
     }
 
     #[test]

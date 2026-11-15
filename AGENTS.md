@@ -82,6 +82,7 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   reads nor writes the settings and opens no file dialog.
 - Nothing switches an output without a user action. `Write::Output` is sent only by a click on a
   supply's output switch and by "All outputs off"; a memory recall sets voltage and current only.
+  No write leaves the app for a supply in readings only; "All outputs off" skips it and names it.
 - Hardware tests are `#[ignore]` (three today) and only read or restore what they change: the
   IPS3608 test refuses to run with the output on and restores the voltage it nudges; the two FNB58
   tests only read from the meter. Never run `--ignored` without the instrument and its owner; the
@@ -104,10 +105,9 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 - `src/ui/console/format.rs`: number formats and `parse_value` for typed values.
   `src/ui/console/axis.rs`: value axes of trends; `src/ui/console/plotting.rs`: the trend plots.
 - `src/ui/console/arming.rs`: the click hold and the two-click arming of an action without undo.
-- The supply page: `supply::show(inst, shell, ctx)` serves every supply of the list; what it shows
-  comes from `SupplyInfo` and `SupplyData`. Its `SupplyInstrument` holds the state, draws the page
-  (`Instrument::show`) and sends a command per `SupplyAction`; its `SupplyDriver` runs on
-  `SupplyHandle`.
+- The supply page: `supply::show(inst, shell, ctx)` serves every supply from `SupplyInfo` and
+  `SupplyData`. Its `SupplyInstrument` holds the state, draws the page (`Instrument::show`) and
+  sends a command per `SupplyAction`; its `SupplyDriver` runs on `SupplyHandle`.
 - `src/ui/console/testing.rs`: `Bench` runs the whole app on a page without a window; a test clicks
   a control by its name and reads what went to a worker. `Bench::with_extra(&TEST_PSU, ..)` adds a
   made-up supply without a port; `Bench::with_devices(ids, ..)` activates exactly `ids`.
