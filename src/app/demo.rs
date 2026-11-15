@@ -612,7 +612,12 @@ mod tests {
 
     /// The app in demo mode with all instruments connected and `states` applied.
     fn app(states: &[DemoState]) -> BenchControlApp {
-        Bench::supply(HM, [1440.0, 900.0], states).app
+        supply_app(HM, states)
+    }
+
+    /// `app` with the supply `id` active (`Bench::supply`).
+    fn supply_app(id: &str, states: &[DemoState]) -> BenchControlApp {
+        Bench::supply(id, [1440.0, 900.0], states).app
     }
 
     /// The app in demo mode on the meter's page, all instruments connected, `states` applied.
@@ -719,8 +724,8 @@ mod tests {
 
     #[test]
     fn the_supply_histories_end_at_the_demo_data() {
-        let app = app(&[]);
         for id in supply_ids() {
+            let app = supply_app(id, &[]);
             let supply = find(id).and_then(|entry| entry.kind.supply()).unwrap();
             let curve = (supply.demo)().curve;
             let samples = history(curve);
@@ -733,6 +738,7 @@ mod tests {
             assert!((last.current - data.current).abs() < 0.01, "{id}");
         }
         // The IPS3608 goes into current limit: 5 V first, 1.2 A at the end.
+        let app = app(&[]);
         let ips = &app.supply(IPS).unwrap().history;
         assert!((ips[0].voltage - 5.0).abs() < 0.01 && (ips[0].current - 0.35).abs() < 0.02);
         assert!(ips.iter().all(|s| s.current <= 1.21));
@@ -754,11 +760,11 @@ mod tests {
             "/dev/cu.usbmodem1420112345"
         );
 
-        let off = app(&[DemoState::SupplyOff]);
-        let trip = app(&[DemoState::SupplyTrip]);
-        // The wide state keeps a trip.
-        let trip_wide = app(&[DemoState::SupplyTrip, DemoState::SupplyWide]);
         for id in supply_ids() {
+            let off = supply_app(id, &[DemoState::SupplyOff]);
+            let trip = supply_app(id, &[DemoState::SupplyTrip]);
+            // The wide state keeps a trip.
+            let trip_wide = supply_app(id, &[DemoState::SupplyTrip, DemoState::SupplyWide]);
             let supply = off.supply(id).unwrap();
             assert!(!supply.live() && supply.data.is_some(), "{id}");
             assert_eq!(supply.history.len(), 1800, "{id}");
@@ -767,6 +773,7 @@ mod tests {
             let wide = trip_wide.supply(id).unwrap().data.clone().unwrap();
             assert_eq!(wide.trips, data.trips, "{id}");
         }
+        let trip = app(&[DemoState::SupplyTrip]);
         let hm = trip.supply(HM).unwrap().data.clone().unwrap();
         assert_eq!(hm.trips.len(), 5);
     }

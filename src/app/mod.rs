@@ -33,7 +33,7 @@ use crate::devices::{self, DeviceEntry};
 use crate::kinds::supply::worker::Wake;
 use crate::transport::hid::HidDeviceSummary;
 use crate::ui;
-use crate::ui::console::tab_bar::TabAction;
+use crate::ui::console::tab_bar::{MAX_ACTIVE_DEVICES, TabAction};
 use instrument::{Instrument, Shell};
 use supply::SupplyInstrument;
 
@@ -49,6 +49,9 @@ const MAX_CONSOLE_HISTORY: usize = 80;
 
 /// The value of `selected_tab` in the settings for the Logs page.
 const LOGS_TAB: &str = "Logs";
+
+/// The Logs page in `BCP_TAB` and in the settings key `tab`.
+pub(crate) const LOGS_ID: &str = "logs";
 
 /// FNB58 trend history: 10 minutes of the 10 readings/s the worker emits.
 const MAX_FNB58_HISTORY: usize = 6_000;
@@ -236,30 +239,34 @@ impl BenchControlApp {
                 }
             }
         };
-        let active: Vec<&'static DeviceEntry> = devices::STARTER
-            .iter()
-            .filter_map(|id| devices::find(id))
-            .collect();
+        // `BCP_DEVICES`, else the settings' `active_devices`, else the starter list.
+        let (active, warnings) = active_devices(dev.devices.as_deref(), &settings);
+        for warning in warnings {
+            startup_log.push((LogLevel::Warn, warning));
+        }
         let selected = dev
             .tab
             .unwrap_or_else(|| tab_from_settings(&settings, &active));
-        // The next save writes the old name of the page that opens, never an
+        // The next save writes the page that opens; `selected_tab` only an old name, never an
         // unknown value: a build before the device list would drop the whole file.
-        if let Some(name) = legacy_tab(selected) {
-            settings.selected_tab = name.to_string();
-        }
+        remember_tab(&mut settings, selected);
 
         // Demo mode gets runtimes without a worker thread, so that nothing in
-        // it (Connect, Scan, an output control) can reach an instrument.
+        // it (Connect, Scan, an output control) can reach an instrument; so
+        // does a scope or meter that is not active.
         let ctx = &cc.egui_ctx;
         let demo = dev.demo.is_some();
-        let (rigol_runtime, fnb58_runtime) = if demo {
-            (RigolRuntimeHandle::idle(), Fnb58RuntimeHandle::idle())
+        let scope_active = active.iter().any(|entry| entry.kind.is_scope());
+        let meter_active = active.iter().any(|entry| entry.kind.is_meter());
+        let rigol_runtime = if demo || !scope_active {
+            RigolRuntimeHandle::idle()
         } else {
-            (
-                RigolRuntimeHandle::spawn(ctx.clone()),
-                Fnb58RuntimeHandle::spawn(ctx.clone()),
-            )
+            RigolRuntimeHandle::spawn(ctx.clone())
+        };
+        let fnb58_runtime = if demo || !meter_active {
+            Fnb58RuntimeHandle::idle()
+        } else {
+            Fnb58RuntimeHandle::spawn(ctx.clone())
         };
         // Every active supply gets its instrument, with its values from the settings; in demo
         // mode without a worker. A worker wakes the UI with each of its events.
@@ -336,14 +343,19 @@ impl BenchControlApp {
                 demo::apply(&mut app, variant);
                 demo::apply_states(&mut app, &dev.states);
             }
+            // The first commands of the active devices.
             None => {
-                app.rigol_runtime.send(RigolCommand::SetMeasurementSlots(
-                    app.settings.rigol_measurement_slots.clone(),
-                ));
+                if scope_active {
+                    app.rigol_runtime.send(RigolCommand::SetMeasurementSlots(
+                        app.settings.rigol_measurement_slots.clone(),
+                    ));
+                }
                 for instrument in &mut app.instruments {
                     instrument.start();
                 }
-                app.fnb58_runtime.send(Fnb58Command::RefreshDevices);
+                if meter_active {
+                    app.fnb58_runtime.send(Fnb58Command::RefreshDevices);
+                }
             }
         }
         app
@@ -372,9 +384,7 @@ impl BenchControlApp {
             return;
         }
         self.selected = tab;
-        if let Some(name) = legacy_tab(tab) {
-            self.settings.selected_tab = name.to_string();
-        }
+        remember_tab(&mut self.settings, tab);
         self.mark_settings_dirty();
     }
 
@@ -1494,10 +1504,38 @@ fn legacy_tab(tab: AppTab) -> Option<&'static str> {
     }
 }
 
-/// The page the stored `selected_tab` opens: the active device that has it as
-/// an old name (`Overview` included), the Logs page, or for any other value the
-/// first active device.
+/// Writes the page `tab` into the settings: its id or `logs` into `tab`, and into `selected_tab`
+/// its old name if it has one.
+fn remember_tab(settings: &mut AppSettings, tab: AppTab) {
+    settings.tab = Some(
+        match tab {
+            AppTab::Device(id) => id,
+            AppTab::Logs => LOGS_ID,
+        }
+        .to_string(),
+    );
+    if let Some(name) = legacy_tab(tab) {
+        settings.selected_tab = name.to_string();
+    }
+}
+
+/// The page the settings open: the one `tab` names if it is `logs` or an active device; else the
+/// one `selected_tab` names by an old name (`Overview` included), the last page a run knew by
+/// such a name, if that device is active or it is `Logs`; else the first active device.
 fn tab_from_settings(settings: &AppSettings, active: &[&'static DeviceEntry]) -> AppTab {
+    if let Some(stored) = settings.tab.as_deref() {
+        if stored == LOGS_ID {
+            return AppTab::Logs;
+        }
+        if let Some(entry) = active.iter().find(|entry| entry.id == stored) {
+            return AppTab::Device(entry.id);
+        }
+    }
+    let first = || {
+        active
+            .first()
+            .map_or(AppTab::Logs, |entry| AppTab::Device(entry.id))
+    };
     let stored = settings.selected_tab.as_str();
     if stored == LOGS_TAB {
         return AppTab::Logs;
@@ -1507,10 +1545,83 @@ fn tab_from_settings(settings: &AppSettings, active: &[&'static DeviceEntry]) ->
             .legacy
             .is_some_and(|legacy| legacy.tabs.contains(&stored))
     });
-    match named.or(active.first()) {
-        Some(entry) => AppTab::Device(entry.id),
-        None => AppTab::Logs,
+    named.map_or_else(first, |entry| AppTab::Device(entry.id))
+}
+
+/// The devices of `STARTER`, in its order.
+pub(crate) fn starter_devices() -> Vec<&'static DeviceEntry> {
+    devices::STARTER
+        .iter()
+        .filter_map(|id| devices::find(id))
+        .collect()
+}
+
+/// The devices that get a tab, with the warnings for the Logs page: those of `BCP_DEVICES`
+/// (`variable`), else those of the settings' `active_devices`, else the starter list.
+fn active_devices(
+    variable: Option<&[&'static DeviceEntry]>,
+    settings: &AppSettings,
+) -> (Vec<&'static DeviceEntry>, Vec<String>) {
+    match (variable, &settings.active_devices) {
+        (Some(devices), _) => (devices.to_vec(), Vec::new()),
+        (None, Some(names)) => active_from_settings(names),
+        (None, None) => (starter_devices(), Vec::new()),
     }
+}
+
+/// The devices the settings' `active_devices` names, in its order, and the warnings for what it
+/// leaves out.
+fn active_from_settings(names: &[String]) -> (Vec<&'static DeviceEntry>, Vec<String>) {
+    active_from_settings_in(names, devices::devices())
+}
+
+/// `active_from_settings` with the devices of `list`. A settings file has no exit code: an
+/// unknown or repeated id is left out with one warning, more than `MAX_ACTIVE_DEVICES` keep the
+/// first ones with another; nothing left gives the starter list.
+fn active_from_settings_in(
+    names: &[String],
+    list: &'static [DeviceEntry],
+) -> (Vec<&'static DeviceEntry>, Vec<String>) {
+    const KEY: &str = "active_devices in settings.toml";
+    let quoted = |names: &[&str]| -> String {
+        let quoted: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
+        quoted.join(", ")
+    };
+    let mut active: Vec<&'static DeviceEntry> = Vec::new();
+    let (mut unknown, mut twice) = (Vec::new(), Vec::new());
+    for name in names.iter().map(String::as_str) {
+        match list.iter().find(|entry| entry.id == name) {
+            None => unknown.push(name),
+            Some(_) if active.iter().any(|entry| entry.id == name) => twice.push(name),
+            Some(entry) => active.push(entry),
+        }
+    }
+    let mut warnings = Vec::new();
+    let mut left_out = Vec::new();
+    if !unknown.is_empty() {
+        left_out.push(format!("unknown {}", quoted(&unknown)));
+    }
+    if !twice.is_empty() {
+        left_out.push(format!("named twice {}", quoted(&twice)));
+    }
+    if !left_out.is_empty() {
+        warnings.push(format!("{KEY}: left out {}", left_out.join("; ")));
+    }
+    if active.len() > MAX_ACTIVE_DEVICES {
+        let rest: Vec<&str> = active
+            .split_off(MAX_ACTIVE_DEVICES)
+            .iter()
+            .map(|entry| entry.id)
+            .collect();
+        warnings.push(format!(
+            "{KEY}: at most {MAX_ACTIVE_DEVICES} devices fit the tab bar; left out {}",
+            quoted(&rest)
+        ));
+    }
+    if active.is_empty() {
+        active = starter_devices();
+    }
+    (active, warnings)
 }
 
 /// A supply's output counts as live only while the supply is connected: a
@@ -1827,6 +1938,411 @@ mod tests {
             app.settings_dirty = false;
             app.select(tab);
             assert!(!app.settings_dirty, "{tab:?} again");
+        }
+    }
+
+    /// The ids of `entries`.
+    fn ids(entries: &[&'static crate::devices::DeviceEntry]) -> Vec<&'static str> {
+        entries.iter().map(|entry| entry.id).collect()
+    }
+
+    /// The options of `BCP_DEMO=1` and `BCP_DEVICES=devices`, through the parser.
+    fn demo_with(devices: &str) -> super::DevOptions {
+        let get = |key: &str| match key {
+            "BCP_DEMO" => Some("1".to_string()),
+            "BCP_DEVICES" => Some(devices.to_string()),
+            _ => None,
+        };
+        super::DevOptions::parse(get).unwrap()
+    }
+
+    #[test]
+    fn the_active_devices_come_from_the_variable_then_the_settings_then_the_starter_list() {
+        use super::{BenchControlApp, active_devices};
+        use crate::core::settings::AppSettings;
+        use crate::core::types::AppTab;
+        use crate::devices::{STARTER, find};
+
+        let variable = vec![
+            find("fnirsi-ips3608").unwrap(),
+            find("rigol-dho924s").unwrap(),
+        ];
+        let stored = AppSettings {
+            active_devices: Some(vec![
+                "fnirsi-fnb58".to_string(),
+                "hanmatek-hm310t".to_string(),
+            ]),
+            ..AppSettings::default()
+        };
+        let (active, warnings) = active_devices(Some(variable.as_slice()), &stored);
+        assert_eq!(ids(&active), ["fnirsi-ips3608", "rigol-dho924s"]);
+        assert!(warnings.is_empty());
+        let (active, warnings) = active_devices(None, &stored);
+        assert_eq!(ids(&active), ["fnirsi-fnb58", "hanmatek-hm310t"]);
+        assert!(warnings.is_empty());
+        let (active, warnings) = active_devices(None, &AppSettings::default());
+        assert_eq!(ids(&active), STARTER);
+        assert!(warnings.is_empty());
+
+        // The app: a tab per device in that order, an instrument per supply, the first page.
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let dev = demo_with("fnirsi-ips3608,fnirsi-fnb58,hanmatek-hm310t");
+        let app = BenchControlApp::new(&cc, dev);
+        let expected = ["fnirsi-ips3608", "fnirsi-fnb58", "hanmatek-hm310t"];
+        assert_eq!(ids(&app.active), expected);
+        let instruments: Vec<&str> = app
+            .instruments
+            .iter()
+            .map(|instrument| instrument.entry().id)
+            .collect();
+        assert_eq!(instruments, ["fnirsi-ips3608", "hanmatek-hm310t"]);
+        assert_eq!(app.selected, AppTab::Device("fnirsi-ips3608"));
+    }
+
+    #[test]
+    fn unknown_or_repeated_ids_in_the_settings_are_dropped_with_a_warning() {
+        use super::{active_from_settings, active_from_settings_in};
+        use crate::devices::STARTER;
+        use crate::ui::console::testing::SIX_DEVICES;
+
+        let names =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|name| name.to_string()).collect() };
+        let stored = names(&[
+            "fnirsi-fnb58",
+            "nope",
+            "fnirsi-fnb58",
+            "rigol-dho924s",
+            "all",
+            "rigol-dho924s",
+        ]);
+        let (active, warnings) = active_from_settings(&stored);
+        assert_eq!(ids(&active), ["fnirsi-fnb58", "rigol-dho924s"]);
+        assert_eq!(
+            warnings,
+            [
+                "active_devices in settings.toml: left out unknown \"nope\", \"all\"; \
+                 named twice \"fnirsi-fnb58\", \"rigol-dho924s\""
+            ]
+        );
+        let (active, warnings) = active_from_settings(&names(&["rigol-dho924s", "rigol-dho924s"]));
+        assert_eq!(ids(&active), ["rigol-dho924s"]);
+        assert_eq!(
+            warnings,
+            ["active_devices in settings.toml: left out named twice \"rigol-dho924s\""]
+        );
+
+        // An empty result gives the starter list.
+        let (active, warnings) = active_from_settings(&names(&["nope"]));
+        assert_eq!(ids(&active), STARTER);
+        assert_eq!(
+            warnings,
+            ["active_devices in settings.toml: left out unknown \"nope\""]
+        );
+        let (active, warnings) = active_from_settings(&[]);
+        assert_eq!(ids(&active), STARTER);
+        assert!(warnings.is_empty());
+
+        // More than five keep the first five; the list has fewer, six made-up ones stand in.
+        let six: Vec<String> = SIX_DEVICES
+            .iter()
+            .map(|entry| entry.id.to_string())
+            .collect();
+        let (active, warnings) = active_from_settings_in(&six, &SIX_DEVICES);
+        assert_eq!(
+            ids(&active),
+            &[
+                "made-up-1",
+                "made-up-2",
+                "made-up-3",
+                "made-up-4",
+                "made-up-5"
+            ]
+        );
+        assert_eq!(
+            warnings,
+            [
+                "active_devices in settings.toml: at most 5 devices fit the tab bar; left out \"made-up-6\""
+            ]
+        );
+    }
+
+    #[test]
+    fn an_inactive_scope_and_meter_have_no_tab_no_demo_data_and_idle_handles() {
+        use super::BenchControlApp;
+        use crate::core::types::AppTab;
+        use crate::devices::devices;
+        use crate::ui::console::tab_bar::TAB_BAR_HEIGHT;
+        use crate::ui::console::testing::{Bench, HM};
+        use crossbeam_channel::TryRecvError;
+
+        // As `BCP_DEMO=1 BCP_DEVICES=hanmatek-hm310t` starts it.
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let app = BenchControlApp::new(&cc, demo_with(HM));
+        assert_eq!(ids(&app.active), [HM]);
+        assert_eq!(app.selected, AppTab::Device(HM));
+        assert!(app.rigol_runtime.is_idle());
+        let closed = Some(TryRecvError::Disconnected);
+        assert_eq!(app.fnb58_runtime.receiver().try_recv().err(), closed);
+        assert!(app.rigol_snapshot.is_none() && app.fnb58_reading.is_none());
+        assert!(app.rigol_waveforms.iter().all(Option::is_none));
+        assert!(app.fnb58_devices.is_empty() && app.fnb58_history.is_empty());
+        assert!(app.fnb58_recording.is_none());
+        let sources: Vec<&str> = app
+            .logs
+            .entries()
+            .iter()
+            .map(|entry| entry.source.as_str())
+            .collect();
+        assert_eq!(sources, ["app", HM], "no line of the scope or the meter");
+
+        // One tab, the HM310T's.
+        let bench = Bench::with_devices(&[HM], AppTab::Device(HM), [1440.0, 900.0], &[]);
+        let names: Vec<&str> = devices().iter().map(|entry| entry.name).collect();
+        let tabs: Vec<String> = bench
+            .painted_rects()
+            .into_iter()
+            .filter(|(text, rect)| rect.max.y <= TAB_BAR_HEIGHT && names.contains(&text.as_str()))
+            .map(|(text, _)| text)
+            .collect();
+        assert_eq!(tabs, ["HM310T"]);
+        assert!(bench.app.rigol_runtime.is_idle());
+    }
+
+    #[test]
+    fn an_inactive_supply_is_not_part_of_all_outputs_off() {
+        use crate::core::types::AppTab;
+        use crate::ui::console::testing::{Bench, HM, IPS};
+
+        let ids = ["rigol-dho924s", IPS, "fnirsi-fnb58"];
+        let mut bench = Bench::with_devices(&ids, AppTab::Device(IPS), [1440.0, 900.0], &[]);
+        assert!(bench.app.supply(HM).is_none());
+        assert!(bench.app.any_output_live());
+        let logged = bench.app.logs.entries().len();
+        bench.app.all_outputs_off();
+        assert_eq!(bench.sent_to(IPS), ["SetOutput(false)"]);
+        assert_eq!(bench.sent_to(HM), Vec::<String>::new());
+        let lines: Vec<(&str, &str)> = bench
+            .app
+            .logs
+            .entries()
+            .iter()
+            .skip(logged)
+            .map(|entry| (entry.source.as_str(), entry.message.as_str()))
+            .collect();
+        assert_eq!(lines, [("app", "All outputs off")]);
+
+        // With the IPS3608's output off nothing is live: the HM310T counts for nothing.
+        bench.report_output(IPS, false);
+        assert!(!bench.app.any_output_live());
+    }
+
+    #[test]
+    fn the_settings_of_an_inactive_supply_are_kept() {
+        use super::BenchControlApp;
+        use crate::core::settings::{deserialize_settings, serialize_settings};
+        use crate::ui::console::testing::{HM, IPS};
+
+        const FILE: &str = r#"rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 2800
+hanmatek_port = "/dev/cu.usbserial-77"
+hanmatek_baud = 19200
+hanmatek_slave = 7
+hanmatek_timeout_ms = 650
+fnirsi_port = "/dev/cu.usbmodem99"
+fnirsi_timeout_ms = 1500
+selected_tab = "Hanmatek"
+
+[devices.hanmatek-hm310t]
+port = "/dev/cu.usbserial-88"
+baud = 38400
+parity = "none"
+"#;
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let mut app = BenchControlApp::new(&cc, demo_with(IPS));
+        app.settings = deserialize_settings(FILE).unwrap();
+        // A save: every active supply writes its values, then the file is written.
+        app.sync_settings();
+        let written: toml::Table = serialize_settings(&app.settings).unwrap().parse().unwrap();
+        let read: toml::Table = FILE.parse().unwrap();
+        assert_eq!(written["devices"][HM], read["devices"][HM]);
+        for key in [
+            "hanmatek_port",
+            "hanmatek_baud",
+            "hanmatek_slave",
+            "hanmatek_timeout_ms",
+        ] {
+            assert_eq!(written[key], read[key], "{key}");
+        }
+        // The active IPS3608 wrote its table and its flat keys: the values of its demo.
+        let ips = &written["devices"][IPS];
+        assert_eq!(ips["port"].as_str(), Some("/dev/cu.usbmodem14201"));
+        assert_eq!(written["fnirsi_port"], ips["port"]);
+        assert_eq!(written["fnirsi_timeout_ms"], ips["timeout_ms"]);
+    }
+
+    #[test]
+    fn the_tab_key_wins_and_selected_tab_keeps_an_old_name() {
+        use super::tab_from_settings;
+        use crate::core::settings::frozen::{SettingsAt20a0397, TabAt20a0397};
+        use crate::core::settings::{AppSettings, serialize_settings};
+        use crate::core::types::AppTab;
+        use crate::devices::{STARTER, find};
+        use crate::ui::console::testing::{Bench, TEST_PSU};
+
+        let active: Vec<_> = STARTER.iter().filter_map(|id| find(id)).collect();
+        for (stored, tab) in [
+            ("fnirsi-ips3608", AppTab::Device("fnirsi-ips3608")),
+            ("fnirsi-fnb58", AppTab::Device("fnirsi-fnb58")),
+            ("logs", AppTab::Logs),
+        ] {
+            let settings = AppSettings {
+                tab: Some(stored.to_string()),
+                selected_tab: "Rigol".to_string(),
+                ..AppSettings::default()
+            };
+            assert_eq!(tab_from_settings(&settings, &active), tab, "{stored}");
+        }
+
+        // `select` writes the id into `tab` and an old name, if the device has one, into
+        // `selected_tab`.
+        let mut bench = Bench::with_extra(&TEST_PSU, [1440.0, 900.0], &[]);
+        let app = &mut bench.app;
+        for (tab, stored, name) in [
+            (AppTab::Device("fnirsi-ips3608"), "fnirsi-ips3608", "Fnirsi"),
+            (AppTab::Device("test-psu"), "test-psu", "Fnirsi"),
+            (AppTab::Logs, "logs", "Logs"),
+            (AppTab::Device("test-psu"), "test-psu", "Logs"),
+            (AppTab::Device("rigol-dho924s"), "rigol-dho924s", "Rigol"),
+        ] {
+            app.settings_dirty = false;
+            app.select(tab);
+            let written = (
+                app.settings.tab.as_deref(),
+                app.settings.selected_tab.as_str(),
+            );
+            assert_eq!(written, (Some(stored), name), "{tab:?}");
+            assert!(app.settings_dirty, "{tab:?}");
+        }
+        app.select(AppTab::Device("test-psu"));
+        app.settings.active_devices = Some(vec!["fnirsi-ips3608".to_string()]);
+        // The file has `tab` and `active_devices`; a build of `20a0397` ignores both and reads
+        // `selected_tab`.
+        let text = serialize_settings(&app.settings).unwrap();
+        assert!(text.contains("\ntab = \"test-psu\"\n"), "{text}");
+        assert!(
+            text.contains("\nactive_devices = [\"fnirsi-ips3608\"]\n"),
+            "{text}"
+        );
+        let old: SettingsAt20a0397 = toml::from_str(&text).unwrap();
+        assert_eq!(old.selected_tab, TabAt20a0397::Rigol);
+    }
+
+    #[test]
+    fn a_tab_of_an_inactive_device_opens_the_first_page() {
+        use super::tab_from_settings;
+        use crate::core::settings::AppSettings;
+        use crate::core::types::AppTab;
+        use crate::devices::find;
+
+        let active = [
+            find("rigol-dho924s").unwrap(),
+            find("fnirsi-ips3608").unwrap(),
+        ];
+        // Neither `tab` nor `selected_tab` names an active page.
+        for stored in [
+            "hanmatek-hm310t",
+            "fnirsi-fnb58",
+            "sim-psu",
+            "nope",
+            "Fnirsi",
+            "",
+        ] {
+            for old in ["Hanmatek", "Fnb58", "Settings", ""] {
+                let settings = AppSettings {
+                    tab: Some(stored.to_string()),
+                    selected_tab: old.to_string(),
+                    ..AppSettings::default()
+                };
+                let tab = tab_from_settings(&settings, &active);
+                assert_eq!(tab, AppTab::Device("rigol-dho924s"), "{stored:?} {old:?}");
+            }
+        }
+        // The first active device, whichever it is.
+        let settings = AppSettings {
+            tab: Some("rigol-dho924s".to_string()),
+            selected_tab: "Rigol".to_string(),
+            ..AppSettings::default()
+        };
+        let active = [find("fnirsi-fnb58").unwrap()];
+        let tab = tab_from_settings(&settings, &active);
+        assert_eq!(tab, AppTab::Device("fnirsi-fnb58"));
+    }
+
+    #[test]
+    fn a_tab_of_an_inactive_device_falls_back_to_selected_tab() {
+        use super::tab_from_settings;
+        use crate::core::settings::AppSettings;
+        use crate::core::types::AppTab;
+        use crate::devices::find;
+
+        let active = [
+            find("rigol-dho924s").unwrap(),
+            find("fnirsi-ips3608").unwrap(),
+        ];
+        // `selected_tab` holds the last page a run knew by an old name.
+        for stored in ["hanmatek-hm310t", "fnirsi-fnb58", "sim-psu", "nope", ""] {
+            for (old, tab) in [
+                ("Fnirsi", AppTab::Device("fnirsi-ips3608")),
+                ("Rigol", AppTab::Device("rigol-dho924s")),
+                ("Overview", AppTab::Device("rigol-dho924s")),
+                ("Logs", AppTab::Logs),
+            ] {
+                let settings = AppSettings {
+                    tab: Some(stored.to_string()),
+                    selected_tab: old.to_string(),
+                    ..AppSettings::default()
+                };
+                assert_eq!(
+                    tab_from_settings(&settings, &active),
+                    tab,
+                    "{stored:?} {old:?}"
+                );
+            }
+        }
+        // Without `tab`, `selected_tab` as before.
+        let settings = AppSettings {
+            selected_tab: "Fnirsi".to_string(),
+            ..AppSettings::default()
+        };
+        let tab = tab_from_settings(&settings, &active);
+        assert_eq!(tab, AppTab::Device("fnirsi-ips3608"));
+    }
+
+    #[test]
+    fn the_page_that_opens_is_remembered_without_a_change_of_settings() {
+        use super::{BenchControlApp, DevOptions, capture::DemoVariant};
+        use crate::core::types::AppTab;
+
+        // `new` writes the page that opens into `tab` and `selected_tab` but marks nothing as
+        // changed: an unchanged file is not saved at the start.
+        for (tab, stored, old) in [
+            (AppTab::Device("fnirsi-ips3608"), "fnirsi-ips3608", "Fnirsi"),
+            (AppTab::Logs, "logs", "Logs"),
+        ] {
+            let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+            let dev = DevOptions {
+                demo: Some(DemoVariant::Connected),
+                tab: Some(tab),
+                ..Default::default()
+            };
+            let app = BenchControlApp::new(&cc, dev);
+            let written = (
+                app.settings.tab.as_deref(),
+                app.settings.selected_tab.as_str(),
+            );
+            assert_eq!(written, (Some(stored), old), "{tab:?}");
+            assert!(!app.settings_dirty, "{tab:?}");
         }
     }
 

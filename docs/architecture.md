@@ -10,10 +10,10 @@ points) and creates `BenchControlApp`. The rest lives in seven folders.
 |---|---|
 | `src/transport/` | `tcp.rs`: `TcpConnection`. `serial.rs`: `SerialTransport`, the `Transport` trait and `open_port`. `hid.rs`: `HidPort` and the `ReportPort` trait, so that drivers can be tested with fakes |
 | `src/protocol/` | `scpi.rs`: `ScpiClient`, bound to `TcpConnection`. `modbus.rs`: Modbus RTU, `ModbusClient<T: Transport>`, with a `FakeTransport` in test builds. `fnirsi.rs`: the DPS-150 frames of the IPS3608. `fnb58.rs`: the FNB58's 64-byte HID reports |
-| `src/devices/mod.rs` | The device list: `devices()` holds each folder's `ENTRY`, in the order of the ids; `find(id)`; `STARTER`, the devices with a tab, in tab order. A `DeviceEntry` has `id` (`fnirsi-ips3608`), `name`, `maker`, `kind` (`Scope`, `Supply` with its `SupplyInfo`, `connect` and `demo`, or `Meter`), `transport` (the README's text), `status` and `legacy` (its old tab names, its `BCP_TAB` token, its flat settings keys) |
+| `src/devices/mod.rs` | The device list: `devices()` holds each folder's `ENTRY`, in the order of the ids; `find(id)`; `STARTER`, the tabs when neither `BCP_DEVICES` nor `active_devices` names others, in tab order. A `DeviceEntry` has `id` (`fnirsi-ips3608`), `name`, `maker`, `kind` (`Scope`, `Supply` with its `SupplyInfo`, `connect` and `demo`, or `Meter`), `transport` (the README's text), `status` and `legacy` (its old tab names, its `BCP_TAB` token, its flat settings keys) |
 | `src/devices/<device>/` | `rigol`, `hanmatek`, `fnirsi` (the IPS3608) and `fnb58`, each with `mod.rs` (its `ENTRY`), `model.rs` (snapshots and values) and `driver.rs` (the instrument's operations); the scope and the meter also have `runtime.rs` (their worker thread), the FNB58 `recorder.rs` (the CSV recording); the two supplies have `supply.rs` (`INFO`, `connect` and the driver behind the supply contract; the HM310T's `Hm310tSupply` keeps model, buzzer and presets between full reads) and `demo.rs` (their `SupplyDemo`) |
 | `src/kinds/` | `supply/`: the supply kind: the contract `SupplyDriver`, `SupplyInfo`, `SupplyData` (`mod.rs`, with the shared types of `model.rs`), `worker.rs`, the one worker of every supply (`SupplyHandle`), and `demo.rs` (`SupplyDemo`, `history`) |
-| `src/app/` | `mod.rs`: the shell `BenchControlApp` (`active`: the entries with a tab; `selected`: the page, changed by `select`; `instruments`: one per active supply, in tab order), the scope's and the meter's state and commands, the event draining, the settings save. `instrument.rs`: the `Instrument` trait and the `Shell` the shell lends to each call (the log, the settings' changed flag, the keys pause, demo mode). `supply.rs`: `SupplyInstrument`, a supply's handle, data, history, page state and connection values. `demo.rs`: the demo data of the scope and the meter. `capture.rs`: `DevOptions` from the `BCP_` variables, and the window capture. `consoles.rs`: scope values for the oscilloscope page |
+| `src/app/` | `mod.rs`: the shell `BenchControlApp` (`active`: the entries with a tab, from `BCP_DEVICES`, else the settings' `active_devices` (`active_from_settings`, which leaves out what it cannot use with a warning), else `STARTER`; `selected`: the page, changed by `select`; `instruments`: one per active supply, in tab order), the scope's and the meter's state and commands (an inactive one keeps an idle handle and gets no tab, no demo data and no first command), the event draining, the settings save. `instrument.rs`: the `Instrument` trait and the `Shell` the shell lends to each call (the log, the settings' changed flag, the keys pause, demo mode). `supply.rs`: `SupplyInstrument`, a supply's handle, data, history, page state and connection values. `demo.rs`: the demo data of the scope and the meter. `capture.rs`: `DevOptions` from the `BCP_` variables (`parse_devices` first, then `BCP_TAB` and `BCP_STATE` against the devices of the run), and the window capture. `consoles.rs`: scope values for the oscilloscope page |
 | `src/ui/console/` | The pages (`scope/`, `supply/`, `meter/`, `logs.rs`; `mod.rs` picks the one of the selected entry's `Kind`, a supply's through its instrument's `show`), `tab_bar.rs` (a tab per active device), `status_bar.rs`, the controls (`controls.rs`), small shared pieces (`widgets.rs`), the theme (`theme.rs`) and helpers (`format.rs`, `axis.rs`, `arming.rs`, `plotting.rs`). `testing.rs` drives the app without a window, in test builds only |
 | `src/core/` | `settings.rs`: the settings file. `logging.rs`: `LogStore`, the entries of the Logs page and the status bar. `types.rs`: `AppTab` (`Device(id)` or `Logs`), `ConnectionState` |
 
@@ -51,9 +51,9 @@ The two runtimes also take `egui::Context`, for repaints. The leaks that remain:
 
 ## Threads
 
-- One worker thread per instrument; outside demo mode `BenchControlApp::new`
-  starts the scope's and the meter's (`<Device>RuntimeHandle::spawn`) and
-  each active supply's (`SupplyInstrument::new`). A handle holds two unbounded
+- One worker thread per active instrument, started outside demo mode by
+  `BenchControlApp::new` (`<Device>RuntimeHandle::spawn` for the scope and the
+  meter, `SupplyInstrument::new` for a supply). A handle holds two unbounded
   crossbeam channels: commands to the worker, events back; dropping it sends
   `Shutdown` and joins the thread. The worker does the blocking I/O, sends an
   event and wakes egui (a supply's through `Wake`, from `ctx.request_repaint`).
@@ -82,8 +82,8 @@ The two runtimes also take `egui::Context`, for repaints. The leaks that remain:
 
 ## Demo mode
 
-- `BCP_DEMO` (`1` or `connected`, `mixed`) turns it on; `BCP_TAB`,
-  `BCP_WINDOW`, `BCP_CAPTURE` and `BCP_STATE` are refused without it.
+- `BCP_DEMO` (`1` or `connected`, `mixed`) turns it on; `BCP_TAB`, `BCP_WINDOW`,
+  `BCP_CAPTURE` and `BCP_STATE` are refused without it, `BCP_DEVICES` is not.
 - `BenchControlApp::new` gives every instrument an idle handle
   (`<Device>RuntimeHandle::idle`, `SupplyHandle::idle`): no worker thread,
   commands go nowhere, no event comes, nothing reaches an instrument. Demo
@@ -109,11 +109,11 @@ saved at the end of the frame, through `settings.toml.tmp` and a rename.
 | Keys | Defaults | When the file lacks one |
 |---|---|---|
 | `rigol_host`, `rigol_port`, `rigol_timeout_ms` | empty, `5555`, `3000` | the file does not load |
-| `rigol_measurement_slots`, `rigol_waveform_rate_hz` | the default slots, `4` | its default |
+| `rigol_measurement_slots`, `rigol_waveform_rate_hz`, `export_dir` | the default slots, `4`, none | its default |
 | `hanmatek_port`, `hanmatek_baud`, `hanmatek_slave`, `hanmatek_timeout_ms` | empty, `9600`, `1`, `400` | the file does not load |
 | `fnirsi_port`, `fnirsi_timeout_ms` | empty, `1000` | its default |
-| `selected_tab`: an old name, `Rigol` (or `Overview`), `Hanmatek`, `Fnirsi`, `Fnb58` or `Logs`, the only values the app writes (`select`, `legacy_tab`), as a build before the device list drops the whole file on any other; unknown values open the first page | `Rigol` | its default |
-| `export_dir` | none | none |
+| `selected_tab`: an old name, `Rigol` (or `Overview`), `Hanmatek`, `Fnirsi`, `Fnb58` or `Logs`, the only values the app writes (`select`, `legacy_tab`), as a build before the device list drops the whole file on any other; read when `tab` names no active page; unknown values open the first page | `Rigol` | its default |
+| `tab`: the page's id or `logs`, written with `selected_tab` (`remember_tab`, also by `new` for the page that opens, which marks nothing as changed), one of a device that is not active falls back to `selected_tab`; `active_devices`: ids in tab order, kept as read | none, none | `selected_tab`, `STARTER` |
 | `[devices.<id>]`, a table per supply: `port` and its numbers (`baud`, `slave`, `timeout_ms`); the tables of other ids are kept as read | none | the flat key, then the default |
 
 A supply instrument reads each param from its table, a missing or mistyped one

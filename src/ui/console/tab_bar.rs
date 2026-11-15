@@ -375,7 +375,8 @@ fn tab(ui: &mut Ui, rect: Rect, summary: &TabSummary, selected: bool) -> Option<
     }
     painter.vline(rect.max.x - 0.5, rect.y_range(), Stroke::new(1.0, p.line));
 
-    let content = rect.shrink2(Vec2::new(PADDING, 0.0));
+    // Never narrower than nothing: five tabs in a window far below the minimum are 19 px each.
+    let content = rect.shrink2(Vec2::new(PADDING.min(rect.width() / 2.0), 0.0));
     let builder = UiBuilder::new()
         .max_rect(content)
         .layout(Layout::top_down(Align::Min));
@@ -891,6 +892,127 @@ mod tests {
 
         bench.click_at(tabs[2].1.center());
         assert_eq!(bench.app.selected, AppTab::Device("fnirsi-ips3608"));
+    }
+
+    #[test]
+    fn five_tabs_fit_the_bar_at_1200() {
+        use crate::app::capture::DemoState;
+        use crate::ui::console::testing::{Bench, Driver, TEST_PSU};
+
+        const PADDING: f32 = 12.0;
+        const CHIP_PADDING: f32 = 6.0;
+        const REC_DOT: f32 = 10.0;
+        // A glyph's position is rounded (4.862 starts at 407.1875 in a tab whose text starts at
+        // 407.2): half a pixel at scale 1.
+        const SLACK: f32 = 0.5;
+        let width = 1200.0;
+        let w = (width - TOOLS_WIDTH) / MAX_ACTIVE_DEVICES as f32;
+        let states: [&[DemoState]; 3] = [
+            &[],
+            &[DemoState::SupplyTrip],
+            &[
+                DemoState::ScopeOff,
+                DemoState::SupplyOff,
+                DemoState::MeterOff,
+            ],
+        ];
+        for states in states {
+            let what = format!("{states:?}");
+            let bench = Bench::with_extra(&TEST_PSU, [width, 740.0], states);
+            let summaries: Vec<TabSummary> = bench
+                .app
+                .active
+                .iter()
+                .filter_map(|entry| entry_summary(&bench.app, entry))
+                .collect();
+            assert_eq!(summaries.len(), MAX_ACTIVE_DEVICES, "{what}");
+
+            // Tab `i` spans `i * w` to `(i + 1) * w`, the whole height of the bar.
+            let mut spans: Vec<Rect> = bench.ctx().viewport(|viewport| {
+                let widgets = viewport.prev_pass.widgets.layers();
+                let rects = widgets.flat_map(|(_, rects)| rects.iter());
+                rects
+                    .filter(|widget| widget.sense.senses_click() && widget.rect.min.y == 0.0)
+                    .filter(|widget| (widget.rect.height() - TAB_BAR_HEIGHT).abs() < 0.01)
+                    .filter(|widget| widget.rect.width() < width - TOOLS_WIDTH)
+                    .map(|widget| widget.rect)
+                    .collect()
+            });
+            spans.sort_by(|a, b| a.min.x.total_cmp(&b.min.x));
+            assert_eq!(spans.len(), MAX_ACTIVE_DEVICES, "{what}: {spans:?}");
+            for (index, span) in spans.iter().enumerate() {
+                let (left, right) = (index as f32 * w, (index + 1) as f32 * w);
+                assert!(
+                    (span.min.x - left).abs() < 0.01 && (span.max.x - right).abs() < 0.01,
+                    "{what}: tab {index} spans {span:?}, not {left} to {right}"
+                );
+            }
+
+            let texts: Vec<(String, Rect)> = bench
+                .painted_rects()
+                .into_iter()
+                .filter(|(_, rect)| rect.max.y <= TAB_BAR_HEIGHT)
+                .filter(|(_, rect)| rect.center().x < MAX_ACTIVE_DEVICES as f32 * w)
+                .collect();
+            for (index, summary) in summaries.iter().enumerate() {
+                // The HM310T's chip of five trip labels and OFF need about 275 px, more than a tab
+                // has at four tabs already (the plan's "Observations"): its tab is left out here.
+                if summary.name == "HM310T" && states.contains(&DemoState::SupplyTrip) {
+                    continue;
+                }
+                let (left, right) = (index as f32 * w, (index + 1) as f32 * w);
+                let inside: Vec<&(String, Rect)> = texts
+                    .iter()
+                    .filter(|(_, rect)| rect.center().x >= left && rect.center().x < right)
+                    .collect();
+                let what = format!("{what}, tab {index} ({})", summary.name);
+                for (text, rect) in &inside {
+                    let (min, max) = (rect.min.x, rect.max.x);
+                    assert!(
+                        min >= left + PADDING - SLACK && max <= right - PADDING + SLACK,
+                        "{what}: {text} from {min} to {max} leaves {left} to {right} less the padding"
+                    );
+                }
+                let find = |wanted: &str| {
+                    let found = inside.iter().find(|(text, _)| text == wanted);
+                    found.map(|(_, rect)| *rect)
+                };
+                let name = find(summary.name);
+                let name = name.unwrap_or_else(|| panic!("{what}: the name was not drawn"));
+                for chip in &summary.chips {
+                    let text = find(&chip.text);
+                    let text =
+                        text.unwrap_or_else(|| panic!("{what}: {} was not drawn", chip.text));
+                    let lead = if chip.kind == ChipKind::Rec {
+                        REC_DOT
+                    } else {
+                        0.0
+                    };
+                    let chip_rect = Rect::from_min_max(
+                        text.min - Vec2::new(CHIP_PADDING + lead, 0.0),
+                        text.max + Vec2::new(CHIP_PADDING, 0.0),
+                    );
+                    let overlap = name.intersect(chip_rect);
+                    assert!(
+                        overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                        "{what}: the name at {name:?} touches {} at {chip_rect:?}",
+                        chip.text
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn five_tabs_in_a_window_far_below_the_minimum_panic_nowhere() {
+        use crate::app::capture::DemoState;
+        use crate::ui::console::testing::{Bench, Driver, TEST_PSU};
+
+        // 19.2 px a tab: less than its padding on both sides.
+        let states = [DemoState::SupplyWide];
+        let mut bench = Bench::with_extra(&TEST_PSU, [308.0, 200.0], &states);
+        bench.frames(3);
+        assert_eq!(bench.app.active.len(), MAX_ACTIVE_DEVICES);
     }
 
     #[test]

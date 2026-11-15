@@ -31,15 +31,20 @@ to build on:
 - Demo mode, to look at a page without the instrument, and a test bench
   that runs the whole app on a page without a window.
 
-To be honest about the state: adding an instrument today means changes in
-several central files, not only a folder of its own. A guide and a simpler
-way are planned. Until then:
+To be honest about the state: a power supply is a folder of its own in
+`src/devices/` with a driver for the supply contract `SupplyDriver`, its
+page in `docs/devices/` and two lines in `src/devices/mod.rs`, its module
+and its entry in the device list; `BCP_DEVICES` or `active_devices` in the
+settings give it a tab. Another kind of instrument still means changes in
+several central files: the app's shell wires the oscilloscope and the USB
+meter itself until milestone 5. A guide is planned. Until then:
 
 - [CONTRIBUTING.md](CONTRIBUTING.md#devices) says what a device needs.
 - [docs/architecture.md](docs/architecture.md#how-a-supply-reaches-the-screen-the-ips3608)
   follows one supply through the files that name it.
-- [AGENTS.md](AGENTS.md#you-want-to-add-a-device) lists those files, and
-  above them what to reuse before you write.
+- [AGENTS.md](AGENTS.md#you-want-to-add-a-device) lists the files a supply
+  copies and those another kind needs, and above them what to reuse before
+  you write.
 
 Please send your instrument back as a merge request, also when it is not
 finished: it is welcome as `experimental`, and nobody has to integrate it a
@@ -66,8 +71,9 @@ is not supported or not confirmed.
 ## What it does
 
 - One window with a fixed page per instrument. A tab bar shows the state and
-  key values of all four on every page and has "All outputs off" for the
-  supplies.
+  key values of every active instrument on every page (the four, unless
+  `BCP_DEVICES` or the settings name others, at most five) and has "All
+  outputs off" for the supplies.
 - The oscilloscope page shows live waveforms with cursors and measurements,
   saves screenshots and waveform CSV files, and has a SCPI console. The
   supply pages set voltage, current and protection limits, switch the
@@ -84,13 +90,17 @@ The app switches real power supplies, and it comes without any warranty
 ```bash
 BCP_DEMO=1 cargo run
 BCP_DEMO=mixed cargo run
+BCP_DEMO=1 BCP_DEVICES=fnirsi-ips3608,fnirsi-fnb58 cargo run
 ```
 
 Demo mode fills the app with fixed sample data, reaches no instrument, and
 neither reads nor writes the settings file. `mixed` shows a disconnected, a
-failed and a missing instrument. The variables for the start page, the
-window size, a capture and the demo states are in the
-[demo section of the manual](docs/manual/README.md#demo-mode).
+failed and a missing instrument. `BCP_DEVICES` names the instruments that get
+a tab, in tab order, by the ids their pages in `docs/devices/` have:
+`rigol-dho924s`, `hanmatek-hm310t`, `fnirsi-ips3608` and `fnirsi-fnb58`. The
+variables for the start page, the window size, a capture and the demo states
+are in the [demo section of the manual](docs/manual/README.md#demo-mode), the
+choice of instruments in [Active devices](docs/manual/README.md#active-devices).
 
 ## Build and run
 

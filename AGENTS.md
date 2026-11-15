@@ -20,8 +20,9 @@ disconnected, a failed and a missing instrument. Add `BCP_CAPTURE`, so that the 
 
 ```bash
 BCP_DEMO=1 cargo run                          # demo mode; it runs until you close the window
+BCP_DEMO=1 BCP_DEVICES=fnirsi-ips3608,fnirsi-fnb58 cargo run   # only these tabs, in this order
 mkdir -p target/captures
-BCP_DEMO=1 BCP_TAB=fnirsi BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/fnirsi.png cargo run
+BCP_DEMO=1 BCP_TAB=fnirsi-ips3608 BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/fnirsi.png cargo run
 scripts/screenshots.sh                        # remakes the four images in docs/images/
 scripts/screenshots.sh --verify docs/images   # only checks their pixel size
 ```
@@ -29,9 +30,13 @@ scripts/screenshots.sh --verify docs/images   # only checks their pixel size
 - The capture cannot create its folder: without the `mkdir` the app prints
   `BCP_CAPTURE: cannot write ...` and exits with 1. It saves the window 1.5 s after the start and
   quits. Look at the PNG (read it as an image) before you say a page is right.
-- `BCP_TAB` is `rigol`, `hanmatek`, `fnirsi`, `fnb58` or `logs`. `BCP_STATE` takes comma-separated
-  demo states (`DemoState::ALL` in `src/app/capture.rs`), for example `BCP_STATE=supply-trip`.
-  Without `BCP_DEMO` these variables end the start with exit code 2.
+- `BCP_DEVICES` takes 1 to 5 device ids (`devices()` in `src/devices/mod.rs`), also without
+  `BCP_DEMO`; without it the tabs come from `active_devices` in the settings, else `STARTER`.
+  `BCP_TAB` is an active device's id, its old name (`rigol`, `hanmatek`, `fnirsi`, `fnb58`) or
+  `logs`. `BCP_STATE` takes comma-separated demo states (`DemoState::ALL` in
+  `src/app/capture.rs`), for example `BCP_STATE=supply-trip`, each for an active device. Without
+  `BCP_DEMO` these two, `BCP_WINDOW` and `BCP_CAPTURE` end the start with exit code 2; so does a
+  wrong value of any of them, with one line.
 - The pixel size follows the scale of the display the window opens on: `BCP_WINDOW=1440x900` gives a
   1440 x 900 PNG at scale 1, 2880 x 1800 at scale 2. Check `file target/captures/fnirsi.png` first.
 - `scripts/screenshots.sh` needs an active display with scale 1 and at least 1440 x 900 points; it
@@ -82,8 +87,8 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   commands are in [the manual](docs/manual/README.md#hardware-tests).
 - Tests reach neither the real settings nor the save dialog: test builds keep `settings.toml` in the
   temporary directory; a test answers the dialog with `save_file_answer`, else opening it panics.
-- Start the app only in demo mode. A normal start loads the user's `settings.toml`, saves it when
-  a setting changes, and starts the four workers.
+- Start the app only in demo mode, also with `BCP_DEVICES`. A normal start loads the user's
+  `settings.toml`, saves it when a setting changes, and starts the workers of the active devices.
 
 ## Reuse before you write
 - Transports: `Transport` (`src/transport/serial.rs`) with `FakeTransport` and the register map
@@ -104,29 +109,25 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   `SupplyHandle`.
 - `src/ui/console/testing.rs`: `Bench` runs the whole app on a page without a window; a test clicks
   a control by its name and reads what went to a worker. `Bench::with_extra(&TEST_PSU, ..)` adds a
-  made-up supply without a port.
+  made-up supply without a port; `Bench::with_devices(ids, ..)` activates exactly `ids`.
 
 ## You want to add a device
 
-Today that means changes in central files, not only a folder of its own. A guide and a simpler way
-are planned. For a supply, the IPS3608 shows where. Besides its own `src/protocol/fnirsi.rs` and
-`src/devices/fnirsi/` (its `ENTRY` in `mod.rs`, its demo in `demo.rs`), this command lists other
-files that name it; the table adds two module lines:
+A power supply needs no central file. Copy the layout of the IPS3608's `src/devices/fnirsi/`:
+`mod.rs` with its `ENTRY` (a `DeviceEntry` of `Kind::Supply`), `driver.rs` and `model.rs`,
+`supply.rs` with its `INFO` (`SupplyInfo`), its `connect` and its driver for `SupplyDriver`
+(`src/kinds/supply/mod.rs`), `demo.rs` with its `SupplyDemo`; its protocol goes into the folder or
+uses a client of `src/protocol/` (`ModbusClient`, `ScpiClient`). Then two lines in
+`src/devices/mod.rs` (`pub mod <folder>;` and `<folder>::ENTRY,`, each in id order), its page in
+`docs/devices/`, its README row, the manual and `CHANGELOG.md`. `BCP_DEMO=1 BCP_DEVICES=<id>`
+shows it; the tests over `supply_ids()` (page fit, regions, the scan for device names) take it
+unchanged.
 
-```bash
-rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src | rg -v '^src/(devices/fnirsi/|protocol/fnirsi\.rs)' | sort
-```
-
-| File | What the IPS3608 has there |
-|---|---|
-| `src/core/settings.rs` | the keys `fnirsi_port` and `fnirsi_timeout_ms`, by name in `flat_value` and `set_flat_value` |
-| `src/devices/mod.rs`, `src/protocol/mod.rs` | `pub mod fnirsi;`; in devices also `fnirsi::ENTRY` in the list and its id in `STARTER` |
-| `src/ui/console/testing.rs` | the test bench's id (test builds) |
-| `src/app/{capture,demo,mod,supply}.rs`, `src/ui/console/tab_bar.rs`, `src/ui/console/supply/{header,mod,side,trend,values}.rs` | tests only |
-
-A device of another kind also needs a `Kind` and a page of its own: `src/ui/console/mod.rs` picks
-the page by the selected entry's `Kind` (a supply's instrument draws its own). Then the docs: its
-row in the README table, its page in `docs/devices/`, the manual and `CHANGELOG.md`. The rules for
+A scope or a meter still means central files: the shell wires these two kinds itself until
+milestone 5. For the FNB58 that is `src/app/mod.rs` (its fields, commands and events),
+`src/app/demo.rs` and `src/app/capture.rs` (its demo data and states), `src/devices/mod.rs` (its
+`Kind`), `src/ui/console/mod.rs` (its page by `Kind`), `src/ui/console/tab_bar.rs` (its tab) and
+`src/ui/console/testing.rs` (its probe), besides its page in `src/ui/console/meter/`. The rules for
 devices are in [CONTRIBUTING.md](CONTRIBUTING.md#devices).
 
 ## Definition of done

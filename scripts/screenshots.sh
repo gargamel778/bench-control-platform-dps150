@@ -13,18 +13,19 @@
 # the active one: the window opens there, and its PNG has one pixel per point.
 set -eu
 
-# The app reads five BCP_ variables. The loop below sets BCP_DEMO, BCP_TAB,
+# The app reads six BCP_ variables. The loop below sets BCP_DEMO, BCP_TAB,
 # BCP_WINDOW and BCP_CAPTURE for every capture but BCP_STATE only for rows
-# with states, so a BCP_STATE the caller exported would reach the others.
-unset BCP_STATE
+# with states, so a BCP_STATE the caller exported would reach the others;
+# the images show the starter devices, so BCP_DEVICES is never set.
+unset BCP_STATE BCP_DEVICES
 
 cd "$(dirname "$0")/.."
 
 # name tab window demo states ("-": no BCP_STATE)
-IMAGES='scope rigol 1440x900 1 -
-supply fnirsi 1440x900 1 -
-meter fnb58 1440x900 1 -
-mixed hanmatek 1440x900 mixed -'
+IMAGES='scope rigol-dho924s 1440x900 1 -
+supply fnirsi-ips3608 1440x900 1 -
+meter fnirsi-fnb58 1440x900 1 -
+mixed hanmatek-hm310t 1440x900 mixed -'
 
 # png_size FILE: prints <width>x<height> from the PNG header; fails if FILE is
 # not a PNG. Reads the header with od, so it works on macOS and Linux alike.

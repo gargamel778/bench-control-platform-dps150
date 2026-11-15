@@ -3,13 +3,14 @@
 ## Every page
 
 The app has fixed pages with nothing to drag or resize. A tab bar shows
-the connection, state and key values of all four instruments on every page,
-offers Connect for an instrument that is not connected, and has "All outputs
-off" for the supplies. The status bar shows the latest log entry, and there
-is a Logs page: each entry with its time, level, source and message. A
-supply's entries have its device id as the source (`hanmatek-hm310t`,
+the connection, state and key values of every active instrument (see
+[Active devices](#active-devices)) on every page, offers Connect for an
+instrument that is not connected, and has "All outputs off" for the
+supplies. The status bar shows the latest log entry, and there is a Logs
+page: each entry with its time, level, source and message. A supply's
+entries have its device id as the source (`hanmatek-hm310t`,
 `fnirsi-ips3608`), the oscilloscope's `rigol`, the FNB58's `fnb58` and the
-app's own `app`. All four instruments have their own pages.
+app's own `app`. Each instrument has its own page.
 
 - [Oscilloscope page](oscilloscope.md): Rigol DHO924S
 - [Supply pages](supplies.md): Hanmatek HM310T and FNIRSI IPS3608
@@ -28,13 +29,17 @@ included, reaches a device:
 | Variable | Values | Effect |
 |---|---|---|
 | `BCP_DEMO` | `1`, `connected`, `mixed` | demo mode; `mixed` shows a disconnected, a failed and a missing instrument |
-| `BCP_TAB` | `rigol`, `hanmatek`, `fnirsi`, `fnb58`, `logs` | page to start on |
+| `BCP_DEVICES` | comma-separated device ids, e.g. `fnirsi-ips3608,fnirsi-fnb58` | the instruments that get a tab, in this order (see [Active devices](#active-devices)) |
+| `BCP_TAB` | the id of an active device (`rigol-dho924s`, `hanmatek-hm310t`, `fnirsi-ips3608`, `fnirsi-fnb58`), its old name (`rigol`, `hanmatek`, `fnirsi`, `fnb58`) or `logs` | page to start on |
 | `BCP_WINDOW` | `<width>x<height>`, e.g. `1200x740` | window size in points |
 | `BCP_CAPTURE` | path of a `.png` file | save the window once, then quit |
-| `BCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed`, `supply-wide`, `supply-off`, `supply-trip`, `supply-pending`, `supply-armed`, `supply-power`, `meter-off`, `meter-idle`, `meter-wide`, `meter-cleared`, `meter-armed` | states of the demo data |
+| `BCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed` (the oscilloscope), `supply-wide`, `supply-off`, `supply-trip`, `supply-pending`, `supply-armed`, `supply-power` (every supply), `meter-off`, `meter-idle`, `meter-wide`, `meter-cleared`, `meter-armed` (the FNB58) | states of the demo data |
 
-The last four only work together with `BCP_DEMO`. In demo mode nothing is
-fetched from an instrument and no file dialog opens.
+`BCP_TAB`, `BCP_WINDOW`, `BCP_CAPTURE` and `BCP_STATE` only work together
+with `BCP_DEMO`. In demo mode nothing is fetched from an instrument and no
+file dialog opens. A wrong value ends the start with exit code 2 and one
+line that says what is wrong, also a `BCP_TAB` of an instrument that is not
+active and a state that no active instrument takes.
 
 The six variables of the project's old name (`HCP_DEMO`, `HCP_UI`,
 `HCP_TAB`, `HCP_WINDOW`, `HCP_CAPTURE`, `HCP_STATE`) end the start with exit
@@ -46,8 +51,31 @@ a normal run.
 
 ```bash
 mkdir -p target/captures
-BCP_DEMO=1 BCP_TAB=fnirsi BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/fnirsi.png cargo run
+BCP_DEMO=1 BCP_TAB=fnirsi-ips3608 BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/fnirsi.png cargo run
 ```
+
+## Active devices
+
+The tab bar has a tab for each active device, at most five. Which ones, and
+in which order:
+
+1. `BCP_DEVICES`, comma-separated device ids, for example
+   `BCP_DEVICES=fnirsi-ips3608,hanmatek-hm310t`. It works in demo mode and in
+   a normal start, and the app never writes it into the settings. An unknown
+   id (`all` is one), an id named twice, no id or more than five ids end the
+   start with exit code 2 and one line that says which.
+2. Else `active_devices` in `settings.toml`, for example
+   `active_devices = ["fnirsi-ips3608", "fnirsi-fnb58"]`. The app keeps it
+   as it is. An unknown or repeated id there is left out with a warning on
+   the Logs page; of more than five, the first five get a tab, with another
+   warning; if no id is left, the starter list.
+3. Else the starter list: `rigol-dho924s`, `hanmatek-hm310t`,
+   `fnirsi-ips3608`, `fnirsi-fnb58`.
+
+A device that is not active has no tab, no worker, no port scan and no demo
+data, and "All outputs off" leaves it alone. Its settings stay in the file
+as they are. Demo mode reads no settings: there `BCP_DEVICES` or the starter
+list decides.
 
 ## Settings and Local State
 
@@ -67,6 +95,15 @@ and IPS3608 serial defaults, measurement slot configuration, waveform polling ra
 last export directory. The keys `card_layouts`, `layout_profiles` and
 `ui_mode` of an older file are ignored and dropped at the next save; a stored
 Overview tab opens the oscilloscope page.
+
+The page that was open is stored twice: `tab` holds its device id or `logs`,
+`selected_tab` its old name (`Rigol`, `Hanmatek`, `Fnirsi`, `Fnb58` or
+`Logs`), which an older build reads; a device without an old name leaves
+`selected_tab` as it was. At the start the page `tab` names opens if its
+device is active; else the page `selected_tab` names, if its device is
+active; else the first page. The active devices can be set with
+`active_devices` (see [Active devices](#active-devices)). An older build
+ignores `tab` and `active_devices`, and its next save drops them.
 
 Each supply keeps its connection settings in a table of its own, named by its
 device id. The app writes them like this:

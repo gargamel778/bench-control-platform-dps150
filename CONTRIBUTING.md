@@ -44,8 +44,13 @@ starts at [AGENTS.md](AGENTS.md).
   page, in its section "Sources and licenses". Code is ported only from a
   source whose license allows its use under this project's license.
 
-To be honest about the state: adding a device still means changes in several
-central files. A guide and a simpler way are planned.
+To be honest about the state: a power supply needs no central file, only its
+folder in `src/devices/` with a driver for `SupplyDriver`, its page in
+`docs/devices/` and two lines in `src/devices/mod.rs`, as
+[AGENTS.md](AGENTS.md#you-want-to-add-a-device) says. Another kind of
+instrument still means changes in several central files: the app's shell
+wires the oscilloscope and the meter itself until milestone 5. A guide is
+planned.
 
 ## Issues
 

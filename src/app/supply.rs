@@ -546,8 +546,8 @@ mod tests {
         ips.protection = ProtectionState::new(2);
         assert_eq!(fnirsi::supply::supply_data(&ips).trips, ["OCP"]);
 
-        let mixed = Bench::supply_mixed(HM, [1440.0, 900.0]);
         for id in supply_ids() {
+            let mixed = Bench::supply_mixed(id, [1440.0, 900.0]);
             assert_eq!(mixed.inst(id).data, None, "{id}");
             assert!(!mixed.inst(id).live(), "{id}");
         }
@@ -936,6 +936,8 @@ kind = "RiseTime"
             fnirsi_port: "/dev/cu.usbmodem99".to_string(),
             fnirsi_timeout_ms: 1_500,
             selected_tab: "Fnirsi".to_string(),
+            tab: None,
+            active_devices: None,
             export_dir: Some("/tmp/bench-exports".into()),
             devices: BTreeMap::new(),
         };

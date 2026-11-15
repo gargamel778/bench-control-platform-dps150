@@ -1,6 +1,28 @@
 # Changelog
 ## 2026-11-15
 
+### The active devices
+
+- `BCP_DEVICES` names the devices that get a tab, by id and in tab order,
+  for example `BCP_DEVICES=fnirsi-ips3608,fnirsi-fnb58`, also in a normal
+  start. Without it the app takes `active_devices` from `settings.toml`, else
+  the four of before. A device that is not active has no tab, no worker, no
+  port scan and no demo data, and "All outputs off" leaves it alone; its
+  settings stay as they are.
+- In `BCP_DEVICES` an unknown or repeated id, no id or more than five end the
+  start with exit code 2 and one line. In `active_devices` an unknown or
+  repeated id, and any after the fifth, is left out with a warning on the
+  Logs page.
+- `BCP_TAB` takes a device id, and still the old names (`rigol`, `hanmatek`,
+  `fnirsi`, `fnb58`) and `logs`. A page of a device that is not active ends
+  the start with exit code 2, and so does a `BCP_STATE` state that no active
+  device takes.
+- `settings.toml` gets the key `tab`, the open page's id or `logs`, which the
+  app reads before `selected_tab`; a `tab` of a device that is not active
+  falls back to `selected_tab`, then to the first page. `selected_tab` keeps
+  the old names for builds of before.
+- `scripts/screenshots.sh` names its pages by id.
+
 ### A settings table per supply
 
 - `settings.toml` keeps each supply's connection settings in a table of its

@@ -15,13 +15,13 @@ use eframe::egui::{
 };
 
 use crate::app::capture::{DemoState, DemoVariant};
-use crate::app::instrument::{Instrument, Shell};
+use crate::app::instrument::Shell;
 use crate::app::supply::SupplyInstrument;
 use crate::app::{BenchControlApp, DevOptions};
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
-use crate::devices::{DeviceEntry, Kind, Status, SupplyEntry, devices, find};
+use crate::devices::{DeviceEntry, Kind, STARTER, Status, SupplyEntry, devices, find};
 use crate::kinds::supply::demo::SupplyDemo;
 use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, SupplyHandle};
 use crate::kinds::supply::{
@@ -275,17 +275,20 @@ pub(crate) fn supply_ids() -> Vec<&'static str> {
     supplies.map(|entry| entry.id).collect()
 }
 
-/// Every supply of `supply_ids()` but `id`: those to which nothing may go when `id` is used.
+/// Every supply of `supply_ids()` but `id` that `Bench::supply(id)` makes active: those to which
+/// nothing may go when `id` is used. A supply of the list that is not active there has no
+/// instrument in that bench.
 pub(crate) fn others(id: &str) -> Vec<&'static str> {
+    let active = starter_and(id);
     let mut others = supply_ids();
-    others.retain(|other| *other != id);
+    others.retain(|other| *other != id && active.iter().any(|entry| entry.id == *other));
     others
 }
 
 /// A made-up supply for the page tests, outside the device list (so the scans for the names of
 /// the list's devices leave it alone): no port, one number, one protection row, two device rows
 /// (the first one cut), three slots, totals and a buzzer, no regulation mode, a note, and limits
-/// it reports. `Bench::with_extra` puts it beside the starter devices.
+/// it reports. `Bench::with_extra` puts it after the starter devices.
 pub(crate) static TEST_PSU: DeviceEntry = DeviceEntry {
     id: "test-psu",
     name: "TEST",
@@ -409,12 +412,52 @@ fn test_demo() -> SupplyDemo {
     }
 }
 
+/// A made-up device `id` outside the list, for `SIX_DEVICES`.
+const fn made_up(id: &'static str) -> DeviceEntry {
+    DeviceEntry {
+        id,
+        name: "MADE-UP",
+        maker: "Test",
+        kind: Kind::Meter,
+        transport: "none",
+        status: Status::Verified,
+        legacy: None,
+    }
+}
+
+/// Six made-up devices outside the list, one more than the tab bar takes: the list has fewer.
+pub(crate) static SIX_DEVICES: [DeviceEntry; 6] = [
+    made_up("made-up-1"),
+    made_up("made-up-2"),
+    made_up("made-up-3"),
+    made_up("made-up-4"),
+    made_up("made-up-5"),
+    made_up("made-up-6"),
+];
+
+/// The devices of `STARTER`, in its order.
+fn starter() -> Vec<&'static DeviceEntry> {
+    let entries = STARTER.iter().map(|id| find(id));
+    entries
+        .map(|entry| entry.expect("the starter list names devices of the list"))
+        .collect()
+}
+
 /// The tab of the supply `id`; panics "unknown supply <id>" for an id that names no supply.
 fn supply_tab(id: &str) -> AppTab {
     match find(id) {
         Some(entry) if entry.kind.supply().is_some() => AppTab::Device(entry.id),
         _ => panic!("unknown supply {id}"),
     }
+}
+
+/// The starter devices and the device `id`, last if the starter list does not have it.
+fn starter_and(id: &str) -> Vec<&'static DeviceEntry> {
+    let mut devices = starter();
+    if !devices.iter().any(|entry| entry.id == id) {
+        devices.extend(find(id));
+    }
+    devices
 }
 
 /// What the bench keeps of the handle it gave the app for one instrument: the commands the app
@@ -433,12 +476,12 @@ enum Probe {
 }
 
 /// The whole app, headless: demo mode, the interface on one page, `states`
-/// applied, and handles for the scope, every supply instrument and the meter
-/// that record commands and have no worker. Every frame runs
-/// `BenchControlApp::update`.
+/// applied, and for every active device a handle that records commands and has
+/// no worker. Every frame runs `BenchControlApp::update`.
 pub(crate) struct Bench {
     pub app: BenchControlApp,
-    /// Events delivered here reach the app as if the FNB58's worker sent them.
+    /// Events delivered here reach the app as if the FNB58's worker sent them; nobody while the
+    /// meter is not active.
     pub meter_events: Sender<Fnb58Event>,
     ctx: egui::Context,
     frame: eframe::Frame,
@@ -469,8 +512,9 @@ impl Bench {
         Self::open(size, states, scale, AppTab::Device(SCOPE), connected)
     }
 
-    /// The new interface on the page of the supply `id`, all instruments connected, at scale 1.
-    /// Panics "unknown supply <id>" for an id that names no supply.
+    /// The new interface on the page of the supply `id`, all instruments connected, at scale 1:
+    /// the starter devices and `id`, last if the starter list does not have it. Panics "unknown
+    /// supply <id>" for an id that names no supply.
     pub fn supply(id: &str, size: [f32; 2], states: &[DemoState]) -> Self {
         Self::supply_at(id, size, states, 1.0)
     }
@@ -478,13 +522,27 @@ impl Bench {
     /// `supply` on a display with `scale` native pixels per point.
     pub fn supply_at(id: &str, size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
         let connected = DemoVariant::Connected;
-        Self::open(size, states, scale, supply_tab(id), connected)
+        let tab = supply_tab(id);
+        Self::open_with(size, states, scale, tab, connected, starter_and(id))
     }
 
     /// `DemoVariant::Mixed`: HM310T disconnected without data, IPS3608 failed to connect.
     pub fn supply_mixed(id: &str, size: [f32; 2]) -> Self {
         let mixed = DemoVariant::Mixed;
-        Self::open(size, &[], 1.0, supply_tab(id), mixed)
+        let tab = supply_tab(id);
+        Self::open_with(size, &[], 1.0, tab, mixed, starter_and(id))
+    }
+
+    /// Exactly the devices `ids`, in that order (`BCP_DEVICES`), all connected, on the page
+    /// `tab`, at scale 1. Only the active devices get a probe: an inactive scope or meter keeps
+    /// its idle handle. Panics "unknown device <id>" for an id the list does not have.
+    pub fn with_devices(ids: &[&str], tab: AppTab, size: [f32; 2], states: &[DemoState]) -> Self {
+        let devices = ids.iter().map(|id| match find(id) {
+            Some(entry) => entry,
+            None => panic!("unknown device {id}"),
+        });
+        let connected = DemoVariant::Connected;
+        Self::open_with(size, states, 1.0, tab, connected, devices.collect())
     }
 
     /// The starter devices and the supply `entry`, which the list need not have, as its last tab;
@@ -502,7 +560,9 @@ impl Bench {
     ) -> Self {
         let connected = DemoVariant::Connected;
         let tab = AppTab::Device(entry.id);
-        Self::open_with(size, states, scale, tab, connected, Some(entry))
+        let mut devices = starter();
+        devices.push(entry);
+        Self::open_with(size, states, scale, tab, connected, devices)
     }
 
     /// The new interface on the FNB58 page, all instruments connected, at scale 1.
@@ -529,6 +589,7 @@ impl Bench {
         Self::open(size, &[], scale, AppTab::Logs, connected)
     }
 
+    /// `open_with` the starter devices.
     fn open(
         size: [f32; 2],
         states: &[DemoState],
@@ -536,18 +597,18 @@ impl Bench {
         tab: AppTab,
         variant: DemoVariant,
     ) -> Self {
-        Self::open_with(size, states, scale, tab, variant, None)
+        Self::open_with(size, states, scale, tab, variant, starter())
     }
 
-    /// `open` with the supply `extra` after the starter devices: its instrument gets the demo
-    /// data of `variant` and `states`, as the app gives the others.
+    /// The app with `devices` active, as `BCP_DEVICES` gives them (an entry need not be in the
+    /// list); each active device gets a probe in place of its handle.
     fn open_with(
         size: [f32; 2],
         states: &[DemoState],
         scale: f32,
         tab: AppTab,
         variant: DemoVariant,
-        extra: Option<&'static DeviceEntry>,
+        devices: Vec<&'static DeviceEntry>,
     ) -> Self {
         let ctx = egui::Context::default();
         theme::install_fonts(&ctx);
@@ -556,37 +617,38 @@ impl Bench {
             &cc,
             DevOptions {
                 demo: Some(variant),
+                devices: Some(devices),
                 tab: Some(tab),
                 states: states.to_vec(),
                 ..Default::default()
             },
         );
-        if let Some(entry) = extra {
-            app.active.push(entry);
-            app.instruments
-                .push(Box::new(SupplyInstrument::new(entry, None)));
-            app.with_supply(entry.id, |inst, shell| {
-                inst.apply_demo(shell, variant);
-                for &state in states {
-                    inst.apply_state(shell, state);
+        let mut probes = Vec::new();
+        // Without an active meter, events sent here reach nobody.
+        let mut meter_events = crossbeam_channel::unbounded().0;
+        for entry in app.active.clone() {
+            match entry.kind {
+                Kind::Scope => {
+                    let (handle, commands) = RigolRuntimeHandle::probe();
+                    app.rigol_runtime = handle;
+                    probes.push((entry.id, Probe::Rigol { commands }));
                 }
-            });
-        }
-        let (handle, commands) = RigolRuntimeHandle::probe();
-        app.rigol_runtime = handle;
-        let mut probes = vec![(SCOPE, Probe::Rigol { commands })];
-        let supplies = app.active.clone().into_iter();
-        for entry in supplies.filter(|entry| entry.kind.supply().is_some()) {
-            let (handle, commands, events) = SupplyHandle::probe();
-            match app.supply_mut(entry.id) {
-                Some(supply) => supply.handle = handle,
-                None => panic!("{} has no instrument", entry.id),
+                Kind::Supply(_) => {
+                    let (handle, commands, events) = SupplyHandle::probe();
+                    match app.supply_mut(entry.id) {
+                        Some(supply) => supply.handle = handle,
+                        None => panic!("{} has no instrument", entry.id),
+                    }
+                    probes.push((entry.id, Probe::Supply { commands, events }));
+                }
+                Kind::Meter => {
+                    let (handle, commands, events) = Fnb58RuntimeHandle::probe();
+                    app.fnb58_runtime = handle;
+                    meter_events = events;
+                    probes.push((entry.id, Probe::Fnb58 { commands }));
+                }
             }
-            probes.push((entry.id, Probe::Supply { commands, events }));
         }
-        let (handle, commands, meter_events) = Fnb58RuntimeHandle::probe();
-        app.fnb58_runtime = handle;
-        probes.push((METER, Probe::Fnb58 { commands }));
 
         let mut bench = Self {
             app,
@@ -628,10 +690,13 @@ impl Bench {
     }
 
     /// The commands sent to the supply `id` since the last call, each in the text of the commands
-    /// the supplies had before their one worker (`supply_text`): "SetVoltage(12.1)".
+    /// the supplies had before their one worker (`supply_text`): "SetVoltage(12.1)". Empty for a
+    /// supply of the list that this bench did not activate: it has no handle, nothing reaches it.
+    /// Panics "unknown supply <id>" for an id that names no supply.
     pub fn sent_to(&mut self, id: &str) -> Vec<String> {
         match self.probe(id) {
             Some(Probe::Supply { commands, .. }) => commands.try_iter().map(supply_text).collect(),
+            None if find(id).is_some_and(|entry| entry.kind.supply().is_some()) => Vec::new(),
             _ => panic!("unknown supply {id}"),
         }
     }
@@ -1026,8 +1091,8 @@ mod tests {
     use eframe::egui::Modifiers;
 
     use super::{
-        Bench, Driver, METER, REAL_SUPPLIES, SCALES, SIZES, Stage, TempDir, devices, id,
-        meter_benches, others, supply_benches, supply_ids, supply_tab,
+        Bench, Driver, HM, IPS, METER, REAL_SUPPLIES, SCALES, SIZES, STARTER, Stage, TempDir,
+        devices, id, meter_benches, others, supply_benches, supply_ids, supply_tab,
     };
     use crate::app::WaveformStatus;
     use crate::core::types::{AppTab, ConnectionState};
@@ -1047,10 +1112,11 @@ mod tests {
             .filter(|entry| entry.kind.supply().is_some());
         assert_eq!(ids.len(), listed.count());
         for id in supply_ids() {
-            let mut expected = supply_ids();
-            expected.retain(|other| *other != id);
-            assert_eq!(others(id), expected, "{id}");
             let mut bench = Bench::supply(id, [1200.0, 740.0], &[]);
+            // The other supplies of this bench, in the order of the ids.
+            let mut expected = supply_ids();
+            expected.retain(|other| *other != id && bench.app.supply(other).is_some());
+            assert_eq!(others(id), expected, "{id}");
             assert_eq!(bench.sent_to(id), Vec::<String>::new());
             bench.report(id, SupplyField::Voltage, 7.5);
             bench.report_output(id, false);
@@ -1085,6 +1151,49 @@ mod tests {
     #[should_panic(expected = "unknown supply nope")]
     fn an_unknown_supply_id_is_refused() {
         Bench::supply("nope", [1200.0, 740.0], &[]);
+    }
+
+    #[test]
+    fn the_benches_activate_the_starter_list_or_the_devices_named() {
+        let starter: Vec<&str> = STARTER.to_vec();
+        let active = |bench: &Bench| -> Vec<&str> {
+            bench.app.active.iter().map(|entry| entry.id).collect()
+        };
+        for id in REAL_SUPPLIES {
+            assert_eq!(active(&Bench::supply(id, [1200.0, 740.0], &[])), starter);
+        }
+        assert_eq!(active(&Bench::meter([1200.0, 740.0], &[])), starter);
+        let ids = [IPS, METER];
+        let bench = Bench::with_devices(&ids, AppTab::Device(METER), [1200.0, 740.0], &[]);
+        assert_eq!(active(&bench), ids);
+        assert_eq!(bench.app.selected, AppTab::Device(METER));
+    }
+
+    #[test]
+    fn a_listed_supply_that_is_not_active_was_sent_nothing() {
+        let mut bench = Bench::with_devices(&[IPS], AppTab::Device(IPS), [1200.0, 740.0], &[]);
+        bench.app.all_outputs_off();
+        assert_eq!(bench.sent_to(IPS), ["SetOutput(false)"]);
+        assert!(bench.app.supply(HM).is_none());
+        // The HM310T is in the list but has no handle here: nothing can reach it.
+        assert_eq!(bench.sent_to(HM), Vec::<String>::new());
+        for other in others(IPS) {
+            assert_eq!(bench.sent_to(other), Vec::<String>::new(), "{other}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown supply nope")]
+    fn sent_to_refuses_an_id_the_list_does_not_have() {
+        let mut bench = Bench::with_devices(&[IPS], AppTab::Device(IPS), [1200.0, 740.0], &[]);
+        bench.sent_to("nope");
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown supply rigol-dho924s")]
+    fn sent_to_refuses_a_device_that_is_no_supply() {
+        let mut bench = Bench::scope([1200.0, 740.0], &[]);
+        bench.sent_to("rigol-dho924s");
     }
 
     #[test]

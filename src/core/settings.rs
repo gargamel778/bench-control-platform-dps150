@@ -48,6 +48,14 @@ pub struct AppSettings {
     /// drops the whole file on any other value. The app maps it to a page.
     #[serde(default = "default_selected_tab")]
     pub selected_tab: String,
+    /// The page that was open, by device id or `logs`; read before `selected_tab`. Not written
+    /// before a page is opened.
+    #[serde(default)]
+    pub tab: Option<String>,
+    /// The devices that get a tab, by id, in tab order (at most five); without it the starter
+    /// list. The app reads it and writes it back as read.
+    #[serde(default)]
+    pub active_devices: Option<Vec<String>>,
     pub export_dir: Option<PathBuf>,
     /// A table `[devices.<id>]` per supply, which its instrument reads and writes; the tables of
     /// other ids are kept as read. Not written while empty.
@@ -70,6 +78,8 @@ impl Default for AppSettings {
             fnirsi_port: String::new(),
             fnirsi_timeout_ms: default_fnirsi_timeout_ms(),
             selected_tab: default_selected_tab(),
+            tab: None,
+            active_devices: None,
             export_dir: None,
             devices: BTreeMap::new(),
         }
@@ -455,6 +465,11 @@ mod tests {
             fnirsi_port: "/dev/cu.usbmodemXXXX".to_string(),
             fnirsi_timeout_ms: 800,
             selected_tab: "Fnirsi".to_string(),
+            tab: Some("fnirsi-ips3608".to_string()),
+            active_devices: Some(vec![
+                "fnirsi-ips3608".to_string(),
+                "rigol-dho924s".to_string(),
+            ]),
             export_dir: Some("/tmp".into()),
             devices: [(
                 "fnirsi-ips3608".to_string(),
