@@ -3,13 +3,13 @@
 benchControlPlatform is a desktop app that controls bench instruments: an
 oscilloscope, power supplies and a USB meter.
 
-## Please send your instrument back
+## Your instrument
 
 The project is on its way to 1.0; the
 [README](README.md#add-your-instrument) links its roadmap. Until then the
 code an instrument builds on changes with every step, so a merge request for
-an instrument makes sense from 1.0 on. Before that, an instrument request is
-welcome as an issue, with the `Instrument-request` template under
+an instrument makes sense from 1.0 on. Before that, please request an
+instrument in an issue, with the `Instrument-request` template under
 [Issues](#issues).
 
 From 1.0 on, if you integrate an instrument, in a fork or just for yourself,

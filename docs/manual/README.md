@@ -14,10 +14,10 @@ app's own `app`. Each instrument has its own page.
 
 - [Oscilloscope page](oscilloscope.md): Rigol DHO924S
 - [Supply pages](supplies.md): Hanmatek HM310T, FNIRSI IPS3608 and every
-  other power supply
+  other supply the app has
 - [FNB58 page](meter.md): FNIRSI FNB58
 
-Each device has a page of its own in [docs/devices/](../devices/).
+Each device has its own document in [docs/devices/](../devices/).
 
 The window cannot be made smaller than 1200 x 740, at any zoom (Cmd and +
 or -).
@@ -146,10 +146,12 @@ An entry of `devices` that is not a table, such as
 and so is a `devices` that is not a table; the rest of the file loads. The
 next save does not write a left-out value back: an active supply writes its
 own table in its place, with the values it uses, and any other is gone from
-the file. A value of the wrong type under any other top-level key, such as
-`rigol_port = "5025"`, still costs the whole file: the app starts with the
-default settings and the warning `Using default settings: ...` on the Logs
-page, and its next save writes them over the file.
+the file. An `active_devices` that is not a list of strings is left out in
+the same way (see [Active devices](#active-devices)). A value of the wrong
+type under any other top-level key, such as `rigol_port = "5025"`, still
+costs the whole file: the app starts with the default settings and the
+warning `Using default settings: ...` on the Logs page, and its next save
+writes them over the file.
 
 ## Hardware tests
 
