@@ -51,7 +51,7 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 | `src/transport/` | `tcp.rs` (`TcpConnection`), `serial.rs` (`SerialTransport`, the `Transport` trait, `open_port`), `hid.rs` (`HidPort`, the `ReportPort` trait) |
 | `src/protocol/` | `scpi.rs` (`ScpiClient`), `modbus.rs` (`ModbusClient`; `FakeTransport` and `FakeModbusDevice` in test builds), `fnirsi.rs` (IPS3608 frames), `fnb58.rs` (FNB58 reports) |
 | `src/devices/` | `mod.rs`: the device list (`devices()`: the `DRIVERS` and an entry per profile, by id; `find(id)`; `PROFILE_LEGACY`, the HM310T's old names; `STARTER`, the tabs, in order, when neither `BCP_DEVICES` nor `active_devices` names a device); a folder per driver (`rigol`, `fnirsi` is the IPS3608, `fnb58`, `sim_psu` the simulated supply `sim-psu`): `mod.rs` (its `ENTRY`, a `DeviceEntry`; a supply's names its driver: `connect`, `demo` and the `revision`, raised when the driver's writes change), `model.rs`, `driver.rs`; the scope and the meter `runtime.rs` (their worker thread), the FNB58 also `recorder.rs`; the IPS3608 `supply.rs` (`INFO`, `connect`, the driver behind the supply contract) and `demo.rs` (`SupplyDemo`); `sim_psu` has that contract code in `driver.rs`, the supply in memory in `model.rs`, and `demo.rs`; `hm310t_profile.rs` (tests) pins the HM310T's bytes of before |
-| `profiles/`, `build.rs` | a supply profile per file, `<id>.toml` (the HM310T's); `build.rs` checks each with `src/kinds/supply/profile/format.rs` (a broken one fails the build) and writes the list the app includes (`profiles()`) |
+| `profiles/`, `build.rs` | a supply profile per file, `<id>.toml` (the HM310T's); `build.rs` checks each with `src/kinds/supply/profile/format.rs` (a broken one fails the build) and writes the list the app includes (`profiles()`); the format: [docs/profiles.md](docs/profiles.md) |
 | `src/guards.rs` | test builds: the guard rails of the device list (see the definition of done) |
 | `src/kinds/` | `supply/`: the supply kind; `mod.rs` the contract `SupplyDriver`, `model.rs` `SupplyInfo`, `SupplyData` and the other shared types, `worker.rs` the one worker of every supply (`SupplyHandle`), `demo.rs` (`SupplyDemo`, `history`), `profile/` the profile format and its checks (`format.rs`), `Profile` and `profiles()` (`mod.rs`) and the profile engine (`engine.rs`, `ProfileSupply`) |
 | `src/app/` | `mod.rs`: the shell `BenchControlApp` (`instruments`: one per active supply; the scope's and meter's own fields), the event draining, the settings save; `instrument.rs` (the `Instrument` trait, the `Shell` it lends), `supply.rs` (`SupplyInstrument`: a supply's handle, data, history, page state, settings), `demo.rs`, `capture.rs`, `consoles.rs` |
@@ -66,8 +66,9 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   mode, the `BCP_CAPTURE` PNG) and blocks in the native save dialog (`pick_save_file`). Add no other
   blocking call to it.
 - Protocol details (frames, registers, SCPI commands) stay in `src/protocol/`, `src/devices/`,
-  `profiles/` and the profile engine; `src/{app,ui,core}/` import nothing from `crate::protocol`
-  and send typed commands (`RigolCommand`, `SupplyCommand`, `Fnb58Command`), the SCPI console text.
+  `profiles/` and the profile engine in `src/kinds/supply/profile/`. `src/app/`, `src/ui/` and
+  `src/core/` import nothing from `crate::protocol`: they send typed commands (`RigolCommand`,
+  `SupplyCommand`, `Fnb58Command`), and the SCPI console sends the text the user typed.
 - Pages draw from the app's state, which `drain_runtime_events` fills from the workers' events, and
   write fields of it directly (settings, inputs, view flags). Only the app sends to a worker
   (`connect_rigol`, a supply instrument's `act` and the like); no page holds a worker handle.
@@ -102,9 +103,8 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 - Controls (`src/ui/console/controls.rs`): `button`, `switch`, `toggle`, `stepper`, `value_field`,
   `dropdown`, `segmented`, `tabs`, `menu` and more. Widgets (`src/ui/console/widgets.rs`): `chip`,
   `dot`, `region`, `kv_row`, `connection_box` and more.
-- `src/ui/console/format.rs`: number formats and `parse_value` for typed values.
-  `src/ui/console/axis.rs`: value axes of trends; `src/ui/console/plotting.rs`: the trend plots.
-- `src/ui/console/arming.rs`: the click hold and the two-click arming of an action without undo.
+- In `src/ui/console/`: `format.rs` (number formats, `parse_value` for typed values), `axis.rs`
+  (trend axes), `plotting.rs` (trend plots), `arming.rs` (click hold, two-click arming).
 - The supply page: `supply::show(inst, shell, ctx)` serves every supply from `SupplyInfo` and
   `SupplyData`. Its `SupplyInstrument` holds the state, draws the page (`Instrument::show`) and
   sends a command per `SupplyAction`; its `SupplyDriver` runs on `SupplyHandle`.
@@ -114,31 +114,31 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 
 ## You want to add a supply
 
-A supply needs no central file but the device list. Copy `src/devices/sim_psu/`, the simulated
-supply `sim-psu`: `mod.rs` holds its `ENTRY` (a `DeviceEntry` of `Kind::Supply`) and a test through
-the worker, `model.rs` the supply in memory (yours: its device's state), `driver.rs` its `INFO`
-(`SupplyInfo`), `connect` and the `SupplyDriver` impl (`src/kinds/supply/mod.rs`), `demo.rs` its
-`SupplyDemo`. The IPS3608 keeps that contract code in `supply.rs`, next to a `driver.rs` with its
-protocol; a protocol goes into the folder or uses `ModbusClient` or `ScpiClient`. Yours
-starts as `Status::Experimental`. Then two lines in `src/devices/mod.rs` (`pub mod <folder>;`,
-`<folder>::ENTRY,` in the list's id order) and `docs/devices/<id>.md` with the head table under its
-README link, as in `docs/devices/sim-psu.md`; no README row (only the starter devices have one), and
-the maintainer adds the `CHANGELOG.md` line. `BCP_DEMO=1 BCP_DEVICES=<id> cargo run` shows it. For
-free, through `supply_ids()` and `src/guards.rs`: the page fit at every size and scale, the region
-checks, the name and import scans, the contract checks and the output-safety test.
+A Modbus RTU supply with plain registers is a profile, without code: `profiles/<id>.toml`, a copy of
+`profiles/hanmatek-hm310t.toml`, and `docs/devices/<id>.md` with its head table, as in
+`docs/devices/hanmatek-hm310t.md`; [docs/profiles.md](docs/profiles.md) has every key, the reads and
+the writes. A supply with its own protocol is a driver: copy `src/devices/sim_psu/` (`sim-psu`):
+`mod.rs` holds its `ENTRY` (a `DeviceEntry` of `Kind::Supply`) and a test through the worker,
+`model.rs` the supply in memory, `driver.rs` its `INFO`, `connect` and the `SupplyDriver` impl,
+`demo.rs` its `SupplyDemo`. Then two lines in `src/devices/mod.rs`, `pub mod <folder>;` and
+`<folder>::ENTRY,` in id order, and its doc page, as `docs/devices/sim-psu.md`. Either way it starts
+`experimental`, in readings only until the user unlocks it, and gets no README row.
+`BCP_DEMO=1 BCP_DEVICES=<id> cargo run` shows it. For free, through `supply_ids()` and
+`src/guards.rs`: the page fit at every size and scale, the region checks, the name and import scans,
+the contract checks and the output-safety test; a profile also runs through the worker.
 
-Other kinds mean more central files: for now the shell wires the scope and the meter itself; moving
-them behind the device list is planned. The FNB58's: `src/app/mod.rs` (fields, commands, events),
-`src/app/{demo,capture}.rs` (demo data, states), `src/ui/console/{mod,tab_bar,testing}.rs` (page by
-`Kind`, tab, probe), `src/devices/mod.rs` (`Kind`) and its page `src/ui/console/meter/`. A new kind
-also needs a `Kind` and a page of its own. [Rules for devices](CONTRIBUTING.md#devices).
+Another kind of instrument needs a page of its own and changes in central files, and so does another
+scope or meter: for now the app's shell wires these two itself; moving them behind the device list
+is planned. The FNB58's: `src/app/mod.rs` (fields, commands, events), `src/app/{demo,capture}.rs`
+(demo data, states), `src/ui/console/{mod,tab_bar,testing}.rs` (page by `Kind`, tab, probe),
+`src/devices/mod.rs` (`Kind`), its page `src/ui/console/meter/`. [Rules](CONTRIBUTING.md#devices).
 
 ## Definition of done
-- The four checks pass, among them the guard rails of `src/guards.rs`: ids, the head tables of
-  `docs/devices/`, the README rows, the name and import scans and the supply contract checks.
+- The four checks pass, among them the guard rails of `src/guards.rs`: ids, the doc heads, the
+  README rows, the profile reference, the name and import scans and the supply contract checks.
 - A capture of every page the change touches, in the demo states it changes, looked at.
-- `README.md`, `docs/manual/`, `docs/devices/` and `CHANGELOG.md` are true for the change (a new
-  device's `CHANGELOG.md` line is the maintainer's).
+- `README.md`, `docs/manual/`, `docs/devices/`, `docs/profiles.md` and `CHANGELOG.md` are true for
+  the change (a new device's `CHANGELOG.md` line is the maintainer's).
 - New text is English with ASCII punctuation (`-`, `->`, straight quotes); only the degree sign
   stays where the app shows it. A commit message is one plain sentence without prefix or trailer.
 
@@ -146,5 +146,5 @@ also needs a `Kind` and a page of its own. [Rules for devices](CONTRIBUTING.md#d
 
 An agent cannot confirm that a device works. The person with the instrument does, in the merge
 request, with the `Device` template (`.gitlab/merge_request_templates/Device.md`): what was tried on
-the hardware, a capture with the real device, the source of the protocol knowledge and the test from
-captured bytes. Without all of it the device is `experimental`.
+the hardware, a capture with the real device, the source of the protocol knowledge and the captured
+bytes (a driver's test, a profile's debug log). Without all of it the device is `experimental`.

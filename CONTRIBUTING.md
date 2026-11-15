@@ -47,34 +47,49 @@ starts at [AGENTS.md](AGENTS.md).
 - A change to the registers or the writes of a `verified` device needs that
   evidence again, with the `Device` template, or sets its status back to
   `experimental`: no test can tell whether the instrument still agrees.
+- A supply with the status `experimental` starts in readings only: the app
+  reads it and sends it no write until the user unlocks control on its
+  page, at the bench. The unlock is kept until the profile's values or the
+  driver's `revision` change.
 - The author of a change to the writes of a supply's driver raises the
   `revision` in its `ENTRY`, which starts at 1.
 - Every driver of a real instrument has at least one test built from bytes
   captured from it. The example is `accepts_info_report_captured_from_fnb58`
   in `src/protocol/fnb58.rs`.
+- A profile has no test of its own: `every_profile_runs_through_the_worker`
+  runs every profile through the supply worker against a fake. Its
+  captured bytes are the app's debug log of one session with the
+  instrument (`RUST_LOG=bench_control_platform::protocol::modbus=debug`),
+  in the merge request, as
+  [docs/profiles.md](docs/profiles.md#from-experimental-to-verified) says.
 - A new device brings its page `docs/devices/<id>.md`. Under the README link
   at its top comes a table of one row: maker, model, kind, status and
   transport, as the device's entry in the list has them; a test compares
   the two. The README's table of
   [supported instruments](README.md#supported-instruments) lists only the
   four the app starts with, so a new device adds no row there.
-- A new supply's merge request adds its folder in `src/devices/`, its page
-  and two lines in `src/devices/mod.rs`, its `pub mod` and its `ENTRY` in
-  the device list, which is kept in the order of the ids, and changes no
-  other central file. The maintainer adds its line to `CHANGELOG.md` when
-  merging, so that two open merge requests do not conflict.
+- A profile's merge request has two files, `profiles/<id>.toml` and its
+  page, and changes nothing else.
+- A driver's merge request adds its folder in `src/devices/`, its page and
+  two lines in `src/devices/mod.rs`, its `pub mod` and its `ENTRY` in the
+  device list, which is kept in the order of the ids, and changes no other
+  central file.
+- The maintainer adds a new device's line to `CHANGELOG.md` when merging,
+  so that two open merge requests do not conflict.
 - Protocol knowledge taken from another project is credited in the device's
   page, in its section "Sources and licenses". Code is ported only from a
   source whose license allows its use under this project's license.
 
-A power supply needs no central file but the device list: copy the
-simulated supply in `src/devices/sim_psu/`, as
+A power supply that speaks Modbus RTU with plain registers is a profile:
+copy `profiles/hanmatek-hm310t.toml`, the HM310T's, as
+[docs/profiles.md](docs/profiles.md) says. A supply with a protocol of its
+own is a driver: copy the simulated supply in `src/devices/sim_psu/`, as
 [AGENTS.md](AGENTS.md#you-want-to-add-a-supply) says. Its `mod.rs` holds
 its entry in the device list, `model.rs` the supply in memory, `driver.rs`
 its `INFO`, its `connect` and its implementation of the supply contract
 `SupplyDriver`, and `demo.rs` its demo data. The IPS3608 keeps that
 contract code in `supply.rs`, next to a `driver.rs` that speaks its
-protocol; the HM310T runs from its profile `profiles/hanmatek-hm310t.toml`.
+protocol.
 
 To be honest about the rest: a new kind of instrument needs a page of its
 own and changes in several central files. Another oscilloscope or meter

@@ -5,6 +5,27 @@
 
 - The version is 0.7.0, was 0.6.0.
 
+### The profile reference
+
+- `docs/profiles.md` explains supply profiles: what a profile is and what
+  it cannot say, how to add one, every key of the format with its default
+  and its check, what the engine reads when, how it writes, what connect
+  sends, the demo values, and the HM310T's profile as the worked example.
+  Two tests keep it true: it shows `profiles/hanmatek-hm310t.toml` as it
+  is, and it names every key of the full test profile.
+- `README.md`, `AGENTS.md`, `CONTRIBUTING.md` and `docs/architecture.md`
+  point at the profile first: a Modbus RTU supply with plain registers is
+  a profile and its page in `docs/devices/`, a supply with a protocol of
+  its own a driver folder like `src/devices/sim_psu/`. `CONTRIBUTING.md`
+  says that an `experimental` supply starts in readings only until the
+  user unlocks control at the bench, and that the unlock is kept until the
+  profile's values or the driver's `revision` change.
+- The `Device` merge request template asks for "Captured bytes": a
+  driver's test, or a profile's debug log of one session with the
+  instrument; its checklist has a line for a profile's two files.
+- `docs/architecture.md` lists `src/ui/console/logs.rs` among the files
+  that name the IPS3608 (in a test), which it left out before.
+
 ### The supply page in readings only
 
 - The page of a supply in readings only says so: the line `Readings only.

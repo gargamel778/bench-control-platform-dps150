@@ -27,23 +27,35 @@ to build on:
   supply's contract says it has (its fields, rows, memory slots and
   connection settings), so a new supply needs no page of its own. Another
   kind of instrument does.
+- A profile engine that runs a Modbus RTU supply from one TOML file.
 - The controls, the widgets and the trend plots of the pages.
 - Demo mode, to look at a page without the instrument, and a test bench
   that runs the whole app on a page without a window.
 
-A power supply needs no central file but the device list. The one to copy is
+A power supply that speaks Modbus RTU with plain registers is a profile:
+one file in `profiles/` that names its registers, scales and limits, and
+its page in `docs/devices/`. No code changes; the build checks the file.
+The HM310T runs from its profile `profiles/hanmatek-hm310t.toml`, the one
+to copy. [docs/profiles.md](docs/profiles.md) explains every key, what the
+app reads and writes, and how to add one.
+
+A supply with a protocol of its own needs a driver. The one to copy is
 `src/devices/sim_psu/`, the simulated supply `sim-psu`, which runs in memory
 without hardware: `mod.rs` holds its entry in the device list, `model.rs`
 the supply in memory, `driver.rs` its `INFO`, its `connect` and its
 implementation of the supply contract `SupplyDriver`, and `demo.rs` its demo
 data. The IPS3608 keeps that contract code in `supply.rs`, next to a
-`driver.rs` that speaks its protocol; the HM310T runs from its profile
-`profiles/hanmatek-hm310t.toml`. Besides its folder, a new supply needs its
-page in `docs/devices/`, like [the one of sim-psu](docs/devices/sim-psu.md),
-and two lines in `src/devices/mod.rs`, its module and its entry in the
-device list. `BCP_DEVICES` or `active_devices` in the settings give it a
-tab, and the tests that run for every supply of the list run for it too. To
-see the simulated one: `BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run`.
+`driver.rs` that speaks its protocol. Besides its folder, such a supply
+needs its page in `docs/devices/`, like
+[the one of sim-psu](docs/devices/sim-psu.md), and two lines in
+`src/devices/mod.rs`, its module and its entry in the device list. To see
+the simulated one: `BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run`.
+
+Either way, `BCP_DEVICES` or `active_devices` in the settings give the new
+supply a tab, and the tests that run for every supply of the list run for
+it too. A new supply starts as `experimental`, and the app starts such a
+supply in readings only: it reads it and sends it nothing until you unlock
+control on its page.
 
 To be honest about the rest: a new kind of instrument needs a page of its
 own and changes in several central files. Another oscilloscope or USB meter
@@ -167,7 +179,8 @@ Rust 2024 with eframe and egui 0.31, drawn with wgpu. Seven layers:
 - `src/devices/<device>/`: model and driver of each instrument (the HM310T's
   profile is in `profiles/`), the worker thread of the scope and the meter.
 - `src/kinds/`: the supply contract, which every supply driver implements,
-  and the supply worker, one thread per supply.
+  the supply worker, one thread per supply, and the profile engine, which
+  runs a supply from its profile.
 - `src/app/`: the app state, the commands to the workers, demo mode.
 - `src/ui/console/`: the pages, the tab bar, the status bar, the theme.
 - `src/core/`: the settings file, the log and shared types.

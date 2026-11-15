@@ -1,13 +1,14 @@
 //! Test only: the guard rails of the device list. What a contributor must not get wrong when
 //! adding a device fails here instead of waiting for a review: the ids, the doc pages and their
-//! heads, the README rows, the names the shell may not mention, the imports between the layers
-//! and the contract checks of every supply. Each scan asserts that what it looks for is not
-//! empty, so that a broken source of names or paths cannot let it pass.
+//! heads, the README rows, the profile reference, the names the shell may not mention, the
+//! imports between the layers and the contract checks of every supply. Each scan asserts that
+//! what it looks for is not empty, so that a broken source of names or paths cannot let it pass.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::devices::{DeviceEntry, STARTER, Source, SupplyEntry, devices, find};
+use crate::kinds::supply::profile::tests::ACME_PS6010;
 use crate::kinds::supply::{MAX_SLOTS, ParamKind, SupplyField, SupplyInfo};
 use crate::ui::console::testing::TEST_BARE;
 
@@ -227,6 +228,77 @@ fn every_starter_device_has_its_readme_row() {
         }
     }
     assert!(wrong.is_empty(), "README rows:\n{}", wrong.join("\n"));
+}
+
+/// The fenced ` ```toml ` blocks of a Markdown text, each the lines between its fences.
+fn toml_blocks(text: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut block: Option<String> = None;
+    for line in text.lines() {
+        match &mut block {
+            None if line == "```toml" => block = Some(String::new()),
+            None => {}
+            Some(_) if line == "```" => blocks.extend(block.take()),
+            Some(lines) => {
+                lines.push_str(line);
+                lines.push('\n');
+            }
+        }
+    }
+    blocks
+}
+
+#[test]
+fn the_profile_reference_shows_the_hm310t_profile_as_it_is() {
+    const PROFILE: &str = "profiles/hanmatek-hm310t.toml";
+    let profile = read(PROFILE);
+    assert!(!profile.trim().is_empty(), "{PROFILE} is empty");
+    let blocks = toml_blocks(&read("docs/profiles.md"));
+    assert!(
+        blocks.contains(&profile),
+        "docs/profiles.md has no ```toml block that holds {PROFILE} as it is (toml blocks: {})",
+        blocks.len()
+    );
+}
+
+/// Every table and key name of `table`, also those of its arrays of tables.
+fn key_names(table: &toml::Table, names: &mut BTreeSet<String>) {
+    for (key, value) in table {
+        names.insert(key.clone());
+        let inner: Vec<&toml::Table> = match value {
+            toml::Value::Table(inner) => vec![inner],
+            toml::Value::Array(items) => items.iter().filter_map(toml::Value::as_table).collect(),
+            _ => Vec::new(),
+        };
+        for inner in inner {
+            key_names(inner, names);
+        }
+    }
+}
+
+#[test]
+fn the_profile_reference_names_every_key_of_the_full_test_profile() {
+    let table: toml::Table = toml::from_str(ACME_PS6010)
+        .unwrap_or_else(|e| panic!("the full test profile does not parse: {e}"));
+    let mut names = BTreeSet::new();
+    key_names(&table, &mut names);
+    assert!(!names.is_empty(), "the full test profile has no key");
+    // A name in backticks, or a table's header: `name`, `[name]` or `[[name]]`.
+    let reference = read("docs/profiles.md");
+    let named = |name: &str| {
+        let forms = [
+            format!("`{name}`"),
+            format!("`[{name}]`"),
+            format!("`[[{name}]]`"),
+        ];
+        forms.iter().any(|form| reference.contains(form.as_str()))
+    };
+    let missing: Vec<&String> = names.iter().filter(|name| !named(name)).collect();
+    assert!(
+        missing.is_empty(),
+        "docs/profiles.md does not name these keys of the full test profile in backticks: \
+         {missing:?}"
+    );
 }
 
 #[test]
