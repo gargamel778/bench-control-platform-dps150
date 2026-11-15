@@ -9,7 +9,7 @@ use eframe::egui::{
 };
 use egui_material_icons::icons::ICON_SAVE;
 
-use super::{NOT_CONNECTED, not_available};
+use super::{NOT_CONNECTED, not_available, write_blocked};
 use crate::app::instrument::Shell;
 use crate::app::supply::SupplyInstrument;
 use crate::kinds::supply::{MAX_SLOTS, SupplyAction, SupplyField};
@@ -90,9 +90,11 @@ pub struct Tile {
     pub outlined: bool,
     pub armed: bool,
     /// "Recall M3: 9.00 V, 1.000 A", with " (output is on: click twice)" while the output counts
-    /// as on; `NOT_CONNECTED` if the supply is not live.
+    /// as on; `NOT_CONNECTED` if the supply is not live, the readings-only text while it is
+    /// locked.
     pub tip: String,
-    /// "Store 12.00 V, 2.000 A in M3" with the reported setpoints; `NOT_CONNECTED` if not live.
+    /// "Store 12.00 V, 2.000 A in M3" with the reported setpoints; as `tip` while the supply is
+    /// not writable.
     pub store_tip: String,
 }
 
@@ -104,10 +106,12 @@ fn amps(value: f64) -> String {
     format!("{value:.3} A")
 }
 
-/// One tile per preset slot of the supply; without data their lines are "--".
+/// One tile per preset slot of the supply; without data their lines are "--". The lines and the
+/// outline are readings; a tile shows armed only while the supply is writable.
 pub(crate) fn tiles(supply: &SupplyInstrument, now: f64) -> Vec<Tile> {
     let data = supply.data.as_ref();
     let live = supply.live();
+    let blocked = write_blocked(supply);
     let state = &supply.ui;
     let armed = still_armed(state.armed, now).map(|(slot, _)| slot);
     let on = data.is_some_and(|data| counts_as_on(data.output_on, state.switched_on, now));
@@ -121,7 +125,7 @@ pub(crate) fn tiles(supply: &SupplyInstrument, now: f64) -> Vec<Tile> {
                     data.value(SupplyField::Current),
                 )
             });
-            let armed = live && armed == Some(slot);
+            let armed = supply.writable() && armed == Some(slot);
             let lines = match preset {
                 _ if armed => ARMED_LINES.map(str::to_string),
                 Some((voltage, current)) => [volts(voltage), amps(current)],
@@ -131,8 +135,8 @@ pub(crate) fn tiles(supply: &SupplyInstrument, now: f64) -> Vec<Tile> {
                 && preset.zip(set).is_some_and(|(preset, (voltage, current))| {
                     preset_matches(preset, voltage, current)
                 });
-            let (tip, store_tip) = match (live, preset, set) {
-                (true, Some((voltage, current)), Some((set_voltage, set_current))) => {
+            let (tip, store_tip) = match (blocked, preset, set) {
+                (None, Some((voltage, current)), Some((set_voltage, set_current))) => {
                     let suffix = if on {
                         " (output is on: click twice)"
                     } else {
@@ -151,7 +155,10 @@ pub(crate) fn tiles(supply: &SupplyInstrument, now: f64) -> Vec<Tile> {
                         ),
                     )
                 }
-                _ => (NOT_CONNECTED.to_string(), NOT_CONNECTED.to_string()),
+                (why, _, _) => {
+                    let why = why.unwrap_or(NOT_CONNECTED);
+                    (why.to_string(), why.to_string())
+                }
             };
             Tile {
                 name,
@@ -166,8 +173,9 @@ pub(crate) fn tiles(supply: &SupplyInstrument, now: f64) -> Vec<Tile> {
 }
 
 /// The strip in `ui.max_rect()`: the section label, then the tiles, each one of `MAX_SLOTS` of one
-/// width from the left. A tile is `supply.memory.<n>`, its store button `supply.memory.<n>.store`.
-/// A supply without slots shows "not available" where the tiles start.
+/// width from the left. A tile is `supply.memory.<n>`, its store button `supply.memory.<n>.store`;
+/// both are disabled unless the supply is writable. A supply without slots shows "not available"
+/// where the tiles start.
 pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
     let area = ui.max_rect();
     let now = ui.input(|input| input.time);
@@ -177,7 +185,7 @@ pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut 
         ui.ctx()
             .request_repaint_after(arming::repaint_after_end(at, now));
     }
-    let live = inst.live();
+    let writable = inst.writable();
 
     let row = Rect::from_x_y_ranges(
         area.left() + PAD_X..=area.right() - PAD_X,
@@ -204,14 +212,14 @@ pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut 
     for (slot, tile) in tiles.iter().enumerate() {
         let x = left + slot as f32 * (width + TILE_GAP);
         let rect = Rect::from_min_size(pos2(x, row.top()), vec2(width, TILE_HEIGHT));
-        let (tile_clicked, store_clicked) = draw_tile(ui, rect, slot, tile, live);
+        let (tile_clicked, store_clicked) = draw_tile(ui, rect, slot, tile, writable);
         if store_clicked {
             stored = Some(slot);
         } else if tile_clicked {
             recalled = Some(slot);
         }
     }
-    if !live {
+    if !writable {
         return;
     }
     if let Some(slot) = stored {
@@ -223,7 +231,7 @@ pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut 
     }
 }
 
-/// A click on tile `slot` of a live supply: arms it or recalls it (`recall_click`). A recall
+/// A click on tile `slot` of a writable supply: arms it or recalls it (`recall_click`). A recall
 /// drops the pending Set and Limit, `Edited` or `Sent`, without a warning, closes their text field
 /// and ends them as the active field (deviations 5 and 37); OVP, OCP and OPP stay.
 fn click_tile(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, slot: usize, now: f64) {
@@ -250,9 +258,10 @@ fn click_tile(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, slot: usize, n
     inst.act(shell, SupplyAction::Recall(slot as u8));
 }
 
-/// One tile in `rect`. Its click area is registered before the store button, so that the button,
-/// drawn on top, takes its own clicks. Returns whether the tile and the store button were clicked.
-fn draw_tile(ui: &mut Ui, rect: Rect, slot: usize, tile: &Tile, live: bool) -> (bool, bool) {
+/// One tile in `rect`, disabled unless `writable`. Its click area is registered before the store
+/// button, so that the button, drawn on top, takes its own clicks. Returns whether the tile and the
+/// store button were clicked.
+fn draw_tile(ui: &mut Ui, rect: Rect, slot: usize, tile: &Tile, writable: bool) -> (bool, bool) {
     let p = palette();
     let name = format!("supply.memory.{}", slot + 1);
     let store_name = format!("{name}.store");
@@ -262,11 +271,11 @@ fn draw_tile(ui: &mut Ui, rect: Rect, slot: usize, tile: &Tile, live: bool) -> (
             .max_rect(rect)
             .layout(Layout::left_to_right(Align::Center)),
     );
-    if !live {
+    if !writable {
         child.disable();
     }
     let mut response = child.interact(rect, controls::id(&name), Sense::CLICK);
-    if live {
+    if writable {
         response = response.on_hover_cursor(CursorIcon::PointingHand);
     }
 
@@ -277,7 +286,7 @@ fn draw_tile(ui: &mut Ui, rect: Rect, slot: usize, tile: &Tile, live: bool) -> (
     } else {
         p.line
     };
-    let fill = if live && response.hovered() {
+    let fill = if writable && response.hovered() {
         p.bg3
     } else {
         p.bg2
@@ -372,8 +381,8 @@ mod tests {
     use crate::ui::console::supply::setpoint::row_model;
     use crate::ui::console::supply::tests::{pending, warnings};
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, assert_region_fits, supply_benches,
-        supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PSU, assert_region_fits,
+        supply_benches, supply_ids,
     };
 
     fn now(bench: &Bench) -> f64 {
@@ -794,6 +803,41 @@ mod tests {
             bench.app.selected = AppTab::Device(id);
             bench.frame();
             assert_eq!(armed(&bench, id), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn the_tiles_of_a_locked_supply_say_why_and_do_nothing() {
+        const LOCKED: &str = "Readings only: unlock control in the Connection section";
+        let id = TEST_PSU.id;
+        let states = [DemoState::SupplyLocked, DemoState::SupplyArmed];
+        let mut bench = Bench::with_extra(&TEST_PSU, [1440.0, 900.0], &states);
+        let free = Bench::with_extra(&TEST_PSU, [1440.0, 900.0], &[]);
+        let locked = tiles(bench.inst(id), now(&bench));
+        let unlocked = tiles(free.inst(id), now(&free));
+        for (tile, free) in locked.iter().zip(&unlocked) {
+            // The stored values and the outline are readings; the armed tile is not shown armed.
+            assert_eq!((&tile.lines, tile.outlined), (&free.lines, free.outlined));
+            assert!(!tile.armed, "{}", tile.name);
+            assert_eq!(
+                (tile.tip.as_str(), tile.store_tip.as_str()),
+                (LOCKED, LOCKED)
+            );
+        }
+        for n in 1..=3 {
+            let tile = format!("supply.memory.{n}");
+            bench.click(&tile);
+            bench.wait(1.0);
+            bench.click(&tile);
+            bench.wait(1.0);
+            bench.click(&format!("{tile}.store"));
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{tile}");
+            // No click arms a tile: the demo's arming stays until its 3 s are over.
+            let armed = armed(&bench, id);
+            assert!(
+                armed.is_none_or(|armed| armed == (2, 0.0)),
+                "{tile}: {armed:?}"
+            );
         }
     }
 

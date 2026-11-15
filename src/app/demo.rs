@@ -495,7 +495,8 @@ fn apply_shell_state(app: &mut BenchControlApp, state: DemoState) {
         | DemoState::SupplyTrip
         | DemoState::SupplyPending
         | DemoState::SupplyArmed
-        | DemoState::SupplyPower => {}
+        | DemoState::SupplyPower
+        | DemoState::SupplyLocked => {}
         DemoState::MeterOff => {
             // What the worker reports after Disconnect: the state, then the end of the
             // recording and its notice.

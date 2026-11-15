@@ -666,8 +666,8 @@ impl Bench {
 
     /// The new interface on the page of the supply `id`, all instruments connected, at scale 1:
     /// the starter devices and `id`, last if the starter list does not have it. A locked supply
-    /// starts unlocked, so that the tests of every supply reach its controls. Panics "unknown
-    /// supply <id>" for an id that names no supply.
+    /// starts unlocked, so that the tests of every supply reach its controls, unless `states`
+    /// hold `SupplyLocked`. Panics "unknown supply <id>" for an id that names no supply.
     pub fn supply(id: &str, size: [f32; 2], states: &[DemoState]) -> Self {
         Self::supply_at(id, size, states, 1.0)
     }
@@ -756,7 +756,8 @@ impl Bench {
 
     /// The app with `devices` active, as `BCP_DEVICES` gives them (an entry need not be in the
     /// list); each active device gets a probe in place of its handle. With `unlock`, every locked
-    /// supply starts unlocked, as from settings that hold its unlock: nothing is logged.
+    /// supply starts unlocked, as from settings that hold its unlock: nothing is logged; not with
+    /// `SupplyLocked` among `states`, which asks for readings only.
     fn open_with(
         size: [f32; 2],
         states: &[DemoState],
@@ -779,6 +780,7 @@ impl Bench {
                 ..Default::default()
             },
         );
+        let unlock = unlock && !states.contains(&DemoState::SupplyLocked);
         let mut probes = Vec::new();
         // Without an active meter, events sent here reach nobody.
         let mut meter_events = crossbeam_channel::unbounded().0;
@@ -950,6 +952,42 @@ impl Bench {
     /// The texts painted in the last frame with the rect of each galley on the screen.
     pub fn painted_rects(&self) -> Vec<(String, Rect)> {
         self.painted.clone()
+    }
+
+    /// The texts the hover over `pos` adds: those painted after the pointer came to `pos` and
+    /// rested there for 2 s, less those painted with the pointer outside the window (each as
+    /// often as it was painted there), so a hover text among them. The pointer is away for 0.2 s
+    /// and moves the last 8 points to `pos` in three frames: egui shows no hover text while the
+    /// last click is less than 0.1 s older than the last move. It leaves the window afterwards.
+    pub fn hover_texts(&mut self, pos: Pos2) -> Vec<String> {
+        self.step(vec![Event::PointerGone], 0.2);
+        let mut texts = self.painted_texts();
+        for offset in [8.0, 4.0, 0.0] {
+            let at = pos + Vec2::new(offset, 0.0);
+            self.step(vec![Event::PointerMoved(at)], FRAME_DT);
+        }
+        for _ in 0..20 {
+            self.step(vec![], 0.1);
+        }
+        let mut added = Vec::new();
+        for text in self.painted_texts() {
+            match texts.iter().position(|before| *before == text) {
+                Some(index) => {
+                    texts.swap_remove(index);
+                }
+                None => added.push(text),
+            }
+        }
+        self.step(vec![Event::PointerGone], FRAME_DT);
+        self.frames(2);
+        added
+    }
+
+    /// The texts painted in the last frame whose galleys lie inside `rect`.
+    pub fn texts_in(&self, rect: Rect) -> Vec<String> {
+        let painted = self.painted.iter();
+        let inside = painted.filter(|(_, galley)| rect.contains_rect(*galley));
+        inside.map(|(text, _)| text.clone()).collect()
     }
 
     /// Texts a control had to cut in one frame.
@@ -1474,6 +1512,34 @@ mod tests {
                 "{id}"
             );
         }
+    }
+
+    #[test]
+    fn a_supply_bench_asked_for_readings_only_stays_locked() {
+        use crate::app::capture::{DemoState, DemoVariant};
+        use crate::app::starter_devices;
+        use crate::app::supply::Control;
+
+        let locked = [DemoState::SupplyLocked];
+        let size = [1200.0, 740.0];
+        // Every supply of the list, which the state locks, and the others of the bench with it.
+        for id in supply_ids() {
+            let bench = Bench::supply(id, size, &locked);
+            assert_eq!(bench.inst(id).control, Control::Locked, "{id}");
+            for other in others(id) {
+                assert_eq!(bench.inst(other).control, Control::Locked, "{id}: {other}");
+            }
+            let off = Bench::supply_at(id, size, &[DemoState::SupplyOff, locked[0]], 2.0);
+            assert_eq!(off.inst(id).control, Control::Locked, "{id} off");
+        }
+        // An experimental one the bench would unlock stays locked too.
+        let id = TEST_PROFILE.id;
+        let mut devices = starter_devices();
+        devices.push(&TEST_PROFILE);
+        let tab = AppTab::Device(id);
+        let connected = DemoVariant::Connected;
+        let bench = Bench::open_with(size, &locked, 1.0, tab, connected, devices, true);
+        assert_eq!(bench.inst(id).control, Control::Locked);
     }
 
     #[test]

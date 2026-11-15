@@ -35,6 +35,8 @@ with Protection, Connection and Device.
   Connection section has the fields of the supply's settings: Port, Path
   and Timeout on both, Baud and Slave on the HM310T. Before a supply
   reports, its rows read `--`.
+- Each readout has a headroom bar: voltage against OVP, current against
+  OCP, power against OPP.
 - Nothing moves for what a supply lacks. A supply without OVP, OCP or OPP
   keeps that row under Protection, with the label faded and "not available"
   in place of the stepper, and the headroom bar of that readout goes up to
@@ -42,8 +44,6 @@ with Protection, Connection and Device.
   slots shows "not available" in the memory strip; one without a protection
   status shows no protection chip, in the header or under Protection.
   Nothing is sent for a field or a slot the supply lacks.
-- Each readout has a headroom bar: voltage against OVP, current against
-  OCP, power against OPP.
 - A click on - or + steps a value: Shift steps ten times as far, Alt one
   resolution step. A stepped value is amber with an apply and a discard
   button; nothing is sent until apply or Enter. Discard or Esc drops it.
@@ -88,6 +88,25 @@ with Protection, Connection and Device.
   Disconnect in the header and in the Connection section (Connect is off
   while connecting), the Connection section's fields and Scan ports, the
   trend controls, and Refresh once the supply is connected.
+- A supply whose device nobody has confirmed on the instrument
+  (`experimental`) starts in readings only (see
+  [Settings](README.md#settings-and-local-state)), and so does every supply
+  in the demo state `supply-locked`. Its page shows the readings as on any
+  other supply; the output switch reads `readings only` and the Connection
+  section has the line `Readings only. All outputs off skips it.` Every
+  control that writes is disabled, with the hover text `Readings only:
+  unlock control in the Connection section`: the output switch, Set, Limit,
+  OVP, OCP and OPP, the memory tiles and their store buttons, and the
+  buzzer; Enter applies nothing and no value becomes pending. Refresh,
+  Connect, Disconnect, Scan ports, the connection fields and the trend
+  work. "All outputs off" skips such a supply and names it.
+- Unlock, right of Connect, works while such a supply is connected and has
+  reported. The first click arms it (`Click again`) for 3 s; a second click
+  at least 0.5 s after the previous one unlocks control: the button reads
+  `Unlocked`, the line `Control unlocked.`, and the log gets `Control
+  unlocked`. Nothing on the page moves. The unlock is kept in the settings
+  until the profile's content or the driver's revision changes; then the
+  supply starts in readings only again.
 - Tab reaches only the page's text and number fields (Path, Baud, Slave
   and Timeout on the HM310T; Path and Timeout on the IPS3608), and the
   Port list while it is open. Space and Enter there send nothing.

@@ -10,10 +10,10 @@ use eframe::egui::{
     UiBuilder, pos2, vec2,
 };
 
-use super::NOT_CONNECTED;
 use super::layout::{self, Size};
 use super::setpoint;
 use super::values;
+use super::write_blocked;
 use crate::app::instrument::Shell;
 use crate::app::supply::SupplyInstrument;
 use crate::kinds::supply::{Regulation, SupplyAction, SupplyData, SupplyField, SupplyInfo};
@@ -80,8 +80,10 @@ pub struct ReadoutsModel {
     pub stats: Vec<(&'static str, String)>,
     /// "ON", "OFF" or "--".
     pub output: &'static str,
-    /// Solid green: live and reported on.
+    /// Solid green: live and reported on, also in readings only.
     pub output_lit: bool,
+    /// What a click does: "click to switch off" or "click to switch on"; "not connected" while
+    /// the supply is not live, "readings only" while it is live and locked.
     pub caption: &'static str,
 }
 
@@ -204,10 +206,11 @@ pub(crate) fn model(supply: &SupplyInstrument) -> ReadoutsModel {
         },
         // Deviation 14: green only for what a live supply reports.
         output_lit: live && on == Some(true),
-        caption: match (live, on) {
-            (true, Some(true)) => "click to switch off",
-            (true, _) => "click to switch on",
-            (false, _) => "not connected",
+        caption: match (live, supply.writable(), on) {
+            (false, _, _) => "not connected",
+            (true, false, _) => "readings only",
+            (true, true, Some(true)) => "click to switch off",
+            (true, true, _) => "click to switch on",
         },
     }
 }
@@ -468,8 +471,8 @@ fn stats(ui: &mut Ui, row: Rect, stats: &[(&'static str, String)], dim: bool) {
     }
 }
 
-/// The output switch: `supply.output`. A click on it while the supply is live sends what
-/// `output_click` says.
+/// The output switch: `supply.output`. A click on it while the supply is writable sends what
+/// `output_click` says; in readings only it shows the reported state and does nothing.
 fn output_switch(
     inst: &mut SupplyInstrument,
     shell: &mut Shell<'_>,
@@ -480,10 +483,11 @@ fn output_switch(
 ) {
     let p = palette();
     let live = inst.live();
+    let writable = inst.writable();
     let rect = column.shrink(OUTPUT_INSET);
     let name = "supply.output";
     let mut response = ui.interact(rect, controls::id(name), Sense::CLICK);
-    if live {
+    if writable {
         response = response.on_hover_cursor(CursorIcon::PointingHand);
     }
 
@@ -491,7 +495,7 @@ fn output_switch(
         (p.ok, p.ok, p.ok_ink)
     } else if !live {
         (p.bg2, p.line, p.text3)
-    } else if response.hovered() {
+    } else if writable && response.hovered() {
         (p.bg3, p.line, p.text2)
     } else {
         (p.bg2, p.line, p.text2)
@@ -523,9 +527,9 @@ fn output_switch(
         ui.painter().galley(pos, galley, Color32::PLACEHOLDER);
         y += height + OUTPUT_GAP;
     }
-    tip(ui, &[controls::id(name)], (!live).then_some(NOT_CONNECTED));
+    tip(ui, &[controls::id(name)], write_blocked(inst));
 
-    if !response.clicked() || !live {
+    if !response.clicked() || !writable {
         return;
     }
     let Some(output_on) = inst.data.as_ref().map(|data| data.output_on) else {
@@ -549,8 +553,8 @@ mod tests {
     use crate::app::capture::DemoState;
     use crate::ui::console::supply::layout;
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PSU, assert_region_fits,
-        supply_benches, supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PROFILE, TEST_PSU,
+        assert_region_fits, supply_benches, supply_ids,
     };
 
     fn model_of(id: &str, states: &[DemoState]) -> ReadoutsModel {
@@ -891,6 +895,39 @@ mod tests {
     }
 
     #[test]
+    fn the_switch_says_readings_only_while_locked() {
+        let id = TEST_PROFILE.id;
+        let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
+        let locked = model(bench.inst(id));
+        // The state is a reading: "ON" in green while the supply is live.
+        assert_eq!((locked.output, locked.caption), ("ON", "readings only"));
+        assert!(locked.output_lit);
+        let switch = bench.rect("supply.output");
+        let texts = bench.texts_in(switch);
+        assert!(
+            texts.iter().any(|text| text == "readings only"),
+            "{texts:?}"
+        );
+        // A click sends nothing and counts as no click on the switch.
+        bench.click("supply.output");
+        assert_eq!(bench.sent_to(id), Vec::<String>::new());
+        assert_eq!(bench.inst(id).ui.output_clicked, None);
+
+        bench.report_output(id, false);
+        assert_eq!(model(bench.inst(id)).caption, "readings only");
+        bench.with_supply(id, |inst, shell| inst.unlock(shell));
+        assert_eq!(model(bench.inst(id)).caption, "click to switch on");
+        bench.report_output(id, true);
+        assert_eq!(model(bench.inst(id)).caption, "click to switch off");
+
+        // Not live, locked: "not connected", as every supply that is not live.
+        let off = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[DemoState::SupplyOff]);
+        let off = model(off.inst(id));
+        assert_eq!((off.output, off.caption), ("ON", "not connected"));
+        assert!(!off.output_lit);
+    }
+
+    #[test]
     fn the_readouts_fit_at_every_size_and_scale() {
         let names = [
             "supply.readout.voltage",
@@ -906,6 +943,7 @@ mod tests {
             &[DemoState::SupplyWide][..],
             &[DemoState::SupplyTrip][..],
             &[DemoState::SupplyOff][..],
+            &[DemoState::SupplyLocked][..],
         ] {
             for (label, _, mut bench) in supply_benches(states) {
                 let what = format!("{label} {states:?}");

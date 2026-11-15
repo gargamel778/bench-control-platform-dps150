@@ -5,10 +5,14 @@ use eframe::egui::{
 };
 
 use super::setpoint;
-use super::{NOT_CONNECTED, connect_or_disconnect, header, not_available, paint_from};
+use super::{
+    NOT_AVAILABLE, NOT_CONNECTED, connect_or_disconnect, header, not_available, not_available_look,
+    paint_from, write_blocked,
+};
 use crate::app::instrument::Shell;
-use crate::app::supply::SupplyInstrument;
+use crate::app::supply::{Control, SupplyInstrument};
 use crate::kinds::supply::{ConnectionValues, ParamKind, SupplyAction, SupplyField};
+use crate::ui::console::arming;
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, MONO, UI, UI_SEMIBOLD, palette};
 use crate::ui::console::widgets::{
@@ -47,6 +51,9 @@ const SWITCH_WIDTH: f32 = 28.0;
 const NO_DATA: &str = "--";
 const NO_PORTS: &str = "No ports found";
 const SELECT_PORT: &str = "Select port";
+/// The line of a supply in readings only, and of one the user unlocked.
+const LOCKED_LINE: &str = "Readings only. All outputs off skips it.";
+const UNLOCKED_LINE: &str = "Control unlocked.";
 
 /// The read-only rows of Protection, as label and value: the supply's protection rows with the
 /// values it reported.
@@ -137,7 +144,7 @@ fn protection(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, r
         let label_rect = Rect::from_min_size(rect.min, vec2(PROTECTION_LABEL, rect.height()));
         let has = info.has(field);
         protection_label(ui, label_rect, label, live && has);
-        if field == SupplyField::Opp && model.note.is_some() {
+        if field == SupplyField::Opp && has && model.note.is_some() {
             let label_id = controls::id("supply.side.opp");
             ui.interact(label_rect, label_id, Sense::hover());
             tip(ui, &[label_id], model.note);
@@ -145,7 +152,7 @@ fn protection(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, r
         if has {
             setpoint::row(inst, shell, ui, field, "", PROTECTION_LABEL, rect);
         } else {
-            let left = label_rect.right() + setpoint::LABEL_GAP;
+            let left = setpoint::value_left(rect, PROTECTION_LABEL);
             let place = Rect::from_x_y_ranges(left..=rect.right(), rect.y_range());
             not_available(ui, place);
         }
@@ -157,16 +164,16 @@ fn protection(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, r
     rows.next(SECTION_END);
 }
 
-/// `OVP`, `OCP`, `OPP` in their slot, faded unless `live`: like the row while the supply is not
-/// live, and always for a field the supply lacks.
-fn protection_label(ui: &mut Ui, rect: Rect, label: &str, live: bool) {
+/// `OVP`, `OCP`, `OPP` in their slot, faded unless `lit`: faded like the row while the supply is
+/// not live, and always for a field the supply lacks.
+fn protection_label(ui: &mut Ui, rect: Rect, label: &str, lit: bool) {
     let p = palette();
     let mut child = ui.new_child(
         UiBuilder::new()
             .id_salt(("supply.side.label", label))
             .max_rect(rect),
     );
-    if !live {
+    if !lit {
         child.disable();
     }
     let font = theme::font(UI_SEMIBOLD, 11.0);
@@ -176,7 +183,9 @@ fn protection_label(ui: &mut Ui, rect: Rect, label: &str, live: bool) {
 
 /// The connection parameters of the supply in their order: a port as the Port list and the Path
 /// field; a number in a row of its own, or `beside` in the row of the number before it. Then Scan
-/// ports (with a port) and Connect / Disconnect, and the supply's hint.
+/// ports (with a port), Connect / Disconnect and, for a supply that is not free, Unlock; the
+/// supply's hint, and the line of a supply that is not free, there whether it is locked or not, so
+/// that nothing moves on unlock.
 fn connection(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, rows: &mut Rows) {
     let model = header::model(inst);
     let info = inst.info();
@@ -272,14 +281,60 @@ fn connection(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, r
             }
         },
     );
+    if inst.control != Control::Free {
+        unlock_button(inst, shell, ui, button(connect.right() + BUTTON_GAP));
+    }
 
     if let Some(hint) = info.connection_hint {
-        let rect = rows.next(HINT_ROW);
-        let p = palette();
-        let galley = controls::fitted(ui, hint, theme::font(UI, 11.0), p.text3, rect.width());
-        paint_from(ui, rect, galley);
+        hint_row(ui, rows.next(HINT_ROW), hint);
+    }
+    match inst.control {
+        Control::Free => {}
+        Control::Locked => hint_row(ui, rows.next(HINT_ROW), LOCKED_LINE),
+        Control::Unlocked => hint_row(ui, rows.next(HINT_ROW), UNLOCKED_LINE),
     }
     rows.next(SECTION_END);
+}
+
+/// A hint of the Connection section in its row.
+fn hint_row(ui: &Ui, rect: Rect, hint: &str) {
+    let p = palette();
+    let galley = controls::fitted(ui, hint, theme::font(UI, 11.0), p.text3, rect.width());
+    paint_from(ui, rect, galley);
+}
+
+/// Unlock in `rect`, `supply.unlock`, enabled while the supply is live and locked: a first click
+/// arms it ("Click again"), a second one 0.5 to 3 s later (`arming::arm_click`) unlocks; after
+/// that it reads "Unlocked", disabled.
+fn unlock_button(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, rect: Rect) {
+    let now = ui.input(|input| input.time);
+    let locked = inst.control == Control::Locked;
+    let enabled = locked && inst.live();
+    let state = &mut inst.ui;
+    state.unlock_armed = arming::still_armed(state.unlock_armed, now).filter(|_| enabled);
+    if let Some(at) = state.unlock_armed {
+        ui.ctx()
+            .request_repaint_after(arming::repaint_after_end(at, now));
+    }
+    let (label, look) = match (locked, state.unlock_armed) {
+        (false, _) => ("Unlocked", Look::Plain),
+        (true, Some(_)) => ("Click again", Look::Armed),
+        (true, None) => ("Unlock", Look::Plain),
+    };
+    let name = "supply.unlock";
+    slot(ui, rect, "supply.side.unlock", enabled, |ui| {
+        let clicked = controls::button(ui, name, label, BUTTON_WIDTH, look).clicked();
+        if !clicked || !enabled {
+            return;
+        }
+        let (armed, act) = arming::arm_click(inst.ui.unlock_armed, now);
+        inst.ui.unlock_armed = armed;
+        if act {
+            inst.unlock(shell);
+        }
+    });
+    let off = (locked && !inst.live()).then_some(NOT_CONNECTED);
+    tip(ui, &[controls::id(name)], off);
 }
 
 /// The Port list (`label`, the ports of the last scan; with none, one row that does nothing) and
@@ -389,7 +444,8 @@ fn device(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, rows:
     rows.next(SECTION_END);
 }
 
-/// The buzzer: a switch while the supply exposes it, else a text.
+/// The buzzer: a switch while the supply exposes it, enabled while the supply is writable; else a
+/// text.
 fn buzzer_row(
     inst: &mut SupplyInstrument,
     shell: &mut Shell<'_>,
@@ -400,7 +456,10 @@ fn buzzer_row(
     let p = palette();
     let Some(on) = buzzer(inst) else {
         let (value, font, color) = match inst.data {
-            Some(_) => ("not available", theme::font(UI, 12.0), p.text3),
+            Some(_) => {
+                let (font, color) = not_available_look();
+                (NOT_AVAILABLE, font, color)
+            }
             None => (NO_DATA, mono(), value_color(live)),
         };
         kv_row(ui, rect, "Buzzer", value, font, color);
@@ -409,14 +468,14 @@ fn buzzer_row(
     let galley = controls::fitted(ui, "Buzzer", theme::font(UI, 12.0), p.text3, KV_LABEL);
     paint_from(ui, rect, galley);
     let switch = Rect::from_x_y_ranges(rect.right() - SWITCH_WIDTH..=rect.right(), rect.y_range());
-    slot(ui, switch, "supply.side.buzzer", live, |ui| {
+    let writable = inst.writable();
+    slot(ui, switch, "supply.side.buzzer", writable, |ui| {
         let clicked = controls::switch(ui, "supply.buzzer", "", on).clicked();
-        if clicked && live {
+        if clicked && writable {
             inst.act(shell, SupplyAction::Buzzer(!on));
         }
     });
-    let off = (!live).then_some(NOT_CONNECTED);
-    tip(ui, &[controls::id("supply.buzzer")], off);
+    tip(ui, &[controls::id("supply.buzzer")], write_blocked(inst));
 }
 
 fn mono() -> FontId {
@@ -435,15 +494,19 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
+    use crate::app::supply::Control;
+    use crate::core::types::ConnectionState;
     use crate::kinds::supply::SupplyField;
     use crate::ui::console::controls;
     use crate::ui::console::supply::pending::Pending;
     use crate::ui::console::supply::readouts;
     use crate::ui::console::supply::setpoint::row_model;
-    use crate::ui::console::supply::tests::{buzzer_shown, connection_controls, pending, warnings};
+    use crate::ui::console::supply::tests::{
+        all_controls, buzzer_shown, connection_controls, pending, warnings,
+    };
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PSU, assert_region_fits,
-        supply_benches, supply_entry, supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PROFILE, TEST_PSU,
+        assert_region_fits, supply_benches, supply_entry, supply_ids,
     };
 
     const DT: f64 = 1.0 / 60.0;
@@ -556,18 +619,11 @@ mod tests {
         assert_eq!(protection_rows(mixed.inst(IPS)).len(), 2);
     }
 
-    /// After the pointer rested on the control `name` for 2 s: the texts painted, its hover text
-    /// among them. The pointer moves away afterwards.
+    /// The texts a rest of the pointer on the control `name` adds (`Bench::hover_texts`), its
+    /// hover text among them.
     fn hover_texts(bench: &mut Bench, name: &str) -> Vec<String> {
         let over = bench.rect(name).center();
-        bench.step(vec![Event::PointerMoved(over)], DT);
-        for _ in 0..20 {
-            bench.step(vec![], 0.1);
-        }
-        let texts = bench.painted_texts();
-        bench.step(vec![Event::PointerGone], DT);
-        bench.frames(2);
-        texts
+        bench.hover_texts(over)
     }
 
     #[test]
@@ -946,6 +1002,8 @@ mod tests {
             &[DemoState::SupplyOff][..],
             &[DemoState::SupplyPending][..],
             &[DemoState::SupplyWide, DemoState::SupplyPending][..],
+            &[DemoState::SupplyLocked][..],
+            &[DemoState::SupplyWide, DemoState::SupplyLocked][..],
         ] {
             for (label, id, mut bench) in supply_benches(states) {
                 let what = format!("{label} {states:?}");
@@ -957,8 +1015,11 @@ mod tests {
                 ]
                 .map(String::from)
                 .to_vec();
-                // The controls of its connection parameters, and the buzzer it exposes.
+                // The controls of its connection parameters, Unlock, and the buzzer it exposes.
                 names.extend(connection_controls(bench.inst(id).info()));
+                if bench.inst(id).control != Control::Free {
+                    names.push("supply.unlock".to_string());
+                }
                 if buzzer_shown(bench.inst(id)) {
                     names.push("supply.buzzer".to_string());
                 }
@@ -981,5 +1042,186 @@ mod tests {
                 }
             }
         }
+    }
+
+    const LOCKED_LINE: &str = "Readings only. All outputs off skips it.";
+    const UNLOCKED_LINE: &str = "Control unlocked.";
+
+    /// The rect of the text `text` painted in the side column, the only one there.
+    fn in_side(bench: &Bench, text: &str) -> Rect {
+        let side = bench.rect("supply.region.side");
+        let painted = bench.painted_rects().into_iter();
+        let found: Vec<Rect> = painted
+            .filter(|(painted, rect)| painted == text && side.contains_rect(*rect))
+            .map(|(_, rect)| rect)
+            .collect();
+        assert_eq!(found.len(), 1, "{text}: {found:?}");
+        found[0]
+    }
+
+    /// The texts painted on the Unlock button.
+    fn unlock_label(bench: &Bench) -> Vec<String> {
+        bench.texts_in(bench.rect("supply.unlock"))
+    }
+
+    /// The log lines "Control unlocked" of the supply `id`.
+    fn unlocked_lines(bench: &Bench, id: &str) -> usize {
+        let entries = bench.app.logs.entries().iter();
+        let lines =
+            entries.filter(|entry| entry.source == id && entry.message == "Control unlocked");
+        lines.count()
+    }
+
+    #[test]
+    fn a_locked_supply_shows_its_line_and_the_unlock_button() {
+        let id = TEST_PROFILE.id;
+        let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
+        assert!(bench.inst(id).live());
+        assert_eq!(bench.inst(id).control, Control::Locked);
+        // The line in the Connection section: below its buttons, above the Device section.
+        let line = in_side(&bench, LOCKED_LINE);
+        let connection = in_side(&bench, "CONNECTION");
+        let device = in_side(&bench, "DEVICE");
+        assert!(connection.bottom() < line.top(), "{line:?}");
+        assert!(line.bottom() < device.top(), "{line:?}");
+        // Unlock right of Connect, in its row, above the line.
+        let connect = bench.rect("supply.side.connect");
+        let unlock = bench.rect("supply.unlock");
+        assert!(unlock.left() >= connect.right(), "{unlock:?} {connect:?}");
+        assert!((unlock.center().y - connect.center().y).abs() < 0.5);
+        assert!(unlock.bottom() <= line.top(), "{unlock:?} {line:?}");
+        assert_eq!(unlock_label(&bench), ["Unlock"]);
+
+        // Unlocked with two clicks: nothing moves, the line and the button say so.
+        // The named controls it has: it lacks OVP, OCP and OPP.
+        let names = all_controls(&bench, id).into_iter();
+        let names: Vec<String> = names.filter(|name| bench.shown(name)).collect();
+        assert!(
+            names.iter().any(|name| name == "supply.unlock"),
+            "{names:?}"
+        );
+        assert!(names.len() > 15, "{names:?}");
+        let before: Vec<Rect> = names.iter().map(|name| bench.rect(name)).collect();
+        bench.click("supply.unlock");
+        bench.wait(1.0);
+        bench.click("supply.unlock");
+        bench.frame();
+        assert_eq!(bench.inst(id).control, Control::Unlocked);
+        let after: Vec<Rect> = names.iter().map(|name| bench.rect(name)).collect();
+        assert_eq!(after, before, "{names:?}");
+        let unlocked = in_side(&bench, UNLOCKED_LINE);
+        assert_eq!(unlocked.min, line.min);
+        assert!(!bench.painted_texts().iter().any(|text| text == LOCKED_LINE));
+        assert_eq!(unlock_label(&bench), ["Unlocked"]);
+        // It stays so: a click on the button does nothing.
+        bench.wait(1.0);
+        bench.click("supply.unlock");
+        bench.frame();
+        assert_eq!(bench.inst(id).control, Control::Unlocked);
+        assert_eq!(unlocked_lines(&bench, id), 1);
+        assert_eq!(bench.sent_to(id), Vec::<String>::new());
+    }
+
+    #[test]
+    fn two_clicks_unlock_and_a_burst_does_not() {
+        let id = TEST_PROFILE.id;
+        let size = [1440.0, 900.0];
+        let mut bench = Bench::with_extra(&TEST_PROFILE, size, &[]);
+        // A click arms (a click is three frames, 0.05 s).
+        bench.click("supply.unlock");
+        bench.frame();
+        assert_eq!(bench.inst(id).control, Control::Locked);
+        assert_eq!(unlock_label(&bench), ["Click again"]);
+        // 0.2 s after it: too soon, it arms anew.
+        bench.wait(0.15 - DT);
+        bench.click("supply.unlock");
+        assert_eq!(bench.inst(id).control, Control::Locked);
+        // 1.0 s after the first, 0.8 s after the second: unlocked, one line.
+        bench.wait(0.75);
+        bench.click("supply.unlock");
+        assert_eq!(bench.inst(id).control, Control::Unlocked);
+        assert_eq!(unlocked_lines(&bench, id), 1);
+        assert_eq!(bench.inst(id).ui.unlock_armed, None);
+
+        // An arming is over after 3 s: a click 3.1 s after it arms anew.
+        let mut bench = Bench::with_extra(&TEST_PROFILE, size, &[]);
+        bench.click("supply.unlock");
+        bench.wait(3.05);
+        bench.frame();
+        assert_eq!(unlock_label(&bench), ["Unlock"]);
+        bench.click("supply.unlock");
+        bench.frame();
+        assert_eq!(bench.inst(id).control, Control::Locked);
+        assert_eq!(unlock_label(&bench), ["Click again"]);
+        bench.wait(1.0);
+        bench.click("supply.unlock");
+        assert_eq!(bench.inst(id).control, Control::Unlocked);
+        assert_eq!(unlocked_lines(&bench, id), 1);
+        assert_eq!(bench.sent_to(id), Vec::<String>::new());
+    }
+
+    /// Two clicks on Unlock, 1 s apart.
+    fn click_twice(bench: &mut Bench) {
+        bench.click("supply.unlock");
+        bench.wait(1.0);
+        bench.click("supply.unlock");
+        bench.frame();
+    }
+
+    #[test]
+    fn the_unlock_waits_for_live_data() {
+        let id = TEST_PROFILE.id;
+        let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[DemoState::SupplyOff]);
+        assert!(!bench.inst(id).live());
+        click_twice(&mut bench);
+        assert_eq!(bench.inst(id).control, Control::Locked);
+        assert_eq!(bench.inst(id).ui.unlock_armed, None);
+        assert_eq!(unlock_label(&bench), ["Unlock"]);
+        let texts = hover_texts(&mut bench, "supply.unlock");
+        assert!(texts.iter().any(|text| text == NOT_CONNECTED), "{texts:?}");
+        // The line is there while it is not connected.
+        in_side(&bench, LOCKED_LINE);
+
+        // Connected, before its first report: still nothing.
+        bench.deliver_connection(id, ConnectionState::Connected);
+        bench.frames(2);
+        assert!(!bench.inst(id).live());
+        click_twice(&mut bench);
+        assert_eq!(bench.inst(id).control, Control::Locked);
+        // With live data two clicks unlock.
+        bench.deliver_same_data(id);
+        bench.frames(2);
+        click_twice(&mut bench);
+        assert_eq!(bench.inst(id).control, Control::Unlocked);
+        assert_eq!(unlocked_lines(&bench, id), 1);
+    }
+
+    #[test]
+    fn a_free_supply_has_no_line_and_no_unlock() {
+        for id in supply_ids() {
+            let bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            assert_eq!(bench.inst(id).control, Control::Free, "{id}");
+            assert!(!bench.shown("supply.unlock"), "{id}");
+            let texts = bench.painted_texts();
+            for line in [LOCKED_LINE, UNLOCKED_LINE] {
+                assert!(!texts.iter().any(|text| text == line), "{id}: {line}");
+            }
+        }
+        // The HM310T's Device section where it was before there was an Unlock: its header and
+        // rows, 24 high, from 420 down (the side column starts at 96).
+        let bench = Bench::supply(HM, [1440.0, 900.0], &[]);
+        for (text, centre) in [
+            ("DEVICE", 436.0),
+            ("Model", 464.0),
+            ("Comm address", 488.0),
+            ("Buzzer", 512.0),
+        ] {
+            let rect = in_side(&bench, text);
+            let y = rect.center().y;
+            assert!((y - centre).abs() < 1.0, "{text} at {y}, expected {centre}");
+        }
+        let buzzer = bench.rect("supply.buzzer");
+        assert!((buzzer.center().y - 512.0).abs() < 0.5, "{buzzer:?}");
+        assert_eq!(buzzer.right(), 1428.0);
     }
 }

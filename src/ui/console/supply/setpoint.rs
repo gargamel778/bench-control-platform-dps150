@@ -7,7 +7,7 @@ use egui_material_icons::icons::{ICON_CHECK, ICON_CLOSE};
 
 use super::pending::{self, Pending};
 use super::values::{self, plain, step_size};
-use super::{NOT_CONNECTED, apply_field, discard_field, send_typed, step_field};
+use super::{apply_field, discard_field, send_typed, step_field, write_blocked};
 use crate::app::instrument::Shell;
 use crate::app::supply::SupplyInstrument;
 use crate::kinds::supply::SupplyField;
@@ -21,7 +21,7 @@ const STEPPER_SIDE: f32 = 22.0;
 /// Width of the apply and of the discard button.
 const BUTTON: f32 = 22.0;
 /// Between the label slot and the stepper.
-pub(super) const LABEL_GAP: f32 = 8.0;
+const LABEL_GAP: f32 = 8.0;
 /// Between the stepper and the apply button.
 const APPLY_GAP: f32 = 6.0;
 /// Between the apply and the discard button.
@@ -40,12 +40,21 @@ pub struct RowModel {
     /// Enter acts on this row: it is the active field and `Edited`.
     pub active: bool,
     /// Hover text of the stepper's parts: "Click 0.1 V, Shift 1 V, Alt 0.01 V" from the field's
-    /// step and resolution, numbers without trailing zeros; "Not connected" if the supply is not live.
+    /// step and resolution, numbers without trailing zeros; "Not connected" if the supply is not
+    /// live, the readings-only text while it is locked.
     pub step_tip: String,
-    /// "Send 12.10 V (Enter)" on the active row, "Send 12.10 V" on another; empty without buttons.
+    /// "Send 12.10 V (Enter)" on the active row, "Send 12.10 V" on another; empty without buttons;
+    /// with buttons the step tip's reason while the supply is not writable.
     pub apply_tip: String,
-    /// "Drop the change (Esc)" on the active row, "Drop the change" on another; empty without buttons.
+    /// "Drop the change (Esc)" on the active row, "Drop the change" on another; empty without
+    /// buttons; with buttons the step tip's reason while the supply is not writable.
     pub discard_tip: String,
+}
+
+/// The left edge of the stepper in a row `rect` whose label slot is `label_slot` wide; a part a
+/// supply lacks is shown from there too.
+pub(super) fn value_left(rect: Rect, label_slot: f32) -> f32 {
+    rect.left() + label_slot + LABEL_GAP
 }
 
 pub(crate) fn row_model(supply: &SupplyInstrument, field: SupplyField) -> RowModel {
@@ -61,24 +70,27 @@ pub(crate) fn row_model(supply: &SupplyInstrument, field: SupplyField) -> RowMod
     let active = buttons && state.active == Some(field);
     let text = values::text(value, &spec);
 
-    let step_tip = if supply.live() {
-        let unit = spec.unit;
-        format!(
-            "Click {} {unit}, Shift {} {unit}, Alt {} {unit}",
-            plain(spec.step, 6),
-            plain(10.0 * spec.step, 6),
-            plain(spec.resolution, 6)
-        )
-    } else {
-        NOT_CONNECTED.to_string()
+    let blocked = write_blocked(supply);
+    let step_tip = match blocked {
+        None => {
+            let unit = spec.unit;
+            format!(
+                "Click {} {unit}, Shift {} {unit}, Alt {} {unit}",
+                plain(spec.step, 6),
+                plain(10.0 * spec.step, 6),
+                plain(spec.resolution, 6)
+            )
+        }
+        Some(why) => why.to_string(),
     };
-    let (apply_tip, discard_tip) = match (buttons, active) {
-        (false, _) => (String::new(), String::new()),
-        (true, true) => (
+    let (apply_tip, discard_tip) = match (buttons, active, blocked) {
+        (false, _, _) => (String::new(), String::new()),
+        (true, _, Some(why)) => (why.to_string(), why.to_string()),
+        (true, true, None) => (
             format!("Send {text} (Enter)"),
             "Drop the change (Esc)".to_string(),
         ),
-        (true, false) => (format!("Send {text}"), "Drop the change".to_string()),
+        (true, false, None) => (format!("Send {text}"), "Drop the change".to_string()),
     };
 
     RowModel {
@@ -95,9 +107,10 @@ pub(crate) fn row_model(supply: &SupplyInstrument, field: SupplyField) -> RowMod
 
 /// One row in `rect`: a label in `label_slot`, the stepper named `supply.set.<key>` with a value
 /// slot of 84, then the slots of `supply.set.<key>.apply` and `.discard`. Disabled unless the
-/// supply is live. A press outside the row's controls ends the active field (deviation 28): the
-/// row is the span from the left edge of the label slot to the right edge of the discard slot,
-/// at the height of `rect`, also while the buttons are not drawn; the rest of `rect` is outside.
+/// supply is writable: live and not in readings only. A press outside the row's controls ends
+/// the active field: the row is the span from the left edge of the label slot to the right edge
+/// of the discard slot, at the height of `rect`, also while the buttons are not drawn; the rest
+/// of `rect` is outside.
 pub(crate) fn row(
     inst: &mut SupplyInstrument,
     shell: &mut Shell<'_>,
@@ -109,7 +122,7 @@ pub(crate) fn row(
 ) {
     let p = palette();
     let name = format!("supply.set.{}", field.key());
-    let live = inst.live();
+    let writable = inst.writable();
     let is_open = |inst: &SupplyInstrument| {
         let edit = &inst.ui.edit;
         edit.as_ref().is_some_and(|edit| edit.name == name)
@@ -147,7 +160,7 @@ pub(crate) fn row(
             .layout(Layout::left_to_right(Align::Center)),
     );
     child.spacing_mut().item_spacing.x = 0.0;
-    if !live {
+    if !writable {
         child.disable();
     }
 
@@ -155,7 +168,7 @@ pub(crate) fn row(
     let galley = controls::fitted(&child, label, theme::font(UI, 11.0), p.text3, label_slot);
     let pos = pos2(slot.left(), slot.center().y - galley.size().y / 2.0);
     child.painter().galley(pos, galley, p.text3);
-    child.add_space(LABEL_GAP);
+    child.add_space(value_left(rect, label_slot) - slot.right());
 
     // (3) The stepper and what it reports.
     let model = row_model(inst, field);
@@ -174,7 +187,7 @@ pub(crate) fn row(
         Stepped::None => {}
     }
     let open = is_open(inst);
-    if live && open && !was_open {
+    if writable && open && !was_open {
         inst.ui.active = Some(field);
     }
     let mut parts = vec![
@@ -230,6 +243,7 @@ mod tests {
         Bench, Driver, HM, IPS, REAL_SUPPLIES, assert_region_fits, others, supply_benches,
         supply_ids,
     };
+    use crate::ui::console::widgets::NOT_CONNECTED;
 
     const DT: f64 = 1.0 / 60.0;
 

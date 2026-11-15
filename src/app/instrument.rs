@@ -65,7 +65,8 @@ pub(crate) trait Instrument: Any {
     fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) -> bool;
     /// Draws its page.
     fn show(&mut self, shell: &mut Shell<'_>, ctx: &Context);
-    /// Its output is on while it is connected; "All outputs off" switches it off.
+    /// Its output is on while it is connected: "All outputs off" switches it off, or skips it and
+    /// names it while it is in readings only.
     fn output_live(&self) -> bool {
         false
     }

@@ -62,6 +62,8 @@ pub enum DemoState {
     SupplyArmed,
     /// Both trends show power over 15 minutes.
     SupplyPower,
+    /// Every supply is in readings only, as an experimental one starts.
+    SupplyLocked,
     /// The meter is disconnected; its last data stays and a running recording has ended.
     MeterOff,
     /// The meter is connected and has never recorded.
@@ -76,7 +78,7 @@ pub enum DemoState {
 
 impl DemoState {
     /// The `BCP_STATE` token of every state.
-    pub const ALL: [(&'static str, DemoState); 22] = [
+    pub const ALL: [(&'static str, DemoState); 23] = [
         ("scope-off", DemoState::ScopeOff),
         ("scope-failed", DemoState::ScopeFailed),
         ("no-channel", DemoState::NoChannel),
@@ -94,6 +96,7 @@ impl DemoState {
         ("supply-pending", DemoState::SupplyPending),
         ("supply-armed", DemoState::SupplyArmed),
         ("supply-power", DemoState::SupplyPower),
+        ("supply-locked", DemoState::SupplyLocked),
         ("meter-off", DemoState::MeterOff),
         ("meter-idle", DemoState::MeterIdle),
         ("meter-wide", DemoState::MeterWide),
@@ -126,7 +129,8 @@ impl DemoState {
             | Self::SupplyTrip
             | Self::SupplyPending
             | Self::SupplyArmed
-            | Self::SupplyPower => kind.supply().is_some(),
+            | Self::SupplyPower
+            | Self::SupplyLocked => kind.supply().is_some(),
             Self::MeterOff
             | Self::MeterIdle
             | Self::MeterWide
@@ -445,7 +449,7 @@ mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
 
-    use super::{DemoVariant, DevOptions, refuse_old_variables};
+    use super::{DemoState, DemoVariant, DevOptions, refuse_old_variables};
     use crate::core::types::AppTab;
     use crate::devices::devices;
 
@@ -526,6 +530,7 @@ mod tests {
             ("BCP_TAB", "fnirsi"),
             ("BCP_WINDOW", "1200x740"),
             ("BCP_CAPTURE", "/tmp/x.png"),
+            ("BCP_STATE", "supply-locked"),
         ])
         .unwrap();
         assert_eq!(options.demo, Some(DemoVariant::Connected));
@@ -533,6 +538,7 @@ mod tests {
         assert!(options.devices.is_none());
         assert_eq!(options.window, Some([1200.0, 740.0]));
         assert_eq!(options.capture, Some(PathBuf::from("/tmp/x.png")));
+        assert_eq!(options.states, [DemoState::SupplyLocked]);
         assert_eq!(
             parse(&[("BCP_DEMO", "mixed")]).unwrap().demo,
             Some(DemoVariant::Mixed)
@@ -701,7 +707,6 @@ mod tests {
 
     #[test]
     fn a_state_for_no_active_device_is_an_error() {
-        use super::DemoState;
         let with = |state: &'static str| {
             parse(&[
                 ("BCP_DEMO", "1"),
@@ -725,6 +730,7 @@ mod tests {
             ("rigol-dho924s", "scope-off"),
             ("rigol-dho924s", "armed"),
             ("hanmatek-hm310t", "supply-power"),
+            ("fnirsi-ips3608", "supply-locked"),
             ("fnirsi-fnb58", "meter-armed"),
             ("fnirsi-fnb58", "meter-off"),
         ] {
@@ -763,7 +769,6 @@ mod tests {
 
     #[test]
     fn parses_state_tokens() {
-        use super::DemoState;
         let options =
             parse(&[("BCP_DEMO", "1"), ("BCP_STATE", "wide, drawer,tab-device")]).unwrap();
         assert_eq!(
@@ -774,6 +779,54 @@ mod tests {
         for (token, state) in DemoState::ALL {
             let options = parse(&[("BCP_DEMO", "1"), ("BCP_STATE", token)]).unwrap();
             assert_eq!(options.states, vec![state], "{token}");
+        }
+        let locked = DemoState::ALL
+            .iter()
+            .find(|(token, _)| *token == "supply-locked");
+        assert_eq!(locked, Some(&("supply-locked", DemoState::SupplyLocked)));
+        // Every state has one token.
+        for (token, state) in DemoState::ALL {
+            let tokens = DemoState::ALL.iter().filter(|(_, other)| *other == state);
+            assert_eq!(tokens.count(), 1, "{token}");
+        }
+    }
+
+    #[test]
+    fn supply_locked_locks_every_active_supply() {
+        use crate::app::instrument::Instrument;
+        use crate::app::supply::Control;
+        use crate::ui::console::testing::{Bench, TEST_PROFILE, TEST_PSU, supply_ids};
+
+        let size = [1440.0, 900.0];
+        let locked = [DemoState::SupplyLocked];
+        let controls = |bench: &Bench| -> Vec<(&'static str, Control)> {
+            let supplies = bench
+                .app
+                .instruments
+                .iter()
+                .map(|instrument| instrument.entry().id);
+            supplies.map(|id| (id, bench.inst(id).control)).collect()
+        };
+        // Every supply of the list at once, and the starter devices with a free and an
+        // experimental extra one.
+        let ids = supply_ids();
+        let all = Bench::with_devices(&ids, AppTab::Device(ids[0]), size, &locked);
+        let starter = Bench::scope(size, &locked);
+        let free = Bench::with_extra(&TEST_PSU, size, &locked);
+        let experimental = Bench::with_extra(&TEST_PROFILE, size, &locked);
+        for bench in [&all, &starter, &free, &experimental] {
+            let controls = controls(bench);
+            assert!(controls.len() >= 2, "{controls:?}");
+            for (id, control) in controls {
+                assert_eq!(control, Control::Locked, "{id}");
+                assert!(bench.inst(id).readings_only(), "{id}");
+            }
+        }
+        assert_eq!(all.app.instruments.len(), ids.len());
+        // Without the state the list's supplies and the made-up free one are free.
+        let free = Bench::with_extra(&TEST_PSU, size, &[]);
+        for (id, control) in controls(&free) {
+            assert_eq!(control, Control::Free, "{id}");
         }
     }
 

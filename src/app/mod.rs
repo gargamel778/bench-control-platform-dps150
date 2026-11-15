@@ -2360,17 +2360,30 @@ port = "/dev/cu.usbserial-88"
         assert!(!bench.app.any_output_live());
     }
 
-    /// What every supply of `bench` was sent since the last call, as `sent_to` writes it, each
-    /// with its supply's id; panics, with `what`, if one of them is an output write.
+    /// What every supply was sent since the last call, as `sent_to` writes it, each with its
+    /// supply's id: the supplies of the list and an active one outside it.
+    fn sent_to_all(bench: &mut crate::ui::console::testing::Bench) -> Vec<(&'static str, String)> {
+        use crate::ui::console::testing::supply_ids;
+        let mut ids = supply_ids();
+        for instrument in &bench.app.instruments {
+            let id = instrument.entry().id;
+            if !ids.contains(&id) && bench.app.supply(id).is_some() {
+                ids.push(id);
+            }
+        }
+        let mut sent = Vec::new();
+        for id in ids {
+            sent.extend(bench.sent_to(id).into_iter().map(|text| (id, text)));
+        }
+        sent
+    }
+
+    /// `sent_to_all`; panics, with `what`, if one of them is an output write.
     fn sent_without_output(
         bench: &mut crate::ui::console::testing::Bench,
         what: &str,
     ) -> Vec<(&'static str, String)> {
-        use crate::ui::console::testing::supply_ids;
-        let mut sent = Vec::new();
-        for id in supply_ids() {
-            sent.extend(bench.sent_to(id).into_iter().map(|text| (id, text)));
-        }
+        let sent = sent_to_all(bench);
         let writes: Vec<_> = sent
             .iter()
             .filter(|(_, text)| text.starts_with("SetOutput("))
@@ -2396,155 +2409,341 @@ port = "/dev/cu.usbserial-88"
     #[test]
     fn only_the_switch_and_all_outputs_off_send_an_output_write() {
         use super::capture::{DemoState, DemoVariant};
-        use super::demo;
-        use crate::core::types::ConnectionState;
+        use super::{demo, starter_devices};
+        use crate::app::supply::Control;
+        use crate::core::types::{AppTab, ConnectionState};
         use crate::kinds::supply::worker::SupplyEvent;
         use crate::kinds::supply::{SupplyAction, SupplyField};
-        use crate::ui::console::testing::{Bench, Driver, supply_ids};
+        use crate::ui::console::testing::{Bench, Driver, TEST_PROFILE, supply_ids};
 
         let size = [1440.0, 900.0];
-        for id in supply_ids() {
+        // The bench of the supply `id` with its control as the app made it: the starter devices
+        // and a supply of the list (`with_devices`), or the experimental test profile after them
+        // (`with_extra`), which starts locked.
+        let open = |id: &'static str| -> Bench {
+            if id == TEST_PROFILE.id {
+                return Bench::with_extra(&TEST_PROFILE, size, &[]);
+            }
+            let mut ids: Vec<&str> = starter_devices().iter().map(|entry| entry.id).collect();
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+            Bench::with_devices(&ids, AppTab::Device(id), size, &[])
+        };
+        // `bench` after the user unlocked the supply `id`, if `unlock`; a free one stays free.
+        let unlocked = |mut bench: Bench, id: &str, unlock: bool| -> Bench {
+            if unlock {
+                bench.with_supply(id, |inst, shell| inst.unlock(shell));
+            }
+            bench
+        };
+        let mut cases = supply_ids();
+        cases.push(TEST_PROFILE.id);
+        for id in cases {
+            let made = open(id).inst(id).control;
+            assert_eq!(made == Control::Locked, id == TEST_PROFILE.id, "{id}");
+
             // Every demo variant and state, put in after the bench's probes, so that whatever
             // they sent would show.
             for variant in [DemoVariant::Connected, DemoVariant::Mixed] {
-                let mut bench = Bench::supply(id, size, &[]);
+                let mut bench = open(id);
                 demo::apply(&mut bench.app, variant);
                 bench.frames(2);
                 sent_without_output(&mut bench, &format!("{id}: {variant:?}"));
             }
             for (token, state) in DemoState::ALL {
-                let mut bench = Bench::supply(id, size, &[]);
+                let mut bench = open(id);
                 demo::apply_states(&mut bench.app, &[state]);
                 bench.frames(2);
                 sent_without_output(&mut bench, &format!("{id}: {token}"));
             }
 
-            // One event of each kind its worker sends, drained by the app's frames as a real
-            // worker's are, so that a write sent in reaction to one would show.
-            let mut bench = Bench::supply(id, size, &[]);
-            let data = bench.inst(id).data.clone().unwrap();
-            bench.inst_mut(id).values.port.clear();
-            let events = [
-                SupplyEvent::ConnectionStateChanged(ConnectionState::Connected),
-                SupplyEvent::DataUpdated(Box::new(data)),
-                SupplyEvent::PortsUpdated {
-                    ports: vec!["/dev/cu.usbmodem7".to_string()],
-                    detected: Some("/dev/cu.usbmodem7".to_string()),
-                },
-                SupplyEvent::Notice("Output set ON".to_string()),
-            ];
-            for event in events {
-                // An event this test does not know fails to compile here.
-                let kind = match &event {
-                    SupplyEvent::ConnectionStateChanged(_) => "Connected",
-                    SupplyEvent::DataUpdated(_) => "DataUpdated",
-                    SupplyEvent::PortsUpdated { .. } => "PortsUpdated",
-                    SupplyEvent::Notice(_) => "Notice",
-                };
-                bench.deliver(id, event);
-                bench.frames(2);
-                sent_without_output(&mut bench, &format!("{id}: {kind}"));
-            }
-
-            // Every action but `Output` through the instrument, with the output on.
-            let mut bench = Bench::supply(id, size, &[]);
-            let inst = bench.inst(id);
-            let (slots, data) = (inst.info().slots as u8, inst.data.clone().unwrap());
-            let mut actions = vec![
-                SupplyAction::ScanPorts,
-                SupplyAction::Connect,
-                SupplyAction::Disconnect,
-                SupplyAction::Refresh,
-                SupplyAction::Buzzer(true),
-                SupplyAction::Buzzer(false),
-            ];
-            for field in SupplyField::ALL {
-                actions.push(SupplyAction::Set(field, data.value(field)));
-            }
-            for slot in 0..slots {
-                actions.extend([SupplyAction::Recall(slot), SupplyAction::Store(slot)]);
-            }
-            let mut acted = Vec::new();
-            for action in actions {
-                // An action this test does not know fails to compile here.
-                match action {
-                    SupplyAction::ScanPorts
-                    | SupplyAction::Connect
-                    | SupplyAction::Disconnect
-                    | SupplyAction::Refresh
-                    | SupplyAction::Output(_)
-                    | SupplyAction::Set(..)
-                    | SupplyAction::Recall(_)
-                    | SupplyAction::Store(_)
-                    | SupplyAction::Buzzer(_) => {}
+            for unlock in [false, true] {
+                let as_made = if unlock { "unlocked" } else { "as made" };
+                // Every event its worker sends, every connection state among them, drained by
+                // the app's frames as a real worker's are, so that a write sent in reaction to
+                // one would show.
+                let mut bench = unlocked(open(id), id, unlock);
+                let control = bench.inst(id).control;
+                let data = bench.inst(id).data.clone().unwrap();
+                bench.inst_mut(id).values.port.clear();
+                let states = [
+                    ConnectionState::Connected,
+                    ConnectionState::Disconnected,
+                    ConnectionState::Error("Device stopped answering".to_string()),
+                    ConnectionState::Connecting,
+                    ConnectionState::Connected,
+                ];
+                let mut events: Vec<SupplyEvent> = states
+                    .into_iter()
+                    .map(SupplyEvent::ConnectionStateChanged)
+                    .collect();
+                events.extend([
+                    SupplyEvent::DataUpdated(Box::new(data)),
+                    SupplyEvent::PortsUpdated {
+                        ports: vec!["/dev/cu.usbmodem7".to_string()],
+                        detected: Some("/dev/cu.usbmodem7".to_string()),
+                    },
+                    SupplyEvent::Notice("Output set ON".to_string()),
+                ]);
+                for event in events {
+                    // An event or a state this test does not know fails to compile here.
+                    let kind = match &event {
+                        SupplyEvent::ConnectionStateChanged(state) => match state {
+                            ConnectionState::Connected => "Connected",
+                            ConnectionState::Disconnected => "Disconnected",
+                            ConnectionState::Error(_) => "Error",
+                            ConnectionState::Connecting => "Connecting",
+                        },
+                        SupplyEvent::DataUpdated(_) => "DataUpdated",
+                        SupplyEvent::PortsUpdated { .. } => "PortsUpdated",
+                        SupplyEvent::Notice(_) => "Notice",
+                    };
+                    bench.deliver(id, event);
+                    bench.frames(2);
+                    sent_without_output(&mut bench, &format!("{id} {as_made}: {kind}"));
                 }
-                bench.with_supply(id, |inst, shell| inst.act(shell, action));
+                assert!(bench.inst(id).live(), "{id} {as_made}");
+                assert_eq!(bench.inst(id).control, control, "{id} {as_made}");
+
+                // Every action but `Output` through the instrument, with the output on.
+                let mut bench = unlocked(open(id), id, unlock);
+                let inst = bench.inst(id);
+                let (slots, data) = (inst.info().slots as u8, inst.data.clone().unwrap());
+                let mut actions = vec![
+                    SupplyAction::ScanPorts,
+                    SupplyAction::Connect,
+                    SupplyAction::Disconnect,
+                    SupplyAction::Refresh,
+                    SupplyAction::Buzzer(true),
+                    SupplyAction::Buzzer(false),
+                ];
+                for field in SupplyField::ALL {
+                    actions.push(SupplyAction::Set(field, data.value(field)));
+                }
+                for slot in 0..slots {
+                    actions.extend([SupplyAction::Recall(slot), SupplyAction::Store(slot)]);
+                }
+                let mut acted = Vec::new();
+                for action in actions {
+                    // An action this test does not know fails to compile here.
+                    match action {
+                        SupplyAction::ScanPorts
+                        | SupplyAction::Connect
+                        | SupplyAction::Disconnect
+                        | SupplyAction::Refresh
+                        | SupplyAction::Output(_)
+                        | SupplyAction::Set(..)
+                        | SupplyAction::Recall(_)
+                        | SupplyAction::Store(_)
+                        | SupplyAction::Buzzer(_) => {}
+                    }
+                    bench.with_supply(id, |inst, shell| inst.act(shell, action));
+                    bench.frames(2);
+                    let what = format!("{id} {as_made}: {action:?}");
+                    acted.extend(sent_without_output(&mut bench, &what));
+                }
+                let reached = |sent: &[(&str, String)]| sent.iter().any(|(to, _)| *to == id);
+                assert!(reached(&acted), "{id} {as_made}: the actions sent nothing");
+
+                // Clicks: every tile (armed, then recalled) and its store, Refresh, Disconnect in
+                // the header and in the column, then Connect there and in the tab. Locked, also
+                // the switch, the buzzer and Unlock, once (it only arms).
+                let mut bench = unlocked(open(id), id, unlock);
+                let locked = bench.inst(id).control == Control::Locked;
+                for n in 1..=slots {
+                    let tile = format!("supply.memory.{n}");
+                    bench.click(&tile);
+                    bench.wait(0.6);
+                    bench.click(&tile);
+                    bench.wait(0.6);
+                    bench.click(&format!("{tile}.store"));
+                    bench.wait(0.6);
+                }
+                let sent = sent_without_output(&mut bench, &format!("{id} {as_made}: the tiles"));
+                assert_eq!(
+                    reached(&sent),
+                    slots > 0 && !locked,
+                    "{id} {as_made}: the tiles"
+                );
+                if locked {
+                    let mut names = vec!["supply.output"];
+                    if bench.shown("supply.buzzer") {
+                        names.push("supply.buzzer");
+                    }
+                    for name in names {
+                        bench.click(name);
+                        bench.wait(0.6);
+                        bench.click(name);
+                        bench.wait(0.6);
+                    }
+                    bench.click("supply.unlock");
+                    let what = format!("{id} {as_made}: the switch, the buzzer and Unlock");
+                    let sent = sent_without_output(&mut bench, &what);
+                    assert_eq!(sent, Vec::<(&str, String)>::new(), "{what}");
+                    assert_eq!(bench.inst(id).control, Control::Locked, "{what}");
+                }
+                for name in ["supply.refresh", "supply.connect", "supply.side.connect"] {
+                    bench.click(name);
+                    let what = format!("{id} {as_made}: {name}");
+                    let sent = sent_without_output(&mut bench, &what);
+                    assert!(reached(&sent), "{what} sent nothing");
+                }
+                bench.deliver_connection(id, ConnectionState::Disconnected);
                 bench.frames(2);
-                let what = format!("{id}: {action:?}");
-                acted.extend(sent_without_output(&mut bench, &what));
-            }
-            let reached = |sent: &[(&str, String)]| sent.iter().any(|(to, _)| *to == id);
-            assert!(reached(&acted), "{id}: the actions sent nothing");
+                for name in ["supply.connect", "supply.side.connect"] {
+                    bench.click(name);
+                    let what = format!("{id} {as_made}: {name} off");
+                    let sent = sent_without_output(&mut bench, &what);
+                    assert!(reached(&sent), "{what} sent nothing");
+                }
+                // The tab bar acts on the devices of the list; the test profile is none.
+                let connect = in_the_tab_bar(&bench, |text| text == "Connect");
+                bench.click_at(connect.center());
+                let what = format!("{id} {as_made}: the tab's Connect");
+                let sent = sent_without_output(&mut bench, &what);
+                let listed = crate::devices::find(id).is_some();
+                assert_eq!(reached(&sent), listed, "{what}");
 
-            // Clicks: every tile (armed, then recalled) and its store, Refresh, Disconnect in
-            // the header and in the column, then Connect there and in the tab.
-            let mut bench = Bench::supply(id, size, &[]);
-            for n in 1..=slots {
-                let tile = format!("supply.memory.{n}");
-                bench.click(&tile);
-                bench.wait(0.6);
-                bench.click(&tile);
-                bench.wait(0.6);
-                bench.click(&format!("{tile}.store"));
-                bench.wait(0.6);
+                // The switch: one write, to this supply, unless it is locked.
+                let mut bench = unlocked(open(id), id, unlock);
+                bench.click("supply.output");
+                let expected = if locked {
+                    Vec::new()
+                } else {
+                    vec![(id, "SetOutput(false)".to_string())]
+                };
+                assert_eq!(sent_to_all(&mut bench), expected, "{id} {as_made}");
+
+                // "All outputs off": one write to each supply whose output is live and that is
+                // not locked.
+                let mut bench = unlocked(open(id), id, unlock);
+                let mut live: Vec<(&str, String)> = bench
+                    .app
+                    .instruments
+                    .iter()
+                    .filter(|instrument| instrument.output_live() && !instrument.readings_only())
+                    .map(|instrument| (instrument.entry().id, "SetOutput(false)".to_string()))
+                    .collect();
+                let switched = live.iter().any(|(to, _)| *to == id);
+                assert_eq!(switched, !locked, "{id} {as_made}");
+                let own = bench.app.instruments.iter();
+                let mut own = own.filter(|instrument| instrument.entry().id == id);
+                assert!(own.all(|own| own.output_live()), "{id} {as_made}: not live");
+                let all_off = in_the_tab_bar(&bench, |text| text.ends_with("All outputs off"));
+                bench.click_at(all_off.center());
+                let mut sent = sent_to_all(&mut bench);
+                live.sort();
+                sent.sort();
+                assert_eq!(sent, live, "{id} {as_made}: All outputs off");
             }
-            let sent = sent_without_output(&mut bench, &format!("{id}: the tiles"));
-            assert!(reached(&sent), "{id}: the tiles sent nothing");
-            for name in ["supply.refresh", "supply.connect", "supply.side.connect"] {
-                bench.click(name);
-                let sent = sent_without_output(&mut bench, &format!("{id}: {name}"));
-                assert!(reached(&sent), "{id}: {name} sent nothing");
-            }
-            bench.deliver_connection(id, ConnectionState::Disconnected);
+        }
+    }
+
+    #[test]
+    fn a_locked_supply_disables_every_control_that_writes() {
+        use super::capture::DemoState;
+        use crate::app::supply::Control;
+        use crate::kinds::supply::SupplyField;
+        use crate::ui::console::testing::{Bench, Driver, REAL_SUPPLIES, TEST_PROFILE, TEST_PSU};
+        use eframe::egui::{Key, Pos2};
+
+        const LOCKED: &str = "Readings only: unlock control in the Connection section";
+        let size = [1440.0, 900.0];
+        // The experimental test profile as the app makes it, and the free made-up supply with
+        // every part, locked by the demo state; both with values stepped and not sent, the
+        // voltage the field Enter acts on.
+        type Open = fn([f32; 2]) -> Bench;
+        let cases: [(&str, Open); 2] = [
+            (TEST_PROFILE.id, |size| {
+                Bench::with_extra(&TEST_PROFILE, size, &[DemoState::SupplyPending])
+            }),
+            (TEST_PSU.id, |size| {
+                let states = [DemoState::SupplyLocked, DemoState::SupplyPending];
+                Bench::with_extra(&TEST_PSU, size, &states)
+            }),
+        ];
+        for (id, open) in cases {
+            let mut bench = open(size);
+            let inst = bench.inst(id);
+            assert_eq!(inst.control, Control::Locked, "{id}");
+            assert!(inst.live() && inst.data.as_ref().unwrap().output_on, "{id}");
+            assert_eq!(inst.ui.active, Some(SupplyField::Voltage), "{id}");
+            let info = inst.info();
+
+            // Enter, the key that applies: nothing.
+            bench.key(Key::Enter);
             bench.frames(2);
-            for name in ["supply.connect", "supply.side.connect"] {
-                bench.click(name);
-                let sent = sent_without_output(&mut bench, &format!("{id}: {name} off"));
-                assert!(reached(&sent), "{id}: {name} sent nothing");
-            }
-            let connect = in_the_tab_bar(&bench, |text| text == "Connect");
-            bench.click_at(connect.center());
-            let sent = sent_without_output(&mut bench, &format!("{id}: the tab's Connect"));
-            assert!(reached(&sent), "{id}: the tab's Connect sent nothing");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}: Enter");
 
-            // The switch: one write, to this supply.
-            let mut bench = Bench::supply(id, size, &[]);
-            bench.click("supply.output");
-            let mut sent = Vec::new();
-            for supply in supply_ids() {
-                sent.extend(bench.sent_to(supply).into_iter().map(|text| (supply, text)));
-            }
-            assert_eq!(sent, [(id, "SetOutput(false)".to_string())], "{id}");
-
-            // "All outputs off": one write to each supply whose output is live.
-            let mut bench = Bench::supply(id, size, &[]);
-            let mut live: Vec<(&str, String)> = bench
-                .app
-                .instruments
-                .iter()
-                .filter(|instrument| instrument.output_live())
-                .map(|instrument| (instrument.entry().id, "SetOutput(false)".to_string()))
+            // Every control that writes, by where a click lands on it.
+            let mut targets: Vec<(String, Pos2)> = Vec::new();
+            let mut add = |bench: &Bench, what: String, rect: eframe::egui::Rect| {
+                assert!(bench.shown(what.split(' ').next().unwrap()), "{id}: {what}");
+                targets.push((what, rect.center()));
+            };
+            add(&bench, "supply.output".into(), bench.rect("supply.output"));
+            let steppers: Vec<String> = SupplyField::ALL
+                .into_iter()
+                .filter(|field| info.has(*field))
+                .map(|field| format!("supply.set.{}", field.key()))
                 .collect();
-            assert!(live.iter().any(|(to, _)| *to == id), "{id} is not live");
-            let all_off = in_the_tab_bar(&bench, |text| text.ends_with("All outputs off"));
-            bench.click_at(all_off.center());
-            let mut sent = Vec::new();
-            for supply in supply_ids() {
-                sent.extend(bench.sent_to(supply).into_iter().map(|text| (supply, text)));
+            for name in &steppers {
+                for part in ["minus", "plus", "value"] {
+                    add(&bench, format!("{name} {part}"), bench.part(name, part));
+                }
+                for button in ["apply", "discard"] {
+                    let button = format!("{name}.{button}");
+                    if bench.shown(&button) {
+                        add(&bench, button.clone(), bench.rect(&button));
+                    }
+                }
             }
-            live.sort();
-            sent.sort();
-            assert_eq!(sent, live, "{id}: All outputs off");
+            for n in 1..=info.slots {
+                for name in [
+                    format!("supply.memory.{n}"),
+                    format!("supply.memory.{n}.store"),
+                ] {
+                    add(&bench, name.clone(), bench.rect(&name));
+                }
+            }
+            if info.has_buzzer {
+                add(&bench, "supply.buzzer".into(), bench.rect("supply.buzzer"));
+            }
+            let buttons = targets.iter().filter(|(what, _)| what.ends_with(".apply"));
+            assert!(buttons.count() >= 2, "{id}: no apply button drawn");
+
+            // Two clicks on each, 1 s apart, and its hover text.
+            for (what, pos) in &targets {
+                bench.click_at(*pos);
+                bench.wait(1.0);
+                bench.click_at(*pos);
+                bench.wait(1.0);
+                assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}: {what}");
+                let texts = bench.hover_texts(*pos);
+                assert!(
+                    texts.iter().any(|text| text == LOCKED),
+                    "{id}: {what}: {texts:?}"
+                );
+            }
+            // A value typed into each stepper and Enter, then Esc.
+            for name in &steppers {
+                bench.type_into(name, "1");
+                bench.frames(2);
+                assert_eq!(bench.inst(id).ui.edit, None, "{id}: {name}");
+                assert_eq!(
+                    bench.sent_to(id),
+                    Vec::<String>::new(),
+                    "{id}: {name} typed"
+                );
+            }
+            bench.key(Key::Escape);
+            bench.frames(2);
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}: Esc");
+            assert_eq!(bench.inst(id).ui.armed, None, "{id}");
+            for other in REAL_SUPPLIES {
+                assert_eq!(bench.sent_to(other), Vec::<String>::new(), "{id}: {other}");
+            }
         }
     }
 

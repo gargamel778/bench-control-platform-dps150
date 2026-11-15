@@ -11,7 +11,7 @@ pub mod side;
 pub mod trend;
 pub mod values;
 
-use eframe::egui::{self, Context, Event, Frame, Key, Rect, Ui};
+use eframe::egui::{self, Color32, Context, Event, FontId, Frame, Key, Rect, Ui};
 
 use crate::app::instrument::Shell;
 use crate::app::supply::SupplyInstrument;
@@ -43,6 +43,8 @@ pub struct SupplyUi {
     pub switched_on: Option<f64>,
     /// The memory tile (counted from 0) armed by a first click, and the egui time of that click.
     pub armed: Option<(usize, f64)>,
+    /// The egui time of the click that armed Unlock, while it is armed.
+    pub unlock_armed: Option<f64>,
     /// What the trend shows: V + I or power. Kept by `leave` and `reset`.
     pub trend: trend::TrendMode,
     /// How far back the trend reaches. Kept by `leave` and `reset`.
@@ -51,10 +53,12 @@ pub struct SupplyUi {
 
 impl SupplyUi {
     /// The page was not shown: drop what is not sent (text, `Edited` values, the active field) and
-    /// disarm the memory tile. The times of the output switch stay: they are no pending input.
+    /// disarm the memory tile and Unlock. The times of the output switch stay: they are no pending
+    /// input.
     pub fn leave(&mut self) {
         self.edit = None;
         self.armed = None;
+        self.unlock_armed = None;
         for pending in &mut self.pending {
             if matches!(pending, Some(Pending::Edited(_))) {
                 *pending = None;
@@ -74,9 +78,11 @@ impl SupplyUi {
     }
 
     /// The connection ended: drop the text, every pending value, the active field, the times of
-    /// the output switch and the armed tile. `shown_in` and the trend's mode and window stay.
+    /// the output switch, the armed tile and the arming of Unlock. `shown_in` and the trend's mode
+    /// and window stay.
     pub fn reset(&mut self) {
         self.armed = None;
+        self.unlock_armed = None;
         self.edit = None;
         self.pending = [None; 5];
         self.active = None;
@@ -184,13 +190,34 @@ fn keys(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ctx: &Context) {
     }
 }
 
-/// "not available" from the left edge of `rect`, vertically centred, in the faded UI text of the
-/// buzzer row: what the page shows in place of a part the supply lacks.
+/// What the page shows in place of a part the supply lacks.
+const NOT_AVAILABLE: &str = "not available";
+
+/// The look of `NOT_AVAILABLE`: faded UI text.
+fn not_available_look() -> (FontId, Color32) {
+    (theme::font(UI, 12.0), palette().text3)
+}
+
+/// `NOT_AVAILABLE` from the left edge of `rect`, vertically centred.
 fn not_available(ui: &Ui, rect: Rect) {
-    let p = palette();
-    let font = theme::font(UI, 12.0);
-    let galley = controls::fitted(ui, "not available", font, p.text3, rect.width());
+    let (font, color) = not_available_look();
+    let galley = controls::fitted(ui, NOT_AVAILABLE, font, color, rect.width());
     paint_from(ui, rect, galley);
+}
+
+/// The hover text of a control that writes while a supply in readings only is live.
+const LOCKED_TIP: &str = "Readings only: unlock control in the Connection section";
+
+/// Why a control that writes does nothing now: the supply is not live (`NOT_CONNECTED`) or in
+/// readings only (`LOCKED_TIP`); `None` while it is writable.
+fn write_blocked(inst: &SupplyInstrument) -> Option<&'static str> {
+    if !inst.live() {
+        Some(NOT_CONNECTED)
+    } else if !inst.writable() {
+        Some(LOCKED_TIP)
+    } else {
+        None
+    }
 }
 
 /// A click on Connect / Disconnect, in the header or in the Connection section ("What each
@@ -237,7 +264,9 @@ fn send_checked(
     inst.ui.pending[field.index()] = slot;
 }
 
-// The four operations on a field. Each does nothing unless the supply is live.
+// The four operations on a field. The three that lead to a write do nothing unless the supply
+// is writable (live and not in readings only), so that no value of a locked supply becomes
+// pending; discard needs it live.
 
 /// Steps the shown value of `field` (`pending::step`) and makes it the active field. Sends nothing.
 pub(crate) fn step_field(
@@ -246,7 +275,7 @@ pub(crate) fn step_field(
     steps: i32,
     size: StepSize,
 ) {
-    if !inst.live() {
+    if !inst.writable() {
         return;
     }
     let Some(reported) = inst.data.as_ref().map(|data| data.value(field)) else {
@@ -267,7 +296,7 @@ pub(crate) fn apply_field(
     field: SupplyField,
     now: f64,
 ) {
-    if !inst.live() {
+    if !inst.writable() {
         return;
     }
     if let Some(Pending::Edited(value)) = inst.ui.pending[field.index()] {
@@ -285,7 +314,7 @@ pub(crate) fn send_typed(
     value: f64,
     now: f64,
 ) {
-    if !inst.live() {
+    if !inst.writable() {
         return;
     }
     send_checked(inst, shell, field, value, now);
@@ -308,6 +337,7 @@ mod tests {
     use super::values::StepSize;
     use super::*;
     use crate::app::capture::DemoState;
+    use crate::app::supply::Control;
     use crate::core::logging::LogLevel;
     use crate::core::types::{AppTab, ConnectionState};
     use crate::devices::{fnb58, rigol};
@@ -636,6 +666,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_value_for_a_locked_supply_never_becomes_pending() {
+        let id = TEST_PSU.id;
+        let mut bench = Bench::with_extra(&TEST_PSU, [1440.0, 900.0], &[DemoState::SupplyLocked]);
+        assert!(bench.inst(id).live() && !bench.inst(id).writable());
+        // Through the page: a typed value and Enter, a step and Enter.
+        bench.type_into("supply.set.voltage", "3.3");
+        bench.frames(2);
+        bench.click_part("supply.set.current", "plus");
+        bench.key(Key::Enter);
+        // Through the field operations, as the page calls them.
+        let now = bench.ctx().input(|input| input.time);
+        for field in SupplyField::ALL {
+            bench.with_supply(id, |inst, shell| send_typed(inst, shell, field, 1.0, now));
+            bench.with_supply(id, |inst, _| step_field(inst, field, 1, StepSize::Normal));
+            bench.with_supply(id, |inst, shell| apply_field(inst, shell, field, now));
+        }
+        let ui = &bench.inst(id).ui;
+        assert!(ui.pending.iter().all(Option::is_none), "{:?}", ui.pending);
+        assert_eq!((ui.active, ui.edit.as_ref()), (None, None));
+        // No value waits for a report: no warning after 3 s.
+        bench.wait(3.1);
+        bench.frames(3);
+        assert_eq!(warnings(&bench), Vec::<String>::new());
+        assert_eq!(bench.sent_to(id), Vec::<String>::new());
+    }
+
     const REGIONS: [&str; 5] = [
         "supply.region.header",
         "supply.region.readouts",
@@ -859,6 +916,9 @@ mod tests {
         with_buttons(&mut side_names, SupplyField::Opp, "supply.set.opp");
         side_names.extend(connection_controls(bench.inst(id).info()));
         side_names.push("supply.side.connect".to_string());
+        if bench.inst(id).control != Control::Free {
+            side_names.push("supply.unlock".to_string());
+        }
         if buzzer_shown(bench.inst(id)) {
             side_names.push("supply.buzzer".to_string());
         }
@@ -874,7 +934,7 @@ mod tests {
     }
 
     /// Every named control of the page, region by region.
-    fn all_controls(bench: &Bench, id: &str) -> Vec<String> {
+    pub(super) fn all_controls(bench: &Bench, id: &str) -> Vec<String> {
         let controls = page_controls(bench, id).into_iter();
         controls.flat_map(|(_, names)| names).collect()
     }
@@ -1004,7 +1064,7 @@ mod tests {
     #[test]
     fn the_whole_page_fits_in_every_state_at_every_size() {
         use DemoState::*;
-        let state_sets: [&[DemoState]; 8] = [
+        let state_sets: [&[DemoState]; 10] = [
             &[],
             &[SupplyWide],
             &[SupplyTrip],
@@ -1013,6 +1073,8 @@ mod tests {
             &[SupplyArmed],
             &[SupplyPower],
             &[SupplyWide, SupplyPending, SupplyArmed, SupplyPower],
+            &[SupplyLocked],
+            &[SupplyWide, SupplyPending, SupplyLocked],
         ];
         for states in state_sets {
             for (label, id, mut bench) in supply_benches(states) {
@@ -1035,12 +1097,14 @@ mod tests {
     #[test]
     fn a_made_up_supply_fits_the_page_in_every_state_at_every_size_and_scale() {
         use DemoState::*;
-        let state_sets: [&[DemoState]; 5] = [
+        let state_sets: [&[DemoState]; 7] = [
             &[],
             &[SupplyWide],
             &[SupplyTrip],
             &[SupplyOff],
             &[SupplyWide, SupplyPending, SupplyArmed, SupplyPower],
+            &[SupplyLocked],
+            &[SupplyWide, SupplyPending, SupplyLocked],
         ];
         for states in state_sets {
             for size in SIZES {

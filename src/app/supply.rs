@@ -102,24 +102,14 @@ impl SupplyInstrument {
         self.connection == ConnectionState::Connected && self.fresh
     }
 
-    /// Live and not locked: a write would reach it.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the supply page disables its writing controls with it"
-        )
-    )]
+    /// Live and not locked: a write would reach it. The page's controls that write work only
+    /// while it holds.
     pub(crate) fn writable(&self) -> bool {
         self.live() && self.control != Control::Locked
     }
 
     /// The user unlocks a locked supply: the app writes to it from now on, and the next save keeps
     /// the unlock with the mark of what it runs on. Nothing for a supply that is not locked.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the Unlock button of the supply page calls it")
-    )]
     pub(crate) fn unlock(&mut self, shell: &mut Shell<'_>) {
         if self.control != Control::Locked {
             return;
@@ -519,6 +509,8 @@ impl Instrument for SupplyInstrument {
                 self.ui.trend = TrendMode::Power;
                 self.ui.window = TrendWindow::Min15;
             }
+            // Readings only, whatever its status.
+            DemoState::SupplyLocked => self.control = Control::Locked,
             _ => return false,
         }
         true
@@ -975,6 +967,44 @@ mod tests {
         let done = bench.with_supply(id, |inst, _| inst.switch_output_off());
         assert_eq!(done, Ok(()));
         assert_eq!(bench.sent_to(id), ["SetOutput(false)"]);
+    }
+
+    #[test]
+    fn a_locked_supply_with_every_part_sends_no_write_until_unlocked() {
+        use SupplyAction::*;
+        // The made-up supply has every part the test profile lacks: OVP, OCP, OPP, three slots
+        // and a buzzer. The demo state locks it.
+        let id = TEST_PSU.id;
+        let mut bench = Bench::with_extra(&TEST_PSU, [1440.0, 900.0], &[DemoState::SupplyLocked]);
+        assert_eq!(bench.inst(id).control, Control::Locked);
+        let store =
+            |slot: u8| format!("SavePreset({slot}, MemoryPreset {{ voltage: 5.0, current: 1.0 }})");
+        let mut cases: Vec<(SupplyAction, String)> = vec![
+            (Set(SupplyField::Ovp, 5.5), "SetOvp(5.5)".to_string()),
+            (Set(SupplyField::Ocp, 1.25), "SetOcp(1.25)".to_string()),
+            (Set(SupplyField::Opp, 40.0), "SetOpp(40.0)".to_string()),
+            (Buzzer(false), "SetBuzzer(false)".to_string()),
+            (Buzzer(true), "SetBuzzer(true)".to_string()),
+        ];
+        for slot in 0..3 {
+            cases.push((Recall(slot), format!("RecallPreset({slot})")));
+            cases.push((Store(slot), store(slot)));
+        }
+        for (action, _) in &cases {
+            act(&mut bench, id, *action);
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{action:?}");
+        }
+        assert_eq!(
+            bench.with_supply(id, |inst, _| inst.switch_output_off()),
+            Err("readings only")
+        );
+        assert_eq!(bench.sent_to(id), Vec::<String>::new());
+
+        bench.with_supply(id, |inst, shell| inst.unlock(shell));
+        for (action, expected) in &cases {
+            act(&mut bench, id, *action);
+            assert_eq!(bench.sent_to(id), [expected.as_str()], "{action:?}");
+        }
     }
 
     #[test]

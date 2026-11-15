@@ -5,6 +5,24 @@
 
 - The version is 0.7.0, was 0.6.0.
 
+### The supply page in readings only
+
+- The page of a supply in readings only says so: the line `Readings only.
+  All outputs off skips it.` in the Connection section and the caption
+  `readings only` on the output switch. Every control that writes is
+  disabled (the output switch, the setpoint and protection rows, the memory
+  tiles and their store buttons, the buzzer), with the hover text
+  `Readings only: unlock control in the Connection section`; its readings
+  show as on any other supply. No value of such a supply becomes pending,
+  so no "did not confirm" warning follows a value it was never sent.
+- Unlock, right of Connect, unlocks control with the page's two-click
+  arming (`Click again`, a second click 0.5 to 3 s after the previous one)
+  while the supply is connected and has reported; then it reads `Unlocked`
+  and the line `Control unlocked.` Nothing on the page moves on unlock; the
+  Device section of such a supply sits one line lower than on a free one.
+- The demo state `supply-locked` puts every active supply into readings
+  only.
+
 ### Readings only for an experimental supply
 
 - A supply whose device nobody has confirmed on the instrument
@@ -14,8 +32,7 @@
   settings table holds `unlocked` with the mark of what it runs on now
   (`profile` and 16 hex digits, or `revision` and a number for a driver); a
   mark that no longer matches locks it again and stays in the table until
-  the next unlock writes the new one. Its page looks as before; its writing
-  controls send nothing.
+  the next unlock writes the new one.
 - "All outputs off" skips a supply in readings only, never silently: its
   hover text names whom it would skip, and its one log line, which the
   status bar shows, names whom it skipped (`All outputs off; skipped

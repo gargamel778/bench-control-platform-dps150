@@ -38,7 +38,7 @@ included, reaches a device:
 | `BCP_TAB` | the id of an active device (`rigol-dho924s`, `hanmatek-hm310t`, `fnirsi-ips3608`, `fnirsi-fnb58`), its old name (`rigol`, `hanmatek`, `fnirsi`, `fnb58`) or `logs` | page to start on |
 | `BCP_WINDOW` | `<width>x<height>`, e.g. `1200x740` | window size in points |
 | `BCP_CAPTURE` | path of a `.png` file | save the window once, then quit |
-| `BCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed` (the oscilloscope), `supply-wide`, `supply-off`, `supply-trip`, `supply-pending`, `supply-armed`, `supply-power` (every supply), `meter-off`, `meter-idle`, `meter-wide`, `meter-cleared`, `meter-armed` (the FNB58) | states of the demo data |
+| `BCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed` (the oscilloscope), `supply-wide`, `supply-off`, `supply-trip`, `supply-pending`, `supply-armed`, `supply-power`, `supply-locked` (every supply), `meter-off`, `meter-idle`, `meter-wide`, `meter-cleared`, `meter-armed` (the FNB58) | states of the demo data |
 
 `BCP_TAB`, `BCP_WINDOW`, `BCP_CAPTURE` and `BCP_STATE` only work together
 with `BCP_DEMO`. In demo mode nothing is fetched from an instrument and no
@@ -150,7 +150,8 @@ unlocked only while its table holds the key `unlocked` with the mark of
 what it runs on now: `profile` and 16 hex digits for a profile, which change
 with any value of the profile but not with its comments, blank lines or key
 order, or `revision` and a number for a driver, for example
-`unlocked = "profile 0123456789abcdef"`. The app writes the key while the
+`unlocked = "profile 0123456789abcdef"`. Unlock on the supply's page (see
+[Supply pages](supplies.md)) unlocks it, and the app writes the key while the
 supply is unlocked. A mark that does not match, because the profile or the
 driver changed, starts the supply in readings only again and stays in the
 table until the next unlock writes the new one. A build of before the key
