@@ -167,8 +167,8 @@ command without a reply, both in D3.
    not a list of your own.
 
 The skeleton, with `<...>` to replace and each section's line to replace
-by its content. A device page names no person: its sources are projects
-and documents.
+by its content. A device page credits no person as a source or as the
+reader of a license: its sources are projects and documents.
 
 ```markdown
 # <Maker> <Model>
