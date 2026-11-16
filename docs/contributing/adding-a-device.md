@@ -383,6 +383,12 @@ has the folder `acme_ps2405` and the driver type `AcmePs2405`.
     `read_register`; a set command without a reply is written and not
     read (`write`), and the worker's read after it shows what the supply
     kept;
+  - input the driver does not want, such as a byte a reply may carry
+    beyond its length, is dropped by a read up to a short deadline that
+    throws away what comes; in a test, the fake port reports a timeout
+    once its bytes run out, as a quiet port does. The bound stays
+    `P: Read + Write`, with no trait of its own. No driver in the tree
+    does this yet;
   - where nothing in a command, such as a line ending or a length, marks
     where it ends, a set command without a reply is followed by a wait: the
     time the sources give, else 50 ms, the value of `WRITE_GAP` in
