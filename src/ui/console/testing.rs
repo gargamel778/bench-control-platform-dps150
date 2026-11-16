@@ -35,6 +35,7 @@ use crate::kinds::supply::{
     SupplyError, SupplyField, SupplyInfo, Totals, Write,
 };
 use crate::ui::console::controls::{self, id};
+use crate::ui::console::meter::instrument::MeterInstrument;
 use crate::ui::console::supply::values::{StepSize, same, stepped};
 use crate::ui::console::theme;
 
@@ -769,8 +770,9 @@ impl Bench {
 
     /// Exactly the devices `ids`, in that order (`BCP_DEVICES`), all connected, on the page
     /// `tab`, at scale 1, each supply locked or not as the app made it. Only the active devices
-    /// get a probe: an inactive scope or meter keeps its idle handle. Panics "unknown device
-    /// <id>" for an id that neither the list nor the test profiles have.
+    /// get a probe: an inactive scope keeps its idle handle, an inactive meter or supply has no
+    /// instrument. Panics "unknown device <id>" for an id that neither the list nor the test
+    /// profiles have.
     pub fn with_devices(ids: &[&str], tab: AppTab, size: [f32; 2], states: &[DemoState]) -> Self {
         let devices = ids.iter().map(|id| match bench_device(id) {
             Some(entry) => entry,
@@ -887,7 +889,10 @@ impl Bench {
                 }
                 Kind::Meter => {
                     let (handle, commands, events) = Fnb58RuntimeHandle::probe();
-                    app.fnb58_runtime = handle;
+                    let Some(meter) = app.instrument::<MeterInstrument>(entry.id) else {
+                        panic!("{} has no instrument", entry.id);
+                    };
+                    meter.set_handle(handle);
                     meter_events = events;
                     probes.push((entry.id, Probe::Fnb58 { commands }));
                 }
@@ -989,6 +994,35 @@ impl Bench {
     ) -> R {
         let done = self.app.with_supply(id, f);
         done.unwrap_or_else(|| panic!("unknown supply {id}"))
+    }
+
+    /// The meter's instrument; panics "the bench has no meter" while the meter is not active.
+    pub fn meter_inst(&self) -> &MeterInstrument {
+        let mut instruments = self.app.instruments.iter();
+        let found = instruments.find(|instrument| instrument.entry().id == METER);
+        let any = found.map(|instrument| -> &dyn std::any::Any { instrument.as_ref() });
+        let meter = any.and_then(|any| any.downcast_ref());
+        meter.unwrap_or_else(|| panic!("the bench has no meter"))
+    }
+
+    /// `meter_inst` to change.
+    pub fn meter_inst_mut(&mut self) -> &mut MeterInstrument {
+        let meter = self.app.instrument(METER);
+        meter.unwrap_or_else(|| panic!("the bench has no meter"))
+    }
+
+    /// Calls `f` with the meter's instrument and the shell, as a frame hands them to its page;
+    /// panics "the bench has no meter" while the meter is not active.
+    pub fn with_meter<R>(
+        &mut self,
+        f: impl FnOnce(&mut MeterInstrument, &mut Shell<'_>) -> R,
+    ) -> R {
+        let done = self.app.with_instrument(METER, |instrument, shell| {
+            let any: &mut dyn std::any::Any = instrument;
+            any.downcast_mut().map(|meter| f(meter, shell))
+        });
+        done.flatten()
+            .unwrap_or_else(|| panic!("the bench has no meter"))
     }
 
     /// Deliver the current data of the supply `id` to the app again, as a new report of its
@@ -1889,25 +1923,26 @@ mod tests {
         let mut bench = Bench::meter([1200.0, 740.0], &[]);
         assert_eq!(bench.app.selected, AppTab::Device(METER));
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
-        bench.app.disconnect_fnb58();
-        bench.app.refresh_fnb58_devices();
+        bench.meter_inst_mut().disconnect();
+        bench.meter_inst_mut().scan();
         assert_eq!(
             bench.meter_sent(),
             [Fnb58Command::Disconnect, Fnb58Command::RefreshDevices]
         );
         // An event reaches the app as if the worker sent it.
-        let mut reading = bench.app.fnb58_reading.unwrap();
+        let mut reading = bench.meter_inst().reading.unwrap();
         reading.voltage = 9.0;
         bench
             .meter_events
             .send(Fnb58Event::Reading(reading))
             .unwrap();
         bench.frame();
-        assert_eq!(bench.app.fnb58_reading.unwrap().voltage, 9.0);
-        assert_eq!(bench.app.fnb58_history.len(), 601);
+        assert_eq!(bench.meter_inst().reading.unwrap().voltage, 9.0);
+        assert_eq!(bench.meter_inst().history.len(), 601);
         assert_eq!(meter_benches(&[]).len(), SIZES.len() * SCALES.len());
         let mixed = Bench::meter_mixed([1200.0, 740.0]);
-        assert!(mixed.app.fnb58_reading.is_none() && mixed.app.fnb58_devices.is_empty());
+        let meter = mixed.meter_inst();
+        assert!(meter.reading.is_none() && meter.found.is_empty());
     }
 
     #[test]

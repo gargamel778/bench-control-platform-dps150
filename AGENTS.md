@@ -54,8 +54,8 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 | `profiles/`, `build.rs` | a supply profile per file, `<id>.toml` (the HM310T's); `build.rs` checks each with `src/kinds/supply/profile/format.rs` (a broken one fails the build) and writes the list the app includes (`profiles()`); the format: [docs/profiles.md](docs/profiles.md) |
 | `src/guards.rs` | test builds: the guard rails of the device list (see the definition of done) |
 | `src/kinds/` | `supply/`: the supply kind; `mod.rs` the contract `SupplyDriver`, `model.rs` `SupplyInfo`, `SupplyData` and the other shared types, `worker.rs` the one worker of every supply (`SupplyHandle`), `demo.rs` (`SupplyDemo`, `history`), `profile/` the profile format and its checks (`format.rs`), `Profile` and `profiles()` (`mod.rs`) and the profile engine (`engine.rs`, `ProfileSupply`) |
-| `src/app/` | `mod.rs`: the shell `BenchControlApp` (`instruments`: one per active supply; the scope's and meter's own fields), the event draining, the settings save; `instrument.rs` (the `Instrument` trait, the `Shell` it lends), `supply.rs` (`SupplyInstrument`: a supply's handle, data, history, page state, settings), `demo.rs`, `capture.rs`, `consoles.rs` |
-| `src/ui/console/` | the pages (`scope/`, `supply/`, `meter/`, `logs.rs`), `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`, helpers; `testing.rs` in test builds |
+| `src/app/` | `mod.rs`: the shell `BenchControlApp` (`instruments`: one per active supply and meter, built by kind in `instrument_for`; the scope's own fields), the event draining, the settings save; `instrument.rs` (the `Instrument` trait, the `Shell` it lends: the log, the settings flag, the save dialog and its folder, whether a page is shown), `supply.rs` (`SupplyInstrument`: a supply's handle, data, history, page state, settings), `demo.rs` (the scope's demo; the shell applies each instrument's), `capture.rs`, `consoles.rs` |
+| `src/ui/console/` | the pages (`scope/`, `supply/`, `meter/` with the meter's instrument, `instrument.rs`: `MeterInstrument`, `logs.rs`), `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`, helpers; `testing.rs` in test builds |
 | `src/core/` | `settings.rs` (`settings.toml`), `logging.rs` (`LogStore`), `types.rs` (`AppTab`: `Device(id)` or `Logs`; `ConnectionState`; `Wake`, the callback a worker wakes the UI with), `worker.rs` (`WorkerHandle`, the one handle of every worker; `RigolRuntimeHandle`, `Fnb58RuntimeHandle` and `SupplyHandle` are its aliases, each with its `spawn`) |
 
 ## Hard rules
@@ -69,9 +69,9 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   `profiles/` and the profile engine in `src/kinds/supply/profile/`. `src/app/`, `src/ui/` and
   `src/core/` import nothing from `crate::protocol`: they send typed commands (`RigolCommand`,
   `SupplyCommand`, `Fnb58Command`), and the SCPI console sends the text the user typed.
-- Pages draw from the app's state, which `drain_runtime_events` fills from the workers' events, and
-  write fields of it directly (settings, inputs, view flags). Only the app sends to a worker
-  (`connect_rigol`, a supply instrument's `act` and the like); no page holds a worker handle.
+- Pages draw from their instrument (the scope's from the app), which `drain` fills from its worker's
+  events, and write its fields directly (settings, inputs, view flags). Only an instrument sends to
+  its worker (the scope's: the app); the meter's handle is private: its page calls the instrument.
 - Colours and fonts come from `theme.rs` (`palette()`, `channel_color`, `font`, the egui style); add
   no colour literal outside it (the one drawn today: the white knob of `controls::switch`). New
   controls come from `controls.rs` (fixed size, named: `controls::id(name)`) and `widgets.rs`;
@@ -128,10 +128,10 @@ unlocked. `BCP_DEMO=1 BCP_DEVICES=<id> cargo run` shows it. For free, through `s
 the contract checks and the output-safety test; a profile also runs through the worker.
 
 Another kind of instrument needs a page of its own and changes in central files, and so does another
-scope or meter: for now the app's shell wires these two itself; moving them behind the device list
-is planned. The FNB58's: `src/app/mod.rs` (fields, commands, events), `src/app/{demo,capture}.rs`
-(its demo, states), `src/ui/console/{mod,tab_bar,testing}.rs` (page by `Kind`, tab, probe),
-`src/devices/mod.rs` (`Kind`), its page `src/ui/console/meter/`. [Rules](CONTRIBUTING.md#devices).
+scope or meter: for now the app's shell wires the oscilloscope itself (the meter is an instrument);
+moving them behind the device list is planned. The FNB58's: `src/ui/console/meter/` (page,
+instrument), `src/app/mod.rs` (`instrument_for`), `src/app/{demo,capture}.rs` (the shell applies its
+demo; states), `testing.rs` (probe), `src/devices/mod.rs` (`Kind`). [Rules](CONTRIBUTING.md#devices).
 
 ## Definition of done
 - The four checks pass, among them the guard rails of `src/guards.rs`: ids, the doc heads, the

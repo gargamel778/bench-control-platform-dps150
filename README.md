@@ -61,9 +61,10 @@ that run for every supply of the list run for it too.
 
 To be honest about the rest: a new kind of instrument needs a page of its
 own and changes in several central files. Another oscilloscope or USB meter
-needs such changes too, because for now the app's shell wires these two
-kinds itself. Moving them behind the device list is planned, and so is a
-guide for them. Until then:
+needs such changes too: for now the app's shell wires the oscilloscope
+itself, and the one meter instrument, next to its page, is the FNB58's.
+Moving them behind the device list is planned, and so is a guide for them.
+Until then:
 
 - [CONTRIBUTING.md](CONTRIBUTING.md#devices) says what a device needs.
 - [docs/architecture.md](docs/architecture.md#how-a-supply-reaches-the-screen-the-ips3608)

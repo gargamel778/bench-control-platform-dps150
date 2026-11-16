@@ -4,8 +4,8 @@
 use eframe::egui::text::TextFormat;
 use eframe::egui::{Color32, FontId, Rect, Sense, Ui, pos2, vec2};
 
+use super::instrument::MeterInstrument;
 use super::{reset_click, scan_click};
-use crate::app::BenchControlApp;
 use crate::core::types::ConnectionState;
 use crate::devices::fnb58::model::{FoundMeter, RecordingStatus, Totals, USB_PID, USB_VID};
 use crate::ui::console::arming;
@@ -102,11 +102,11 @@ pub struct DeviceModel {
 /// peak current with four decimals and the peak power with three; dimmed while the meter is not
 /// connected (deviation 17). Reset is armed while `reset_armed` is not over at `now` and the meter
 /// is connected; it is enabled while the meter is connected (deviation 7).
-pub fn totals(app: &BenchControlApp, now: f64) -> TotalsModel {
-    let connected = app.fnb58_connection == ConnectionState::Connected;
-    let totals = app.fnb58_reading.map(|shown| shown.totals);
+pub(crate) fn totals(inst: &MeterInstrument, now: f64) -> TotalsModel {
+    let connected = inst.connection == ConnectionState::Connected;
+    let totals = inst.reading.map(|shown| shown.totals);
     let text = |pick: fn(&Totals) -> String| totals.as_ref().map_or(NO_DATA.to_string(), pick);
-    let armed = connected && arming::still_armed(app.console.meter.reset_armed, now).is_some();
+    let armed = connected && arming::still_armed(inst.ui.reset_armed, now).is_some();
     TotalsModel {
         energy: text(|t| reading(t.energy_wh * 1_000.0, 3)),
         capacity: text(|t| reading(t.capacity_ah * 1_000.0, 3)),
@@ -129,14 +129,14 @@ pub fn totals(app: &BenchControlApp, now: f64) -> TotalsModel {
 }
 
 /// The running recording, else the last one that ended (deviation 9), else none.
-pub fn recording(app: &BenchControlApp) -> RecordingModel {
+pub(crate) fn recording(inst: &MeterInstrument) -> RecordingModel {
     let chip = |text: &str, kind| {
         Some(Chip {
             text: text.to_string(),
             kind,
         })
     };
-    let (status, chip, dim) = match (&app.fnb58_recording, &app.fnb58_last_recording) {
+    let (status, chip, dim) = match (&inst.recording, &inst.last_recording) {
         (Some(running), _) => (Some(running), chip("REC", ChipKind::Rec), false),
         (None, Some(last)) => (Some(last), chip("Stopped", ChipKind::Neutral), true),
         (None, None) => (None, None, false),
@@ -165,8 +165,8 @@ fn file_name(status: &RecordingStatus) -> String {
 
 /// The first meter of the last scan, the USB ID and the trend's length. A product or serial the
 /// meter reports empty reads "--".
-pub fn device(app: &BenchControlApp) -> DeviceModel {
-    let first = app.fnb58_devices.first();
+pub(crate) fn device(inst: &MeterInstrument) -> DeviceModel {
+    let first = inst.found.first();
     let text = |pick: fn(&FoundMeter) -> &str| {
         let reported = first.map(pick).filter(|text| !text.is_empty());
         reported.unwrap_or(NO_DATA).to_string()
@@ -176,10 +176,10 @@ pub fn device(app: &BenchControlApp) -> DeviceModel {
             ("Product", text(|d| &d.product)),
             ("Serial", text(|d| &d.serial)),
             ("USB ID", format!("{USB_VID:04X}:{USB_PID:04X} (HID)")),
-            ("Trend points", app.fnb58_history.len().to_string()),
+            ("Trend points", inst.history.len().to_string()),
         ],
-        hint: match app.fnb58_devices.len() {
-            0 if app.fnb58_connection == ConnectionState::Connected => Some(NEVER_SCANNED),
+        hint: match inst.found.len() {
+            0 if inst.connection == ConnectionState::Connected => Some(NEVER_SCANNED),
             0 => Some(NONE_FOUND),
             1 => None,
             _ => Some(MORE_THAN_ONE),
@@ -188,17 +188,17 @@ pub fn device(app: &BenchControlApp) -> DeviceModel {
 }
 
 /// The column in `ui.max_rect()`: Session totals, Recording and Device, one below the other.
-pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
+pub(crate) fn show(inst: &mut MeterInstrument, ui: &mut Ui) {
     let area = ui.max_rect();
     let mut rows = Rows {
         x: area.left() + PAD_X..=area.right() - PAD_X,
         y: area.top(),
     };
-    session_totals(app, ui, &mut rows);
+    session_totals(inst, ui, &mut rows);
     widgets::separator(ui, area.x_range(), rows.y);
-    recording_section(app, ui, &mut rows);
+    recording_section(inst, ui, &mut rows);
     widgets::separator(ui, area.x_range(), rows.y);
-    device_section(app, ui, &mut rows);
+    device_section(inst, ui, &mut rows);
 }
 
 /// The rect of a small button `width` wide at the right of the header row `header`.
@@ -223,9 +223,9 @@ fn reset_tip(model: &TotalsModel) -> &'static str {
     }
 }
 
-fn session_totals(app: &mut BenchControlApp, ui: &mut Ui, rows: &mut Rows) {
+fn session_totals(inst: &mut MeterInstrument, ui: &mut Ui, rows: &mut Rows) {
     let now = ui.input(|input| input.time);
-    let model = totals(app, now);
+    let model = totals(inst, now);
     let p = palette();
     let header = rows.next(HEADER_ROW);
     section_header(ui, header, "Session totals", None);
@@ -240,7 +240,7 @@ fn session_totals(app: &mut BenchControlApp, ui: &mut Ui, rows: &mut Rows) {
             let clicked =
                 controls::small_button_look(ui, RESET, label, RESET_WIDTH, look).clicked();
             if clicked && enabled {
-                reset_click(app, now);
+                reset_click(inst, now);
                 // The next frame shows the arming and asks for the repaint at its end.
                 ui.ctx().request_repaint();
             }
@@ -298,8 +298,8 @@ fn stat_row(
         .galley(pos2(x, baseline - ascent(&unit)), unit, p.text);
 }
 
-fn recording_section(app: &BenchControlApp, ui: &mut Ui, rows: &mut Rows) {
-    let model = recording(app);
+fn recording_section(inst: &MeterInstrument, ui: &mut Ui, rows: &mut Rows) {
+    let model = recording(inst);
     let p = palette();
     let chip = model.chip.as_ref().map(|chip| (REC_CHIP, chip));
     section_header(ui, rows.next(HEADER_ROW), "Recording", chip);
@@ -314,15 +314,15 @@ fn recording_section(app: &BenchControlApp, ui: &mut Ui, rows: &mut Rows) {
     rows.next(SECTION_END);
 }
 
-fn device_section(app: &mut BenchControlApp, ui: &mut Ui, rows: &mut Rows) {
-    let model = device(app);
+fn device_section(inst: &mut MeterInstrument, ui: &mut Ui, rows: &mut Rows) {
+    let model = device(inst);
     let p = palette();
     let header = rows.next(HEADER_ROW);
     section_header(ui, header, "Device", None);
     let button = header_button(header, SCAN_WIDTH);
     slot(ui, button, "meter.side.scan", true, |ui| {
         if controls::small_button(ui, SCAN, "Scan", SCAN_WIDTH).clicked() {
-            scan_click(app);
+            scan_click(inst);
         }
     });
     tip(
@@ -414,7 +414,7 @@ mod tests {
     }
 
     fn totals_of(bench: &Bench) -> TotalsModel {
-        totals(&bench.app, now(bench))
+        totals(bench.meter_inst(), now(bench))
     }
 
     #[test]
@@ -463,7 +463,7 @@ mod tests {
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
         bench.click("meter.totals.reset");
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
-        let armed = totals(&bench.app, now(&bench));
+        let armed = totals(bench.meter_inst(), now(&bench));
         assert_eq!(
             (armed.reset_label, armed.reset_look),
             ("Click again", Look::Armed)
@@ -471,13 +471,16 @@ mod tests {
         bench.wait(1.0);
         bench.click("meter.totals.reset");
         assert_eq!(bench.meter_sent(), [Fnb58Command::ResetTotals]);
-        assert_eq!(totals(&bench.app, now(&bench)).reset_label, "Reset");
+        assert_eq!(totals(bench.meter_inst(), now(&bench)).reset_label, "Reset");
         // Armed and left for more than 3 s: the next click arms again.
         bench.click("meter.totals.reset");
         bench.wait(3.1);
         bench.click("meter.totals.reset");
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
-        assert_eq!(totals(&bench.app, now(&bench)).reset_label, "Click again");
+        assert_eq!(
+            totals(bench.meter_inst(), now(&bench)).reset_label,
+            "Click again"
+        );
     }
 
     #[test]
@@ -502,7 +505,7 @@ mod tests {
             .send(Fnb58Event::ConnectionStateChanged(off))
             .unwrap();
         bench.frame();
-        assert_eq!(bench.app.console.meter.reset_armed, None);
+        assert_eq!(bench.meter_inst().ui.reset_armed, None);
         bench.wait(1.0);
         bench.click("meter.totals.reset");
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
@@ -537,7 +540,7 @@ mod tests {
             bench.wait(1.0);
             bench.click("meter.totals.reset");
             assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new(), "{what}");
-            let armed = totals(&bench.app, now(&bench));
+            let armed = totals(bench.meter_inst(), now(&bench));
             assert_eq!(
                 (armed.reset_label, armed.reset_look),
                 ("Click again", Look::Armed),
@@ -548,7 +551,7 @@ mod tests {
 
     #[test]
     fn the_recording_section_follows_the_worker() {
-        let demo = recording(&Bench::meter([1440.0, 900.0], &[]).app);
+        let demo = recording(Bench::meter([1440.0, 900.0], &[]).meter_inst());
         assert_eq!(demo.chip, Some(chip("REC", ChipKind::Rec)));
         assert_eq!(labels(&demo.rows), ["File", "Elapsed", "Rows"]);
         assert_eq!(
@@ -558,17 +561,17 @@ mod tests {
         assert_eq!(demo.path.as_deref(), Some("fnb58-20261111-193855.csv"));
         assert!(!demo.dim);
 
-        let idle = recording(&Bench::meter([1440.0, 900.0], &[DemoState::MeterIdle]).app);
+        let idle = recording(Bench::meter([1440.0, 900.0], &[DemoState::MeterIdle]).meter_inst());
         assert_eq!(idle.chip, None);
         assert_eq!(values(&idle.rows), ["--", "--", "--"]);
         assert_eq!(idle.path, None);
 
-        let off = recording(&Bench::meter([1440.0, 900.0], &[DemoState::MeterOff]).app);
+        let off = recording(Bench::meter([1440.0, 900.0], &[DemoState::MeterOff]).meter_inst());
         assert_eq!(off.chip, Some(chip("Stopped", ChipKind::Neutral)));
         assert_eq!(off.rows, demo.rows);
         assert!(off.dim);
 
-        let wide = recording(&Bench::meter([1440.0, 900.0], &[DemoState::MeterWide]).app);
+        let wide = recording(Bench::meter([1440.0, 900.0], &[DemoState::MeterWide]).meter_inst());
         assert_eq!(
             wide.rows[0].1,
             "fnb58-long-bench-run-with-a-long-name-0001.csv"
@@ -591,10 +594,13 @@ mod tests {
             .unwrap();
         bench.frame();
         // The worker's end of the recording comes after the state change, here a frame later.
-        assert_eq!(header::model(&bench.app).record_label, "Stop recording");
+        assert_eq!(
+            header::model(bench.meter_inst()).record_label,
+            "Stop recording"
+        );
         // Stop recording works in this frame too (deviation 7); the click changes nothing the
         // assertions below read.
-        assert!(header::model(&bench.app).record_enabled);
+        assert!(header::model(bench.meter_inst()).record_enabled);
         bench.click("meter.record");
         assert_eq!(bench.meter_sent(), [Fnb58Command::StopRecording]);
         bench
@@ -608,12 +614,12 @@ mod tests {
             ))
             .unwrap();
         bench.frame();
-        let head = header::model(&bench.app);
+        let head = header::model(bench.meter_inst());
         assert_eq!(
             (head.rec, head.record_label, head.record_enabled),
             (None, "Record", false)
         );
-        let rec = recording(&bench.app);
+        let rec = recording(bench.meter_inst());
         assert_eq!(
             rec.chip,
             Some(Chip {
@@ -626,14 +632,16 @@ mod tests {
             (rec.rows[1].1.as_str(), rec.rows[2].1.as_str(), rec.dim),
             ("00:03:12", "19200", true)
         );
-        assert!(readouts::model(&bench.app).dim && totals(&bench.app, now(&bench)).dim);
+        assert!(
+            readouts::model(bench.meter_inst()).dim && totals(bench.meter_inst(), now(&bench)).dim
+        );
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
     }
 
     #[test]
     fn the_device_section_lists_the_meter_and_scan_always_works() {
         let demo = Bench::meter([1440.0, 900.0], &[]);
-        let model = device(&demo.app);
+        let model = device(demo.meter_inst());
         assert_eq!(
             labels(&model.rows),
             ["Product", "Serial", "USB ID", "Trend points"]
@@ -646,12 +654,12 @@ mod tests {
 
         let wide = Bench::meter([1440.0, 900.0], &[DemoState::MeterWide]);
         assert_eq!(
-            device(&wide.app).hint,
+            device(wide.meter_inst()).hint,
             Some("More than one FNB58 found; the first one is used.")
         );
 
         let mixed = Bench::meter_mixed([1440.0, 900.0]);
-        let model = device(&mixed.app);
+        let model = device(mixed.meter_inst());
         assert_eq!(values(&model.rows)[..2], ["--", "--"]);
         assert_eq!(model.hint, Some("No FNB58 found. Plug it in, then Scan."));
 
@@ -671,10 +679,10 @@ mod tests {
     fn the_device_hint_follows_the_connection() {
         // Connected without a scan (Connect in the header with an empty scan list).
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
-        bench.app.fnb58_devices.clear();
+        bench.meter_inst_mut().found.clear();
         bench.frame();
         assert_eq!(
-            device(&bench.app).hint,
+            device(bench.meter_inst()).hint,
             Some("Scan to read product and serial.")
         );
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
@@ -684,10 +692,10 @@ mod tests {
             ConnectionState::Error("x".into()),
         ] {
             let what = format!("{state:?}");
-            bench.app.fnb58_connection = state;
+            bench.meter_inst_mut().connection = state;
             bench.frame();
             assert_eq!(
-                device(&bench.app).hint,
+                device(bench.meter_inst()).hint,
                 Some("No FNB58 found. Plug it in, then Scan."),
                 "{what}"
             );
@@ -696,15 +704,15 @@ mod tests {
 
         let mut mixed = Bench::meter_mixed([1200.0, 740.0]);
         assert_eq!(
-            device(&mixed.app).hint,
+            device(mixed.meter_inst()).hint,
             Some("No FNB58 found. Plug it in, then Scan.")
         );
         assert_eq!(mixed.meter_sent(), Vec::<Fnb58Command>::new());
 
         let mut wide = Bench::meter([1440.0, 900.0], &[DemoState::MeterWide]);
-        assert_eq!(wide.app.fnb58_connection, ConnectionState::Connected);
+        assert_eq!(wide.meter_inst().connection, ConnectionState::Connected);
         assert_eq!(
-            device(&wide.app).hint,
+            device(wide.meter_inst()).hint,
             Some("More than one FNB58 found; the first one is used.")
         );
         assert_eq!(wide.meter_sent(), Vec::<Fnb58Command>::new());
@@ -713,7 +721,7 @@ mod tests {
     #[test]
     fn the_scan_hint_fits_at_the_smallest_size() {
         let mut bench = Bench::meter_at([1200.0, 740.0], &[], 2.0);
-        bench.app.fnb58_devices.clear();
+        bench.meter_inst_mut().found.clear();
         bench.frame();
         assert_column_fits(&mut bench, "connected, never scanned, 1200x740 at scale 2");
         assert!(
@@ -738,7 +746,7 @@ mod tests {
             "meter.device.product",
             "meter.device.serial",
         ];
-        if recording(&bench.app).chip.is_some() {
+        if recording(bench.meter_inst()).chip.is_some() {
             names.push("meter.recording.chip");
         }
         assert_region_fits(bench, "meter.region.side", &names, what);
@@ -781,7 +789,7 @@ mod tests {
     #[test]
     fn the_armed_demo_state_arms_reset() {
         let mut bench = Bench::meter([1440.0, 900.0], &[DemoState::MeterArmed]);
-        assert_eq!(bench.app.console.meter.reset_armed, Some(0.0));
+        assert_eq!(bench.meter_inst().ui.reset_armed, Some(0.0));
         let armed = totals_of(&bench);
         assert_eq!(
             (armed.reset_label, armed.reset_look),
@@ -794,7 +802,7 @@ mod tests {
             now(&bench)
         );
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
-        let at = bench.app.console.meter.reset_armed;
+        let at = bench.meter_inst().ui.reset_armed;
         assert!(
             at.is_some_and(|at| at > 0.0),
             "armed anew at the click: {at:?}"

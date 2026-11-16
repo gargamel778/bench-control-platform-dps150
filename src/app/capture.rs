@@ -841,8 +841,10 @@ mod tests {
                 .app
                 .instruments
                 .iter()
-                .map(|instrument| instrument.entry().id);
-            supplies.map(|id| (id, bench.inst(id).control)).collect()
+                .map(|instrument| instrument.entry())
+                .filter(|entry| entry.kind.supply().is_some());
+            let ids = supplies.map(|entry| entry.id);
+            ids.map(|id| (id, bench.inst(id).control)).collect()
         };
         // Every supply of the list and the test profiles, at once where they fit the tab bar,
         // else in as few groups as fit it (`tab_groups`); and the starter devices with a free and

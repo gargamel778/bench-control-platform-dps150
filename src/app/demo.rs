@@ -1,8 +1,9 @@
 //! Fixed sample data for the demo mode (`BCP_DEMO`): what the pages show
 //! without any instrument. The values follow the UI mockups in
-//! `docs/research/ui-redesign-mockups.html`. Here the scope; the meter's data comes from its
-//! folder (`devices::fnb58::demo`), each supply's demo from its driver's folder or its profile
-//! (`SupplyEntry::demo`) through its instrument.
+//! `docs/research/ui-redesign-mockups.html`. Here the scope; every other device's demo comes
+//! through its instrument (`Instrument::apply_demo`, `apply_state`): the meter's data from its
+//! folder (`devices::fnb58::demo`), each supply's from its driver's folder or its profile
+//! (`SupplyEntry::demo`).
 
 use std::f64::consts::PI;
 use std::time::{Instant, SystemTime};
@@ -17,7 +18,7 @@ use crate::devices::rigol::model::{
     RigolSnapshot, RigolWaveform, RunState, TimebaseSnapshot, TriggerSlope, TriggerSnapshot,
     TriggerSource, TriggerSweep, default_measurement_slots,
 };
-use crate::devices::{Kind, fnb58, rigol};
+use crate::devices::{Kind, rigol};
 use crate::ui::console::scope::InspectorTab;
 
 const RIGOL_HOST: &str = "192.168.1.50";
@@ -305,12 +306,11 @@ pub(crate) fn apply(app: &mut BenchControlApp, variant: DemoVariant) {
                 apply_scope(app, variant);
                 scope = true;
             }
-            Kind::Supply(_) => {
+            Kind::Supply(_) | Kind::Meter => {
                 app.with_instrument(entry.id, |instrument, shell| {
                     instrument.apply_demo(shell, variant);
                 });
             }
-            Kind::Meter => apply_meter(app, variant),
         }
     }
     if scope {
@@ -337,28 +337,10 @@ fn apply_scope(app: &mut BenchControlApp, variant: DemoVariant) {
     app.rigol_waveform_time_cursors = [Some(-500e-6), Some(500e-6)];
 }
 
-/// The meter connected and recording; with `Mixed` not found.
-fn apply_meter(app: &mut BenchControlApp, variant: DemoVariant) {
-    if variant != DemoVariant::Connected {
-        app.record(fnb58::ENTRY.id, LogLevel::Warn, "No FNB58 found");
-        return;
-    }
-    let readings = fnb58::demo::readings();
-    app.fnb58_devices = fnb58::demo::found();
-    app.fnb58_reading = readings.last().copied();
-    app.fnb58_history = readings.into();
-    app.fnb58_recording = Some(fnb58::demo::recording());
-    app.fnb58_connection = ConnectionState::Connected;
-    app.record(
-        fnb58::ENTRY.id,
-        LogLevel::Info,
-        format!("Recording to {}", fnb58::demo::RECORDING_FILE),
-    );
-}
-
 /// Put the demo data in `states`, in this order (`BCP_STATE`). Call after
-/// `apply`. Nothing is sent to a worker. A supply state goes to every active
-/// supply, in tab order.
+/// `apply`. Nothing is sent to a worker. A state of an instrument's kind goes
+/// to it (a supply state to every active supply, in tab order); the scope's
+/// to the shell.
 pub(crate) fn apply_states(app: &mut BenchControlApp, states: &[DemoState]) {
     for &state in states {
         let (instruments, mut shell) = app.split();
@@ -372,7 +354,7 @@ pub(crate) fn apply_states(app: &mut BenchControlApp, states: &[DemoState]) {
     }
 }
 
-/// A state of the scope or the meter, which the shell keeps itself.
+/// A state of the scope, which the shell keeps itself.
 fn apply_shell_state(app: &mut BenchControlApp, state: DemoState) {
     match state {
         DemoState::ScopeOff => {
@@ -422,46 +404,20 @@ fn apply_shell_state(app: &mut BenchControlApp, state: DemoState) {
             app.reset_rigol_waveform_cursors();
             app.rigol_waveform_cursor_target = Some(WaveformCursorTarget::TimeB);
         }
-        // The supplies' states, with no active supply to take them.
+        // The states of the supplies and the meter, with no active instrument to take them.
         DemoState::SupplyWide
         | DemoState::SupplyOff
         | DemoState::SupplyTrip
         | DemoState::SupplyPending
         | DemoState::SupplyArmed
         | DemoState::SupplyPower
-        | DemoState::SupplyLocked => {}
-        DemoState::MeterOff => {
-            // What the worker reports after Disconnect: the state, then the end of the
-            // recording and its notice.
-            app.fnb58_connection = ConnectionState::Disconnected;
-            app.record(fnb58::ENTRY.id, LogLevel::Info, "Disconnected");
-            if let Some(status) = app.fnb58_recording.take() {
-                let message = format!(
-                    "Recorded {} samples to {}",
-                    status.rows,
-                    status.path.display()
-                );
-                app.record(fnb58::ENTRY.id, LogLevel::Info, message);
-                app.fnb58_last_recording = Some(status);
-            }
-        }
-        DemoState::MeterIdle => {
-            app.fnb58_recording = None;
-            app.fnb58_last_recording = None;
-        }
-        DemoState::MeterWide => apply_meter_wide(app),
-        DemoState::MeterCleared => app.fnb58_history.clear(),
-        DemoState::MeterArmed => app.console.meter.reset_armed = Some(0.0),
+        | DemoState::SupplyLocked
+        | DemoState::MeterOff
+        | DemoState::MeterIdle
+        | DemoState::MeterWide
+        | DemoState::MeterCleared
+        | DemoState::MeterArmed => {}
     }
-}
-
-/// The meter's wide state (`devices::fnb58::demo::wide`).
-fn apply_meter_wide(app: &mut BenchControlApp) {
-    let wide = fnb58::demo::wide();
-    app.fnb58_reading = Some(wide.reading);
-    app.fnb58_history = wide.history.into();
-    app.fnb58_recording = Some(wide.recording);
-    app.fnb58_devices = wide.found;
 }
 
 /// What the app does when the scope reports `state` after a disconnect.
@@ -500,6 +456,7 @@ fn apply_wide(app: &mut BenchControlApp) {
 mod tests {
     use super::*;
     use crate::core::logging::LogEntry;
+    use crate::devices::fnb58;
     use crate::devices::rigol::model::RunState;
     use crate::kinds::supply::Regulation;
     use crate::ui::console::testing::{Bench, HM, IPS, supply_entry, supply_ids};
@@ -514,59 +471,53 @@ mod tests {
         Bench::supply(id, [1440.0, 900.0], states).app
     }
 
-    /// The app in demo mode on the meter's page, all instruments connected, `states` applied.
-    fn meter_app(states: &[DemoState]) -> BenchControlApp {
-        Bench::meter([1440.0, 900.0], states).app
+    /// A bench in demo mode on the meter's page, all instruments connected, `states` applied.
+    fn meter_bench(states: &[DemoState]) -> Bench {
+        Bench::meter([1440.0, 900.0], states)
     }
 
     #[test]
     fn meter_states_put_the_demo_in_rare_views() {
-        let off = meter_app(&[DemoState::MeterOff]);
-        assert_eq!(off.fnb58_connection, ConnectionState::Disconnected);
-        assert_eq!(off.fnb58_recording, None);
-        assert_eq!(off.fnb58_last_recording, Some(fnb58::demo::recording()));
-        assert!(off.fnb58_reading.is_some() && off.fnb58_history.len() == 600);
+        let bench = meter_bench(&[DemoState::MeterOff]);
+        let off = bench.meter_inst();
+        assert_eq!(off.connection, ConnectionState::Disconnected);
+        assert_eq!(off.recording, None);
+        assert_eq!(off.last_recording, Some(fnb58::demo::recording()));
+        assert!(off.reading.is_some() && off.history.len() == 600);
         assert!(
-            off.logs
+            bench
+                .app
+                .logs
                 .entries()
                 .iter()
                 .any(|e| e.message == "Recorded 19200 samples to fnb58-20261111-193855.csv")
         );
 
-        let idle = meter_app(&[DemoState::MeterIdle]);
+        let bench = meter_bench(&[DemoState::MeterIdle]);
+        let idle = bench.meter_inst();
         assert_eq!(
-            (
-                idle.fnb58_recording.clone(),
-                idle.fnb58_last_recording.clone()
-            ),
+            (idle.recording.clone(), idle.last_recording.clone()),
             (None, None)
         );
-        assert_eq!(idle.fnb58_connection, ConnectionState::Connected);
+        assert_eq!(idle.connection, ConnectionState::Connected);
 
-        let wide = meter_app(&[DemoState::MeterWide]);
-        let reading = wide.fnb58_reading.unwrap();
+        let bench = meter_bench(&[DemoState::MeterWide]);
+        let wide = bench.meter_inst();
+        let reading = wide.reading.unwrap();
         assert_eq!(
             (reading.voltage, reading.current, reading.power),
             (48.0, 10.0, 480.0)
         );
-        assert_eq!(wide.fnb58_recording.as_ref().unwrap().rows, 44_555_900);
-        assert_eq!(wide.fnb58_devices.len(), 2);
-        let last = wide.fnb58_history.back().unwrap();
+        assert_eq!(wide.recording.as_ref().unwrap().rows, 44_555_900);
+        assert_eq!(wide.found.len(), 2);
+        let last = wide.history.back().unwrap();
         assert!((last.voltage - 48.0).abs() < 1e-9 && (last.current - 10.0).abs() < 1e-9);
-        assert_eq!(wide.fnb58_history.len(), 600);
+        assert_eq!(wide.history.len(), 600);
 
-        assert!(
-            meter_app(&[DemoState::MeterCleared])
-                .fnb58_history
-                .is_empty()
-        );
-        assert_eq!(
-            meter_app(&[DemoState::MeterArmed])
-                .console
-                .meter
-                .reset_armed,
-            Some(0.0)
-        );
+        let cleared = meter_bench(&[DemoState::MeterCleared]);
+        assert!(cleared.meter_inst().history.is_empty());
+        let armed = meter_bench(&[DemoState::MeterArmed]);
+        assert_eq!(armed.meter_inst().ui.reset_armed, Some(0.0));
     }
 
     /// Source, level and message of every line of `entries`.
@@ -697,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn demo_waveforms_and_meter_history_have_the_expected_shape() {
+    fn demo_waveforms_have_the_expected_shape() {
         let waves = rigol_waveforms();
         assert_eq!(
             waves.iter().map(|w| w.channel).collect::<Vec<_>>(),
@@ -719,14 +670,6 @@ mod tests {
             (low - 0.139).abs() < 0.01 && (high - 3.161).abs() < 0.01,
             "{low} {high}"
         );
-
-        let readings = fnb58::demo::readings();
-        assert_eq!(readings.len(), 600);
-        let last = readings.last().unwrap();
-        assert!((last.voltage - 5.0812).abs() < 1e-9);
-        assert!((last.current - 0.4213).abs() < 1e-9);
-        assert!((last.totals.energy_wh - 0.128412).abs() < 1e-9);
-        assert_eq!(fnb58::demo::recording().rows, 19_200);
     }
 
     #[test]

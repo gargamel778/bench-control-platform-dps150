@@ -1,6 +1,14 @@
 # Changelog
 ## 2026-11-16
 
+### The meter as an instrument
+
+- The FNB58 is an instrument of the app's shell, as the supplies are: its
+  worker's handle, its readings, trend and recordings and the state of its
+  page live in `MeterInstrument`, next to its page, which draws from it;
+  the shell lends every instrument the save dialog. What the app shows and
+  what it sends to the meter stay the same.
+
 ### One handle for every worker
 
 - The workers of the oscilloscope, the FNB58 and the supplies share one

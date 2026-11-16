@@ -97,9 +97,9 @@ driver's `ENTRY`): the HM310T's profile is `verified` and `sim-psu` is
 
 To be honest about the rest: a new kind of instrument needs a page of its
 own and changes in several central files. Another oscilloscope or meter
-needs such changes too, because for now the app's shell wires these two
-kinds itself. Moving them behind the device list is planned, and so is a
-guide for them.
+needs such changes too: for now the app's shell wires the oscilloscope
+itself, and the one meter instrument, next to its page, is the FNB58's.
+Moving them behind the device list is planned, and so is a guide for them.
 
 ## Issues
 

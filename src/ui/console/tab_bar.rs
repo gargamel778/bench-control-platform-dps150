@@ -1,7 +1,8 @@
 //! The tab bar of the new interface: one tab per active device, in tab order,
 //! with its key state and values, and the global tools. What a tab says is
 //! decided by the summary functions (here `*_summary`, the meter's
-//! `meter::summary` next to its page), which need no egui and are unit tested.
+//! `meter::summary` next to its page, which its instrument calls), which need
+//! no egui and are unit tested.
 
 use eframe::egui::{
     self, Align, Context, CursorIcon, Frame, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder,
@@ -9,7 +10,6 @@ use eframe::egui::{
 };
 use egui_material_icons::icons::{ICON_POWER_SETTINGS_NEW, ICON_RECEIPT_LONG};
 
-use super::meter;
 use super::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_MEDIUM, UI_SEMIBOLD, palette};
 use super::widgets::{self, Chip, ChipKind, Dot};
 use crate::app::BenchControlApp;
@@ -243,37 +243,28 @@ enum Click {
     Act(AppTab, TabAction),
 }
 
-/// The summary of the tab of `entry`; `None` for a supply without an instrument.
+/// The summary of the tab of `entry`: the scope's from the shell's fields, any other from its
+/// instrument; `None` for a device without one.
 fn entry_summary(app: &BenchControlApp, entry: &'static DeviceEntry) -> Option<TabSummary> {
-    let summary = match &entry.kind {
-        Kind::Scope => rigol_summary(&app.rigol_connection, app.rigol_snapshot.as_ref()),
-        Kind::Meter => meter::summary(
-            entry,
-            &app.fnb58_connection,
-            !app.fnb58_devices.is_empty(),
-            app.fnb58_reading.as_ref(),
-            app.fnb58_recording.as_ref(),
-        ),
-        Kind::Supply(_) => {
-            let mut instruments = app.instruments.iter();
-            let instrument = instruments.find(|instrument| instrument.entry().id == entry.id)?;
-            instrument.summary()
-        }
-    };
-    Some(summary)
+    if entry.kind.is_scope() {
+        let summary = rigol_summary(&app.rigol_connection, app.rigol_snapshot.as_ref());
+        return Some(summary);
+    }
+    let mut instruments = app.instruments.iter();
+    let instrument = instruments.find(|instrument| instrument.entry().id == entry.id)?;
+    Some(instrument.summary())
 }
 
-/// The button of the tab of the device `id`: Connect, or the meter's Scan.
+/// The button of the tab of the device `id`: Connect, or the meter's Scan; any device but the
+/// scope's through its instrument.
 fn act(app: &mut BenchControlApp, id: &str, action: TabAction) {
     let Some(entry) = devices::find(id) else {
         return;
     };
     match (&entry.kind, action) {
         (Kind::Scope, TabAction::Connect) => app.connect_rigol(),
-        (Kind::Meter, TabAction::Connect) => app.connect_fnb58(),
-        (Kind::Meter, TabAction::Scan) => app.refresh_fnb58_devices(),
-        (Kind::Supply(_), action) => app.tab_action(id, action),
         (Kind::Scope, TabAction::Scan) => {}
+        (Kind::Supply(_) | Kind::Meter, action) => app.tab_action(id, action),
     }
 }
 
@@ -573,6 +564,7 @@ mod tests {
     use crate::devices::fnirsi::model::ProtectionState;
     use crate::devices::rigol::model::Field;
     use crate::devices::{find, fnb58, fnirsi};
+    use crate::ui::console::meter;
     use crate::ui::console::testing::{HM, hm_read_with_trips, supply_entry};
     use eframe::egui::Pos2;
 

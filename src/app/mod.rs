@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Context};
 use image::ImageReader;
-use rfd::FileDialog;
 use time::{OffsetDateTime, macros::format_description};
 
 use crate::core::logging::{LogEntry, LogLevel, LogStore};
@@ -19,8 +18,6 @@ use crate::core::settings::{
     AppSettings, copy_settings_once, load_settings, old_settings_path, save_settings, settings_path,
 };
 use crate::core::types::{AppTab, ConnectionState, Wake};
-use crate::devices::fnb58::model::{Fnb58Reading, FoundMeter, RecordingStatus};
-use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::rigol::model::{
     AcquireType, BandwidthLimit, ChannelCoupling, MAX_SECONDS_PER_DIV, MAX_VOLTS_PER_DIV,
     MIN_SECONDS_PER_DIV, MIN_VOLTS_PER_DIV, MeasurementSlotConfig, MemoryDepth, RigolConfig,
@@ -28,8 +25,9 @@ use crate::devices::rigol::model::{
     step_trigger_level,
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
-use crate::devices::{self, DeviceEntry, fnb58, rigol};
+use crate::devices::{self, DeviceEntry, Kind, rigol};
 use crate::ui;
+use crate::ui::console::meter::instrument::MeterInstrument;
 use crate::ui::console::tab_bar::{MAX_ACTIVE_DEVICES, TabAction};
 use instrument::{Instrument, Shell};
 use supply::SupplyInstrument;
@@ -49,9 +47,6 @@ const LOGS_TAB: &str = "Logs";
 
 /// The Logs page in `BCP_TAB` and in the settings key `tab`.
 pub(crate) const LOGS_ID: &str = "logs";
-
-/// FNB58 trend history: 10 minutes of the 10 readings/s the worker emits.
-const MAX_FNB58_HISTORY: usize = 6_000;
 
 /// A stepped setting is sent once stepping pauses this long. Every scope
 /// write reconnects and reads the whole state back, so each wheel notch or
@@ -139,8 +134,8 @@ pub struct BenchControlApp {
     demo: Option<capture::DemoVariant>,
     /// Pending one-shot capture of the window (`BCP_CAPTURE`).
     capture: Option<capture::Capture>,
-    /// Test builds only: what the next `pick_save_file` returns instead of asking; `Some(None)` is
-    /// Cancel. Taken by that call.
+    /// Test builds only: what the next save dialog returns instead of asking; `Some(None)` is
+    /// Cancel. Taken by that call (`Shell::pick_save_file`).
     #[cfg(test)]
     pub(crate) save_file_answer: Option<Option<PathBuf>>,
     /// Smallest window size last sent to the window, in egui points, with
@@ -181,20 +176,8 @@ pub struct BenchControlApp {
     pub(crate) screenshot_last_fetch: Option<Instant>,
     pub(crate) screenshot_auto_refresh: bool,
     pub(crate) screenshot_png_cache: Option<Vec<u8>>,
-    /// The instrument of every active supply, in tab order.
+    /// The instrument of every active supply and meter, in tab order.
     pub(crate) instruments: Vec<Box<dyn Instrument>>,
-    // USB meter
-    pub(crate) fnb58_runtime: Fnb58RuntimeHandle,
-    pub(crate) fnb58_connection: ConnectionState,
-    pub(crate) fnb58_devices: Vec<FoundMeter>,
-    pub(crate) fnb58_reading: Option<Fnb58Reading>,
-    /// Readings since connect, oldest first, for the trend plot.
-    pub(crate) fnb58_history: VecDeque<Fnb58Reading>,
-    pub(crate) fnb58_trend_window_s: f64,
-    pub(crate) fnb58_recording: Option<RecordingStatus>,
-    /// The last recording the worker ended, kept for the Recording section when `fnb58_recording`
-    /// becomes `None`; replaced when the next one ends.
-    pub(crate) fnb58_last_recording: Option<RecordingStatus>,
     // New interface
     pub(crate) console: ui::console::ConsoleState,
 }
@@ -267,8 +250,8 @@ impl BenchControlApp {
 
         // Demo mode gets runtimes without a worker thread, so that nothing in
         // it (Connect, Scan, an output control) can reach an instrument; so
-        // does a scope or meter that is not active. A worker wakes the UI with
-        // each of its events.
+        // does a scope that is not active. A worker wakes the UI with each of
+        // its events.
         let demo = dev.demo.is_some();
         let wake = (!demo).then(|| {
             let ctx = cc.egui_ctx.clone();
@@ -276,22 +259,17 @@ impl BenchControlApp {
             wake
         });
         let scope_active = active.iter().any(|entry| entry.kind.is_scope());
-        let meter_active = active.iter().any(|entry| entry.kind.is_meter());
         let rigol_runtime = match &wake {
             Some(wake) if scope_active => RigolRuntimeHandle::spawn(Arc::clone(wake)),
             _ => RigolRuntimeHandle::idle(),
         };
-        let fnb58_runtime = match &wake {
-            Some(wake) if meter_active => Fnb58RuntimeHandle::spawn(Arc::clone(wake)),
-            _ => Fnb58RuntimeHandle::idle(),
-        };
-        // Every active supply gets its instrument, with its values from the settings; in demo
-        // mode without a worker.
-        let mut instruments: Vec<Box<dyn Instrument>> = Vec::new();
-        for entry in active.iter().filter(|entry| entry.kind.supply().is_some()) {
-            let mut supply = SupplyInstrument::new(entry, wake.clone());
-            supply.load_settings(&settings);
-            instruments.push(Box::new(supply));
+        // Every active supply and meter gets its instrument, with its values from the settings;
+        // in demo mode without a worker. The scope keeps the shell's own fields.
+        let mut instruments = Vec::new();
+        for &entry in active.iter().filter(|entry| !entry.kind.is_scope()) {
+            let mut instrument = instrument_for(entry, wake.clone());
+            instrument.load_settings(&settings);
+            instruments.push(instrument);
         }
 
         let mut app = Self {
@@ -334,14 +312,6 @@ impl BenchControlApp {
             screenshot_auto_refresh: false,
             screenshot_png_cache: None,
             instruments,
-            fnb58_runtime,
-            fnb58_connection: ConnectionState::Disconnected,
-            fnb58_devices: Vec::new(),
-            fnb58_reading: None,
-            fnb58_history: VecDeque::new(),
-            fnb58_trend_window_s: 60.0,
-            fnb58_recording: None,
-            fnb58_last_recording: None,
             console: Default::default(),
         };
 
@@ -364,9 +334,6 @@ impl BenchControlApp {
                 }
                 for instrument in &mut app.instruments {
                     instrument.start();
-                }
-                if meter_active {
-                    app.fnb58_runtime.send(Fnb58Command::RefreshDevices);
                 }
             }
         }
@@ -436,6 +403,10 @@ impl BenchControlApp {
             settings_changed: &mut self.settings_dirty,
             keys_paused: self.console.keys_paused,
             demo: self.demo.is_some(),
+            selected: self.selected,
+            export_dir: &mut self.settings.export_dir,
+            #[cfg(test)]
+            save_file_answer: &mut self.save_file_answer,
         };
         (&mut self.instruments, shell)
     }
@@ -1011,70 +982,11 @@ impl BenchControlApp {
         }
     }
 
-    // --- USB meter ---
-
-    pub(crate) fn refresh_fnb58_devices(&mut self) {
-        self.fnb58_runtime.send(Fnb58Command::RefreshDevices);
-    }
-
-    pub(crate) fn connect_fnb58(&mut self) {
-        self.fnb58_runtime.send(Fnb58Command::Connect);
-    }
-
-    pub(crate) fn disconnect_fnb58(&mut self) {
-        self.fnb58_runtime.send(Fnb58Command::Disconnect);
-    }
-
-    pub(crate) fn reset_fnb58_totals(&mut self) {
-        self.fnb58_runtime.send(Fnb58Command::ResetTotals);
-    }
-
-    pub(crate) fn start_fnb58_recording(&mut self) {
-        let Some(path) = self.pick_save_file(&format!("fnb58-{}.csv", file_timestamp())) else {
-            return;
-        };
-        self.fnb58_runtime
-            .send(Fnb58Command::StartRecording { path });
-    }
-
-    pub(crate) fn stop_fnb58_recording(&mut self) {
-        self.fnb58_runtime.send(Fnb58Command::StopRecording);
-    }
-
+    /// The scope's save dialog: the one the shell lends every instrument
+    /// (`Shell::pick_save_file`).
     fn pick_save_file(&mut self, suggested_name: &str) -> Option<PathBuf> {
-        // A test answers for the dialog; `Some(None)` is Cancel.
-        #[cfg(test)]
-        if let Some(answer) = self.save_file_answer.take() {
-            return answer.map(|path| self.remember_export_dir(path));
-        }
-        // Demo mode has no worker that would write the file.
-        if self.is_demo() {
-            self.record(
-                "app",
-                LogLevel::Info,
-                format!("Demo mode: {suggested_name} is not saved"),
-            );
-            return None;
-        }
-        // A test build never opens the dialog, also when a test left demo mode.
-        if cfg!(test) {
-            panic!("a test reached the native file dialog");
-        }
-        let mut dialog = FileDialog::new().set_file_name(suggested_name);
-        if let Some(dir) = &self.settings.export_dir {
-            dialog = dialog.set_directory(dir);
-        }
-        let path = dialog.save_file()?;
-        Some(self.remember_export_dir(path))
-    }
-
-    /// The folder of `path` is where the next save dialog opens; saved with the settings.
-    fn remember_export_dir(&mut self, path: PathBuf) -> PathBuf {
-        if let Some(parent) = path.parent() {
-            self.settings.export_dir = Some(parent.to_path_buf());
-            self.mark_settings_dirty();
-        }
-        path
+        let (_, mut shell) = self.split();
+        shell.pick_save_file(suggested_name)
     }
 
     fn drain_runtime_events(&mut self, ctx: &Context) {
@@ -1192,56 +1104,6 @@ impl BenchControlApp {
         let (instruments, mut shell) = self.split();
         for instrument in instruments {
             instrument.drain(&mut shell, ctx);
-        }
-
-        while let Ok(event) = self.fnb58_runtime.receiver().try_recv() {
-            match event {
-                Fnb58Event::ConnectionStateChanged(state) => {
-                    match &state {
-                        ConnectionState::Error(message) => {
-                            self.record(fnb58::ENTRY.id, LogLevel::Error, message);
-                        }
-                        ConnectionState::Connected => {
-                            // Reading times restart at zero for every session.
-                            self.fnb58_history.clear();
-                            self.record(fnb58::ENTRY.id, LogLevel::Info, "Connected");
-                        }
-                        ConnectionState::Disconnected => {
-                            self.record(fnb58::ENTRY.id, LogLevel::Info, "Disconnected");
-                        }
-                        ConnectionState::Connecting => {
-                            self.record(fnb58::ENTRY.id, LogLevel::Info, "Connecting");
-                        }
-                    }
-                    self.fnb58_connection = state;
-                }
-                Fnb58Event::DevicesUpdated(devices) => {
-                    if self.fnb58_devices.is_empty() {
-                        for device in &devices {
-                            let message = format!("Detected FNB58 (serial {})", device.serial);
-                            self.record(fnb58::ENTRY.id, LogLevel::Info, message);
-                        }
-                    }
-                    self.fnb58_devices = devices;
-                }
-                Fnb58Event::Reading(reading) => {
-                    if self.fnb58_history.len() == MAX_FNB58_HISTORY {
-                        self.fnb58_history.pop_front();
-                    }
-                    self.fnb58_history.push_back(reading);
-                    self.fnb58_reading = Some(reading);
-                }
-                Fnb58Event::Recording(status) => {
-                    // The recording that just ended stays visible until the next one ends.
-                    if status.is_none() && self.fnb58_recording.is_some() {
-                        self.fnb58_last_recording = self.fnb58_recording.take();
-                    }
-                    self.fnb58_recording = status;
-                }
-                Fnb58Event::Notice(message) => {
-                    self.record(fnb58::ENTRY.id, LogLevel::Info, message);
-                }
-            }
         }
     }
 
@@ -1543,6 +1405,16 @@ impl eframe::App for BenchControlApp {
     }
 }
 
+/// The instrument of the active device `entry`, by its kind; with `wake` its worker runs, without
+/// it (demo mode) it has an idle handle. Not for the scope, which the shell keeps itself.
+fn instrument_for(entry: &'static DeviceEntry, wake: Option<Wake>) -> Box<dyn Instrument> {
+    match entry.kind {
+        Kind::Supply(_) => Box::new(SupplyInstrument::new(entry, wake)),
+        Kind::Meter => Box::new(MeterInstrument::new(entry, wake)),
+        Kind::Scope => unreachable!("the shell keeps the scope on its own fields"),
+    }
+}
+
 /// The name `selected_tab` gets for `tab`: the first of the device's old names,
 /// `Logs` for the Logs page; `None` for a device without an old name.
 fn legacy_tab(tab: AppTab) -> Option<&'static str> {
@@ -1702,16 +1574,6 @@ fn timestamp_string() -> String {
         .unwrap_or_else(|_| "time".to_string())
 }
 
-/// Local date and time for default file names, e.g. `20261018-143005`.
-fn file_timestamp() -> String {
-    OffsetDateTime::now_local()
-        .unwrap_or_else(|_| OffsetDateTime::now_utc())
-        .format(&format_description!(
-            "[year][month][day]-[hour][minute][second]"
-        ))
-        .unwrap_or_else(|_| "recording".to_string())
-}
-
 fn rigol_channel_index(channel: u8) -> Option<usize> {
     channel
         .checked_sub(1)
@@ -1759,6 +1621,8 @@ mod tests {
 
     use super::default_rigol_waveform_cursor_values;
     use crate::devices::rigol::model::RigolWaveform;
+    use crate::ui::console::meter::instrument::MeterInstrument;
+    use crate::ui::console::tab_bar::TabAction;
 
     #[test]
     fn only_a_connected_supply_with_output_on_counts_as_live() {
@@ -1792,31 +1656,42 @@ mod tests {
         // a Scan or any other control could reach.
         let closed = Some(TryRecvError::Disconnected);
         assert_eq!(app.rigol_runtime.receiver().try_recv().err(), closed);
-        assert_eq!(app.fnb58_runtime.receiver().try_recv().err(), closed);
-        assert_eq!(app.instruments.len(), 2);
+        assert_eq!(app.instruments.len(), 3);
         for instrument in &app.instruments {
             let id = instrument.entry().id;
+            let any: &dyn std::any::Any = instrument.as_ref();
+            if let Some(meter) = any.downcast_ref::<MeterInstrument>() {
+                assert!(!meter.has_worker(), "{id}");
+                continue;
+            }
             let supply = app
                 .supply(id)
-                .unwrap_or_else(|| panic!("{id} is no supply"));
+                .unwrap_or_else(|| panic!("{id} is neither a supply nor the meter"));
             assert_eq!(supply.handle.receiver().try_recv().err(), closed, "{id}");
         }
     }
 
-    #[test]
-    fn the_app_holds_one_supply_instrument_per_active_supply_in_tab_order() {
-        use super::supply::SupplyInstrument;
-        use crate::ui::console::testing::{Bench, HM, IPS};
-
-        let mut bench = Bench::scope([1440.0, 900.0], &[]);
-        let ids: Vec<&str> = bench
-            .app
-            .instruments
-            .iter()
+    /// The ids of the instruments of `app`, in their order.
+    fn instrument_ids(app: &super::BenchControlApp) -> Vec<&'static str> {
+        let instruments = app.instruments.iter();
+        instruments
             .map(|instrument| instrument.entry().id)
-            .collect();
-        assert_eq!(ids, [HM, IPS]);
-        for id in ids {
+            .collect()
+    }
+
+    #[test]
+    fn the_app_holds_one_instrument_per_active_supply_and_meter_in_tab_order() {
+        use super::instrument::Instrument;
+        use super::supply::SupplyInstrument;
+        use crate::core::types::AppTab;
+        use crate::ui::console::testing::{Bench, HM, IPS};
+        const METER: &str = "fnirsi-fnb58";
+
+        // The starter devices: the two supplies and the meter; the scope keeps the shell's fields.
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        let ids = instrument_ids(&bench.app);
+        assert_eq!(ids, [HM, IPS, METER]);
+        for id in [HM, IPS] {
             assert_eq!(bench.app.supply(id).map(|supply| supply.entry.id), Some(id));
             let found = bench.app.instrument::<SupplyInstrument>(id);
             assert_eq!(found.map(|supply| supply.entry.id), Some(id));
@@ -1825,10 +1700,48 @@ mod tests {
                 Some(id)
             );
         }
-        for id in ["rigol-dho924s", "fnirsi-fnb58", "nope"] {
+        let meter = bench.app.instrument::<MeterInstrument>(METER);
+        assert_eq!(meter.map(|meter| meter.entry().id), Some(METER));
+        assert_eq!(bench.meter_inst().entry().id, METER);
+        for id in ["rigol-dho924s", METER, "nope"] {
             assert!(bench.app.supply(id).is_none(), "{id}");
             assert!(bench.app.supply_mut(id).is_none(), "{id}");
         }
+        for id in [HM, IPS, "rigol-dho924s", "nope"] {
+            let meter = bench.app.instrument::<MeterInstrument>(id);
+            assert!(meter.is_none(), "{id}");
+        }
+
+        // `BCP_DEVICES=fnirsi-fnb58,hanmatek-hm310t`: the meter, then the HM310T.
+        let ids = [METER, HM];
+        let bench = Bench::with_devices(&ids, AppTab::Device(METER), [1440.0, 900.0], &[]);
+        assert_eq!(instrument_ids(&bench.app), ids);
+    }
+
+    #[test]
+    fn an_inactive_meter_has_no_instrument() {
+        use super::BenchControlApp;
+        use crate::core::types::AppTab;
+        use crate::ui::console::testing::{Bench, HM};
+        const METER: &str = "fnirsi-fnb58";
+
+        // As `BCP_DEMO=1 BCP_DEVICES=hanmatek-hm310t,rigol-dho924s` starts it.
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let mut app = BenchControlApp::new(&cc, demo_with("hanmatek-hm310t,rigol-dho924s"));
+        assert_eq!(instrument_ids(&app), [HM]);
+        assert!(app.instrument::<MeterInstrument>(METER).is_none());
+        assert!(app.with_instrument(METER, |_, _| ()).is_none());
+        let sources = app.logs.entries().iter().map(|entry| entry.source.as_str());
+        assert!(!sources.collect::<Vec<_>>().contains(&METER));
+
+        // Its tab button reaches nobody.
+        let ids = [HM, "rigol-dho924s"];
+        let mut bench = Bench::with_devices(&ids, AppTab::Device(HM), [1440.0, 900.0], &[]);
+        let logged = bench.app.logs.entries().len();
+        bench.app.tab_action(METER, TabAction::Scan);
+        bench.app.tab_action(METER, TabAction::Connect);
+        assert_eq!(bench.app.logs.entries().len(), logged);
+        assert_eq!(instrument_ids(&bench.app), [HM]);
     }
 
     #[test]
@@ -2128,18 +2041,14 @@ mod tests {
         assert_eq!(ids(&active), STARTER);
         assert!(warnings.is_empty());
 
-        // The app: a tab per device in that order, an instrument per supply, the first page.
+        // The app: a tab per device in that order, an instrument per supply and meter, the first
+        // page.
         let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
         let dev = demo_with("fnirsi-ips3608,fnirsi-fnb58,hanmatek-hm310t");
         let app = BenchControlApp::new(&cc, dev);
         let expected = ["fnirsi-ips3608", "fnirsi-fnb58", "hanmatek-hm310t"];
         assert_eq!(ids(&app.active), expected);
-        let instruments: Vec<&str> = app
-            .instruments
-            .iter()
-            .map(|instrument| instrument.entry().id)
-            .collect();
-        assert_eq!(instruments, ["fnirsi-ips3608", "hanmatek-hm310t"]);
+        assert_eq!(instrument_ids(&app), expected);
         assert_eq!(app.selected, AppTab::Device("fnirsi-ips3608"));
     }
 
@@ -2300,7 +2209,6 @@ port = "/dev/cu.usbserial-88"
         use crate::devices::devices;
         use crate::ui::console::tab_bar::TAB_BAR_HEIGHT;
         use crate::ui::console::testing::{Bench, HM};
-        use crossbeam_channel::TryRecvError;
 
         // As `BCP_DEMO=1 BCP_DEVICES=hanmatek-hm310t` starts it.
         let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
@@ -2308,12 +2216,10 @@ port = "/dev/cu.usbserial-88"
         assert_eq!(ids(&app.active), [HM]);
         assert_eq!(app.selected, AppTab::Device(HM));
         assert!(app.rigol_runtime.is_idle());
-        let closed = Some(TryRecvError::Disconnected);
-        assert_eq!(app.fnb58_runtime.receiver().try_recv().err(), closed);
-        assert!(app.rigol_snapshot.is_none() && app.fnb58_reading.is_none());
+        // The meter has no instrument: no handle and no demo data.
+        assert_eq!(instrument_ids(&app), [HM]);
+        assert!(app.rigol_snapshot.is_none());
         assert!(app.rigol_waveforms.iter().all(Option::is_none));
-        assert!(app.fnb58_devices.is_empty() && app.fnb58_history.is_empty());
-        assert!(app.fnb58_recording.is_none());
         let sources: Vec<&str> = app
             .logs
             .entries()
@@ -2787,11 +2693,11 @@ port = "/dev/cu.usbserial-88"
         assert!(!app.is_demo());
         assert_eq!(ids(&app.active), [SIM]);
 
-        // The scope and the meter: idle handles, whose event channels nobody holds.
+        // The scope: an idle handle, whose event channel nobody holds. The meter: no instrument
+        // (below: the Sim PSU's is the only one).
         let closed = Some(TryRecvError::Disconnected);
         assert!(app.rigol_runtime.is_idle());
         assert_eq!(app.rigol_runtime.receiver().try_recv().err(), closed);
-        assert_eq!(app.fnb58_runtime.receiver().try_recv().err(), closed);
         // Every other supply: no instrument, so no handle.
         for id in supply_ids().into_iter().filter(|id| *id != SIM) {
             assert!(app.supply(id).is_none(), "{id}");
@@ -3081,7 +2987,7 @@ parity = "none"
         let logged = app.logs.entries().len();
         app.export_rigol_waveform();
         app.save_rigol_screenshot();
-        app.start_fnb58_recording();
+        start_recording(&mut app);
         assert_eq!(app.logs.entries().len(), logged + 3);
         assert!(
             app.logs
@@ -3102,13 +3008,13 @@ parity = "none"
         let logged = bench.app.logs.entries().len();
 
         bench.app.save_file_answer = Some(None); // Cancel
-        bench.app.start_fnb58_recording();
+        bench.with_meter(|meter, shell| meter.start_recording(shell));
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
         assert_eq!(bench.app.save_file_answer, None, "the answer is taken once");
 
         let path = dir.path().join("bench.csv");
         bench.app.save_file_answer = Some(Some(path.clone()));
-        bench.app.start_fnb58_recording();
+        bench.with_meter(|meter, shell| meter.start_recording(shell));
         assert_eq!(bench.meter_sent(), [Fnb58Command::StartRecording { path }]);
         assert_eq!(bench.app.settings.export_dir.as_deref(), Some(dir.path()));
         assert_eq!(
@@ -3122,7 +3028,7 @@ parity = "none"
         );
 
         // Without an answer, demo mode answers as before.
-        bench.app.start_fnb58_recording();
+        bench.with_meter(|meter, shell| meter.start_recording(shell));
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
         let last = &bench.app.logs.entries().back().unwrap().message;
         assert!(
@@ -3143,7 +3049,18 @@ parity = "none"
         };
         let mut app = BenchControlApp::new(&cc, dev);
         app.demo = None;
-        app.start_fnb58_recording();
+        start_recording(&mut app);
+    }
+
+    /// What Record does on the meter of `app`: `start_recording` with the shell. Panics if the
+    /// meter is not active.
+    fn start_recording(app: &mut super::BenchControlApp) {
+        let started = app.with_instrument("fnirsi-fnb58", |instrument, shell| {
+            let any: &mut dyn std::any::Any = instrument;
+            let meter = any.downcast_mut::<MeterInstrument>();
+            meter.map(|meter| meter.start_recording(shell))
+        });
+        started.flatten().expect("the meter is active");
     }
 
     #[test]
@@ -3151,15 +3068,15 @@ parity = "none"
         use crate::devices::fnb58::runtime::Fnb58Event;
         use crate::ui::console::testing::{Bench, Driver};
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
-        let running = bench.app.fnb58_recording.clone().unwrap();
-        assert_eq!(bench.app.fnb58_last_recording, None);
+        let running = bench.meter_inst().recording.clone().unwrap();
+        assert_eq!(bench.meter_inst().last_recording, None);
         bench
             .meter_events
             .send(Fnb58Event::Recording(None))
             .unwrap();
         bench.frame();
-        assert_eq!(bench.app.fnb58_recording, None);
-        assert_eq!(bench.app.fnb58_last_recording, Some(running.clone()));
+        assert_eq!(bench.meter_inst().recording, None);
+        assert_eq!(bench.meter_inst().last_recording, Some(running.clone()));
         // A new recording leaves the last one alone until it ends itself.
         let mut next = running.clone();
         next.rows = 5;
@@ -3168,22 +3085,22 @@ parity = "none"
             .send(Fnb58Event::Recording(Some(next.clone())))
             .unwrap();
         bench.frame();
-        assert_eq!(bench.app.fnb58_last_recording, Some(running));
+        assert_eq!(bench.meter_inst().last_recording, Some(running));
         bench
             .meter_events
             .send(Fnb58Event::Recording(None))
             .unwrap();
         bench.frame();
-        assert_eq!(bench.app.fnb58_last_recording, Some(next));
+        assert_eq!(bench.meter_inst().last_recording, Some(next));
         // A `Recording(None)` while nothing records leaves the last recording alone.
-        let last = bench.app.fnb58_last_recording.clone();
+        let last = bench.meter_inst().last_recording.clone();
         bench
             .meter_events
             .send(Fnb58Event::Recording(None))
             .unwrap();
         bench.frame();
-        assert_eq!(bench.app.fnb58_recording, None);
-        assert_eq!(bench.app.fnb58_last_recording, last);
+        assert_eq!(bench.meter_inst().recording, None);
+        assert_eq!(bench.meter_inst().last_recording, last);
     }
 
     /// The source of the oscilloscope's log lines.
@@ -3619,7 +3536,7 @@ parity = "none"
 
         // The meters found: a line for each the first time, none while a list was there.
         let mut bench = Bench::meter_mixed(size);
-        assert!(bench.app.fnb58_devices.is_empty());
+        assert!(bench.meter_inst().found.is_empty());
         let meter = |serial: &str| FoundMeter {
             product: "FNB58".to_string(),
             serial: serial.to_string(),
@@ -3633,11 +3550,11 @@ parity = "none"
                 (Info, "Detected FNB58 (serial FN58A2301148)"),
             ]
         );
-        assert_eq!(bench.app.fnb58_devices, two);
+        assert_eq!(bench.meter_inst().found, two);
         for list in [vec![meter("FN58A2301148")], two.clone(), Vec::new()] {
             let logged = from_meter(&mut bench, Fnb58Event::DevicesUpdated(list.clone()));
             assert_eq!(logged_since(&bench, logged, METER_LOG), no_line, "{list:?}");
-            assert_eq!(bench.app.fnb58_devices, list);
+            assert_eq!(bench.meter_inst().found, list);
         }
         // After an empty list a meter is detected again.
         let one = vec![meter("FN58A2309999")];
@@ -3646,11 +3563,11 @@ parity = "none"
             logged_since(&bench, logged, METER_LOG),
             [(Info, "Detected FNB58 (serial FN58A2309999)")]
         );
-        assert_eq!(bench.app.fnb58_devices, one);
+        assert_eq!(bench.meter_inst().found, one);
 
         // Readings: the newest is the reading, the history keeps the last 6000.
         let mut bench = Bench::meter(size, &[]);
-        let demo: Vec<Fnb58Reading> = bench.app.fnb58_history.iter().copied().collect();
+        let demo: Vec<Fnb58Reading> = bench.meter_inst().history.iter().copied().collect();
         assert_eq!(demo.len(), 600);
         let reading = |n: usize| Fnb58Reading {
             t: 1_000.0 + n as f64 / 10.0,
@@ -3662,22 +3579,22 @@ parity = "none"
             bench.meter_events.send(event).expect("the meter is active");
         }
         bench.frame();
-        let history = &bench.app.fnb58_history;
+        let history = &bench.meter_inst().history;
         assert_eq!(history.len(), 6_000);
         let ends = (history.front().copied(), history.back().copied());
         assert_eq!(ends, (Some(demo[0]), Some(reading(5_399))));
-        assert_eq!(bench.app.fnb58_reading, Some(reading(5_399)));
+        assert_eq!(bench.meter_inst().reading, Some(reading(5_399)));
         from_meter(&mut bench, Fnb58Event::Reading(reading(5_400)));
-        let history = &bench.app.fnb58_history;
+        let history = &bench.meter_inst().history;
         assert_eq!(history.len(), 6_000);
         let ends = (history.front().copied(), history.back().copied());
         assert_eq!(ends, (Some(demo[1]), Some(reading(5_400))));
-        assert_eq!(bench.app.fnb58_reading, Some(reading(5_400)));
+        assert_eq!(bench.meter_inst().reading, Some(reading(5_400)));
         assert_eq!(logged_since(&bench, logged, METER_LOG), no_line);
 
         // The connection: a line each; a new connection clears the history.
         let error = "FNB58 stopped answering";
-        let reading = bench.app.fnb58_reading;
+        let reading = bench.meter_inst().reading;
         for (reported, line, history) in [
             (ConnectionState::Connecting, (Info, "Connecting"), 6_000),
             (ConnectionState::Disconnected, (Info, "Disconnected"), 6_000),
@@ -3687,27 +3604,27 @@ parity = "none"
             let event = Fnb58Event::ConnectionStateChanged(reported.clone());
             let logged = from_meter(&mut bench, event);
             assert_eq!(logged_since(&bench, logged, METER_LOG), [line]);
-            let app = &bench.app;
-            assert_eq!(app.fnb58_connection, reported);
-            assert_eq!(app.fnb58_history.len(), history, "{reported:?}");
-            assert_eq!(app.fnb58_reading, reading, "{reported:?}");
+            let meter = bench.meter_inst();
+            assert_eq!(meter.connection, reported);
+            assert_eq!(meter.history.len(), history, "{reported:?}");
+            assert_eq!(meter.reading, reading, "{reported:?}");
         }
 
         // A recording runs, then ends: it stays as the last recording.
-        assert!(bench.app.fnb58_recording.is_some());
-        assert_eq!(bench.app.fnb58_last_recording, None);
+        assert!(bench.meter_inst().recording.is_some());
+        assert_eq!(bench.meter_inst().last_recording, None);
         let next = RecordingStatus {
             path: PathBuf::from("/Users/bench/fnb58-next.csv"),
             rows: 5,
         };
         let logged = from_meter(&mut bench, Fnb58Event::Recording(Some(next.clone())));
         assert_eq!(logged_since(&bench, logged, METER_LOG), no_line);
-        assert_eq!(bench.app.fnb58_recording, Some(next.clone()));
-        assert_eq!(bench.app.fnb58_last_recording, None);
+        assert_eq!(bench.meter_inst().recording, Some(next.clone()));
+        assert_eq!(bench.meter_inst().last_recording, None);
         let logged = from_meter(&mut bench, Fnb58Event::Recording(None));
         assert_eq!(logged_since(&bench, logged, METER_LOG), no_line);
-        assert_eq!(bench.app.fnb58_recording, None);
-        assert_eq!(bench.app.fnb58_last_recording, Some(next));
+        assert_eq!(bench.meter_inst().recording, None);
+        assert_eq!(bench.meter_inst().last_recording, Some(next));
 
         // A notice: a line.
         let notice = "Recording stopped: disk full";

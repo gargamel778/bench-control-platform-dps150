@@ -1,8 +1,8 @@
 //! The trend of the meter page: voltage, current and power as three strips over one time axis,
 //! the meter's sample time, ending at the newest reading (deviation 12). The scene is computed
-//! from `fnb58_history` (pure) and painted with egui's painter (deviation 13). The window and
-//! Clear act on the app's `fnb58_trend_window_s` and `fnb58_history` (deviation 22), send nothing
-//! and work while the meter is not connected (deviation 24).
+//! from the instrument's `history` (pure) and painted with egui's painter (deviation 13). The
+//! window and Clear act on its `trend_window_s` and `history` (deviation 22), send nothing and
+//! work while the meter is not connected (deviation 24).
 
 use std::collections::VecDeque;
 
@@ -10,7 +10,7 @@ use eframe::egui::text::TextFormat;
 use eframe::egui::{Align, Color32, Layout, Pos2, Rect, Sense, Ui, UiBuilder, pos2};
 
 use super::clear_click;
-use crate::app::BenchControlApp;
+use super::instrument::MeterInstrument;
 use crate::devices::fnb58::model::Fnb58Reading;
 use crate::ui::console::axis::{self, Axis};
 use crate::ui::console::controls::{self, Seg, tip};
@@ -232,7 +232,7 @@ pub fn strips(area: Rect) -> ([Rect; 3], [Rect; 3]) {
 
 /// The trend in `ui.max_rect()`: a header row with the label, the window and Clear, under it the
 /// three strips `meter.trend.voltage`, `.current` and `.power`.
-pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
+pub(crate) fn show(inst: &mut MeterInstrument, ui: &mut Ui) {
     let area = ui.max_rect();
     let header = Rect::from_x_y_ranges(
         area.left() + PAD..=area.right() - PAD,
@@ -248,10 +248,10 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
     controls::section_label(&mut row, "Trend");
     let segments = WINDOWS.map(|(_, label)| (WINDOW_SEGMENT, Seg::Text(label)));
     // A window that is not one of `WINDOWS` selects no segment.
-    let window = app.fnb58_trend_window_s;
+    let window = inst.trend_window_s;
     let selected = WINDOWS.iter().position(|(seconds, _)| *seconds == window);
     if let Some(index) = controls::segmented(&mut row, WINDOW, &segments, selected, true) {
-        app.fnb58_trend_window_s = WINDOWS[index].0;
+        inst.trend_window_s = WINDOWS[index].0;
     }
 
     let mut right = ui.new_child(
@@ -261,7 +261,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
             .layout(Layout::right_to_left(Align::Center)),
     );
     if controls::small_button(&mut right, CLEAR, "Clear", CLEAR_WIDTH).clicked() {
-        clear_click(app);
+        clear_click(inst);
     }
     tip(ui, &[controls::id(CLEAR)], Some(CLEAR_TIP));
 
@@ -273,8 +273,8 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
     for (series, plot_box) in Series::ALL.into_iter().zip(boxes) {
         ui.interact(plot_box, controls::id(series.name()), Sense::hover());
     }
-    let window = app.fnb58_trend_window_s;
-    let scene = scene(&app.fnb58_history, window, plots);
+    let window = inst.trend_window_s;
+    let scene = scene(&inst.history, window, plots);
     paint(ui, boxes, plots, &scene, &time_labels(window));
 }
 
@@ -411,7 +411,7 @@ mod tests {
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
         for (index, (seconds, _)) in WINDOWS.into_iter().enumerate() {
             bench.click_item("meter.trend.window", index);
-            assert_eq!(bench.app.fnb58_trend_window_s, seconds);
+            assert_eq!(bench.meter_inst().trend_window_s, seconds);
         }
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
     }
@@ -419,11 +419,11 @@ mod tests {
     #[test]
     fn clear_empties_the_trend_and_keeps_totals_and_recording() {
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
-        let totals_before = side::totals(&bench.app, 0.0);
+        let totals_before = side::totals(bench.meter_inst(), 0.0);
         bench.click("meter.trend.clear"); // one click
-        assert!(bench.app.fnb58_history.is_empty());
-        assert!(bench.app.fnb58_recording.is_some() && bench.app.fnb58_reading.is_some());
-        let totals_after = side::totals(&bench.app, 0.0);
+        assert!(bench.meter_inst().history.is_empty());
+        assert!(bench.meter_inst().recording.is_some() && bench.meter_inst().reading.is_some());
+        let totals_after = side::totals(bench.meter_inst(), 0.0);
         assert_eq!(
             (totals_after.energy, totals_after.rows),
             (totals_before.energy, totals_before.rows)
@@ -435,14 +435,14 @@ mod tests {
     fn clear_works_without_a_connection() {
         let mut bench = Bench::meter([1440.0, 900.0], &[DemoState::MeterOff]);
         bench.click("meter.trend.clear");
-        assert!(bench.app.fnb58_history.is_empty());
+        assert!(bench.meter_inst().history.is_empty());
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
     }
 
     #[test]
     fn a_reconnect_starts_an_empty_trend() {
         let mut bench = Bench::meter([1440.0, 900.0], &[DemoState::MeterOff]);
-        let reading = bench.app.fnb58_reading.unwrap();
+        let reading = bench.meter_inst().reading.unwrap();
         let connected = Fnb58Event::ConnectionStateChanged(ConnectionState::Connected);
         bench.meter_events.send(connected).unwrap();
         bench
@@ -450,10 +450,10 @@ mod tests {
             .send(Fnb58Event::Reading(reading))
             .unwrap();
         bench.frame();
-        assert_eq!(bench.app.fnb58_history.len(), 1);
-        let window = bench.app.fnb58_trend_window_s;
+        assert_eq!(bench.meter_inst().history.len(), 1);
+        let window = bench.meter_inst().trend_window_s;
         assert_eq!(
-            scene(&bench.app.fnb58_history, window, plots()).hint,
+            scene(&bench.meter_inst().history, window, plots()).hint,
             Some(HINT)
         );
         assert!(bench.painted_texts().iter().any(|text| text == HINT));
@@ -463,7 +463,7 @@ mod tests {
     /// label, with fewer the hint is painted.
     fn assert_trend_fits(bench: &mut Bench, what: &str) {
         assert_region_fits(bench, "meter.region.trend", &NAMES, what);
-        if bench.app.fnb58_history.len() < 2 {
+        if bench.meter_inst().history.len() < 2 {
             let painted = bench.painted_texts();
             assert!(painted.iter().any(|text| text == HINT), "{what}: no hint");
             return;
@@ -493,7 +493,7 @@ mod tests {
                     continue;
                 }
                 for (seconds, _) in WINDOWS {
-                    bench.app.fnb58_trend_window_s = seconds;
+                    bench.meter_inst_mut().trend_window_s = seconds;
                     bench.frame();
                     assert_trend_fits(&mut bench, &format!("{what} {seconds} s"));
                 }

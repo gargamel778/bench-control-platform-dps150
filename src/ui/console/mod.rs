@@ -1,6 +1,7 @@
 //! The interface: fixed pages, one per instrument, with a tab bar that
-//! shows the live values of all instruments. The pages draw the
-//! `BenchControlApp` state and act on it.
+//! shows the live values of all instruments. The oscilloscope's page draws the
+//! `BenchControlApp` state and acts on it; every other page is drawn by its
+//! instrument (`Instrument::show`).
 
 pub mod arming;
 pub mod axis;
@@ -33,7 +34,6 @@ pub(crate) const TAB_SETTLE_FRAMES: usize = 1;
 #[derive(Debug, Default)]
 pub struct ConsoleState {
     pub scope: scope::ScopeUi,
-    pub meter: meter::MeterUi,
     /// Frames in which the oscilloscope shortcuts are still skipped after a
     /// Tab press.
     shortcut_pause: usize,
@@ -67,10 +67,9 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     };
     if entry.kind.is_scope() {
         scope::show(app, ctx);
-    } else if entry.kind.is_meter() {
-        meter::show(app, ctx);
     } else {
-        // A device with an instrument draws its own page (a supply: `supply::show`).
+        // A device with an instrument draws its own page (a supply: `supply::show`, the meter:
+        // `meter::show`).
         app.with_instrument(entry.id, |instrument, shell| instrument.show(shell, ctx));
     }
 }

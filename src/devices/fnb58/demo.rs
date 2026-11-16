@@ -240,4 +240,15 @@ mod tests {
         assert_eq!(recording, (PathBuf::from(path), 44_555_900));
         assert_eq!(wide.found, [meter("FN58A2301147"), meter("FN58A2301148")]);
     }
+
+    #[test]
+    fn the_demo_history_has_the_expected_shape() {
+        let readings = readings();
+        assert_eq!(readings.len(), 600);
+        let last = readings.last().unwrap();
+        assert!((last.voltage - 5.0812).abs() < 1e-9);
+        assert!((last.current - 0.4213).abs() < 1e-9);
+        assert!((last.totals.energy_wh - 0.128412).abs() < 1e-9);
+        assert_eq!(recording().rows, 19_200);
+    }
 }
