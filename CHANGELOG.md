@@ -12,7 +12,8 @@
   its entry in the device list, its port, its `INFO`, its tests over a
   fake port (the test through the worker keeps its fixed name) and its
   demo; and an instrument of a new kind, planned with a maintainer, with
-  every place it touches in the code and the docs. `src/devices/AGENTS.md`
+  every place it touches in the code and the docs and a search that lists
+  each doc line naming the kinds. `src/devices/AGENTS.md`
   holds the local rules of the device code, each with a link to its home.
   The profile guide, the simulated supply's page and its module comment
   link the recipe in place of their own steps, the code style guide and

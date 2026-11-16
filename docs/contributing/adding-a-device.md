@@ -542,14 +542,16 @@ code. The model to follow is the FNB58: its device folder
   the starter devices; a new kind adds a test beside it that starts its
   device alone in demo mode (`DevOptions` with `devices`) and asserts that
   its instrument's `has_worker()` is false. Check: `cargo test --locked`.
-- **K11. The docs that name each kind.** Each place below lists the
-  scope's, the supply's and the meter's parts today and gets the new
-  kind's:
+- **K11. The docs that name each kind.** Each place below names the
+  scope's, the supply's and the meter's parts, or counts them, and gets
+  the new kind's beside them:
   - the manual: a page for the kind in `docs/manual/`, as
     `docs/manual/meter.md`, and its line in the list of pages under
     "Every page" in `docs/manual/README.md` (its tokens: K7);
   - `README.md`: "What it does" (a line for its page) and "How it is
     built" (the worker threads of `src/devices/<device>/`);
+  - `CONTRIBUTING.md`: its first sentence, the kinds of instrument the
+    app controls;
   - `docs/architecture.md`: the rows `src/devices/mod.rs` (the kinds of
     `kind`), `src/devices/<device>/`, `src/ui/console/`, `src/core/` (the
     worker handles) and `src/guards.rs` (the scope's and the meter's
@@ -559,15 +561,42 @@ code. The model to follow is the FNB58: its device folder
     worker, how each worker waits); "Demo mode" (where each instrument's
     demo comes from);
   - `AGENTS.md`: the Map's rows `src/devices/`, `src/ui/console/` and
-    `src/core/`, and the hard rules that list the typed commands and the
-    scope's and the meter's private handles;
+    `src/core/`, and the hard rules that list the typed commands, the
+    scope's and the meter's private handles, and the pages that keep their
+    regions and breakpoints in their `layout.rs`;
   - `src/ui/console/AGENTS.md`: the instruments and their private handles
     under "An instrument and its page";
+  - `src/devices/AGENTS.md`: the job of `runtime.rs`, the worker of a
+    scope or a meter;
+  - `docs/contributing/code-style.md`: under "A device's files" the job of
+    `runtime.rs`; under "Errors and log lines" the notices each
+    instrument's `drain` records and the connection errors "in all three
+    instruments";
+  - `docs/contributing/ui-rules.md`: its opening sentence (the pages there
+    are); under "Fixed pages" the `regions` of each page's `layout.rs` and
+    each page's breakpoints; under "Text that fits" each kind's demo state
+    with every value at its widest; under "Every page fits" each page's
+    fit test;
   - `docs/contributing/testing.md`: its fake in the table under "Fakes",
     and its bench items beside the meter's (`Bench::meter`, `meter_sent`,
     `meter_events`, `meter_inst`, `with_meter`) under "The test bench".
 
-  Check: `cargo test --locked every_doc_link_resolves` and
+  Where its page has them, also the lists of `ui-rules.md` that name the
+  pages that have them today: the readout decimals and the sizes of large
+  readings ("Numbers"), the two ways values are sent ("Values sent to the
+  instrument"), the controls that hold a click and the actions that arm
+  ("Clicks"), and the trends' series colours ("Colours").
+
+  Check: this search lists every doc line that names the meter's parts or
+  counts the kinds. Each hit that names the meter as one of the kinds, or
+  counts them, names the new kind beside it; a hit about the meter alone,
+  as an example or a fact of the FNB58, stays as it is:
+
+  ```bash
+  rg -n -i '\bmeter|fnb58|all three|three there are|two pages' README.md CONTRIBUTING.md AGENTS.md docs/architecture.md docs/contributing/ docs/manual/README.md src/devices/AGENTS.md src/ui/console/AGENTS.md
+  ```
+
+  Then `cargo test --locked every_doc_link_resolves` and
   `cargo test --locked every_path_a_doc_names_exists`.
 - **K12. Capture each of its demo states and look**, as in P6, with its
   `BCP_STATE` tokens, then the four checks, as in P7.
