@@ -42,9 +42,8 @@
 - [ ] `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` and `cargo deny check licenses` pass
 - [ ] A new device: its status is `experimental` in this merge request until review
 - [ ] `docs/devices/<id>.md` has its head table and its eight sections, and credits every source in "Sources and licenses"
-- [ ] A profile: only its two files, `profiles/<id>.toml` and `docs/devices/<id>.md`
-- [ ] A supply driver: its folder in `src/devices/`, its page `docs/devices/<id>.md` and, when new, the two lines in `src/devices/mod.rs` (its `pub mod` and its `ENTRY` in `DRIVERS`), nothing else; its `revision` raised when its writes change
-- [ ] A new instrument of its own: only the files `AGENTS.md` lists for it under "You want to add a device"
+- [ ] Only the files `AGENTS.md` lists for the device's way (a profile, a driver or an instrument of its own) under "You want to add a device"
+- [ ] A supply driver: its `revision` raised when its writes change (`CONTRIBUTING.md`, "Devices")
 - [ ] My contribution is under the project's license (see CONTRIBUTING.md)
 
 Whether the device becomes `verified` is decided in review, by the rules of `CONTRIBUTING.md` under "Devices".

@@ -21,18 +21,16 @@ mkdir -p target/captures                   # a capture cannot create its folder
 BCP_DEMO=1 BCP_TAB=fnirsi-ips3608 BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/fnirsi.png cargo run
 ```
 
-- A capture saves the window 1.5 s after the start and quits. Its pixel size follows the scale of
-  the display the window opens on: `BCP_WINDOW=1440x900` gives 1440 x 900 at scale 1, 2880 x 1800
-  at scale 2. Check it with `file target/captures/fnirsi.png`, then look at the PNG (read it as an
-  image) before you say a page is right.
-- The demo variables, states and their values: [the manual](docs/manual/README.md#demo-mode). The
-  captures a new device needs and `scripts/screenshots.sh`:
-  [Demo states and captures](docs/contributing/testing.md#demo-states-and-captures).
+- A capture's pixel size follows the display's scale, and each PNG is looked at before a page is
+  called right: [Demo states and captures](docs/contributing/testing.md#demo-states-and-captures),
+  also for the captures a new device needs and `scripts/screenshots.sh`.
+- The demo variables, states and their values: [the manual](docs/manual/README.md#demo-mode).
 
 ## Map
 
 `src/main.rs` reads the `BCP_` variables (`DevOptions`) and opens the window. Each folder in detail,
-the kinds, what each layer imports and the threads: [docs/architecture.md](docs/architecture.md).
+the kinds and the threads: [docs/architecture.md](docs/architecture.md); what each layer imports:
+[the layers](docs/architecture.md#what-each-layer-imports).
 
 | Folder | Contents |
 |---|---|
@@ -96,14 +94,8 @@ line of its own: [testing.md](docs/contributing/testing.md#what-a-new-device-get
 
 ## Definition of done
 
-- The four checks pass, the guards of `src/guards.rs` among them: the device list (the ids, the
-  order and folders of `DRIVERS`, each device's page with its head and its outline, the README
-  rows, the profile reference, the supply contract checks); the layers (the shell names no device,
-  a second scope or meter asks for a page of its own, the imports between the layers and of each
-  page, no egui below the interface); the docs (no plan numbers, every link and anchor, every path
-  in backticks, the reuse catalog's rows, at most 150 lines here and in `docs/architecture.md` and
-  60 in each nested `AGENTS.md`, a link here to every guide, no CLAUDE.md, no normal start and no
-  hardware test in the guides an agent follows).
+- The four checks pass, the guards of `src/guards.rs` among them; what each guard checks:
+  [testing.md](docs/contributing/testing.md#what-a-new-device-gets-for-free).
 - A capture of every page the change touches, in the demo states it changes, looked at.
 - `README.md`, `docs/manual/`, `docs/devices/`, `docs/profiles.md` and `CHANGELOG.md` are true for
   the change; what a new device leaves out of them: [CONTRIBUTING.md](CONTRIBUTING.md#devices).

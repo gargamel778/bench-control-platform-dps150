@@ -39,10 +39,9 @@ pass; [testing.md](docs/contributing/testing.md#the-four-checks) says what
 they cover. How a commit message and a merge request look:
 [the code style](docs/contributing/code-style.md#commits-and-merge-requests).
 
-Contributions made with an AI agent are welcome. The rule is the same for
-everybody: a device becomes `verified` only when somebody ran it on the
-hardware, and one written without the instrument is welcome as
-`experimental`. An agent starts at [AGENTS.md](AGENTS.md).
+Contributions made with an AI agent are welcome, under the same
+[rules for devices](#devices) as everybody's. An agent starts at
+[AGENTS.md](AGENTS.md).
 
 ## Devices
 
@@ -90,12 +89,9 @@ cannot carry. The files each way adds or changes, and no others:
   source whose license allows its use under this project's license.
 
 To be honest about the rest: a new kind of instrument, and also a second
-oscilloscope or USB power meter, is more work than a supply. Its guide is
-[way 3 of the recipe](docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own),
-with every place in the code and the docs it touches, but such an
-instrument needs a worker and a page of its own, and it starts with a
-maintainer: in an issue, before any code, you agree on its page's design
-and its names.
+oscilloscope or USB power meter, is more work than a supply and starts in
+an issue, with a maintainer:
+[way 3 of the recipe](docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own).
 
 ## Issues
 

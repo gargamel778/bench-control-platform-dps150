@@ -46,14 +46,11 @@ through without one of its own.
 
 ### Readings only
 
-A supply whose status is `experimental` starts in readings only
-([CONTRIBUTING.md](../CONTRIBUTING.md#devices)). The app connects, reads
-and shows it as any other supply, and sends it no write:
-the output switch, the setpoints, the protection values, the memory tiles
-and the buzzer are disabled, and "All outputs off" skips it and names it.
-Unlock, right of Connect on its page, unlocks control with two clicks
-while the supply is connected and has reported (see the
-[manual](manual/supplies.md)). The settings keep the unlock in the
+A supply whose status is `experimental` starts in readings only, as
+[CONTRIBUTING.md](../CONTRIBUTING.md#devices) says; what its page then
+disables is in [the manual](manual/supplies.md#the-pages). Unlock, right
+of Connect on its page, unlocks control with two clicks while the supply
+is connected and has reported. The settings keep the unlock in the
 supply's table, `[devices.<id>]`, as `unlocked = "profile <16 hex digits>"`:
 a checksum of the profile's values, in which comments, blank lines and the
 order of keys do not count and every value does. A profile whose values

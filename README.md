@@ -38,33 +38,20 @@ it says which way an instrument takes and leads, step by step, from its
 page to the checks.
 
 - A power supply that speaks Modbus RTU with plain registers is a profile,
-  [way 1](docs/contributing/adding-a-device.md#way-1-a-profile): one file
-  in `profiles/` that names its registers, scales and limits, and its page
-  in `docs/devices/`. No code changes; the build checks the file. The
-  HM310T runs from its profile `profiles/hanmatek-hm310t.toml`, the one to
-  copy. [docs/profiles.md](docs/profiles.md) explains every key and what
-  the app reads and writes.
+  [way 1](docs/contributing/adding-a-device.md#way-1-a-profile): one TOML
+  file in [the profile format](docs/profiles.md), no code.
 - A supply with a protocol or timing of its own needs a driver,
   [way 2](docs/contributing/adding-a-device.md#way-2-a-driver): a folder in
-  `src/devices/` that starts as a copy of the simulated supply
-  `src/devices/sim_psu/`, which runs in memory without hardware
-  ([its page](docs/devices/sim-psu.md)). To see it:
-  `BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run`.
+  `src/devices/`, from a copy of [the simulated supply](docs/devices/sim-psu.md).
 - Every other instrument is an instrument of its own,
-  [way 3](docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own):
-  a new kind, such as a multimeter or an electronic load, a supply that the
-  supply contract cannot carry, and also a second oscilloscope or USB power
-  meter, since the scope's page and the meter's page each serve one
-  device. The recipe has its steps too, but it is more work than a supply:
-  it needs a worker and a page of its own, and it starts with a
-  maintainer, in an issue, where you agree on its page's design before any
-  code.
+  [way 3](docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own),
+  such as a multimeter or a second oscilloscope; it starts in an issue,
+  with a maintainer.
 
-A new device starts as `experimental`, and the app starts an
-`experimental` supply in readings only: it sends it no write until you
-unlock control on its page. When a device counts as `verified`:
-[CONTRIBUTING.md](CONTRIBUTING.md#devices). The files each way adds or
-changes, and no others: [AGENTS.md](AGENTS.md#you-want-to-add-a-device).
+A new device starts as `experimental`, a supply in readings only; the
+status rules: [CONTRIBUTING.md](CONTRIBUTING.md#devices). The files each
+way adds or changes, and no others:
+[AGENTS.md](AGENTS.md#you-want-to-add-a-device).
 How one supply reaches the screen, through the files that name it:
 [docs/architecture.md](docs/architecture.md#how-a-supply-reaches-the-screen-the-ips3608).
 

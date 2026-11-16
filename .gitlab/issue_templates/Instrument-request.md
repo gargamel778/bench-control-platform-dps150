@@ -17,7 +17,6 @@
 - [ ] Yes
 - [ ] No
 
-If you already have code for this instrument, it is welcome as a merge request from 1.0 on, also when it is not finished.
-Until then, link it in this issue.
+If you already have code for this instrument, link it in this issue; a merge request for it makes sense from 1.0 on (`CONTRIBUTING.md`, "Your instrument").
 
 /label ~"device wanted"

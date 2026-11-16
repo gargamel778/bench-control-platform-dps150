@@ -258,4 +258,4 @@ For code, comments, docs, log lines, error texts and commit messages:
   `.gitlab/merge_request_templates/Default.md`. What the `Device` template
   asks for, and when a device counts as `verified`:
   [CONTRIBUTING.md](../../CONTRIBUTING.md#devices).
-- The four checks pass before it: [AGENTS.md](../../AGENTS.md#commands).
+- The four checks pass before it: [testing.md](testing.md#the-four-checks).

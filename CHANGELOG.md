@@ -3,6 +3,12 @@
 
 ### Guides for adding your own instrument
 
+- Each rule is stated once, at its home, and every other place links it or
+  names it in one line with the link: the README sums up each way in a
+  line or two, `testing.md` alone lists the guards, the two folder
+  `AGENTS.md` files hold one line per local rule, `testing.md` links the
+  hard rules on outputs, hardware tests and test isolation, and the
+  `Device` template points at `AGENTS.md` for the files of every way.
 - `CONTRIBUTING.md`, the merge request templates and the README point at
   the guides. `CONTRIBUTING.md` leads with adding your own instrument,
   lists the four checks with `--locked` as the pipeline runs them, keeps

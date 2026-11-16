@@ -12,32 +12,29 @@ values, clicks): [the UI rules](../../../docs/contributing/ui-rules.md). The
   (`SupplyInstrument`), `src/ui/console/meter/instrument.rs` (`MeterInstrument`). The instrument
   implements `Instrument` (`src/app/instrument.rs`) and holds its worker's handle, what the worker
   reported and the session state of its page ([the map](../../../AGENTS.md#map)).
-- Only the instrument sends to its worker. The scope's and the meter's handle is a private field:
-  their pages call the instrument (`reset_click` in `src/ui/console/meter/mod.rs` calls
-  `reset_totals`). The supply's handle is `pub(crate)`: the test bench sets it and tests in
-  `src/app/mod.rs` read it and send on it; its page sends each `SupplyAction` through
-  `SupplyInstrument::act`. Home: [the hard rules](../../../AGENTS.md#hard-rules).
+- Only the instrument sends to its worker: [the hard rules](../../../AGENTS.md#hard-rules). The
+  supply's handle is `pub(crate)` for the test bench and the tests in `src/app/mod.rs`; its page
+  sends each `SupplyAction` through `SupplyInstrument::act`.
 - A page draws from its instrument and the `Shell` each call lends (`src/app/instrument.rs`):
   [the hard rules](../../../AGENTS.md#hard-rules).
 
 ## Imports
 
-What each layer imports: [the architecture](../../../docs/architecture.md#what-each-layer-imports).
 The guards are in `src/guards.rs`; which of them stop at a file's test module:
 [A device's files](../../../docs/contributing/code-style.md#a-devices-files).
 
-- From `crate::devices` a page folder takes the list's own items (`DeviceEntry`, `Kind`, `find`
-  and the like) and its own device's `model`; its instrument (`instrument.rs` or `instrument/`)
-  also its device's `runtime` and `demo`. The supply page serves every supply and takes the list's
-  items only. Guard: `a_device_page_imports_only_its_own_device`.
-- Every other file of `src/ui`, the supply page among them, imports no device, only the list's
-  own items: `the_shared_interface_imports_no_device`. The test bench (`testing.rs`) may name any.
-- No file of `src/ui`, its tests included, imports `crate::protocol` or `crate::transport`:
-  `ui_imports_neither_protocol_nor_transport`. A page sends typed commands.
-- The console's own files (`mod.rs`, `tab_bar.rs`, `status_bar.rs`, `logs.rs`) and the supply page
-  with its instrument name no device, by id, name, maker or folder: `the_shell_names_no_device`,
-  `the_supply_page_and_the_supply_code_name_no_device`
-  ([what a new device gets](../../../docs/contributing/testing.md#what-a-new-device-gets-for-free)).
+- A page folder imports its own device only, the supply page none
+  (`a_device_page_imports_only_its_own_device`):
+  [what each layer imports](../../../docs/architecture.md#what-each-layer-imports).
+- Every other file of `src/ui` imports no device, the test bench aside
+  (`the_shared_interface_imports_no_device`):
+  [what each layer imports](../../../docs/architecture.md#what-each-layer-imports).
+- No file of `src/ui`, its tests included, imports `crate::protocol` or `crate::transport`
+  (`ui_imports_neither_protocol_nor_transport`):
+  [what each layer imports](../../../docs/architecture.md#what-each-layer-imports).
+- The console's own files and the supply page with its instrument name no device
+  (`the_shell_names_no_device`, `the_supply_page_and_the_supply_code_name_no_device`):
+  [what each layer imports](../../../docs/architecture.md#what-each-layer-imports).
 - The page folder of a new kind joins the two lists of page folders in `src/guards.rs`:
   [way 3 of the recipe](../../../docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own).
 

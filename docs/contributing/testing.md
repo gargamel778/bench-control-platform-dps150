@@ -61,10 +61,8 @@ The guards of `src/guards.rs`:
   `docs/devices/<id>.md` exists, and the table under its README link has
   the entry's maker, model, kind, status and transport.
 - `every_device_page_has_the_outline`: the page of a device that is not
-  `simulated` has the eight sections of `OUTLINE` (`src/guards.rs`), in
-  this order: Status, What was tested, Transport parameters, Protocol,
-  Quirks and timing, Limits, Not supported or not confirmed, Sources and
-  licenses.
+  `simulated` has the sections of `OUTLINE` (`src/guards.rs`) in order,
+  those of [the skeleton](adding-a-device.md#before-code-the-device-page).
 - `every_starter_device_has_its_readme_row`: each device of `STARTER`
   (`src/devices/mod.rs`) has its row in the README's table; a new device is
   not in `STARTER` and gets no row.
@@ -113,10 +111,9 @@ them:
   their own over the same benches.
 - `the_page_draws_its_regions_where_the_layout_puts_them` (the same file).
 - `only_the_switch_and_all_outputs_off_send_an_output_write`
-  (`src/app/mod.rs`): no demo variant or state, no event of its worker and
-  no other action or click sends `Write::Output`; the switch sends one
-  unless the supply is locked, and "All outputs off" skips a locked supply.
-  An `experimental` supply starts locked.
+  (`src/app/mod.rs`): in every demo variant and state, after every event of
+  its worker and on every action, locked or not, the supply keeps
+  [the hard rule on outputs](../../AGENTS.md#hard-rules).
 
 A profile also runs through `every_profile_runs_through_the_worker`
 (`src/kinds/supply/profile/mod.rs`): the supply worker against a
@@ -130,6 +127,27 @@ Every device of the list, of any kind, runs through
 (`src/ui/console/testing.rs`): alone, as `BCP_DEMO=1 BCP_DEVICES=<id>`
 starts it, it has one instrument, and its tab shows its name, a green dot
 and the values of its demo data.
+
+The last three guards above read every tracked doc, not only a device's
+page. The other guards check the docs and the guides:
+
+- `the_profile_reference_shows_the_hm310t_profile_as_it_is` and
+  `the_profile_reference_names_every_key_of_the_full_test_profile`:
+  `docs/profiles.md` holds `profiles/hanmatek-hm310t.toml` as the file is
+  and names every key of the full test profile.
+- `the_reuse_catalog_names_what_exists`: each item a row of
+  [the reuse catalog](reuse-catalog.md) names is defined in the file the
+  row gives, and its example still uses it.
+- `the_agent_guides_stay_short_and_link_every_guide`: `AGENTS.md` and
+  `docs/architecture.md` have at most 150 lines each, every `AGENTS.md`
+  under `src/` at most 60, and `AGENTS.md` links each guide of
+  `docs/contributing/`, `docs/profiles.md`, `docs/architecture.md` and each
+  `AGENTS.md` under `src/`.
+- `there_is_no_claude_md`: the tree has no CLAUDE.md, in any case, so that
+  the rules for agents stay in one file.
+- `the_agent_guides_show_no_normal_start_and_no_hardware_test`: in
+  `AGENTS.md`, the ones under `src/` and `docs/contributing/`, every start
+  of the app sets `BCP_DEMO` to a value, and no line runs a hardware test.
 
 ## Fakes
 
@@ -293,23 +311,23 @@ Examples: `a_click_on_output_sends_the_opposite_of_what_the_supply_reports`
 (`src/ui/console/testing.rs`) sends a meter event. `Stage`, in the same
 file, draws a single control or two in a 600 x 400 window.
 
-What a test never reaches:
+Tests reach neither the user's settings nor the save dialog
+([the hard rules](../../AGENTS.md#hard-rules)), nor a folder of another
+test. How a test keeps to that:
 
-- The user's settings. In test builds `settings_path()` and
-  `old_settings_path()` (`src/core/settings.rs`) lie in the system's
-  temporary folder, a folder per test process. A test that writes or
-  compares a settings file holds `settings_files()`, as
-  `the_bench_leaves_the_settings_file_alone` does.
-- The save dialog. A test sets `bench.app.save_file_answer` to
-  `Some(Some(path))`, or to `Some(None)` for Cancel, before the click, and
-  `Shell::pick_save_file` (`src/app/instrument.rs`) takes it, as in
+- A test that writes or compares a settings file holds `settings_files()`,
+  as `the_bench_leaves_the_settings_file_alone` does; `settings_path()` and
+  `old_settings_path()` (`src/core/settings.rs`) give the files of its test
+  process.
+- A test sets `bench.app.save_file_answer` to `Some(Some(path))`, or to
+  `Some(None)` for Cancel, before the click, and `Shell::pick_save_file`
+  (`src/app/instrument.rs`) takes it, as in
   `a_save_answer_stands_in_for_the_dialog_in_tests` (`src/app/mod.rs`).
   Without an answer the bench, which is in demo mode, saves nothing and
-  logs a line; a test outside demo mode panics instead of opening the
-  dialog.
-- A folder of another test. `TempDir::new(name)`
-  (`src/ui/console/testing.rs`) is an empty folder in the temporary
-  folder, named with the process id and a counter, and removed on drop.
+  logs a line.
+- A test that needs a folder takes `TempDir::new(name)`
+  (`src/ui/console/testing.rs`), an empty folder in the temporary folder,
+  named with the process id and a counter, and removed on drop.
 
 ## Demo states and captures
 
@@ -371,15 +389,9 @@ the four checks skip it. There are three: `hardware_round_trip`
 `fnb58_runtime_session` (`src/devices/fnb58/runtime.rs`), both "needs an
 FNB58 on USB".
 
-Such a test only reads, or puts back what it changes, and refuses to run
-while an output is on: `hardware_round_trip` asserts that the output is
-off ("turn the output off first") before it nudges the voltage setpoint,
-and sets it back afterwards. The rule is a hard rule of
-[AGENTS.md](../../AGENTS.md#hard-rules).
-
-A hardware test runs only at the instrument, by its owner or with them; an
-agent runs none. The commands, with what each needs:
-[the manual](../manual/README.md#hardware-tests).
+What such a test may change and who runs it are
+[hard rules](../../AGENTS.md#hard-rules). The commands, with what each
+needs: [the manual](../manual/README.md#hardware-tests).
 
 ## Worker tests must not flake
 
