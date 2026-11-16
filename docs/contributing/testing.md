@@ -1,0 +1,370 @@
+# Testing
+
+How the app is tested without an instrument: the checks, what a new device
+gets from the tests that exist, the fakes, the test bench, demo states and
+captures, and the few tests that need an instrument. Each rule names its
+example in the tree.
+
+Rules that live elsewhere:
+
+- the hard rules for tests (the app starts only in demo mode, hardware
+  tests, the settings and the save dialog in tests):
+  [AGENTS.md](../../AGENTS.md#hard-rules);
+- where a test sits, its name, and which guard scans read the tests:
+  [A device's files](code-style.md#a-devices-files) and
+  [Names](code-style.md#names) in the code style guide;
+- the demo variables and their values:
+  [the manual](../manual/README.md#demo-mode);
+- the commands of the hardware tests:
+  [the manual](../manual/README.md#hardware-tests);
+- which tests and captured bytes a device's status needs:
+  [CONTRIBUTING.md](../../CONTRIBUTING.md#devices).
+
+## The four checks
+
+The pipeline (`.gitlab-ci.yml`) runs four jobs, and each has to pass. Run
+them before every commit, in this form:
+
+```bash
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo deny check licenses
+```
+
+The pipeline builds in the image `rust:1.94.1` and installs `pkg-config`
+and `libudev-dev` for clippy and the tests. `cargo deny` is a tool of its
+own (`cargo install cargo-deny --locked`); the pipeline's is 0.20.2.
+`cargo test --locked` runs every test but the
+[hardware tests](#hardware-tests).
+
+One test, or a few: `cargo test --locked` and a part of the test's name.
+The name starts with its module path, so a folder's path runs every test in
+the folder:
+
+```bash
+cargo test --locked sim_psu_runs_end_to_end_through_the_worker
+cargo test --locked devices::sim_psu
+```
+
+## What a new device gets for free
+
+A device's entry in the list (`devices()` in `src/devices/mod.rs`) puts the
+device under these tests; none needs a line of test code. A failure names
+the device, or the file and the line to change.
+
+The guards of `src/guards.rs`:
+
+- `ids_are_unique_kebab_case_and_sorted`: the id is kebab case and no other
+  device has it.
+- `every_device_has_its_doc_page_with_a_head_that_agrees`: the page
+  `docs/devices/<id>.md` exists, and the table under its README link has
+  the entry's maker, model, kind, status and transport.
+- `every_device_page_has_the_outline`: the page of a device that is not
+  `simulated` has the eight sections, in their order.
+- `every_starter_device_has_its_readme_row`: each device of `STARTER`
+  (`src/devices/mod.rs`) has its row in the README's table; a new device is
+  not in `STARTER` and gets no row.
+- `the_shell_names_no_device`: the shell (`src/app/`, the console's own
+  files and `src/core/` but `src/core/settings.rs`) names no device's id,
+  name, maker or folder, in any case.
+- `no_device_folder_imports_another`,
+  `a_device_page_imports_only_its_own_device`,
+  `the_shared_interface_imports_no_device`,
+  `ui_imports_neither_protocol_nor_transport` and `no_worker_names_egui`:
+  the imports between the layers and the folders. A second scope or meter
+  in the list fails `a_device_page_imports_only_its_own_device` with a
+  message that asks for a page of its own.
+- `every_supply_entry_passes_the_contract_checks`: a supply's `SupplyInfo`
+  and its demo fit the page: at most `MAX_SLOTS` slots, only OVP, OCP and
+  OPP missing, each connection key once, `port` the key of the port alone,
+  and as many presets, protection values and device values in the demo as
+  the info has slots and rows.
+- `the_drivers_are_listed_in_id_order_and_named_by_id`: `DRIVERS` in
+  `src/devices/mod.rs` has one line per driver folder, in the order of the
+  ids, and a new folder is the id with `_` for `-`.
+- `every_doc_link_resolves`, `every_path_a_doc_names_exists` and
+  `no_tracked_text_cites_an_internal_plan`: the device page's links and its
+  paths in backticks lead to what exists, and no line cites a planning
+  document.
+
+Every supply of the list, with the three test profiles, runs through the
+tests that loop over `supply_ids()` (`src/ui/console/testing.rs`), among
+them:
+
+- `the_whole_page_fits_in_every_state_at_every_size`
+  (`src/ui/console/supply/mod.rs`): the page at every size of `SIZES` and
+  every scale of `SCALES` (`supply_benches`), in ten sets of supply states
+  and in the mixed demo: each region where the layout puts it, each control
+  inside its region and over no other, no text cut. The region files of
+  `src/ui/console/supply/` run fit tests of their own over the same
+  benches.
+- `the_page_draws_its_regions_where_the_layout_puts_them` (the same file).
+- `the_supply_page_and_the_supply_code_name_no_device` (the same file): the
+  supply page, `src/kinds/` and `src/app/instrument.rs` name no device of
+  the list, a new one included.
+- `only_the_switch_and_all_outputs_off_send_an_output_write`
+  (`src/app/mod.rs`): no demo variant or state, no event of its worker and
+  no other action or click sends `Write::Output`; the switch sends one
+  unless the supply is locked, and "All outputs off" skips a locked supply.
+  An `experimental` supply starts locked.
+
+A profile also runs through `every_profile_runs_through_the_worker`
+(`src/kinds/supply/profile/mod.rs`): the supply worker against a
+`FakeModbusDevice` that holds the profile's demo registers; the first read
+must give the profile's demo data, and each write its notice, the data read
+back and the registers written, in order. The build checks the profile
+before that (`build.rs`).
+
+Every device of the list, of any kind, runs through
+`every_device_has_an_instrument_with_its_tab_and_demo_data`
+(`src/ui/console/testing.rs`): alone, as `BCP_DEMO=1 BCP_DEVICES=<id>`
+starts it, it has one instrument, and its tab shows its name, a green dot
+and the values of its demo data.
+
+## Fakes
+
+What stands in for an instrument, a port or a worker in the tests. All are
+built in test builds only.
+
+| Fake | File | Stands in for | Serves |
+|---|---|---|---|
+| `FakeTransport` | `src/protocol/modbus.rs` | any `Transport` (`src/transport/serial.rs`), not only Modbus: each `send_and_receive` gets the next reply queued with `with_responses`, an empty reply once they run out; the requests are kept in `requests` | the Modbus client's tests in its file |
+| `FakeModbusDevice` | `src/protocol/modbus.rs` | a Modbus RTU slave over a register map, as a `Transport`: it answers reads of holding registers and single-register writes to its address, keeps what is written, reads a register it does not hold as 0, answers a read of a register of `refusing` with exception 0x02 and logs every request in `log`; any other request times out | the profile engine's tests (`src/kinds/supply/profile/engine.rs`), `every_profile_runs_through_the_worker`, the HM310T's pins (`src/devices/hm310t_profile.rs`) |
+| `FakePort` in `fake` | `src/devices/fnirsi/mod.rs` | the IPS3608's serial port, as `Read + Write`: it serves queued bytes, reports a timeout once they run out and keeps every byte written (`Written`); `fake_device` builds the driver on it | the IPS3608's tests |
+| `FakePort` | `src/devices/fnb58/driver.rs`, in its tests | the FNB58's USB HID port, as `ReportPort` (`src/transport/hid.rs`): it serves queued reports and keeps the command byte of each report written | the FNB58 driver's tests |
+| `ScriptedPort` | `src/devices/fnb58/runtime.rs`, in its tests | a meter as the meter worker sees it, as `ReportPort`: data reports after the first write, then silence or a read error, and commands it queues for the worker when something happens | the meter worker's tests |
+| `FakeScope` | `src/devices/rigol/fake.rs` | a DHO924S on a local TCP port: it takes every connection, logs each line and answers with a function (`demo_answer`: the values of the demo snapshot) | the scope worker's tests in `src/devices/rigol/runtime.rs` |
+| `WorkerHandle::probe()` | `src/core/worker.rs` | a worker: no thread; the test reads the commands sent through the handle and delivers events as the worker would | `Bench`, for every active device |
+
+The fakes of a device folder serve that folder's tests alone: the guard
+scans read the tests too
+([A device's files](code-style.md#a-devices-files)). A new driver writes a
+fake of its own port in its own folder, as `fake` in
+`src/devices/fnirsi/mod.rs`. The scope's driver `Dho900` is tested against
+an inline `TcpListener` in `src/devices/rigol/driver.rs`; `FakeScope`
+serves the scope worker's tests.
+
+A command the instrument does not answer cannot go through
+`send_and_receive`: `SerialTransport` (`src/transport/serial.rs`) returns
+`SerialError::Timeout` when no byte comes before the timeout, while
+`FakeTransport` returns an empty reply. A driver that sends such a command
+through `send_and_receive` passes its test through `FakeTransport` and
+fails at the instrument. The IPS3608's writes get no reply:
+`FnirsiIps3608::connect` opens its port with `open_port`, the driver writes
+over `Read + Write` without waiting for an answer (`write` in
+`src/devices/fnirsi/driver.rs`) and reads the state back afterwards, and
+its tests queue no reply for a write. A missing reply in a test through
+`FakeTransport` is a queued `Err(SerialError::Timeout { .. })`, as in
+`propagates_transport_timeout` (`src/protocol/modbus.rs`).
+
+## A supply driver through the worker
+
+A supply driver's tests in `driver.rs` call its methods, on a fake port
+where the driver has a port. One more test runs the whole supply through the one supply worker, as the app
+does: `sim_psu_runs_end_to_end_through_the_worker` in
+`src/devices/sim_psu/mod.rs`, which a new driver copies into its own
+`mod.rs`. The worker and its test helpers are in
+`src/kinds/supply/worker.rs` (the helpers in test builds only):
+
+- `SupplyHandle::spawn(name, info, connect, wake)` starts the worker; a
+  test passes the entry's name, its `SupplyInfo`, a `Connector` and
+  `Arc::new(|| {})` as `wake`.
+- `next_event(&handle)`: the next event; panics after 5 s without one.
+- `until_data(&handle)`: the events up to the next `DataUpdated`, that one
+  included; after a Connect, `Connecting`, `Connected` and the data.
+- `written(&handle)`: the notice of the next write and the data read back
+  after it; a poll's data before the notice is skipped.
+
+```rust
+let entry = ENTRY;
+let Some(supply) = entry.kind.supply() else {
+    panic!("{} is no supply", entry.id);
+};
+let info = supply.info;
+let handle = SupplyHandle::spawn(entry.name, info, supply.connector(), Arc::new(|| {}));
+handle.send(SupplyCommand::Connect(info.defaults()));
+let connected = until_data(&handle); // Connecting, Connected, DataUpdated
+handle.send(SupplyCommand::Write(Write::Set(SupplyField::Voltage, 12.0)));
+let (notice, data) = written(&handle);
+assert_eq!(notice, "Voltage setpoint applied: 12.00 V");
+assert_eq!(data.value(SupplyField::Voltage), 12.0);
+```
+
+The test sends each kind of write once and checks its notice and the data
+read back; a write the supply refuses comes back as a notice with nothing
+read back ("The Sim PSU has no buzzer"). The Sim PSU has no port, so the
+`connector()` of its entry serves. A driver with a port hands the worker a
+driver on its fake port instead, once: the `Connector` of
+`the_ips3608_sends_the_pinned_frames_through_the_worker`
+(`src/devices/fnirsi/supply.rs`) takes the driver out of a
+`Mutex<Option<_>>` and does what `connect` does after opening the port;
+after `drop(handle)` the test compares the bytes written with its pinned
+frames.
+
+## Bytes from a document or from the instrument
+
+A driver's tests pin its bytes: what it sends for each command and what it
+makes of each reply. The bytes come from one of two places, and the end of
+the test's name says which ([Names](code-style.md#names)):
+
+- `_captured_from_<model>`: bytes read from the instrument, as in
+  `accepts_info_report_captured_from_fnb58` (`src/protocol/fnb58.rs`) and
+  `decodes_dump_captured_from_ips3608` (`src/devices/fnirsi/model.rs`).
+- `_as_<source>_documents`: bytes written from a protocol document, which
+  `<source>` names (`the_manual`, for example); no test in the tree has
+  this form yet.
+
+A driver written without the instrument has tests of the second kind only,
+and its status is `experimental`. A `verified` driver has a test of the
+first kind, from bytes its owner captured. Which a status needs, and what
+else: [CONTRIBUTING.md](../../CONTRIBUTING.md#devices).
+
+## The test bench
+
+`Bench` (`src/ui/console/testing.rs`, test builds) runs the whole app
+without a window: demo mode, one page, the demo states asked for, and for
+every active device a probe (`WorkerHandle::probe()`) in place of its
+handle, so the test reads what the app sends and delivers what a worker
+would send. Every frame runs `BenchControlApp::update`. A bench opens with:
+
+- `Bench::supply(id, size, states)`: the starter devices and the supply
+  `id`, of the list or a test profile, on its page; a locked supply starts
+  unlocked unless `states` hold `DemoState::SupplyLocked`.
+- `Bench::with_devices(ids, tab, size, states)`: exactly the devices
+  `ids`, as `BCP_DEVICES` gives them; each supply locked or not as the app
+  makes it.
+- `Bench::with_extra(&TEST_PSU, size, states)`: the starter devices and a
+  made-up supply outside the list (`TEST_PSU`, `TEST_BARE`), on its page.
+- `Bench::scope(size, states)` and `Bench::meter(size, states)`.
+  `supply`, `with_extra`, `scope` and `meter` each have a form with a
+  display scale (`Bench::supply_at`).
+
+Then:
+
+- `bench.click("supply.output")` clicks the control that was drawn with
+  that name (`controls::id`) in the last frame; `click_part`,
+  `click_item`, `pick`, `type_into`, `key` and `hold` do the rest (the
+  `Driver` trait).
+- `bench.sent_to(id)` gives the commands sent to the supply `id` since the
+  last call, as text: `["SetOutput(false)"]`. `sent()` gives the scope's,
+  `meter_sent()` the meter's.
+- `bench.deliver(id, event)` hands a `SupplyEvent` to the app as the
+  supply's worker would (also `deliver_connection` and `deliver_data`);
+  the scope's and the meter's events go into `bench.scope_events` and
+  `bench.meter_events`.
+- `bench.inst(id)`, `bench.scope_inst()` and `bench.meter_inst()` give the
+  instrument to read; `with_supply`, `with_scope` and `with_meter` call a
+  closure with the instrument and the shell, as a frame does.
+
+Examples: `a_click_on_output_sends_the_opposite_of_what_the_supply_reports`
+(`src/ui/console/supply/readouts.rs`) clicks and reads `sent_to`;
+`a_detected_port_fills_an_empty_one_and_marks_the_settings`
+(`src/ui/console/supply/instrument.rs`) delivers events;
+`the_meter_bench_opens_on_its_page_and_reads_what_goes_out`
+(`src/ui/console/testing.rs`) sends a meter event. `Stage`, in the same
+file, draws a single control or two in a 600 x 400 window.
+
+What a test never reaches:
+
+- The user's settings. In test builds `settings_path()` and
+  `old_settings_path()` (`src/core/settings.rs`) lie in the system's
+  temporary folder, a folder per test process. A test that writes or
+  compares a settings file holds `settings_files()`, as
+  `the_bench_leaves_the_settings_file_alone` does.
+- The save dialog. A test sets `bench.app.save_file_answer` to
+  `Some(Some(path))`, or to `Some(None)` for Cancel, before the click, and
+  `Shell::pick_save_file` (`src/app/instrument.rs`) takes it, as in
+  `a_save_answer_stands_in_for_the_dialog_in_tests` (`src/app/mod.rs`).
+  Without an answer the bench, which is in demo mode, saves nothing and
+  logs a line; a test outside demo mode panics instead of opening the
+  dialog.
+- A folder of another test. `TempDir::new(name)`
+  (`src/ui/console/testing.rs`) is an empty folder in the temporary
+  folder, named with the process id and a counter, and removed on drop.
+
+## Demo states and captures
+
+Demo mode fills every active device with its demo data and reaches no
+instrument; the variables and the states each takes are in
+[the manual](../manual/README.md#demo-mode). In the code, `DemoState::ALL`
+(`src/app/capture.rs`) lists each `BCP_STATE` token with its state, and a
+state goes to every active device of its kind: `supply-wide` to every
+supply. A new kind of instrument adds its states there.
+
+A new supply needs no state of its own: the states show what its `demo.rs`
+gives (`SupplyDemo` in `src/kinds/supply/demo.rs`). No state shows its
+`data` and `history`, `supply-wide` its `wide` (every value at its limit),
+`supply-trip` its `trip`, and `BCP_DEMO=mixed` its `mixed`. Capture its
+page in these four, the wide one at the smallest window:
+
+```bash
+mkdir -p target/captures
+BCP_DEMO=1 BCP_DEVICES=sim-psu BCP_TAB=sim-psu BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/sim-psu.png cargo run
+BCP_DEMO=1 BCP_DEVICES=sim-psu BCP_TAB=sim-psu BCP_STATE=supply-wide BCP_WINDOW=1200x740 BCP_CAPTURE=target/captures/sim-psu-wide.png cargo run
+BCP_DEMO=1 BCP_DEVICES=sim-psu BCP_TAB=sim-psu BCP_STATE=supply-trip BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/sim-psu-trip.png cargo run
+BCP_DEMO=mixed BCP_DEVICES=sim-psu BCP_TAB=sim-psu BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/sim-psu-mixed.png cargo run
+```
+
+- The capture cannot create its folder: without the `mkdir` the app prints
+  `BCP_CAPTURE: cannot write ...` and exits with 1. It saves the window
+  1.5 s after the start (`CAPTURE_AFTER_SECS` in `src/app/capture.rs`) and
+  quits.
+- The PNG has the pixels of the display the window opens on:
+  `BCP_WINDOW=1440x900` gives 1440 x 900 pixels at scale 1 and 2880 x 1800
+  at scale 2. Check with `file target/captures/sim-psu.png` before
+  comparing two captures. Any size other than `BCP_WINDOW` times the
+  display's scale means the window did not open as asked: make the capture
+  again.
+- Look at each PNG (an agent reads it as an image) before saying a page is
+  right. The fit tests find a control outside its region, two controls
+  over each other and a cut text; they do not find a wrong value, a wrong
+  unit or a page that looks wrong.
+- `scripts/screenshots.sh` remakes the README's four images in
+  `docs/images/`, which show the starter devices; run it only when one of
+  them changes. It needs an active display with scale 1 and at least
+  1440 x 900 points; `scripts/screenshots.sh --verify docs/images` only
+  checks their pixel sizes.
+
+## Hardware tests
+
+A test that needs an instrument is `#[ignore = "<what it needs>"]`, so that
+the four checks skip it. There are three: `hardware_round_trip`
+(`src/devices/fnirsi/driver.rs`, "needs an IPS3608 on FNIRSI_PORT"),
+`fnb58_hardware_stream` (`src/devices/fnb58/driver.rs`) and
+`fnb58_runtime_session` (`src/devices/fnb58/runtime.rs`), both "needs an
+FNB58 on USB".
+
+Such a test only reads, or puts back what it changes, and refuses to run
+while an output is on: `hardware_round_trip` asserts that the output is
+off ("turn the output off first") before it nudges the voltage setpoint,
+and sets it back afterwards. The rule is a hard rule of
+[AGENTS.md](../../AGENTS.md#hard-rules).
+
+A hardware test runs only at the instrument, by its owner or with them; an
+agent runs none. The commands, with what each needs:
+[the manual](../manual/README.md#hardware-tests).
+
+## Worker tests must not flake
+
+A test that runs a real worker thread waits for the worker's events, never
+for a time: it blocks on the next event with a bound that only ends a
+failed run (`next_event` waits 5 s, `EVENT_WAIT` in the tests of
+`src/devices/rigol/runtime.rs` 10 s) and never sleeps and then looks. Where
+time is what the test checks, its bound has room:
+`a_connected_scope_worker_reads_a_snapshot_every_second` takes 0.9 s to
+5 s between two reads. A fake may sleep to stand for a silent instrument
+(`ScriptedPort`); the test still waits for events.
+
+Before its commit, a new test that runs a worker passes 20 times in a row
+and 3 times while the whole suite runs beside it, as the pins of
+`src/devices/rigol/runtime.rs` did. Run the test binary itself, so that no
+cargo lock keeps the runs apart:
+
+```bash
+BIN=$(cargo test --locked --no-run 2>&1 | sed -n 's/.*Executable unittests src\/main.rs (\(.*\))/\1/p')
+for i in $(seq 20); do "$BIN" -q sim_psu_runs_end_to_end_through_the_worker || { echo "failed in run $i"; break; }; done
+for i in 1 2 3; do "$BIN" -q >/dev/null 2>&1 & "$BIN" -q sim_psu_runs_end_to_end_through_the_worker; wait; done
+```
+
+A failure there is fixed in how the test waits, never in what it expects.

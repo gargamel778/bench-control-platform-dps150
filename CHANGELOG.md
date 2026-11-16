@@ -3,6 +3,13 @@
 
 ### Guides for adding your own instrument
 
+- A testing guide, `docs/contributing/testing.md`, says how the app is
+  tested without an instrument: the four checks and how to run one test,
+  the tests a new device runs through without a line of its own, the fakes
+  and what each stands in for, a supply driver's test through the worker,
+  where a test's bytes come from, the test bench, the demo states and
+  captures a new supply needs, the hardware tests, and how a test that runs
+  a worker is kept from failing at random.
 - A code style guide, `docs/contributing/code-style.md`, holds what
   `cargo fmt` and clippy do not check, each rule with its example in the
   code: the files of a device's folder and what goes in each, names (ids,
