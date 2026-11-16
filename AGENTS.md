@@ -48,15 +48,36 @@ the kinds, what each layer imports and the threads: [docs/architecture.md](docs/
 
 ## Hard rules
 
-- The UI thread never talks to an instrument: all instrument I/O runs on the instrument's worker thread (`runtime.rs`; a supply's: `src/kinds/supply/worker.rs`); its instrument sends it commands over a channel and drains its events every frame with `try_recv`. The UI thread does local file work (it copies, loads and saves `settings.toml`, writes a fetched screenshot on "Save PNG" and, in demo mode, the `BCP_CAPTURE` PNG) and blocks in the native save dialog (`pick_save_file`); add no other blocking call to it.
-- Protocol details (frames, registers, SCPI commands) stay in `src/protocol/`, `src/devices/`, `profiles/` and the profile engine in `src/kinds/supply/profile/`. `src/app/`, `src/ui/` and `src/core/` import nothing from `crate::protocol`: they send typed commands (`RigolCommand`, `SupplyCommand`, `Fnb58Command`), and the SCPI console sends the text the user typed.
-- Pages draw from their instrument, which `drain` fills from its worker's events, and write its fields directly (settings, inputs, view flags). Only an instrument sends to its worker; the scope's and the meter's handle is private: their pages call the instrument.
-- Pages take colours and fonts from `theme.rs` only, controls from `controls.rs` and `widgets.rs`, and their regions and breakpoints from their `layout.rs`: [the UI rules](docs/contributing/ui-rules.md).
-- Demo mode never reaches a device, neither reads nor writes the settings, opens no file dialog: `BenchControlApp::new` gives every instrument an idle handle (`WorkerHandle::idle()`, no thread).
-- Nothing switches an output without a user action. `Write::Output` is sent only by a click on a supply's output switch and by "All outputs off"; a memory recall sets voltage and current only. No write leaves the app for a supply in readings only; "All outputs off" skips it and names it.
-- Hardware tests are `#[ignore]` (three today) and only read or restore what they change: the IPS3608 test refuses to run with the output on and restores the voltage it nudges; the two FNB58 tests only read from the meter. Never run `--ignored` without the instrument and its owner; the commands are in [the manual](docs/manual/README.md#hardware-tests).
-- Tests reach neither the real settings nor the save dialog: test builds keep `settings.toml` in the temporary directory; a test answers the dialog with `save_file_answer`, else opening it panics.
-- Start the app only in demo mode, also with `BCP_DEVICES`. A normal start loads the user's `settings.toml`, saves it when a setting changes, and starts the workers of the active devices.
+- The UI thread never talks to an instrument: all instrument I/O runs on the instrument's worker
+  thread (`runtime.rs`; a supply's: `src/kinds/supply/worker.rs`); its instrument sends it
+  commands over a channel and drains its events every frame with `try_recv`. The UI thread does
+  local file work (it copies, loads and saves `settings.toml`, writes a fetched screenshot on
+  "Save PNG" and, in demo mode, the `BCP_CAPTURE` PNG) and blocks in the native save dialog
+  (`pick_save_file`); add no other blocking call to it.
+- Protocol details (frames, registers, SCPI commands) stay in `src/protocol/`, `src/devices/`,
+  `profiles/` and the profile engine in `src/kinds/supply/profile/`. `src/app/`, `src/ui/` and
+  `src/core/` import nothing from `crate::protocol`: they send typed commands (`RigolCommand`,
+  `SupplyCommand`, `Fnb58Command`), and the SCPI console sends the text the user typed.
+- Pages draw from their instrument, which `drain` fills from its worker's events, and write its
+  fields directly (settings, inputs, view flags). Only an instrument sends to its worker; the
+  scope's and the meter's handle is private: their pages call the instrument.
+- The UI takes colours and fonts from `theme.rs`, new controls from `controls.rs` and
+  `widgets.rs`, and each page its regions and breakpoints from its `layout.rs`; the exceptions and
+  the rest: [the UI rules](docs/contributing/ui-rules.md).
+- Demo mode never reaches a device, neither reads nor writes the settings, opens no file dialog:
+  `BenchControlApp::new` gives every instrument an idle handle (`WorkerHandle::idle()`, no thread).
+- Nothing switches an output without a user action. `Write::Output` is sent only by a click on a
+  supply's output switch and by "All outputs off"; a memory recall sets voltage and current only.
+  No write leaves the app for a supply in readings only; "All outputs off" skips it and names it.
+- Hardware tests are `#[ignore]` (three today) and only read or restore what they change: the
+  IPS3608 test refuses to run with the output on and restores the voltage it nudges; the two FNB58
+  tests only read from the meter. Never run `--ignored` or `--include-ignored` without the
+  instrument and its owner; the commands are in [the manual](docs/manual/README.md#hardware-tests).
+- Tests reach neither the real settings nor the save dialog: test builds keep `settings.toml` in
+  the temporary directory; a test answers the dialog with `save_file_answer`, else opening it
+  panics.
+- Start the app only in demo mode, also with `BCP_DEVICES`. A normal start loads the user's
+  `settings.toml`, saves it when a setting changes, and starts the workers of the active devices.
 
 ## You want to add a device
 
@@ -92,8 +113,9 @@ line of its own: [testing.md](docs/contributing/testing.md#what-a-new-device-get
 ## What an agent cannot do
 
 An agent cannot confirm that a device works. The person with the instrument does, in the merge
-request, with the `Device` template (`.gitlab/merge_request_templates/Device.md`); what it asks for,
-and the status without it: [CONTRIBUTING.md](CONTRIBUTING.md#devices).
+request, with everything the template
+[.gitlab/merge_request_templates/Device.md](.gitlab/merge_request_templates/Device.md) asks for;
+without it the device stays `experimental` ([CONTRIBUTING.md](CONTRIBUTING.md#devices)).
 
 ## Guides
 

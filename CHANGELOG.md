@@ -5,7 +5,7 @@
 
 - `AGENTS.md` is the short start for agents, at most 150 lines: what the
   project is, led by adding your own instrument; the commands; a map of
-  one line per folder; the hard rules, one line each, the one on colours,
+  one line per folder; the hard rules, one bullet each, the one on colours,
   fonts, controls and regions linking the UI rules, which now hold the
   egui widgets that remain and the one colour literal; the files each of
   the three ways adds or changes, with the recipe's steps linked; the
@@ -19,8 +19,10 @@
   loads and saves your settings. New tests keep `AGENTS.md` and the
   architecture at most 150 lines and each `AGENTS.md` under `src/` at most
   60, check that `AGENTS.md` links every guide, fail on a CLAUDE.md
-  anywhere in the checkout, and fail on a `cargo run` without `BCP_DEMO=`
-  or a hardware test command in the guides an agent follows.
+  anywhere in the checkout (`.gitignore` now keeps out the pipeline's
+  `.cargo-home`, which holds the sources of the dependencies), and fail on
+  a `cargo run` without a value for `BCP_DEMO=` or a `cargo test` with
+  `--ignored` or `--include-ignored` in the guides an agent follows.
 - A recipe for adding a device, `docs/contributing/adding-a-device.md`,
   holds the steps of each way, each with its file, what to copy and reuse
   and the check that proves it: which way a device takes; its page in

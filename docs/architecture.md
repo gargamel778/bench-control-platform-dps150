@@ -39,7 +39,7 @@ What each layer knows, above its test modules (no file of `devices`, `kinds` or 
 | Layer | Knows | Never knows |
 |---|---|---|
 | `transport` | bytes over TCP, serial and HID | any protocol or device |
-| `protocol` | wire formats: SCPI, Modbus RTU, the IPS3608's frames, the FNB58's reports | what a register holds; any device or kind |
+| `protocol` | wire formats: SCPI, Modbus RTU, the IPS3608's frames, the FNB58's reports | what a register holds; nothing of `devices` or `kinds` |
 | the supply kind (`src/kinds/supply/`: the contract, the worker, the profile engine) | the supply contract; `protocol` and `transport` for the profile engine and the worker's port scan | egui; any single device |
 | a device's folder | its commands, registers, scaling, quirks and timing; a supply's folder also the supply contract, the scope's and the meter's their own worker (`runtime.rs`) | egui; another device; a supply's folder the supply worker, but in its tests |
 | `profiles/` | one supply as data | code |
@@ -49,15 +49,15 @@ What each layer knows, above its test modules (no file of `devices`, `kinds` or 
 ## Kinds
 
 A kind is the sort of instrument a page serves: a variant of `Kind` in `src/devices/mod.rs`
-(`Scope`, `Supply`, `Meter`, each with its `label`, the Kind cell of a device page's head, and its
-`role`, the word in its tab), the instrument that `instrument_for` in `src/app/mod.rs` builds for
-it, and its page folder in `src/ui/console/`, which holds the page with the instrument next to it.
-The scope's and the meter's pages are built from their device's types and serve that one device.
-The supply kind serves every supply with one contract, one worker and one page, in three ways:
+(`Scope`, `Supply`, `Meter`, with its `label`, the Kind cell of a device page's head, and its
+`role`, the word in its tab), the instrument `instrument_for` (`src/app/mod.rs`) builds for it, and
+its page folder in `src/ui/console/` with the page and, next to it, the instrument. The scope's and
+the meter's pages are built from their device's types and serve that one device. One contract, one
+worker and one page serve every supply. A supply takes way 1 or 2; any other instrument takes way 3:
 
 - a profile, `profiles/<id>.toml`, that the profile engine runs: [way 1](contributing/adding-a-device.md#way-1-a-profile);
 - a driver, a folder of its own in `src/devices/` behind `SupplyDriver`: [way 2](contributing/adding-a-device.md#way-2-a-driver);
-- an instrument of its own where the contract cannot carry it, as a second scope or meter and every new kind: [way 3](contributing/adding-a-device.md#way-3-an-instrument-of-its-own), whose steps are the central places a new kind touches and whose files are in [AGENTS.md](../AGENTS.md#you-want-to-add-a-device).
+- an instrument of its own, a new kind or a second scope or meter: [way 3](contributing/adding-a-device.md#way-3-an-instrument-of-its-own), whose steps are the central places a new kind touches and whose files are in [AGENTS.md](../AGENTS.md#you-want-to-add-a-device).
 
 ## Threads
 

@@ -1,13 +1,13 @@
-//! Test only: the guard rails of the device list. What a contributor must not get wrong when
-//! adding a device fails here instead of waiting for a review: the ids, the drivers' order and
-//! folder names, the doc pages with their heads and their outline, the README rows, the profile
-//! reference, the names the shell may not mention, the imports between the layers and of each
-//! device page, egui below the interface, the contract checks of every supply, the lines that
-//! cite an internal plan, the links and paths the docs name, the pieces the reuse catalog names,
-//! the length and the links of the guides an agent reads first, no second file of rules for
-//! agents, and no normal start or hardware test in the guides an agent follows. Each scan asserts
-//! that what it looks for is not empty, so that a broken source of names or paths cannot let it
-//! pass.
+//! Test only: the guards. What a contributor or their agent must not get wrong fails here instead
+//! of waiting for a review. The device list: the ids, the drivers' order and folder names, the doc
+//! pages with their heads and their outline, the README rows, the profile reference, the contract
+//! checks of every supply. The layers and their imports: the names the shell may not mention, the
+//! imports between the layers and of each device page, egui below the interface. The docs: the
+//! lines that cite an internal plan, the links and paths the docs name, the pieces the reuse
+//! catalog names. The guides for agents: the length and the links of those an agent reads first,
+//! no second file of rules for agents, and no normal start or hardware test in those an agent
+//! follows. Each scan asserts that what it looks for is not empty, so that a broken source of
+//! names or paths cannot let it pass.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -2339,6 +2339,23 @@ fn there_is_no_claude_md() {
     let skipped = |relative: &Path| {
         relative == Path::new(".git") || ignored.iter().any(|path| relative.starts_with(path))
     };
+    // The pipeline keeps its cargo home in the checkout, with the sources of every dependency, and
+    // a crate may ship a file of that name: `.gitignore` keeps it out of git and of this walk.
+    let pipeline = read(".gitlab-ci.yml");
+    let homes = pipeline
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("CARGO_HOME:"))
+        .filter_map(|home| home.trim().strip_prefix("$CI_PROJECT_DIR/"));
+    for home in homes {
+        let home = Path::new(home.trim_end_matches('/'));
+        assert!(
+            skipped(home),
+            ".gitlab-ci.yml keeps CARGO_HOME in the checkout at {}, which .gitignore does not \
+             name: add `/{}/` to .gitignore",
+            home.display(),
+            home.display()
+        );
+    }
     let mut folders = vec![PathBuf::new()];
     let mut files = 0;
     let mut wrong = Vec::new();
@@ -2376,13 +2393,25 @@ fn there_is_no_claude_md() {
     );
 }
 
-/// Whether `line` starts the app in demo mode where it runs `cargo run`: it holds `BCP_DEMO=`
-/// with a value (an empty one counts as unset).
+/// Whether `line` starts the app in demo mode where it runs `cargo run`: it sets `BCP_DEMO=` to a
+/// value that is not blank, in quotes or not. `DevOptions::parse` counts a blank value as unset,
+/// so `BCP_DEMO=` and `BCP_DEMO=""` start a normal run.
 fn starts_in_demo_mode(line: &str) -> bool {
     line.match_indices("BCP_DEMO=").any(|(at, mark)| {
-        let value = line[at + mark.len()..].chars().next();
-        value.is_some_and(|c| !c.is_whitespace())
+        let rest = &line[at + mark.len()..];
+        let value = match rest.chars().next() {
+            Some(quote @ ('"' | '\'')) => rest[1..].split(quote).next(),
+            _ => rest.split(|c: char| c.is_whitespace() || c == '`').next(),
+        };
+        value.is_some_and(|value| !value.trim().is_empty())
     })
+}
+
+/// Whether `line` runs the hardware tests: `cargo test` with `--ignored`, or with
+/// `--include-ignored`, which runs them with all the others.
+fn runs_hardware_tests(line: &str) -> bool {
+    let flags = ["--ignored", "--include-ignored"];
+    line.contains("cargo test") && flags.iter().any(|flag| line.contains(flag))
 }
 
 #[test]
@@ -2412,7 +2441,7 @@ fn the_agent_guides_show_no_normal_start_and_no_hardware_test() {
                     ));
                 }
             }
-            if line.contains("cargo test") && line.contains("--ignored") {
+            if runs_hardware_tests(line) {
                 wrong.push(format!("{at}: a hardware test: {}", line.trim()));
             }
         }
@@ -2440,8 +2469,28 @@ fn a_demo_start_has_a_value_for_bcp_demo() {
     for line in [
         "cargo run",
         "BCP_DEMO= cargo run",
+        "BCP_DEMO=\"\" cargo run",
+        "BCP_DEMO=' ' cargo run",
+        "`BCP_DEMO=` and then cargo run",
         "BCP_DEVICES=sim-psu cargo run   # not BCP_DEMO=",
     ] {
         assert!(!starts_in_demo_mode(line), "{line}");
+    }
+    assert!(starts_in_demo_mode("BCP_DEMO=\"mixed\" cargo run"));
+}
+
+#[test]
+fn a_hardware_test_runs_with_either_flag() {
+    for line in [
+        "cargo test fnb58_ -- --ignored --test-threads=1",
+        "cargo test --locked -- --include-ignored",
+    ] {
+        assert!(runs_hardware_tests(line), "{line}");
+    }
+    for line in [
+        "cargo test --locked",
+        "Never run `--ignored` or `--include-ignored` without the instrument",
+    ] {
+        assert!(!runs_hardware_tests(line), "{line}");
     }
 }
