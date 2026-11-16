@@ -3,33 +3,33 @@
 
 ### Guides for adding your own instrument
 
-- A recipe, `docs/contributing/adding-a-device.md`, takes each way (a
-  profile, a driver, an instrument of its own) from the device's page to
-  the checks, and settles what the sources leave open.
+- A recipe, `docs/contributing/adding-a-device.md`, takes each of the three
+  ways from the device's page to the checks, and settles what the sources
+  leave open.
 - `docs/contributing/code-style.md` holds what neither `cargo fmt` nor
   clippy checks.
-- `docs/contributing/testing.md` says how the app is tested without an
-  instrument.
+- `docs/contributing/testing.md` says how to test without an instrument.
 - `docs/contributing/reuse-catalog.md` lists what to reuse, and what the
   tree lacks.
 - `docs/contributing/ui-rules.md` says how a page looks and behaves.
-- `src/devices/AGENTS.md` and `src/ui/console/AGENTS.md` hold the local
-  rules of the device and page code.
-- `AGENTS.md` is the agents' short start, with the files each way touches;
-  `docs/architecture.md` explains the kinds.
+- The folder guides `src/devices/AGENTS.md` and `src/ui/console/AGENTS.md`
+  hold the device and page code's local rules.
+- `AGENTS.md` is the agents' short start, with the files each way touches.
 - New tests check the docs' links and paths, each real device page's eight
-  sections, the drivers' order and folder names, the reuse catalog and the
-  agent guides' length and links; they refuse a normal start or a hardware
-  test in the agent guides, an internal plan number and a CLAUDE.md.
+  sections, the drivers' order and folder names, the reuse catalog, the
+  length of `AGENTS.md`, the folder guides and the architecture, and that
+  `AGENTS.md` links every guide. They refuse an internal plan number, a
+  CLAUDE.md, and a normal start or a hardware test in `AGENTS.md`, the
+  folder guides and `docs/contributing/`.
 - `CONTRIBUTING.md` asks a test from captured bytes of a `verified` driver
-  only; an `experimental` driver written without the instrument tests its
+  only; an `experimental` one written without the instrument tests its
   protocol document's bytes. It and the merge request templates write the
-  checks with `--locked`, as the pipeline runs them; it and the `Device`
-  template ask for a device page's eight sections. The `AGENTS.md` section
-  on adding a supply is now "You want to add a device". `docs/profiles.md`
-  says the debug log's start loads and saves your settings. `.gitignore`
-  keeps out the pipeline's cargo home; `docs/platforms.md` dates its
-  results.
+  checks with `--locked`. The `Device` template also has a supply try
+  unlocking control and, where it has them, presets, the buzzer and a trip;
+  other kinds list their own operations. The `AGENTS.md` section on adding
+  a supply is now "You want to add a device". `docs/profiles.md` says the
+  debug log's start loads and saves your settings, and `docs/platforms.md`
+  gives both results a version and a date.
 
 ### Version 0.9.0
 
