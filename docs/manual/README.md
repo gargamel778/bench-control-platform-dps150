@@ -134,14 +134,14 @@ The app reads each value from the table first. A value missing there, or one
 of the wrong type, comes from the older keys (`hanmatek_port`,
 `hanmatek_baud`, `hanmatek_slave`, `hanmatek_timeout_ms`, `fnirsi_port`,
 `fnirsi_timeout_ms`), else from its default, so a file without tables loads
-with all its values. On every save the app writes the tables and the older
-keys with the same values, so an older build of the app keeps working with
-the file: it reads the older keys and ignores the tables. A value an older key
-cannot hold, such as `slave = 300`, stays in the table only. Tables with
-other names, and keys in a supply's table that the app does not use, are kept
-as they are. An older build drops all the tables at its next save, and with
-them every value that no older key holds, such as `slave = 300`, the keys
-the app does not use and the tables with other names.
+with all its values. On every save the app writes the tables of the active
+supplies and the older keys with the same values, so a build before 0.7.0
+keeps working with the file: it reads the older keys and ignores the tables.
+A value an older key cannot hold, such as `slave = 300`, stays in the table
+only. Tables with other names, and keys in a supply's table that the app does
+not use, are kept as they are. A build before 0.7.0 drops all the tables at
+its next save, and with them every value that no older key holds, such as
+`slave = 300`, the keys the app does not use and the tables with other names.
 
 The oscilloscope keeps its settings in the same way, in the table
 `[devices.rigol-dho924s]`:
@@ -161,13 +161,20 @@ kind = "Frequency"
 The table holds four `measurement_slots`, one shown here. Each value comes
 from the table; one missing there, or of the wrong type, from the older keys
 (`rigol_host`, `rigol_port`, `rigol_timeout_ms`, `rigol_measurement_slots`,
-`rigol_waveform_rate_hz`), else from its default; every save writes the
-table and the older keys with the same values. A
-slot list with fewer than four slots or a channel other than 1 to 4 is filled
-up from the default slots; a polling rate other than 2, 4, 8, 12 or 20 is
-used as 4 and kept in the file as it is. A build of 0.8.0 reads the older
-keys and keeps the table as it is: a change it saves reaches the older keys
-only, so this app, which reads the table first, does not see it.
+`rigol_waveform_rate_hz`), else from its default. Every save while the
+oscilloscope is active writes the table and the older keys with the same
+values; while it is not active, both stay in the file as they are and may
+disagree. A slot list with fewer than four slots or a channel other than 1
+to 4 is filled up from the default slots; a polling rate other than 2, 4, 8,
+12 or 20 is used as 4 and kept in the file as it is.
+
+A build of 0.7.0 or 0.8.0 reads the older keys and keeps the table as it is:
+a change it saves reaches the older keys only, and this app, which reads the
+table first, does not see it and, with the oscilloscope active, writes the
+table's values over it at its next save. To keep such a change, remove the
+table `[devices.rigol-dho924s]` (with its `measurement_slots` blocks) before
+starting this app. A build before 0.7.0 drops the table, as it drops every
+table.
 
 A supply whose device nobody has confirmed on the instrument
 (`experimental`; no supply of the list is one) starts in readings only: the

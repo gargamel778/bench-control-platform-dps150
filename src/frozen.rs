@@ -18,7 +18,8 @@ pub(crate) use at_20a0397::{SettingsAt20a0397, TabAt20a0397};
 pub(crate) use at_080::SettingsAt080;
 
 /// The settings type of a build of 0.8.0: `AppSettings` of `42c3f75`
-/// (`git show 42c3f75:src/core/settings.rs`), with its helpers.
+/// (`git show 42c3f75:src/core/settings.rs`), with its helpers. A build of 0.7.0 (`990a45b`)
+/// has the same type, so it stands for that build too.
 mod at_080 {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
@@ -114,9 +115,9 @@ mod at_080 {
     }
 }
 
-/// The settings type of a build of `20a0397`, from before the device list: a verbatim copy of
-/// that commit's `AppSettings` and `AppTab` (`git show 20a0397:src/core/settings.rs`,
-/// `.../types.rs`).
+/// The settings type of a build of `20a0397` (0.6.0), from before the device list and its
+/// tables: a verbatim copy of that commit's `AppSettings` and `AppTab`
+/// (`git show 20a0397:src/core/settings.rs`, `.../types.rs`).
 mod at_20a0397 {
     use std::path::PathBuf;
 

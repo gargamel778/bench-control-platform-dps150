@@ -112,15 +112,15 @@ of the frame, through `settings.toml.tmp` and a rename.
 | `fnirsi_port`, `fnirsi_timeout_ms` | empty, `1000` | its default |
 | `selected_tab`: an old name, `Rigol` (or `Overview`), `Hanmatek`, `Fnirsi`, `Fnb58` or `Logs`, the only values the app writes (`select`, `legacy_tab`), as a build before the device list drops the whole file on any other; read when `tab` names no active page; unknown values open the first page | `Rigol` | its default |
 | `tab`: the page's id or `logs`, written with `selected_tab` (`remember_tab`, also by `new` for the page that opens, which marks nothing as changed), one of a device that is not active falls back to `selected_tab`; `active_devices`: ids in tab order, kept as read if it is a list of strings, else left out with a warning | none, none | `selected_tab`, `STARTER` |
-| `[devices.<id>]`, a table per device with settings: a supply's `port` and its numbers (`baud`, `slave`, `timeout_ms`), and for an experimental supply `unlocked`, the `mark()` its unlock vouched for, written while it is unlocked (another mark loads as locked and stays until the next unlock); the scope's, `[devices.rigol-dho924s]`, `host`, `port`, `timeout_ms`, `measurement_slots` (filled up to four valid slots) and `waveform_rate_hz` (a value but 2, 4, 8, 12 or 20 kept and used as 4); the tables of other ids are kept as read | none | the flat key, then the default; a supply locked |
+| `[devices.<id>]`, a table per device with settings: a supply's `port` and its numbers (`baud`, `slave`, `timeout_ms`), and for an experimental supply `unlocked`, the `mark()` its unlock vouched for, written while it is unlocked (another mark loads as locked and stays until the next unlock); the scope's, `[devices.rigol-dho924s]`, `host`, `port`, `timeout_ms`, `measurement_slots` (filled up to four valid slots) and `waveform_rate_hz` (a value but 2, 4, 8, 12 or 20 kept and used as 4); the tables of other ids, a device that is not active included, are kept as read, and so are its flat keys; 0.7.0 and 0.8.0 (one settings type) keep the scope's table as read and save its changes in its flat keys only, which the next save of this build overwrites with the table's values, while 0.6.0 drops every table (`src/frozen.rs` pins what each loads) | none | the flat key, then the default; a supply locked |
 
 The scope's and each supply's instrument read each value from their table, a
 missing or mistyped one from the flat key of the entry's `Legacy::keys`
 (`flat_value`), else the default. Before a save, `sync_settings` has each
 active instrument write its table, keeping other keys, and mirror each value
 its flat field can hold (`set_flat_value`; `slave = 300` stays in the table
-only), so builds of 0.8.0 and `20a0397` load the file with the same values
-(`src/frozen.rs`). Other unknown keys are ignored and dropped at the next save.
+only), so 0.6.0 (`20a0397`), 0.7.0 and 0.8.0 load the file with the same
+values. Other unknown keys are ignored and dropped at the next save.
 
 ## How a supply reaches the screen: the IPS3608
 
