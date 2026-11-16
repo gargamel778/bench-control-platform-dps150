@@ -167,8 +167,10 @@ command without a reply, both in D3.
    not a list of your own.
 
 The skeleton, with `<...>` to replace and each section's line to replace
-by its content. A device page credits no person as a source or as the
-reader of a license: its sources are projects and documents.
+by its content. For a device written without the instrument, the Status
+line names the sources it was written from and says that nobody has
+confirmed it on the instrument, not who wrote the device; the page claims
+nothing about who has or runs the instrument.
 
 ```markdown
 # <Maker> <Model>
