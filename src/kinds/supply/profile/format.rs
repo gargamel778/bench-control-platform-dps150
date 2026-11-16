@@ -31,9 +31,9 @@ const MAX_INFO_ROWS: usize = 6;
 const LIMIT_BELOW: f64 = 100.0;
 /// Why a limit stays below `LIMIT_BELOW`.
 const TWO_DIGITS: &str = "the page's value slots show at most two digits before the point";
-/// The characters, the point included, that the OPP's field of the supply page shows of the
-/// power limit ("9999.99" at scale 100).
-const OPP_CHARACTERS: usize = 7;
+/// The characters, the point included, that a set field of the supply page shows of its value:
+/// the set voltage and current, OVP, OCP and OPP ("9999.99" at scale 100).
+const FIELD_CHARACTERS: usize = 7;
 
 /// A profile as its file says it: one struct per table, each refusing keys it does not know.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -88,9 +88,9 @@ impl Limits {
     /// The limit of the value `key`: voltage for voltage and OVP, current for current and OCP,
     /// power for power and OPP.
     fn of(&self, key: &str) -> f64 {
-        match key {
-            "voltage" | "ovp" => self.voltage,
-            "current" | "ocp" => self.current,
+        match quantity(key) {
+            "voltage" => self.voltage,
+            "current" => self.current,
             _ => self.power(),
         }
     }
@@ -357,6 +357,16 @@ fn usable(limit: f64) -> bool {
     limit.is_finite() && limit > 0.0
 }
 
+/// The quantity of the value `key`, whose limit it has: `voltage` for the voltage and OVP,
+/// `current` for the current and OCP, `power` for the power and OPP.
+fn quantity(key: &str) -> &'static str {
+    match key {
+        "voltage" | "ovp" => "voltage",
+        "current" | "ocp" => "current",
+        _ => "power",
+    }
+}
+
 /// `limit` as the page shows a value of `scale` at that limit: rounded to the scale in `f32`, as
 /// the engine writes it and reads it back, then written with `decimals` decimals.
 fn shown(limit: f64, scale: u32, decimals: usize) -> String {
@@ -508,16 +518,17 @@ impl Problems {
         self.demo(file);
     }
 
-    /// That the page can show the limits: the voltage and the current below 100, also as the
-    /// memory tiles show them, rounded to the scale of the presets and written with two and three
-    /// decimals; the power limit in at most `OPP_CHARACTERS` as the OPP's field shows it, with
-    /// the decimals of its scale.
+    /// That the page can show the limits, one problem each: the voltage and the current below
+    /// 100, also as the memory tiles show them, rounded to the scale of the presets and written
+    /// with two and three decimals; and each limit in at most `FIELD_CHARACTERS` as each of its
+    /// set fields shows it, rounded to the field's scale and written with its decimals.
     fn shown_limits(&mut self, file: &ProfileFile) {
         let presets = file.presets.as_ref();
         let tiles = [
             ("voltage", 2, presets.map(|presets| presets.voltage.scale)),
             ("current", 3, presets.map(|presets| presets.current.scale)),
         ];
+        let mut refused = Vec::new();
         for (key, decimals, scale) in tiles {
             let limit = file.limits.of(key);
             if !usable(limit) {
@@ -527,6 +538,7 @@ impl Problems {
             if limit >= LIMIT_BELOW {
                 let what = format!("{limit} is not below {LIMIT_BELOW}");
                 self.add(&path, format!("{what}: {TWO_DIGITS}"));
+                refused.push(key);
                 continue;
             }
             let Some(scale) = scale.filter(|scale| SCALES.contains(scale)) else {
@@ -539,30 +551,32 @@ impl Problems {
                     &path,
                     format!("{what}, not below {LIMIT_BELOW}: {TWO_DIGITS}"),
                 );
+                refused.push(key);
             }
         }
-        let limit = file.limits.power();
-        let opp = file
-            .set
-            .opp
-            .as_ref()
-            .filter(|opp| SCALES.contains(&opp.scale));
-        if let Some(opp) = opp.filter(|_| usable(limit)) {
-            let scale = opp.scale;
+        for (key, value) in file.set.values() {
+            let Some(scale) = value.map(|value| value.scale) else {
+                continue;
+            };
+            let (of, limit) = (quantity(key), file.limits.of(key));
+            if !SCALES.contains(&scale) || !usable(limit) || refused.contains(&of) {
+                continue;
+            }
             let text = shown(limit, scale, scale.ilog10() as usize);
             let count = text.chars().count();
-            if count > OPP_CHARACTERS {
-                let default = match file.limits.power {
-                    Some(_) => "",
-                    None => " (voltage times current)",
+            if count > FIELD_CHARACTERS {
+                let default = match (of, file.limits.power) {
+                    ("power", None) => " (voltage times current)",
+                    _ => "",
                 };
                 let what =
-                    format!("{limit}{default} shows as {text} at the scale {scale} of set.opp");
-                let most = format!("the page's value slots show at most {OPP_CHARACTERS}");
+                    format!("{limit}{default} shows as {text} at the scale {scale} of set.{key}");
+                let most = format!("the page's value slots show at most {FIELD_CHARACTERS}");
                 self.add(
-                    "limits.power",
+                    &format!("limits.{of}"),
                     format!("{what}, {count} characters: {most}"),
                 );
+                refused.push(of);
             }
         }
     }

@@ -252,6 +252,20 @@ pub(crate) mod tests {
     /// A made-up 3 V supply with two slots and an OCP, without OVP, OPP, buzzer and demo values.
     pub(crate) const ACME_PS0305: &str = include_str!("testdata/acme-ps0305.toml");
 
+    /// `ACME_PS6010` at the bounds of the format, as `acme-ps9999`: the longest name and maker,
+    /// 99.99 V, 99.99 A (the currents at scale 100, so that it fits one register) and 99999.9 W,
+    /// the seven characters of the OPP's field at its scale 10.
+    pub(crate) fn acme_at_the_bounds() -> String {
+        ACME_PS6010
+            .replacen("id = \"acme-ps6010\"", "id = \"acme-ps9999\"", 1)
+            .replacen("name = \"PS6010\"", "name = \"PS9999-XYZ\"", 1)
+            .replacen("maker = \"Acme\"", "maker = \"Acme Devices\"", 1)
+            .replacen("voltage = 60.0", "voltage = 99.99", 1)
+            .replacen("current = 10.0", "current = 99.99", 1)
+            .replacen("power = 600.0", "power = 99999.9", 1)
+            .replace("scale = 1000 }", "scale = 100 }")
+    }
+
     /// `ACME_PS6010` with `from`, which it holds exactly once, replaced by `to`.
     pub(crate) fn edited(from: &str, to: &str) -> String {
         let count = ACME_PS6010.matches(from).count();
@@ -473,6 +487,62 @@ pub(crate) mod tests {
               read in one request"
             ]
         );
+
+        // Every set field shows its limit with the decimals of its scale in seven characters;
+        // without slots, so that no memory tile rounds the limit first.
+        let seven = "8 characters: the page's value slots show at most 7";
+        let voltage = ("voltage = 60.0", "voltage = 99.99999");
+        let current = [
+            ("current = 10.0", "current = 99.99999"),
+            ("0x0112, scale = 1000 }", "0x0112, scale = 100 }"),
+            ("0x0121, scale = 1000 }", "0x0121, scale = 100 }"),
+            ("0x0123, scale = 1000 }", "0x0123, scale = 100 }"),
+        ];
+        let fine = "register = 0x0130, scale = 10000, words = 2";
+        for (edits, path, field) in [
+            (
+                vec![
+                    voltage,
+                    ("0x0122, scale = 100,", "0x0130, scale = 10000, words = 2,"),
+                ],
+                "limits.voltage",
+                "set.ovp",
+            ),
+            (
+                vec![voltage, ("register = 0x0120, scale = 100", fine)],
+                "limits.voltage",
+                "set.voltage",
+            ),
+            (
+                [&current[..], &[("register = 0x0121, scale = 100", fine)]].concat(),
+                "limits.current",
+                "set.current",
+            ),
+            (
+                [&current[..], &[("register = 0x0123, scale = 100", fine)]].concat(),
+                "limits.current",
+                "set.ocp",
+            ),
+        ] {
+            let line = format!(
+                "{path}: 99.99999 shows as 100.0000 at the scale 10000 of {field}, {seven}"
+            );
+            assert_eq!(problems(&without_slots(&edits)), [line]);
+        }
+    }
+
+    /// `ACME_PS6010` without its slots and their demo values, with each edit `from` to `to`,
+    /// each of which it holds once.
+    fn without_slots(edits: &[(&str, &str)]) -> String {
+        let slots = "[presets]\ncount = 4\nbase = 0x0200\nstride = 4\n\
+                     voltage = { offset = 0, scale = 100 }\ncurrent = { offset = 2, scale = 1000 }\n";
+        let demo = "presets = [[5.0, 1.0], [12.0, 2.0], [24.0, 2.0], [48.0, 1.0]]\n";
+        let mut text = edited(slots, "").replacen(demo, "", 1);
+        for (from, to) in edits {
+            assert_eq!(text.matches(from).count(), 1, "{from:?}");
+            text = text.replacen(from, to, 1);
+        }
+        text
     }
 
     #[test]

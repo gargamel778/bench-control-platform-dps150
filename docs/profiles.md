@@ -156,8 +156,8 @@ current and OCP, the power limit for the power and OPP.
 | `[serial]` `baud` | integer | required | 1200 to 115200, the range of the page |
 | `[serial]` `slave` | integer | required | 1 to 247 |
 | `[serial]` `timeout_ms` | integer | required | 100 to 5000 |
-| `[limits]` `voltage`, `current` | float | required | finite, above 0 and below 100, also as a memory tile shows it: rounded to the scale of `[presets]` and written with two decimals (voltage) or three (current), so `99.995` at scale 100 is `100.00` and refused |
-| `[limits]` `power` | float | `voltage * current` | finite, above 0; as the OPP's field shows it, rounded to the scale of `[set]` `opp` and written with its decimals, at most 7 characters: below 10000 at scale 100 (`9999.99`), below 100000 at scale 10 |
+| `[limits]` `voltage`, `current` | float | required | finite, above 0 and below 100, also as a memory tile shows it: rounded to the scale of `[presets]` and written with two decimals (voltage) or three (current), so `99.995` at scale 100 is `100.00` and refused; and as each of its set fields shows it (see every set value) |
+| `[limits]` `power` | float | `voltage * current` | finite, above 0; as the OPP's field shows it (see every set value) |
 | `[output]` `register` | register | required | writes 1 (on) or 0 (off); any value but 0 reads as on |
 | `[measured]` `voltage`, `current` | value | required | |
 | `[measured]` `power` | value | none: the measured voltage times the current | |
@@ -168,6 +168,7 @@ current and OCP, the power limit for the power and OPP.
 | value: `words` | integer | `1` | `1` or `2`; `2`: the high word at `register`, the low word at `register + 1` |
 | set value: `step` | float | `10 / scale` | the step of its stepper: finite, at least `1 / scale`, at most its limit |
 | every value and set value | | | its limit times its scale fits its words (65535 or 4294967295) |
+| every set value | | | its limit as its field shows it, rounded to its scale and written with its decimals, at most 7 characters: the voltage limit in the set voltage and OVP, the current limit in the set current and OCP, the power limit in OPP; below 10000 at scale 100 (`9999.99`), below 100 at scale 10000 (`99.9999`); a problem names the limit |
 | `[protection]` `register` | register | none: no trips | |
 | `[protection]` `bits` | array of strings | required with the table | 1 to 16 labels of 1 to 8 characters; bit n set shows label n, any set bit beyond the list one `UNKNOWN` |
 | `[presets]` `count` | integer | none: no slots | 1 to 6, the tiles of the memory strip |
@@ -190,9 +191,9 @@ What the page makes of a profile:
 - The limits are those of `[limits]`, not read from the supply. The
   page's value slots show at most two digits before the point of a voltage
   or a current (a memory tile writes `99.99 V` and `99.999 A`) and seven
-  characters of the power limit in the OPP's field (`9999.99 W`), so the
-  checks bound the limits to that; a supply above a bound needs a page
-  change first.
+  characters in a set field, the set voltage and current, OVP, OCP and OPP
+  (`9999.99 W`), so the checks bound the limits to that; a supply above a
+  bound needs a page change first.
 - A set value's field has the resolution `1 / scale`, as many decimals as
   the scale has zeros, and the step `step`. The readouts take the decimals
   of the measured voltage's and current's scales, and of the power's, or

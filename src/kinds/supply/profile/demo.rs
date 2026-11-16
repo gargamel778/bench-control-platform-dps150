@@ -179,7 +179,9 @@ mod tests {
     use crate::kinds::supply::demo::history;
     use crate::kinds::supply::profile::engine::decode;
     use crate::kinds::supply::profile::engine::tests::REGISTERS;
-    use crate::kinds::supply::profile::tests::{ACME_PS0305, ACME_PS3005, ACME_PS6010, edited};
+    use crate::kinds::supply::profile::tests::{
+        ACME_PS0305, ACME_PS3005, ACME_PS6010, acme_at_the_bounds, edited,
+    };
     use crate::kinds::supply::profile::{Profile, profiles};
 
     /// The made-up supply that uses every key of the format.
@@ -220,10 +222,12 @@ mod tests {
 
     #[test]
     fn the_demo_of_every_profile_encodes_without_an_error() {
+        let bounds = acme_at_the_bounds();
         let tests = [
             ("acme-ps6010", ACME_PS6010),
             ("acme-ps3005", ACME_PS3005),
             ("acme-ps0305", ACME_PS0305),
+            ("acme-ps9999", bounds.as_str()),
         ];
         let tests = tests.map(|(id, text)| Profile::load(id, text).unwrap());
         for profile in profiles().iter().copied().chain(tests) {

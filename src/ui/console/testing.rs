@@ -1406,6 +1406,7 @@ mod tests {
     use crate::devices::{DeviceEntry, profile_entry};
     use crate::kinds::supply::SupplyField;
     use crate::kinds::supply::profile::Profile;
+    use crate::kinds::supply::profile::tests::acme_at_the_bounds;
 
     #[test]
     fn the_bench_names_supplies_by_id_and_keeps_them_apart() {
@@ -1560,17 +1561,7 @@ mod tests {
     /// line, at the longest the format allows, are cut with their hover.
     #[test]
     fn a_profile_at_the_bounds_of_the_format_fits_every_size_and_scale() {
-        // The full test profile at the bounds, its currents at scale 100, so that 99.99 A fits
-        // one register.
-        let text = ACME_PS6010
-            .replacen("id = \"acme-ps6010\"", "id = \"acme-ps9999\"", 1)
-            .replacen("name = \"PS6010\"", "name = \"PS9999-XYZ\"", 1)
-            .replacen("maker = \"Acme\"", "maker = \"Acme Devices\"", 1)
-            .replacen("voltage = 60.0", "voltage = 99.99", 1)
-            .replacen("current = 10.0", "current = 99.99", 1)
-            .replacen("power = 600.0", "power = 99999.9", 1)
-            .replace("scale = 1000 }", "scale = 100 }");
-        let profile = Profile::load("acme-ps9999", &text);
+        let profile = Profile::load("acme-ps9999", &acme_at_the_bounds());
         let profile = profile.unwrap_or_else(|problems| panic!("{problems:#?}"));
         let entry: &'static DeviceEntry = Box::leak(Box::new(profile_entry(profile, None)));
         let wide = [DemoState::SupplyWide];
@@ -1587,6 +1578,14 @@ mod tests {
                         assert!(bench.shown(name), "{what}: {name} is not cut");
                     }
                     assert_eq!(bench.clipped(), Vec::<String>::new(), "{what}");
+                    // The widest texts of the bounds are on the page: the tiles and the OPP.
+                    if states == wide {
+                        let painted = bench.painted_texts();
+                        for text in ["99.99 V", "99.990 A", "99999.9 W"] {
+                            let shown = painted.iter().any(|painted| painted == text);
+                            assert!(shown, "{what}: {text} is not painted");
+                        }
+                    }
                 }
             }
         }

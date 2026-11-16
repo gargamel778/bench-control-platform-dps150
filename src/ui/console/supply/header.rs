@@ -236,7 +236,7 @@ mod tests {
     use crate::ui::console::supply::tests::warnings;
     use crate::ui::console::testing::{
         Bench, Driver, HM, IPS, REAL_SUPPLIES, SCALES, SIZES, TEST_BARE, TEST_PSU,
-        assert_region_fits, supply_benches, supply_ids,
+        assert_region_fits, supply_benches, supply_ids, test_profiles,
     };
 
     fn model_of(id: &str, states: &[DemoState]) -> HeaderModel {
@@ -463,8 +463,11 @@ mod tests {
             let hover = bench.hover_texts(bench.rect(name).center());
             assert!(hover.iter().any(|shown| shown == text), "{name}: {hover:?}");
         }
-        // A name and a maker line that fit are drawn as before, without a hover.
-        for id in supply_ids() {
+        // A name and a maker line that fit are drawn as before, without a hover. This pins the
+        // owner's two supplies and the three test profiles, whose texts fit; a supply added to
+        // the list may be cut.
+        let profiles = test_profiles().map(|entry| entry.id);
+        for id in REAL_SUPPLIES.into_iter().chain(profiles) {
             let bench = Bench::supply(id, [1200.0, 740.0], &[]);
             for name in ["supply.header.name", "supply.header.sub"] {
                 assert!(!bench.shown(name), "{id}: {name}");

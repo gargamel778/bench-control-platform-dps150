@@ -78,10 +78,11 @@
 - The checks bound the limits to what the supply page can show:
   `limits.voltage` and `limits.current` below 100, also as a memory tile
   shows them (99.995 V at a preset scale of 100 is `100.00 V` and refused),
-  and the power limit in at most seven characters as the OPP's field shows
-  it (below 10000 W at scale 100). The two offsets of a preset slot span at
-  most 125 registers, the most one read gets. The HM310T's profile passes
-  them as it is.
+  and every limit in at most seven characters as each of its set fields
+  shows it, the set voltage and current, OVP, OCP and OPP (below 10000 W at
+  an OPP scale of 100). The two offsets of a preset slot span at most 125
+  registers, the most one read gets. The HM310T's profile passes them as it
+  is.
 - The supply page's header shows a name or a line of maker and limits too
   long for its place cut, with the whole text on hover; one that fits is
   drawn as before. Every other text that a slot cuts still fails the page's
