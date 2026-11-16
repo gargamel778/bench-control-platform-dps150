@@ -539,6 +539,9 @@ code. The model to follow is the FNB58: its device folder
     and what reading does to the instrument (a remote mode, a locked front
     panel), settled in the issue from its documents, or else asked there
     as a question for the person at the bench;
+  - whether it writes to its instrument while `experimental`: with a lock
+    of its own, as the supplies' readings only, or with no write in its
+    first version. The supplies' lock does not reach another kind;
   - a transport or a client that the catalog lists as
     [missing](reuse-catalog.md#missing-welcome-as-a-contribution-of-its-own):
     that comes first, as a merge request of its own.
