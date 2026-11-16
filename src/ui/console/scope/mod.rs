@@ -595,17 +595,20 @@ mod tests {
     fn a_scope_shortcut_on_another_page_sends_nothing() {
         use eframe::egui::Key;
 
-        use crate::app::WaveformStatus;
+        use crate::app::{WaveformCursorTarget, WaveformStatus};
         use crate::devices::rigol::runtime::RigolCommand;
 
-        const KEYS: [Key; 5] = [Key::Space, Key::S, Key::F, Key::R, Key::Num1];
+        const KEYS: [Key; 6] = [Key::Space, Key::S, Key::F, Key::R, Key::Num1, Key::Escape];
         let size = [1440.0, 900.0];
+        let armed = Some(WaveformCursorTarget::TimeB);
         // On the scope's page the keys act.
         let mut bench = Bench::scope(size, &[]);
+        bench.app.set_rigol_waveform_cursor_target(armed);
         assert_eq!(bench.sent(), Vec::new());
         for key in KEYS {
             bench.key(key);
         }
+        assert_eq!(bench.app.rigol_waveform_cursor_target, None);
         let refresh = RigolCommand::RefreshWaveforms {
             channels: vec![1, 2],
         };
@@ -627,6 +630,7 @@ mod tests {
             let visible = bench.app.rigol_waveform_visible_channels;
             assert_eq!(visible, [true, true, false, false], "{page}");
             assert_eq!(bench.app.rigol_waveform_status, WaveformStatus::Ready);
+            bench.app.set_rigol_waveform_cursor_target(armed);
             for key in KEYS {
                 bench.key(key);
                 bench.frame();
@@ -635,6 +639,7 @@ mod tests {
             let app = &bench.app;
             assert_eq!(app.rigol_waveform_visible_channels, visible, "{page}");
             assert_eq!(app.rigol_waveform_status, WaveformStatus::Ready, "{page}");
+            assert_eq!(app.rigol_waveform_cursor_target, armed, "{page}");
         }
     }
 
