@@ -201,7 +201,7 @@ mod tests {
     use eframe::egui::{Pos2, Rect, Vec2};
 
     use super::*;
-    use crate::app::demo;
+    use crate::devices::rigol::demo;
     use crate::devices::rigol::model::RigolWaveform;
 
     fn close(a: f64, b: f64) {
@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn the_screen_view_is_ten_by_eight_divisions_of_the_waveform() {
-        let waves = demo::rigol_waveforms();
+        let waves = demo::waveforms();
         let view = View::screen(&waves[0]).unwrap();
         close(view.x[0], -1e-3);
         close(view.x[1], 1e-3);
@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn the_fit_view_covers_all_traces_with_a_margin() {
-        let waves = demo::rigol_waveforms();
+        let waves = demo::waveforms();
         let both: Vec<&RigolWaveform> = waves.iter().collect();
         let view = View::fit(&both).unwrap();
         close(view.x[0], -1e-3);

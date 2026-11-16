@@ -1,3 +1,4 @@
+pub mod demo;
 pub mod driver;
 #[cfg(test)]
 pub(crate) mod fake;

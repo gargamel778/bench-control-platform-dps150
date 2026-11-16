@@ -1,8 +1,8 @@
 //! The tab bar of the new interface: one tab per active device, in tab order,
 //! with its key state and values, and the global tools. What a tab says is
-//! decided by the summary functions (here `*_summary`, the meter's
-//! `meter::summary` next to its page, which its instrument calls), which need
-//! no egui and are unit tested.
+//! decided by the summary functions (here `supply_summary`; the scope's
+//! `scope::summary` and the meter's `meter::summary` next to their pages),
+//! which need no egui and are unit tested.
 
 use eframe::egui::{
     self, Align, Context, CursorIcon, Frame, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder,
@@ -10,17 +10,14 @@ use eframe::egui::{
 };
 use egui_material_icons::icons::{ICON_POWER_SETTINGS_NEW, ICON_RECEIPT_LONG};
 
+use super::scope;
 use super::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_MEDIUM, UI_SEMIBOLD, palette};
 use super::widgets::{self, Chip, ChipKind, Dot};
 use crate::app::BenchControlApp;
 use crate::app::instrument::READINGS_ONLY;
 use crate::core::types::{AppTab, ConnectionState};
-use crate::devices::rigol::model::{
-    MeasurementKind, RigolSnapshot, RunState, format_measurement_value, format_sample_rate,
-};
-use crate::devices::{self, DeviceEntry, Kind, rigol};
+use crate::devices::{DeviceEntry, Kind, find};
 use crate::kinds::supply::{Regulation, SupplyData, SupplyInfo};
-use crate::ui::console::format::compact_time;
 
 pub const TAB_BAR_HEIGHT: f32 = 52.0;
 
@@ -132,46 +129,6 @@ fn output_chip(enabled: bool) -> Chip {
     }
 }
 
-/// The state chip of a reported run state: RUN, AUTO, SINGLE, STOP, the raw
-/// text of an unknown state, or "--" if it was not read.
-pub fn run_chip(state: Option<&RunState>) -> Chip {
-    match state {
-        Some(RunState::Run) => chip("RUN", ChipKind::Ok),
-        Some(RunState::Auto) => chip("AUTO", ChipKind::Ok),
-        Some(RunState::Single) => chip("SINGLE", ChipKind::Warn),
-        Some(RunState::Stop) => chip("STOP", ChipKind::Bad),
-        Some(RunState::Unknown(raw)) => chip(raw, ChipKind::Neutral),
-        None => chip("--", ChipKind::Neutral),
-    }
-}
-
-pub fn rigol_summary(connection: &ConnectionState, snapshot: Option<&RigolSnapshot>) -> TabSummary {
-    let data = snapshot.map(|snapshot| {
-        let run = run_chip(snapshot.run_state.value.as_ref());
-        let or_dashes = |text: Option<String>| text.unwrap_or_else(|| "--".to_string());
-        let timebase = snapshot
-            .timebase
-            .scale_seconds
-            .value
-            .map(|seconds| format!("{}/div", compact_time(seconds)));
-        let level = snapshot
-            .trigger
-            .level_volts
-            .value
-            .map(|volts| format_measurement_value(MeasurementKind::Vrms, volts));
-        let rate = snapshot.sample_rate.value.map(format_sample_rate);
-        (
-            vec![run],
-            vec![
-                or_dashes(timebase),
-                format!("T {}", or_dashes(level)),
-                or_dashes(rate),
-            ],
-        )
-    });
-    summary(&rigol::ENTRY, connection, NOT_CONNECTED, data)
-}
-
 /// A supply's chips (its trips, its regulation mode if it reports one, the output) and its
 /// readings with `decimals` (voltage, current, power).
 fn supply_values(data: &SupplyData, decimals: [usize; 3]) -> (Vec<Chip>, Vec<String>) {
@@ -247,7 +204,7 @@ enum Click {
 /// instrument; `None` for a device without one.
 fn entry_summary(app: &BenchControlApp, entry: &'static DeviceEntry) -> Option<TabSummary> {
     if entry.kind.is_scope() {
-        let summary = rigol_summary(&app.rigol_connection, app.rigol_snapshot.as_ref());
+        let summary = scope::summary(entry, &app.rigol_connection, app.rigol_snapshot.as_ref());
         return Some(summary);
     }
     let mut instruments = app.instruments.iter();
@@ -258,7 +215,7 @@ fn entry_summary(app: &BenchControlApp, entry: &'static DeviceEntry) -> Option<T
 /// The button of the tab of the device `id`: Connect, or the meter's Scan; any device but the
 /// scope's through its instrument.
 fn act(app: &mut BenchControlApp, id: &str, action: TabAction) {
-    let Some(entry) = devices::find(id) else {
+    let Some(entry) = find(id) else {
         return;
     };
     match (&entry.kind, action) {
@@ -560,9 +517,8 @@ fn all_off_hover(skips: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::demo;
     use crate::devices::fnirsi::model::ProtectionState;
-    use crate::devices::rigol::model::Field;
+    use crate::devices::rigol::{self, demo};
     use crate::devices::{find, fnb58, fnirsi};
     use crate::ui::console::meter;
     use crate::ui::console::testing::{HM, hm_read_with_trips, supply_entry};
@@ -578,33 +534,6 @@ mod tests {
         TabLine::Values(items.iter().map(|s| s.to_string()).collect())
     }
     const ON: ConnectionState = ConnectionState::Connected;
-
-    #[test]
-    fn scope_tab_shows_run_state_and_settings() {
-        let s = rigol_summary(&ON, Some(&demo::rigol_snapshot()));
-        assert_eq!(
-            (s.tab, s.name, s.role, s.units, s.dot),
-            (
-                AppTab::Device("rigol-dho924s"),
-                "DHO924S",
-                "Oscilloscope",
-                false,
-                Dot::Ok
-            )
-        );
-        assert_eq!(s.chips, vec![chip("RUN", ChipKind::Ok)]);
-        assert_eq!(s.line, values(&["200 us/div", "T 1.65 V", "5 MSa/s"]));
-    }
-
-    #[test]
-    fn scope_tab_shows_dashes_for_failed_reads() {
-        let mut snapshot = demo::rigol_snapshot();
-        snapshot.sample_rate = Field::err("timeout");
-        snapshot.run_state = Field::err("timeout");
-        let s = rigol_summary(&ON, Some(&snapshot));
-        assert_eq!(s.chips, vec![chip("--", ChipKind::Neutral)]);
-        assert_eq!(s.line, values(&["200 us/div", "T 1.65 V", "--"]));
-    }
 
     /// The tab of the HM310T for `connection` and `data`.
     fn hm_summary(connection: &ConnectionState, data: Option<&SupplyData>) -> TabSummary {
@@ -760,7 +689,7 @@ mod tests {
     fn a_click_anywhere_on_a_tab_selects_its_page() {
         // Name, role, chips, values and notes are all part of the tab.
         for summary in [
-            rigol_summary(&ON, Some(&demo::rigol_snapshot())),
+            scope::summary(&rigol::ENTRY, &ON, Some(&demo::snapshot())),
             ips_summary(&ON, Some(&fnirsi::demo::demo().data)),
             hm_summary(&ConnectionState::Connecting, None),
         ] {

@@ -601,6 +601,58 @@ fn ui_imports_neither_protocol_nor_transport() {
 }
 
 #[test]
+fn the_shared_interface_imports_no_device() {
+    // The pages of the scope and the meter draw their own device, and the bench of the tests may
+    // name any; every other file of the interface takes only the list's own items, no device and
+    // no way to all of them (`crate::devices` itself or `*` of it).
+    const OWN: [&str; 3] = [
+        "src/ui/console/scope",
+        "src/ui/console/meter",
+        "src/ui/console/testing.rs",
+    ];
+    let folders: Vec<String> = device_folders()
+        .into_iter()
+        .map(|(folder, _)| folder)
+        .collect();
+    assert!(!folders.is_empty(), "src/devices has no device folder");
+    let mut files = Vec::new();
+    rust_files(&root().join("src/ui"), &mut files);
+    files.sort();
+    let mut shared = 0;
+    let mut into_the_list = 0;
+    let mut wrong = Vec::new();
+    for file in &files {
+        let relative = file.strip_prefix(root()).unwrap_or(file);
+        if OWN.iter().any(|own| relative.starts_with(own)) {
+            continue;
+        }
+        shared += 1;
+        let text = read(relative);
+        let shown = relative.display();
+        for (line, path) in crate_paths(production_part(&text), &module_of(relative)) {
+            let parts: Vec<&str> = path.split("::").collect();
+            if parts.get(1) != Some(&"devices") {
+                continue;
+            }
+            let device = |name: &str| folders.iter().any(|folder| folder == name);
+            match parts.get(2).copied() {
+                Some(next) if next != "*" && !device(next) => into_the_list += 1,
+                _ => wrong.push(format!("{shown}:{line}: {path}")),
+            }
+        }
+    }
+    assert!(shared > 0, "src/ui has no shared file");
+    // The tab bar takes `DeviceEntry` and the like from the list: a scan that finds none of them
+    // could not find a device either.
+    assert!(into_the_list > 0, "no path into the device list was found");
+    assert!(
+        wrong.is_empty(),
+        "the shared interface imports a device:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
 fn the_contract_check_takes_what_a_supply_lacks() {
     let Some(bare) = TEST_BARE.kind.supply() else {
         panic!("{} is no supply", TEST_BARE.id);

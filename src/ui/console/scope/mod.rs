@@ -7,6 +7,7 @@ pub mod layout;
 pub mod plot;
 pub mod screen;
 pub mod shortcuts;
+pub mod texts;
 pub mod toolbar;
 
 use eframe::egui::{
@@ -15,10 +16,17 @@ use eframe::egui::{
 
 use super::controls::{self, Edit, ValueSpec};
 use super::format::si_short;
+use super::tab_bar::{self, NOT_CONNECTED, TabSummary};
 use super::theme::{self as console_theme, UI, palette};
 use super::widgets::{Edges, region};
 use crate::app::{BenchControlApp, SteppedSetting};
+use crate::core::types::ConnectionState;
+use crate::devices::DeviceEntry;
+use crate::devices::rigol::model::{
+    MeasurementKind, RigolSnapshot, format_measurement_value, format_sample_rate,
+};
 use screen::View;
+use texts::compact_time;
 
 pub(super) use crate::ui::console::widgets::slot;
 
@@ -267,20 +275,88 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
         });
 }
 
+/// The tab of the scope `entry`: the chip of its run state, and its timebase, trigger level and
+/// sample rate, "--" for one not read; without a connection Connect.
+pub fn summary(
+    entry: &'static DeviceEntry,
+    connection: &ConnectionState,
+    snapshot: Option<&RigolSnapshot>,
+) -> TabSummary {
+    let data = snapshot.map(|snapshot| {
+        let run = toolbar::run_chip(snapshot.run_state.value.as_ref());
+        let or_dashes = |text: Option<String>| text.unwrap_or_else(|| "--".to_string());
+        let timebase = snapshot
+            .timebase
+            .scale_seconds
+            .value
+            .map(|seconds| format!("{}/div", compact_time(seconds)));
+        let level = snapshot
+            .trigger
+            .level_volts
+            .value
+            .map(|volts| format_measurement_value(MeasurementKind::Vrms, volts));
+        let rate = snapshot.sample_rate.value.map(format_sample_rate);
+        (
+            vec![run],
+            vec![
+                or_dashes(timebase),
+                format!("T {}", or_dashes(level)),
+                or_dashes(rate),
+            ],
+        )
+    });
+    tab_bar::summary(entry, connection, NOT_CONNECTED, data)
+}
+
 #[cfg(test)]
 mod tests {
     use eframe::egui::{Pos2, Rect};
 
-    use super::{layout, setting};
+    use super::{layout, setting, summary};
     use crate::app::SteppedSetting;
     use crate::app::capture::DemoState;
     use crate::core::types::{AppTab, ConnectionState};
+    use crate::devices::rigol::{self, demo, model::Field};
     use crate::devices::{fnb58, fnirsi};
     use crate::ui::console::controls;
+    use crate::ui::console::tab_bar::{TabLine, chip};
     use crate::ui::console::testing::{Bench, Driver, HM, SCALES};
+    use crate::ui::console::widgets::{ChipKind, Dot};
 
     fn near(a: Rect, b: Rect) -> bool {
         (a.min - b.min).length() < 0.5 && (a.max - b.max).length() < 0.5
+    }
+
+    fn values(items: &[&str]) -> TabLine {
+        TabLine::Values(items.iter().map(|s| s.to_string()).collect())
+    }
+    const ON: ConnectionState = ConnectionState::Connected;
+
+    #[test]
+    fn scope_tab_shows_run_state_and_settings() {
+        let s = summary(&rigol::ENTRY, &ON, Some(&demo::snapshot()));
+        assert_eq!(
+            (s.tab, s.name, s.role, s.units, s.dot),
+            (
+                AppTab::Device("rigol-dho924s"),
+                "DHO924S",
+                "Oscilloscope",
+                false,
+                Dot::Ok
+            )
+        );
+        assert_eq!(s.chips, vec![chip("RUN", ChipKind::Ok)]);
+        assert_eq!(s.line, values(&["200 us/div", "T 1.65 V", "5 MSa/s"]));
+    }
+
+    #[test]
+    fn scope_tab_shows_dashes_for_failed_reads() {
+        let mut snapshot = demo::snapshot();
+        snapshot.sample_rate = Field::err("timeout");
+        snapshot.run_state = Field::err("timeout");
+        let s = summary(&rigol::ENTRY, &ON, Some(&snapshot));
+        assert_eq!(s.chips, vec![chip("--", ChipKind::Neutral)]);
+        assert_eq!(s.line, values(&["200 us/div", "T 1.65 V", "--"]));
     }
 
     #[test]

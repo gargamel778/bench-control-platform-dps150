@@ -15,7 +15,7 @@ use crate::ui::console::controls::{
     self, ChipLook, Look, Seg, Stepped, segment_ids, stepper_parts, tip,
 };
 use crate::ui::console::format::parse_value;
-use crate::ui::console::tab_bar::run_chip;
+use crate::ui::console::tab_bar::chip;
 use crate::ui::console::theme::{self, UI_SEMIBOLD, channel_color, palette};
 use crate::ui::console::widgets::{Chip, ChipKind};
 
@@ -51,6 +51,19 @@ const SLOPE_ICONS: [&[(f32, f32)]; 3] = [
 ];
 
 const NOT_CONNECTED: &str = "Not connected";
+
+/// The state chip of a reported run state: RUN, AUTO, SINGLE, STOP, the raw
+/// text of an unknown state, or "--" if it was not read.
+pub fn run_chip(state: Option<&RunState>) -> Chip {
+    match state {
+        Some(RunState::Run) => chip("RUN", ChipKind::Ok),
+        Some(RunState::Auto) => chip("AUTO", ChipKind::Ok),
+        Some(RunState::Single) => chip("SINGLE", ChipKind::Warn),
+        Some(RunState::Stop) => chip("STOP", ChipKind::Bad),
+        Some(RunState::Unknown(raw)) => chip(raw, ChipKind::Neutral),
+        None => chip("--", ChipKind::Neutral),
+    }
+}
 
 /// The Run/Stop toggle stops an acquiring scope and starts a stopped one.
 pub(crate) fn run_toggle_stops(state: Option<&RunState>) -> bool {

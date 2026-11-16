@@ -6,6 +6,7 @@ use eframe::egui::{
     RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
 
+use super::texts::measurement;
 use super::{InspectorTab, connection_fields, slot};
 use crate::app::{BenchControlApp, ScreenshotStatus, WaveformCursorTarget};
 use crate::core::types::ConnectionState;
@@ -13,7 +14,7 @@ use crate::devices::rigol::model::{
     AcquireType, Field, MeasurementKind, MeasurementSlotConfig, MemoryDepth, format_sample_rate,
 };
 use crate::ui::console::controls::{self, ChipLook, Look, Seg, segment_ids, tip};
-use crate::ui::console::format::{measurement, si};
+use crate::ui::console::format::si;
 use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, channel_color, palette};
 
 /// Space at the left and right of a section.

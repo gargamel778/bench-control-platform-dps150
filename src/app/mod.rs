@@ -3166,10 +3166,10 @@ parity = "none"
 
         use super::{
             PendingStep, ScreenshotStatus, SteppedSetting, WaveformCursorTarget, WaveformStatus,
-            demo,
         };
         use crate::core::logging::LogLevel::{self, Error, Info};
         use crate::core::types::{AppTab, ConnectionState};
+        use crate::devices::rigol::demo;
         use crate::devices::rigol::model::Field;
         use crate::devices::rigol::runtime::RigolEvent;
         use crate::ui::console::scope::{Moved, screen::View};
@@ -3279,7 +3279,7 @@ parity = "none"
             step(SteppedSetting::TimebaseScale, true),
             step(SteppedSetting::TimebaseOffset, false),
         ];
-        let mut snapshot = demo::rigol_snapshot();
+        let mut snapshot = demo::snapshot();
         snapshot.channels[1].enabled = Field::ok(false);
         let event = RigolEvent::SnapshotUpdated(Box::new(snapshot.clone()));
         let logged = from_scope(&mut bench, event);
@@ -3685,8 +3685,9 @@ parity = "none"
 
         use eframe::egui::Event;
 
-        use super::{ScreenshotStatus, WaveformStatus, demo};
+        use super::{ScreenshotStatus, WaveformStatus};
         use crate::core::types::{AppTab, ConnectionState};
+        use crate::devices::rigol::demo;
         use crate::devices::rigol::model::Field;
         use crate::devices::rigol::runtime::{RigolCommand, RigolEvent};
         use crate::ui::console::testing::{Bench, Driver, FRAME_DT, HM};
@@ -3740,10 +3741,7 @@ parity = "none"
         assert_eq!(bench.app.rigol_waveform_status, WaveformStatus::Fetching);
         bench.frames(3);
         assert_eq!(bench.sent(), nothing, "while it fetches");
-        from_scope(
-            &mut bench,
-            RigolEvent::WaveformsUpdated(demo::rigol_waveforms()),
-        );
+        from_scope(&mut bench, RigolEvent::WaveformsUpdated(demo::waveforms()));
         assert_eq!(bench.sent(), nothing, "just fetched");
         // 2 per second: none 0.25 s after the last fetch, one 0.5 s after it.
         bench.app.set_rigol_waveform_rate_hz(2);
@@ -3753,10 +3751,7 @@ parity = "none"
         bench.app.rigol_waveform_last_fetch = ago(0.5);
         bench.frame();
         assert_eq!(bench.sent(), std::slice::from_ref(&refresh));
-        from_scope(
-            &mut bench,
-            RigolEvent::WaveformsUpdated(demo::rigol_waveforms()),
-        );
+        from_scope(&mut bench, RigolEvent::WaveformsUpdated(demo::waveforms()));
         // None while another page is shown, one once the scope's page is back.
         for tab in [AppTab::Device(HM), AppTab::Device(METER), AppTab::Logs] {
             bench.app.select(tab);

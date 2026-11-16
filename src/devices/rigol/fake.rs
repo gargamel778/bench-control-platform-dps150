@@ -192,7 +192,7 @@ fn send(writer: &mut TcpStream, answer: Answer) -> std::io::Result<()> {
     writer.write_all(&bytes)
 }
 
-/// The answers of a DHO924S that shows the demo snapshot (`rigol_snapshot()` of the demo data):
+/// The answers of a DHO924S that shows the demo snapshot (`demo::snapshot()` of this folder):
 /// running, normal acquisition, 10k points at 5 MSa/s, averages 2, 200 us/div, CH1 and CH2 on
 /// at 1 V/div (CH1 at 0 V, CH2 at -3.7 V with the 20 MHz limit), DC, probe 10x, not inverted,
 /// CH3 and CH4 off, the edge trigger on CH1 at 1.65 V, auto, rising, and the four default
