@@ -160,7 +160,11 @@ command without a reply, both in D3.
    with no license claim. The rules:
    [CONTRIBUTING.md](../../CONTRIBUTING.md#devices);
    what an agent cannot confirm:
-   [AGENTS.md](../../AGENTS.md#what-an-agent-cannot-do).
+   [AGENTS.md](../../AGENTS.md#what-an-agent-cannot-do). What the person
+   with the instrument tries at the bench is the list "Tried on the
+   hardware" of the
+   [`Device` template](../../.gitlab/merge_request_templates/Device.md#tried-on-the-hardware),
+   not a list of your own.
 
 The skeleton, with `<...>` to replace and each section's line to replace
 by its content. A device page names no person: its sources are projects
