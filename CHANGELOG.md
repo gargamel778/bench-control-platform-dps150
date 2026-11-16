@@ -5,16 +5,16 @@
 
 - Each rule is stated once, at its home, and every other place links it or
   names it in one line with the link: the README sums up each way in a
-  line or two, `testing.md` alone lists the guards, the two folder
-  `AGENTS.md` files hold one line per local rule, `testing.md` links the
+  line or two, of the docs `testing.md` alone lists the guards, the two
+  folder `AGENTS.md` files hold one line per local rule, `testing.md` links the
   hard rules on outputs, hardware tests and test isolation, and the
   `Device` template points at `AGENTS.md` for the files of every way.
   `src/devices/AGENTS.md` no longer names the scope or the meter, so the
   files of the third way in `AGENTS.md` and the recipe's list of the docs
   that name each kind leave it out, and that list names the sentence on a
   second scope or meter in the testing guide.
-- `CONTRIBUTING.md`, the merge request templates and the README point at
-  the guides. `CONTRIBUTING.md` leads with adding your own instrument,
+- `CONTRIBUTING.md`, the `Device` template and the README point at the
+  guides. `CONTRIBUTING.md` leads with adding your own instrument,
   lists the four checks with `--locked` as the pipeline runs them, keeps
   the rules on a device's status, its `revision`, its captured bytes, its
   page and its credits, and links the recipe for the steps and `AGENTS.md`
@@ -128,9 +128,7 @@
   parameters, Protocol, Quirks and timing, Limits, Not supported or not
   confirmed and Sources and licenses, in this order; and `DRIVERS` in
   `src/devices/mod.rs` has one line per driver folder, in the order of the
-  ids, and a new driver's folder is its id with `_` for `-`. The profile
-  guide's example of a build error names `profiles/<id>.toml` instead of a
-  file that does not exist.
+  ids, and a new driver's folder is its id with `_` for `-`.
 - Comments in the code and in the HM310T profile say their reasons in words
   instead of citing the numbers of planning documents that are not part of
   the repository, and point at no design file a clone does not have. A new
