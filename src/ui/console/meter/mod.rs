@@ -10,9 +10,12 @@ use eframe::egui::{self, Context, Frame};
 
 use crate::app::BenchControlApp;
 use crate::core::types::ConnectionState;
+use crate::devices::DeviceEntry;
+use crate::devices::fnb58::model::{Fnb58Reading, RecordingStatus};
 use crate::ui::console::arming;
+use crate::ui::console::tab_bar::{self, NOT_CONNECTED, TabAction, TabSummary, chip, mmss};
 use crate::ui::console::theme::palette;
-use crate::ui::console::widgets::{self, Edges, region};
+use crate::ui::console::widgets::{self, ChipKind, Edges, region};
 
 /// Session state of the meter page. Not saved.
 #[derive(Debug, Default)]
@@ -92,6 +95,37 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
                 side::show(app, ui)
             });
         });
+}
+
+/// The tab of the meter `entry`: REC with the recording's time while one runs, and the reading's
+/// voltage, current and power; without a connection Connect, or Scan while no meter was found.
+pub fn summary(
+    entry: &'static DeviceEntry,
+    connection: &ConnectionState,
+    meter_found: bool,
+    reading: Option<&Fnb58Reading>,
+    recording: Option<&RecordingStatus>,
+) -> TabSummary {
+    let data = reading.map(|reading| {
+        let chips = recording
+            .map(|status| chip(&format!("REC {}", mmss(status.elapsed_s())), ChipKind::Rec))
+            .into_iter()
+            .collect();
+        (
+            chips,
+            vec![
+                format!("{:.4} V", reading.voltage),
+                format!("{:.4} A", reading.current),
+                format!("{:.3} W", reading.power),
+            ],
+        )
+    });
+    let idle = if meter_found {
+        NOT_CONNECTED
+    } else {
+        ("No meter found", TabAction::Scan)
+    };
+    tab_bar::summary(entry, connection, idle, data)
 }
 
 /// A click on Connect / Disconnect at `now`: nothing if `arming::too_soon(connect_clicked, now)`;
@@ -183,6 +217,42 @@ mod tests {
         );
         let r = layout::regions(page);
         [r.header, r.readouts, r.trend, r.side]
+    }
+
+    #[test]
+    fn meter_tab_covers_no_meter_recording_and_readings() {
+        use crate::ui::console::tab_bar::TabLine;
+        const ON: ConnectionState = ConnectionState::Connected;
+        let off = ConnectionState::Disconnected;
+        assert_eq!(
+            summary(&fnb58::ENTRY, &off, false, None, None).line,
+            TabLine::Action {
+                note: "No meter found".into(),
+                action: TabAction::Scan
+            }
+        );
+        assert_eq!(
+            summary(&fnb58::ENTRY, &off, true, None, None).line,
+            TabLine::Action {
+                note: "Not connected".into(),
+                action: TabAction::Connect
+            }
+        );
+
+        let readings = fnb58::demo::readings();
+        let recording = fnb58::demo::recording();
+        let s = summary(&fnb58::ENTRY, &ON, true, readings.last(), Some(&recording));
+        assert_eq!(
+            (s.tab, s.name, s.role, s.units),
+            (AppTab::Device("fnirsi-fnb58"), "FNB58", "USB meter", true)
+        );
+        assert_eq!(s.chips, vec![chip("REC 03:12", ChipKind::Rec)]);
+        let values = ["5.0812 V", "0.4213 A", "2.141 W"].map(String::from);
+        assert_eq!(s.line, TabLine::Values(values.to_vec()));
+        assert_eq!(
+            summary(&fnb58::ENTRY, &ON, true, None, None).line,
+            TabLine::Note("Waiting for data...".into())
+        );
     }
 
     #[test]

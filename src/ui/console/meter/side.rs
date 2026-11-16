@@ -7,10 +7,7 @@ use eframe::egui::{Color32, FontId, Rect, Sense, Ui, pos2, vec2};
 use super::{reset_click, scan_click};
 use crate::app::BenchControlApp;
 use crate::core::types::ConnectionState;
-use crate::devices::fnb58::driver::{USB_PID, USB_VID};
-use crate::devices::fnb58::model::Totals;
-use crate::devices::fnb58::recorder::RecordingStatus;
-use crate::transport::hid::HidDeviceSummary;
+use crate::devices::fnb58::model::{FoundMeter, RecordingStatus, Totals, USB_PID, USB_VID};
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, Look, ascent, tip};
 use crate::ui::console::format::{self, reading};
@@ -170,7 +167,7 @@ fn file_name(status: &RecordingStatus) -> String {
 /// meter reports empty reads "--".
 pub fn device(app: &BenchControlApp) -> DeviceModel {
     let first = app.fnb58_devices.first();
-    let text = |pick: fn(&HidDeviceSummary) -> &str| {
+    let text = |pick: fn(&FoundMeter) -> &str| {
         let reported = first.map(pick).filter(|text| !text.is_empty());
         reported.unwrap_or(NO_DATA).to_string()
     };

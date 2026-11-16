@@ -21,9 +21,6 @@ use thiserror::Error;
 use crate::protocol::fnb58::{self, CMD_KEEPALIVE, CMD_START, REPORT_LEN, Sample};
 use crate::transport::hid::ReportPort;
 
-pub const USB_VID: u16 = 0x2E3C;
-pub const USB_PID: u16 = 0x5558;
-
 /// Keepalive period; firmware tested here streams without gaps at 1 s.
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(1);
 /// Minimum spacing between output reports (other FNB58 tools use 50-100 ms).
@@ -145,7 +142,8 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use super::{DeviceError, Fnb58, KEEPALIVE_INTERVAL, USB_PID, USB_VID, WRITE_GAP};
+    use super::{DeviceError, Fnb58, KEEPALIVE_INTERVAL, WRITE_GAP};
+    use crate::devices::fnb58::model::{USB_PID, USB_VID};
     use crate::protocol::fnb58::{CMD_KEEPALIVE, CMD_START, command, data_report};
     use crate::transport::hid::{HidPort, ReportPort};
 

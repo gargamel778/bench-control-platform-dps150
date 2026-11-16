@@ -1,3 +1,4 @@
+pub mod demo;
 pub mod driver;
 pub mod model;
 pub mod recorder;

@@ -313,8 +313,8 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::demo;
     use crate::core::types::ConnectionState;
+    use crate::devices::fnb58::demo;
     use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
     use crate::ui::console::meter::side;
     use crate::ui::console::testing::{
@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn the_strips_of_the_demo_minute() {
-        let history: VecDeque<_> = demo::fnb58_readings().into();
+        let history: VecDeque<_> = demo::readings().into();
         let scene = scene(&history, 60.0, plots());
         assert_eq!(scene.hint, None);
         let [volts, amps, watts] = &scene.strips;
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn the_window_cuts_older_readings_and_the_newest_is_at_the_right() {
-        let history: VecDeque<_> = demo::fnb58_readings().into();
+        let history: VecDeque<_> = demo::readings().into();
         let scene = scene(&history, 30.0, plots());
         assert!(scene.strips.iter().all(|strip| strip.points.len() == 301));
         assert!(close(scene.strips[0].points[0].x, 0.0));
@@ -392,7 +392,7 @@ mod tests {
 
     #[test]
     fn without_two_readings_the_strips_show_the_hint() {
-        let mut history: VecDeque<_> = demo::fnb58_readings().into();
+        let mut history: VecDeque<_> = demo::readings().into();
         history.drain(..599);
         for history in [VecDeque::new(), history] {
             let scene = scene(&history, 60.0, plots());

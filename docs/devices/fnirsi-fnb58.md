@@ -32,7 +32,7 @@ later.
 | Parameter | Value | In the code |
 |---|---|---|
 | Link | USB HID; the meter is a composite device (mass storage, CDC, HID), and only the HID interface carries measurements | `src/devices/fnb58/driver.rs` |
-| USB ID | `2E3C:5558`; the first meter with it is opened, exclusively on macOS (hidapi's default there) | `USB_VID`, `USB_PID` in `src/devices/fnb58/driver.rs`, `src/transport/hid.rs` |
+| USB ID | `2E3C:5558`; the first meter with it is opened, exclusively on macOS (hidapi's default there) | `USB_VID`, `USB_PID` in `src/devices/fnb58/model.rs`, `src/transport/hid.rs` |
 | Reports | 64 bytes in both directions; hidapi gets a report ID of 0 in front of each written report | `REPORT_LEN` in `src/protocol/fnb58.rs`, `src/transport/hid.rs` |
 | Start | one `0x82` request, after dropping up to 256 reports left from an earlier session | `start` in `src/devices/fnb58/driver.rs` |
 | Keepalive | `0x83` once a second has passed since the last write | `KEEPALIVE_INTERVAL` in `src/devices/fnb58/driver.rs` |

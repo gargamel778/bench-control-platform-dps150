@@ -1,6 +1,33 @@
-//! FNIRSI FNB58 reading and running-total types.
+//! FNIRSI FNB58 types: its USB ID, the meters a scan found, readings, running totals and the
+//! progress of a recording.
+
+use std::path::PathBuf;
 
 use crate::protocol::fnb58::{SAMPLE_INTERVAL_S, Sample};
+
+pub const USB_VID: u16 = 0x2E3C;
+pub const USB_PID: u16 = 0x5558;
+
+/// One meter a scan found, as the USB HID enumeration reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundMeter {
+    pub product: String,
+    pub serial: String,
+}
+
+/// Progress of a running recording.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordingStatus {
+    pub path: PathBuf,
+    pub rows: u64,
+}
+
+impl RecordingStatus {
+    /// Sample time covered so far (seconds).
+    pub fn elapsed_s(&self) -> f64 {
+        self.rows as f64 * SAMPLE_INTERVAL_S
+    }
+}
 
 /// Energy, charge and peaks integrated over every 10 ms sample since the
 /// session started or was last reset.

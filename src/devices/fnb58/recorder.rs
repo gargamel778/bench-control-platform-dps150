@@ -4,23 +4,10 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 
+use crate::devices::fnb58::model::RecordingStatus;
 use crate::protocol::fnb58::{SAMPLE_INTERVAL_S, Sample};
 
 pub const CSV_HEADER: &str = "t_s,voltage_V,current_A,power_W,dp_V,dn_V,temp_C";
-
-/// Progress of a running recording.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RecordingStatus {
-    pub path: PathBuf,
-    pub rows: u64,
-}
-
-impl RecordingStatus {
-    /// Sample time covered so far (seconds).
-    pub fn elapsed_s(&self) -> f64 {
-        self.rows as f64 * SAMPLE_INTERVAL_S
-    }
-}
 
 /// Writes one CSV row per 10 ms sample. `t_s` counts samples since the
 /// recording started, as the reading time base counts them since connect.

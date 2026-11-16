@@ -6,7 +6,7 @@ use eframe::egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use super::{connect_click, record_click};
 use crate::app::BenchControlApp;
 use crate::core::types::ConnectionState;
-use crate::devices::fnb58::driver::{USB_PID, USB_VID};
+use crate::devices::fnb58::model::{USB_PID, USB_VID};
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::format;
 use crate::ui::console::theme::{self, UI, UI_SEMIBOLD, palette};

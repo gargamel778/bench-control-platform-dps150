@@ -19,8 +19,7 @@ use crate::core::settings::{
     AppSettings, copy_settings_once, load_settings, old_settings_path, save_settings, settings_path,
 };
 use crate::core::types::{AppTab, ConnectionState, Wake};
-use crate::devices::fnb58::model::Fnb58Reading;
-use crate::devices::fnb58::recorder::RecordingStatus;
+use crate::devices::fnb58::model::{Fnb58Reading, FoundMeter, RecordingStatus};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::rigol::model::{
     AcquireType, BandwidthLimit, ChannelCoupling, MAX_SECONDS_PER_DIV, MAX_VOLTS_PER_DIV,
@@ -30,7 +29,6 @@ use crate::devices::rigol::model::{
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
 use crate::devices::{self, DeviceEntry, fnb58, rigol};
-use crate::transport::hid::HidDeviceSummary;
 use crate::ui;
 use crate::ui::console::tab_bar::{MAX_ACTIVE_DEVICES, TabAction};
 use instrument::{Instrument, Shell};
@@ -188,7 +186,7 @@ pub struct BenchControlApp {
     // USB meter
     pub(crate) fnb58_runtime: Fnb58RuntimeHandle,
     pub(crate) fnb58_connection: ConnectionState,
-    pub(crate) fnb58_devices: Vec<HidDeviceSummary>,
+    pub(crate) fnb58_devices: Vec<FoundMeter>,
     pub(crate) fnb58_reading: Option<Fnb58Reading>,
     /// Readings since connect, oldest first, for the trend plot.
     pub(crate) fnb58_history: VecDeque<Fnb58Reading>,
@@ -3612,10 +3610,8 @@ parity = "none"
 
         use crate::core::logging::LogLevel::{self, Error, Info};
         use crate::core::types::ConnectionState;
-        use crate::devices::fnb58::model::Fnb58Reading;
-        use crate::devices::fnb58::recorder::RecordingStatus;
+        use crate::devices::fnb58::model::{Fnb58Reading, FoundMeter, RecordingStatus};
         use crate::devices::fnb58::runtime::Fnb58Event;
-        use crate::transport::hid::HidDeviceSummary;
         use crate::ui::console::testing::{Bench, Driver};
 
         let size = [1440.0, 900.0];
@@ -3624,7 +3620,7 @@ parity = "none"
         // The meters found: a line for each the first time, none while a list was there.
         let mut bench = Bench::meter_mixed(size);
         assert!(bench.app.fnb58_devices.is_empty());
-        let meter = |serial: &str| HidDeviceSummary {
+        let meter = |serial: &str| FoundMeter {
             product: "FNB58".to_string(),
             serial: serial.to_string(),
         };

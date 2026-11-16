@@ -1,19 +1,16 @@
 //! Fixed sample data for the demo mode (`BCP_DEMO`): what the pages show
 //! without any instrument. The values follow the UI mockups in
-//! `docs/research/ui-redesign-mockups.html`. Here the scope and the meter; each
-//! supply's demo comes from its driver's folder or its profile (`SupplyEntry::demo`)
-//! through its instrument.
+//! `docs/research/ui-redesign-mockups.html`. Here the scope; the meter's data comes from its
+//! folder (`devices::fnb58::demo`), each supply's demo from its driver's folder or its profile
+//! (`SupplyEntry::demo`) through its instrument.
 
 use std::f64::consts::PI;
-use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
 
 use super::capture::{DemoState, DemoVariant};
 use super::{BenchControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
 use crate::core::logging::LogLevel;
 use crate::core::types::ConnectionState;
-use crate::devices::fnb58::model::{Fnb58Reading, Totals};
-use crate::devices::fnb58::recorder::RecordingStatus;
 use crate::devices::rigol::model::{
     AcquireType, BandwidthLimit, ChannelCoupling, ChannelSnapshot, Field, InstrumentIdentity,
     MeasurementKind, MeasurementResult, MeasurementSlotConfig, MeasurementSlotResult, MemoryDepth,
@@ -21,14 +18,9 @@ use crate::devices::rigol::model::{
     TriggerSource, TriggerSweep, default_measurement_slots,
 };
 use crate::devices::{Kind, fnb58, rigol};
-use crate::transport::hid::HidDeviceSummary;
 use crate::ui::console::scope::InspectorTab;
 
 const RIGOL_HOST: &str = "192.168.1.50";
-const RECORDING_FILE: &str = "fnb58-20261111-193855.csv";
-/// A file name of 46 characters in a deep folder.
-const RECORDING_PATH_WIDE: &str =
-    "/Users/bench/measurements/fnb58-long-bench-run-with-a-long-name-0001.csv";
 const RIGOL_CONNECT_ERROR: &str =
     "Failed to connect to 192.168.1.50:5555: Connection refused (os error 61)";
 const RIGOL_WAVEFORM_ERROR: &str =
@@ -43,11 +35,6 @@ const WIDE_STEP_S: f64 = 1.235e-6;
 const WAVE_POINTS: usize = 1000;
 const WAVE_START_S: f64 = -1e-3;
 const WAVE_STEP_S: f64 = 2e-6;
-
-/// Readings of the last minute, 10 per second.
-const METER_READINGS: usize = 600;
-const METER_VOLTAGE: f64 = 5.0812;
-const METER_CURRENT: f64 = 0.4213;
 
 pub(crate) fn rigol_snapshot() -> RigolSnapshot {
     let on = |channel: u8, offset: f64, limit: BandwidthLimit| ChannelSnapshot {
@@ -302,57 +289,6 @@ fn rc_response(t_ms: f64) -> f64 {
     }
 }
 
-/// One minute of readings: a steady load with short bursts and one pause.
-pub(crate) fn fnb58_readings() -> Vec<Fnb58Reading> {
-    let totals = Totals {
-        energy_wh: 0.128412,
-        capacity_ah: 0.025301,
-        elapsed_s: 216.0,
-        peak_current: 0.5127,
-        peak_power: 2.604,
-    };
-    (0..METER_READINGS)
-        .map(|index| {
-            let s = index as f64 * 0.1;
-            let current = meter_current(s);
-            let voltage = METER_VOLTAGE - (current - METER_CURRENT) * 0.16;
-            Fnb58Reading {
-                t: 156.1 + s,
-                voltage,
-                current,
-                power: voltage * current,
-                dp: 0.602,
-                dn: 0.598,
-                temperature: 27.4,
-                totals,
-            }
-        })
-        .collect()
-}
-
-/// Load current at `s` seconds into the demo minute.
-fn meter_current(s: f64) -> f64 {
-    const PAUSED: f64 = 0.10;
-    if (27.0..27.5).contains(&s) {
-        METER_CURRENT - (s - 27.0) / 0.5 * (METER_CURRENT - PAUSED)
-    } else if (27.5..33.0).contains(&s) {
-        PAUSED
-    } else if (33.0..34.0).contains(&s) {
-        PAUSED + (s - 33.0) * (METER_CURRENT - PAUSED)
-    } else if (9.5..11.0).contains(&s.rem_euclid(13.0)) {
-        0.508
-    } else {
-        METER_CURRENT
-    }
-}
-
-pub(crate) fn fnb58_recording() -> RecordingStatus {
-    RecordingStatus {
-        path: PathBuf::from(RECORDING_FILE),
-        rows: 19_200,
-    }
-}
-
 /// Fill the app state as if the instruments had reported `variant`. Nothing
 /// is sent to a worker. The active devices in tab order, each with its log
 /// lines; the scope's last line closes the list.
@@ -407,19 +343,16 @@ fn apply_meter(app: &mut BenchControlApp, variant: DemoVariant) {
         app.record(fnb58::ENTRY.id, LogLevel::Warn, "No FNB58 found");
         return;
     }
-    let readings = fnb58_readings();
-    app.fnb58_devices = vec![HidDeviceSummary {
-        product: "FNB58".to_string(),
-        serial: "FN58A2301147".to_string(),
-    }];
+    let readings = fnb58::demo::readings();
+    app.fnb58_devices = fnb58::demo::found();
     app.fnb58_reading = readings.last().copied();
     app.fnb58_history = readings.into();
-    app.fnb58_recording = Some(fnb58_recording());
+    app.fnb58_recording = Some(fnb58::demo::recording());
     app.fnb58_connection = ConnectionState::Connected;
     app.record(
         fnb58::ENTRY.id,
         LogLevel::Info,
-        format!("Recording to {RECORDING_FILE}"),
+        format!("Recording to {}", fnb58::demo::RECORDING_FILE),
     );
 }
 
@@ -522,51 +455,13 @@ fn apply_shell_state(app: &mut BenchControlApp, state: DemoState) {
     }
 }
 
-/// The meter at values as long as they get: 48 V and 10 A, totals of more than five days, a
-/// recording of 123:45:59 with a long file name, two meters found.
+/// The meter's wide state (`devices::fnb58::demo::wide`).
 fn apply_meter_wide(app: &mut BenchControlApp) {
-    let history: Vec<Fnb58Reading> = fnb58_readings()
-        .into_iter()
-        .map(|reading| {
-            let voltage = reading.voltage + 42.9188;
-            let current = reading.current * 10.0 / 0.4213;
-            Fnb58Reading {
-                voltage,
-                current,
-                power: voltage * current,
-                ..reading
-            }
-        })
-        .collect();
-    let t = history.last().map_or(0.0, |reading| reading.t);
-    app.fnb58_reading = Some(Fnb58Reading {
-        t,
-        voltage: 48.0,
-        current: 10.0,
-        power: 480.0,
-        dp: 3.3,
-        dn: 3.3,
-        temperature: 100.0,
-        totals: Totals {
-            energy_wh: 1234.56789,
-            capacity_ah: 123.45678,
-            elapsed_s: 445_559.0,
-            peak_current: 10.0,
-            peak_power: 480.0,
-        },
-    });
-    app.fnb58_history = history.into();
-    app.fnb58_recording = Some(RecordingStatus {
-        path: PathBuf::from(RECORDING_PATH_WIDE),
-        rows: 44_555_900,
-    });
-    app.fnb58_devices = ["FN58A2301147", "FN58A2301148"]
-        .into_iter()
-        .map(|serial| HidDeviceSummary {
-            product: "FNB58".to_string(),
-            serial: serial.to_string(),
-        })
-        .collect();
+    let wide = fnb58::demo::wide();
+    app.fnb58_reading = Some(wide.reading);
+    app.fnb58_history = wide.history.into();
+    app.fnb58_recording = Some(wide.recording);
+    app.fnb58_devices = wide.found;
 }
 
 /// What the app does when the scope reports `state` after a disconnect.
@@ -629,7 +524,7 @@ mod tests {
         let off = meter_app(&[DemoState::MeterOff]);
         assert_eq!(off.fnb58_connection, ConnectionState::Disconnected);
         assert_eq!(off.fnb58_recording, None);
-        assert_eq!(off.fnb58_last_recording, Some(fnb58_recording()));
+        assert_eq!(off.fnb58_last_recording, Some(fnb58::demo::recording()));
         assert!(off.fnb58_reading.is_some() && off.fnb58_history.len() == 600);
         assert!(
             off.logs
@@ -825,13 +720,13 @@ mod tests {
             "{low} {high}"
         );
 
-        let readings = fnb58_readings();
+        let readings = fnb58::demo::readings();
         assert_eq!(readings.len(), 600);
         let last = readings.last().unwrap();
         assert!((last.voltage - 5.0812).abs() < 1e-9);
         assert!((last.current - 0.4213).abs() < 1e-9);
         assert!((last.totals.energy_wh - 0.128412).abs() < 1e-9);
-        assert_eq!(fnb58_recording().rows, 19_200);
+        assert_eq!(fnb58::demo::recording().rows, 19_200);
     }
 
     #[test]

@@ -585,20 +585,11 @@ fn no_device_folder_imports_another() {
 }
 
 #[test]
-fn ui_imports_neither_protocol_nor_transport_but_the_meter_page() {
-    // The FNB58 page lists the meters it found, as `transport::hid` describes them. When the meter
-    // gets an instrument of its own, this goes: the test fails once the file stops using it.
-    const EXCEPTION: (&str, &str) = ("src/ui/console/meter/side.rs", "crate::transport::hid::");
-    let mut excepted = 0;
+fn ui_imports_neither_protocol_nor_transport() {
     let mut wrong = Vec::new();
     for (file, line, path) in paths_under("src/ui") {
         let layer = path.split("::").nth(1);
-        if !matches!(layer, Some("protocol" | "transport")) {
-            continue;
-        }
-        if file == EXCEPTION.0 && path.starts_with(EXCEPTION.1) {
-            excepted += 1;
-        } else {
+        if matches!(layer, Some("protocol" | "transport")) {
             wrong.push(format!("{file}:{line}: {path}"));
         }
     }
@@ -606,12 +597,6 @@ fn ui_imports_neither_protocol_nor_transport_but_the_meter_page() {
         wrong.is_empty(),
         "the interface reaches into protocol or transport:\n{}",
         wrong.join("\n")
-    );
-    assert!(
-        excepted > 0,
-        "{} no longer uses {}: remove the exception",
-        EXCEPTION.0,
-        EXCEPTION.1.trim_end_matches(':')
     );
 }
 

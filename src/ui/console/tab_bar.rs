@@ -1,6 +1,7 @@
 //! The tab bar of the new interface: one tab per active device, in tab order,
 //! with its key state and values, and the global tools. What a tab says is
-//! decided by the `*_summary` functions, which need no egui and are unit tested.
+//! decided by the summary functions (here `*_summary`, the meter's
+//! `meter::summary` next to its page), which need no egui and are unit tested.
 
 use eframe::egui::{
     self, Align, Context, CursorIcon, Frame, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder,
@@ -8,17 +9,16 @@ use eframe::egui::{
 };
 use egui_material_icons::icons::{ICON_POWER_SETTINGS_NEW, ICON_RECEIPT_LONG};
 
+use super::meter;
 use super::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_MEDIUM, UI_SEMIBOLD, palette};
 use super::widgets::{self, Chip, ChipKind, Dot};
 use crate::app::BenchControlApp;
 use crate::app::instrument::READINGS_ONLY;
 use crate::core::types::{AppTab, ConnectionState};
-use crate::devices::fnb58::model::Fnb58Reading;
-use crate::devices::fnb58::recorder::RecordingStatus;
 use crate::devices::rigol::model::{
     MeasurementKind, RigolSnapshot, RunState, format_measurement_value, format_sample_rate,
 };
-use crate::devices::{self, DeviceEntry, Kind, fnb58, rigol};
+use crate::devices::{self, DeviceEntry, Kind, rigol};
 use crate::kinds::supply::{Regulation, SupplyData, SupplyInfo};
 use crate::ui::console::format::compact_time;
 
@@ -62,7 +62,7 @@ pub struct TabSummary {
     pub line: TabLine,
 }
 
-fn chip(text: &str, kind: ChipKind) -> Chip {
+pub(crate) fn chip(text: &str, kind: ChipKind) -> Chip {
     Chip {
         text: text.to_string(),
         kind,
@@ -73,7 +73,7 @@ fn chip(text: &str, kind: ChipKind) -> Chip {
 /// connected instrument reported, or `None` before its first report. The
 /// connection decides: a snapshot left over from an earlier session is never
 /// shown as current.
-fn summary(
+pub(crate) fn summary(
     entry: &DeviceEntry,
     connection: &ConnectionState,
     (note, action): (&str, TabAction),
@@ -122,7 +122,7 @@ fn summary(
     }
 }
 
-const NOT_CONNECTED: (&str, TabAction) = ("Not connected", TabAction::Connect);
+pub(crate) const NOT_CONNECTED: (&str, TabAction) = ("Not connected", TabAction::Connect);
 
 fn output_chip(enabled: bool) -> Chip {
     if enabled {
@@ -215,34 +215,6 @@ pub fn supply_summary(
     )
 }
 
-pub fn fnb58_summary(
-    connection: &ConnectionState,
-    meter_found: bool,
-    reading: Option<&Fnb58Reading>,
-    recording: Option<&RecordingStatus>,
-) -> TabSummary {
-    let data = reading.map(|reading| {
-        let chips = recording
-            .map(|status| chip(&format!("REC {}", mmss(status.elapsed_s())), ChipKind::Rec))
-            .into_iter()
-            .collect();
-        (
-            chips,
-            vec![
-                format!("{:.4} V", reading.voltage),
-                format!("{:.4} A", reading.current),
-                format!("{:.3} W", reading.power),
-            ],
-        )
-    });
-    let idle = if meter_found {
-        NOT_CONNECTED
-    } else {
-        ("No meter found", TabAction::Scan)
-    };
-    summary(&fnb58::ENTRY, connection, idle, data)
-}
-
 /// Minutes and seconds, e.g. `03:12`. The minutes do not wrap at one hour.
 pub fn mmss(seconds: f64) -> String {
     let total = seconds.max(0.0) as u64;
@@ -272,10 +244,11 @@ enum Click {
 }
 
 /// The summary of the tab of `entry`; `None` for a supply without an instrument.
-fn entry_summary(app: &BenchControlApp, entry: &DeviceEntry) -> Option<TabSummary> {
+fn entry_summary(app: &BenchControlApp, entry: &'static DeviceEntry) -> Option<TabSummary> {
     let summary = match &entry.kind {
         Kind::Scope => rigol_summary(&app.rigol_connection, app.rigol_snapshot.as_ref()),
-        Kind::Meter => fnb58_summary(
+        Kind::Meter => meter::summary(
+            entry,
             &app.fnb58_connection,
             !app.fnb58_devices.is_empty(),
             app.fnb58_reading.as_ref(),
@@ -313,7 +286,7 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     let summaries: Vec<TabSummary> = app
         .active
         .iter()
-        .filter_map(|entry| entry_summary(app, entry))
+        .filter_map(|&entry| entry_summary(app, entry))
         .collect();
     let selected = app.selected;
     let mut click = None;
@@ -599,7 +572,7 @@ mod tests {
     use crate::app::demo;
     use crate::devices::fnirsi::model::ProtectionState;
     use crate::devices::rigol::model::Field;
-    use crate::devices::{find, fnirsi};
+    use crate::devices::{find, fnb58, fnirsi};
     use crate::ui::console::testing::{HM, hm_read_with_trips, supply_entry};
     use eframe::egui::Pos2;
 
@@ -738,38 +711,6 @@ mod tests {
     }
 
     #[test]
-    fn meter_tab_covers_no_meter_recording_and_readings() {
-        let off = ConnectionState::Disconnected;
-        assert_eq!(
-            fnb58_summary(&off, false, None, None).line,
-            TabLine::Action {
-                note: "No meter found".into(),
-                action: TabAction::Scan
-            }
-        );
-        assert_eq!(
-            fnb58_summary(&off, true, None, None).line,
-            TabLine::Action {
-                note: "Not connected".into(),
-                action: TabAction::Connect
-            }
-        );
-
-        let readings = demo::fnb58_readings();
-        let s = fnb58_summary(&ON, true, readings.last(), Some(&demo::fnb58_recording()));
-        assert_eq!(
-            (s.tab, s.name, s.role, s.units),
-            (AppTab::Device("fnirsi-fnb58"), "FNB58", "USB meter", true)
-        );
-        assert_eq!(s.chips, vec![chip("REC 03:12", ChipKind::Rec)]);
-        assert_eq!(s.line, values(&["5.0812 V", "0.4213 A", "2.141 W"]));
-        assert_eq!(
-            fnb58_summary(&ON, true, None, None).line,
-            TabLine::Note("Waiting for data...".into())
-        );
-    }
-
-    #[test]
     fn values_that_do_not_fit_are_dropped_from_the_end() {
         // Three values of 60 px with 20 px between them need 220 px.
         assert_eq!(fitting(&[60.0, 60.0, 60.0], 20.0, 220.0), 3);
@@ -859,7 +800,13 @@ mod tests {
                 TabAction::Connect,
             ),
             (
-                fnb58_summary(&ConnectionState::Disconnected, false, None, None),
+                meter::summary(
+                    &fnb58::ENTRY,
+                    &ConnectionState::Disconnected,
+                    false,
+                    None,
+                    None,
+                ),
                 TabAction::Scan,
             ),
             (ips_summary(&busy, None), TabAction::Connect),
@@ -934,7 +881,7 @@ mod tests {
                 .app
                 .active
                 .iter()
-                .filter_map(|entry| entry_summary(&bench.app, entry))
+                .filter_map(|&entry| entry_summary(&bench.app, entry))
                 .collect();
             assert_eq!(summaries.len(), MAX_ACTIVE_DEVICES, "{what}");
 

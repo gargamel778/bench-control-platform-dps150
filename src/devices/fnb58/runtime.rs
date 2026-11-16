@@ -16,9 +16,11 @@ use crossbeam_channel::{Receiver, Sender, TryRecvError};
 
 use crate::core::types::{ConnectionState, Wake};
 use crate::core::worker::{Shutdown, WorkerHandle};
-use crate::devices::fnb58::driver::{DeviceError, Fnb58, USB_PID, USB_VID};
-use crate::devices::fnb58::model::{Fnb58Reading, Totals};
-use crate::devices::fnb58::recorder::{Recorder, RecordingStatus};
+use crate::devices::fnb58::driver::{DeviceError, Fnb58};
+use crate::devices::fnb58::model::{
+    Fnb58Reading, FoundMeter, RecordingStatus, Totals, USB_PID, USB_VID,
+};
+use crate::devices::fnb58::recorder::Recorder;
 use crate::protocol::fnb58::{SAMPLE_INTERVAL_S, Sample};
 use crate::transport::hid::{HidDeviceSummary, HidPort, ReportPort, find_devices};
 
@@ -42,7 +44,7 @@ pub enum Fnb58Command {
 #[derive(Debug, Clone)]
 pub enum Fnb58Event {
     ConnectionStateChanged(ConnectionState),
-    DevicesUpdated(Vec<HidDeviceSummary>),
+    DevicesUpdated(Vec<FoundMeter>),
     Reading(Fnb58Reading),
     /// After every recorded batch, and `None` once the recording ended.
     Recording(Option<RecordingStatus>),
@@ -168,7 +170,11 @@ fn handle_command<P: ReportPort>(
 ) {
     match command {
         Fnb58Command::RefreshDevices => match find_devices(USB_VID, USB_PID) {
-            Ok(devices) => emit(sender, wake, Fnb58Event::DevicesUpdated(devices)),
+            Ok(devices) => emit(
+                sender,
+                wake,
+                Fnb58Event::DevicesUpdated(found_meters(devices)),
+            ),
             Err(error) => emit(
                 sender,
                 wake,
@@ -242,6 +248,14 @@ fn handle_command<P: ReportPort>(
         Fnb58Command::StopRecording => stop_recording(recorder, sender, wake),
         Fnb58Command::Shutdown => {}
     }
+}
+
+/// The meters of a scan as the model names them, in the order of the scan.
+fn found_meters(summaries: Vec<HidDeviceSummary>) -> Vec<FoundMeter> {
+    summaries
+        .into_iter()
+        .map(|HidDeviceSummary { product, serial }| FoundMeter { product, serial })
+        .collect()
 }
 
 /// Replaces the running recording, if any, with the one `open` creates.
@@ -351,15 +365,15 @@ mod tests {
     use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 
     use super::{
-        Fnb58Command, Fnb58Event, Fnb58RuntimeHandle, record, start_recording, stop_recording,
-        worker_loop,
+        Fnb58Command, Fnb58Event, Fnb58RuntimeHandle, found_meters, record, start_recording,
+        stop_recording, worker_loop,
     };
     use crate::core::types::{ConnectionState, Wake};
     use crate::devices::fnb58::driver::WRITE_GAP;
-    use crate::devices::fnb58::model::{Fnb58Reading, Totals};
+    use crate::devices::fnb58::model::{Fnb58Reading, FoundMeter, Totals};
     use crate::devices::fnb58::recorder::{CSV_HEADER, Recorder};
     use crate::protocol::fnb58::{CMD_KEEPALIVE, CMD_START, Sample, data_report};
-    use crate::transport::hid::ReportPort;
+    use crate::transport::hid::{HidDeviceSummary, ReportPort};
 
     /// Appends to a buffer the test keeps; fails once `room` bytes are used.
     struct FakeWriter {
@@ -513,6 +527,32 @@ mod tests {
                 "Recording to c.csv failed: read-only"
             ]
         );
+    }
+
+    #[test]
+    fn a_scan_gives_the_meters_as_the_model_names_them() {
+        let summary = |product: &str, serial: &str| HidDeviceSummary {
+            product: product.to_string(),
+            serial: serial.to_string(),
+        };
+        let meter = |product: &str, serial: &str| FoundMeter {
+            product: product.to_string(),
+            serial: serial.to_string(),
+        };
+        let scanned = vec![
+            summary("FNB58", "FN58A2301148"),
+            summary("", ""),
+            summary("FNB58", "FN58A2301147"),
+        ];
+        assert_eq!(
+            found_meters(scanned),
+            [
+                meter("FNB58", "FN58A2301148"),
+                meter("", ""),
+                meter("FNB58", "FN58A2301147"),
+            ]
+        );
+        assert_eq!(found_meters(Vec::new()), []);
     }
 
     #[test]
