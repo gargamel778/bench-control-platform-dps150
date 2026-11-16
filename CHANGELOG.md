@@ -9,6 +9,10 @@
   `AGENTS.md` files hold one line per local rule, `testing.md` links the
   hard rules on outputs, hardware tests and test isolation, and the
   `Device` template points at `AGENTS.md` for the files of every way.
+  `src/devices/AGENTS.md` no longer names the scope or the meter, so the
+  files of the third way in `AGENTS.md` and the recipe's list of the docs
+  that name each kind leave it out, and that list names the sentence on a
+  second scope or meter in the testing guide.
 - `CONTRIBUTING.md`, the merge request templates and the README point at
   the guides. `CONTRIBUTING.md` leads with adding your own instrument,
   lists the four checks with `--locked` as the pipeline runs them, keeps
@@ -16,16 +20,17 @@
   page and its credits, and links the recipe for the steps and `AGENTS.md`
   for the files each way touches in place of its own lists; it says that
   the recipe's third way covers a new kind, which is still more work than
-  a supply and starts with a maintainer, and that only a `verified` device
-  needs somebody who ran it on the hardware. The `Device` template asks for
-  the checks with `--locked`, the status `experimental` until review, the
-  device page's eight sections and its credits, unlocking control of an
-  `experimental` supply, memory presets, the buzzer and a protection trip
-  where the supply has them, the files of a profile, a supply driver (with
-  its `revision`) and an instrument of its own, and the name of the test
-  built from captured bytes; its hardware list is a supply's, and a scope
-  or a meter lists its own operations. It says what to write for a device
-  written without the instrument, and it and `CONTRIBUTING.md` point at
+  a supply and starts in an issue with a maintainer, and that an agent's
+  contribution follows the same rules for devices. The `Device` template
+  asks for the checks with `--locked`, the status `experimental` until
+  review, the device page's eight sections and its credits, unlocking
+  control of an `experimental` supply, memory presets, the buzzer and a
+  protection trip where the supply has them, the files of the device's
+  way as `AGENTS.md` lists them, a supply driver's `revision`, and the
+  name of the test built from captured bytes; its hardware list is a
+  supply's, and a scope or a meter lists its own operations. It says what
+  to write for a device written without the instrument, and it and
+  `CONTRIBUTING.md` point at
   `docs/profiles.md` for a profile's debug log, which now says that its
   start also saves your settings when a setting changes. The `Default`
   template asks for the checks with `--locked` and names
@@ -34,9 +39,10 @@
   still needs a maintainer, dates the Linux run (0.6.0), names the worker
   handle in `src/core/` and says that the workers run outside demo mode.
   The README and `CONTRIBUTING.md` give the driver's way to a supply with
-  a protocol or timing of its own and the third way also to a supply that
-  the supply contract cannot carry. The code style and the reuse catalog link `AGENTS.md` for the files a
-  merge request changes, and the recipe asks for the page design in the
+  a protocol or timing of its own, and `CONTRIBUTING.md` gives the third
+  way also to a supply that the supply contract cannot carry. The code
+  style and the reuse catalog link `AGENTS.md` for the files a merge
+  request changes, and the recipe asks for the page design in the
   instrument's issue.
 - `AGENTS.md` is the short start for agents, at most 150 lines: what the
   project is, led by adding your own instrument; the commands; a map of
@@ -44,12 +50,13 @@
   fonts, controls and regions linking the UI rules, which now hold the
   egui widgets that remain and the one colour literal; the files each of
   the three ways adds or changes, with the recipe's steps linked; the
-  definition of done with the guards by group; what an agent cannot do;
-  and a link to every guide. Links to its section on adding a device
-  follow its new name. `docs/architecture.md` gets a section on the kinds
-  and, under the import table, what each layer knows and never knows; its
-  guards row names the guards by group. `docs/platforms.md` dates its
-  results (Linux at 0.6.0, macOS at 0.9.0) and links the testing guide for
+  definition of done, which links the testing guide for what each guard
+  checks; what an agent cannot do; and a link to every guide. Links to its
+  section on adding a device follow its new name. `docs/architecture.md`
+  gets a section on the kinds and, under the import table, what each
+  layer knows and never knows; its guards row links the testing guide's
+  list of them. `docs/platforms.md` dates its results (Linux at 0.6.0,
+  macOS at 0.9.0) and links the testing guide for
   the four checks, and the README says that a start without demo mode
   loads and saves your settings. New tests keep `AGENTS.md` and the
   architecture at most 150 lines and each `AGENTS.md` under `src/` at most

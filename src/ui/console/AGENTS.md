@@ -34,7 +34,7 @@ The guards are in `src/guards.rs`; which of them stop at a file's test module:
   [what each layer imports](../../../docs/architecture.md#what-each-layer-imports).
 - The console's own files and the supply page with its instrument name no device
   (`the_shell_names_no_device`, `the_supply_page_and_the_supply_code_name_no_device`):
-  [what each layer imports](../../../docs/architecture.md#what-each-layer-imports).
+  [what a new device gets](../../../docs/contributing/testing.md#what-a-new-device-gets-for-free).
 - The page folder of a new kind joins the two lists of page folders in `src/guards.rs`:
   [way 3 of the recipe](../../../docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own).
 

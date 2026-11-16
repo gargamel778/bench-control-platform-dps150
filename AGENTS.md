@@ -14,15 +14,16 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked                      # every test except the hardware tests
 cargo deny check licenses                # cargo-deny: cargo install cargo-deny --locked
-# Demo mode: fixed sample data, no instrument reached; it runs until you close the window.
-BCP_DEMO=1 cargo run
-BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run   # only the tabs named, here the simulated supply
+# Demo mode: fixed sample data, no instrument reached.
+BCP_DEMO=1 cargo run                       # runs until you close the window
+BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run   # the same, only the tabs named: the simulated supply
 mkdir -p target/captures                   # a capture cannot create its folder
 BCP_DEMO=1 BCP_TAB=fnirsi-ips3608 BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/fnirsi.png cargo run
 ```
 
-- A capture's pixel size follows the display's scale, and each PNG is looked at before a page is
-  called right: [Demo states and captures](docs/contributing/testing.md#demo-states-and-captures),
+- A capture saves the PNG and quits; its pixel size follows the display's scale, and each PNG is
+  looked at before a page is called right:
+  [Demo states and captures](docs/contributing/testing.md#demo-states-and-captures),
   also for the captures a new device needs and `scripts/screenshots.sh`.
 - The demo variables, states and their values: [the manual](docs/manual/README.md#demo-mode).
 
@@ -87,7 +88,7 @@ Choose the way and follow its steps in
 |---|---|---|---|
 | [1. A profile](docs/contributing/adding-a-device.md#way-1-a-profile) | a power supply over Modbus RTU that keeps what the page shows in plain registers | `profiles/<id>.toml`, `docs/devices/<id>.md` | nothing |
 | [2. A driver](docs/contributing/adding-a-device.md#way-2-a-driver) | a power supply with a protocol or timing of its own | `src/devices/<folder>/`, from a copy of `src/devices/sim_psu/`; `docs/devices/<id>.md` | `src/devices/mod.rs`: `pub mod <folder>;` where `cargo fmt` puts it (in the order of the module names) and `<folder>::ENTRY,` in `DRIVERS` (in the order of the ids) |
-| [3. An instrument of its own](docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own) | a new kind, a second oscilloscope or USB power meter; planned with a maintainer in an issue before any code | `docs/devices/<id>.md`; `src/devices/<folder>/` with `mod.rs`, `model.rs`, `driver.rs`, `runtime.rs` and `demo.rs`; `src/ui/console/<kind>/` with `mod.rs`, `layout.rs`, a file per region and `instrument.rs`; `docs/manual/<kind>.md` | `src/devices/mod.rs` (`Kind::<Kind>`, its `label` and `role`, `is_<kind>`, the arm of `Kind::supply`, the two lines of way 2); `src/ui/console/mod.rs` (`pub mod <kind>;`); `src/app/mod.rs` (its arm in `instrument_for`, its demo-mode test); `src/app/capture.rs` (its `DemoState`s); `src/ui/console/testing.rs` (its probe); `src/guards.rs` (its rows in `pages` and `OWN`); the docs that name each kind: `docs/manual/README.md`, `README.md`, `CONTRIBUTING.md`, `docs/architecture.md`, `AGENTS.md`, `src/devices/AGENTS.md`, `src/ui/console/AGENTS.md`, `docs/contributing/{code-style,ui-rules,testing}.md` |
+| [3. An instrument of its own](docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own) | a new kind, a second oscilloscope or USB power meter; planned with a maintainer in an issue before any code | `docs/devices/<id>.md`; `src/devices/<folder>/` with `mod.rs`, `model.rs`, `driver.rs`, `runtime.rs` and `demo.rs`; `src/ui/console/<kind>/` with `mod.rs`, `layout.rs`, a file per region and `instrument.rs`; `docs/manual/<kind>.md` | `src/devices/mod.rs` (`Kind::<Kind>`, its `label` and `role`, `is_<kind>`, the arm of `Kind::supply`, the two lines of way 2); `src/ui/console/mod.rs` (`pub mod <kind>;`); `src/app/mod.rs` (its arm in `instrument_for`, its demo-mode test); `src/app/capture.rs` (its `DemoState`s); `src/ui/console/testing.rs` (its probe); `src/guards.rs` (its rows in `pages` and `OWN`); the docs that name each kind: `docs/manual/README.md`, `README.md`, `CONTRIBUTING.md`, `docs/architecture.md`, `AGENTS.md`, `src/ui/console/AGENTS.md`, `docs/contributing/{code-style,ui-rules,testing}.md` |
 
 `BCP_DEMO=1 BCP_DEVICES=<id> cargo run` shows the new device. The tests it runs through without a
 line of its own: [testing.md](docs/contributing/testing.md#what-a-new-device-gets-for-free).

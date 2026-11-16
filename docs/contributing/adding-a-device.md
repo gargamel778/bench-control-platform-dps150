@@ -554,23 +554,19 @@ code. The model to follow is the FNB58: its device folder
   - `CONTRIBUTING.md`: its first sentence, the kinds of instrument the
     app controls;
   - `docs/architecture.md`: the rows `src/devices/<device>/`,
-    `src/ui/console/`, `src/core/` (the worker handles) and
-    `src/guards.rs` (a second scope or meter) of "Layers"; the `devices`
-    row (the scope's and the meter's `runtime.rs`) and the `app` row (the
-    instruments that `src/app/mod.rs` builds) of "What each layer
+    `src/ui/console/` and `src/core/` (the worker handles) of "Layers"; the
+    `devices` row (the scope's and the meter's `runtime.rs`) and the `app`
+    row (the instruments that `src/app/mod.rs` builds) of "What each layer
     imports", and the rows of the table below it that name the scope's and
     the meter's worker and page; "Kinds" (the variants of `Kind`, the
     pages that serve one device); "Threads" (the instruments that start a
     worker, how each worker waits); "Demo mode" (where each instrument's
     demo comes from);
-  - `AGENTS.md`: the Map's rows `src/devices/` and `src/ui/console/`, the
-    hard rules that list the typed commands and the scope's and the
-    meter's private handles, and the definition of done (a second scope or
-    meter);
-  - `src/ui/console/AGENTS.md`: the instruments and their private handles
-    under "An instrument and its page";
-  - `src/devices/AGENTS.md`: the job of `runtime.rs`, the worker of a
-    scope or a meter;
+  - `AGENTS.md`: the Map's rows `src/devices/` and `src/ui/console/`, and
+    the hard rules that list the typed commands and the scope's and the
+    meter's private handles;
+  - `src/ui/console/AGENTS.md`: the instruments under "An instrument and
+    its page";
   - `docs/contributing/code-style.md`: under "A device's files" the job of
     `runtime.rs`; under "Errors and log lines" the notices each
     instrument's `drain` records and the connection errors "in all three
@@ -580,9 +576,11 @@ code. The model to follow is the FNB58: its device folder
     each page's breakpoints; under "Text that fits" each kind's demo state
     with every value at its widest; under "Every page fits" each page's
     fit test;
-  - `docs/contributing/testing.md`: its fake in the table under "Fakes",
-    and its bench items beside the meter's (`Bench::meter`, `meter_sent`,
-    `meter_events`, `meter_inst`, `with_meter`) under "The test bench";
+  - `docs/contributing/testing.md`: under "What a new device gets for
+    free" the sentence on a second scope or meter, its fake in the table
+    under "Fakes", and its bench items beside the meter's (`Bench::meter`,
+    `meter_sent`, `meter_events`, `meter_inst`, `with_meter`) under "The
+    test bench";
   - for a kind that keeps settings (K1, K5): its keys beside the scope's
     in the manual's
     [Settings and Local State](../manual/README.md#settings-and-local-state)
@@ -600,7 +598,7 @@ code. The model to follow is the FNB58: its device folder
   as an example or a fact of the FNB58, stays as it is:
 
   ```bash
-  rg -n -i '\bmeter|fnb58|all three|three there are|two pages' README.md CONTRIBUTING.md AGENTS.md docs/architecture.md docs/contributing/ docs/manual/README.md src/devices/AGENTS.md src/ui/console/AGENTS.md
+  rg -n -i '\bmeter|fnb58|all three|three there are|two pages' README.md CONTRIBUTING.md AGENTS.md docs/architecture.md docs/contributing/ docs/manual/README.md src/ui/console/AGENTS.md
   ```
 
   Then `cargo test --locked every_doc_link_resolves` and

@@ -128,8 +128,9 @@ Every device of the list, of any kind, runs through
 starts it, it has one instrument, and its tab shows its name, a green dot
 and the values of its demo data.
 
-The last three guards above read every tracked doc, not only a device's
-page. The other guards check the docs and the guides:
+`every_doc_link_resolves`, `every_path_a_doc_names_exists` and
+`no_tracked_text_cites_an_internal_plan` read every tracked doc, not only
+a device's page. The other guards check the docs and the guides:
 
 - `the_profile_reference_shows_the_hm310t_profile_as_it_is` and
   `the_profile_reference_names_every_key_of_the_full_test_profile`:
