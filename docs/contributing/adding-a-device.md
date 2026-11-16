@@ -639,7 +639,11 @@ code. The model to follow is the FNB58: its device folder
   `"src/ui/console/<kind>"`, with the array's length raised by one.
   Without its row in `OWN`, its page's import of its device's `model`
   fails as shared interface; without its row in `pages`, no guard checks
-  that the page imports only its own device. Check:
+  that the page imports only its own device.
+  `a_second_scope_or_meter_asks_for_a_page_of_its_own` gets no row: it
+  checks the message of `the_one`, which the row in `pages` calls for the
+  new kind too, so a second device of the kind fails
+  `a_device_page_imports_only_its_own_device` with that message. Check:
   `cargo test --locked guards`.
 - **K10. The guards it must pass, and one test it brings**:
   `every_device_has_an_instrument_with_its_tab_and_demo_data` (alone in
@@ -653,7 +657,7 @@ code. The model to follow is the FNB58: its device folder
   the starter devices; a new kind adds a test beside it that starts its
   device alone in demo mode (`DevOptions` with `devices`) and asserts that
   its instrument's `has_worker()` is false. Check: `cargo test --locked`.
-- **K11. The docs that name each kind.** Each place below names the
+- **K11. The places that name each kind.** Each place below names the
   scope's, the supply's and the meter's parts, or counts them, and gets
   the new kind's beside them:
   - the manual: a page for the kind in `docs/manual/`, as
@@ -663,6 +667,10 @@ code. The model to follow is the FNB58: its device folder
     built" (the worker threads of `src/devices/<device>/`);
   - `CONTRIBUTING.md`: its first sentence, the kinds of instrument the
     app controls;
+  - `Cargo.toml`: the package's `description`, the same kinds;
+  - `src/app/instrument.rs`: its `//!`, the instruments the active devices
+    get, and the doc comment of `Instrument::start`, each instrument's
+    first commands;
   - `docs/architecture.md`: the rows `src/devices/<device>/`,
     `src/ui/console/` and `src/core/` (the worker handles) of "Layers"; the
     `devices` row (the scope's and the meter's `runtime.rs`) and the `app`
@@ -693,6 +701,8 @@ code. The model to follow is the FNB58: its device folder
     under "Fakes", and its bench items beside the meter's (`Bench::meter`,
     `meter_sent`, `meter_events`, `meter_inst`, `with_meter`) under "The
     test bench";
+  - `docs/contributing/reuse-catalog.md`: its fake beside the meter's in
+    the table under "Fakes" of the fakes that serve their own folder;
   - for a kind that keeps settings (K1, K5): its keys beside the scope's
     in the manual's
     [Settings and Local State](../manual/README.md#settings-and-local-state)
@@ -704,13 +714,13 @@ code. The model to follow is the FNB58: its device folder
   instrument"), the controls that hold a click and the actions that arm
   ("Clicks"), and the trends' series colours ("Colours").
 
-  Check: this search lists every doc line that names the meter's parts or
-  counts the kinds. Each hit that names the meter as one of the kinds, or
-  counts them, names the new kind beside it; a hit about the meter alone,
-  as an example or a fact of the FNB58, stays as it is:
+  Check: this search lists every line of these places that names the
+  meter's parts or counts the kinds. Each hit that names the meter as one
+  of the kinds, or counts them, names the new kind beside it; a hit about
+  the meter alone, as an example or a fact of the FNB58, stays as it is:
 
   ```bash
-  rg -n -i '\bmeter|fnb58|all three|three there are|two pages' README.md CONTRIBUTING.md AGENTS.md docs/architecture.md docs/contributing/ docs/manual/README.md src/ui/console/AGENTS.md
+  rg -n -i '\bmeter|fnb58|all three|three there are|two pages' README.md CONTRIBUTING.md Cargo.toml src/app/instrument.rs AGENTS.md docs/architecture.md docs/contributing/ docs/manual/README.md src/ui/console/AGENTS.md
   ```
 
   Then `cargo test --locked every_doc_link_resolves` and

@@ -10,8 +10,8 @@ supplies; it skips a supply in readings only (see
 [Settings](#settings-and-local-state)) and names it in its hover text and
 its log line. The status bar shows the latest log entry, and there is a Logs
 page: each entry with its time, level, source and message. A device's
-entries have its device id as the source (`rigol-dho924s`,
-`hanmatek-hm310t`, `fnirsi-ips3608`, `fnirsi-fnb58`), the app's own
+entries have its device id as the source, such as `fnirsi-ips3608` (each
+device's id names its page in [docs/devices/](../devices/)), the app's own
 entries `app`. Each instrument has its own page.
 
 - [Oscilloscope page](oscilloscope.md): Rigol DHO924S
@@ -35,7 +35,7 @@ included, reaches a device:
 |---|---|---|
 | `BCP_DEMO` | `1`, `connected`, `mixed` | demo mode; `mixed` shows a disconnected, a failed and a missing instrument |
 | `BCP_DEVICES` | comma-separated device ids, e.g. `fnirsi-ips3608,fnirsi-fnb58` | the instruments that get a tab, in this order (see [Active devices](#active-devices)) |
-| `BCP_TAB` | the id of an active device (`rigol-dho924s`, `hanmatek-hm310t`, `fnirsi-ips3608`, `fnirsi-fnb58`), its old name (`rigol`, `hanmatek`, `fnirsi`, `fnb58`) or `logs` | page to start on |
+| `BCP_TAB` | the id of an active device, e.g. `fnirsi-ips3608` (each device's id names its page in [docs/devices/](../devices/)), the old name of one that has one (`rigol`, `hanmatek`, `fnirsi`, `fnb58`) or `logs` | page to start on |
 | `BCP_WINDOW` | `<width>x<height>`, e.g. `1200x740` | window size in points |
 | `BCP_CAPTURE` | path of a `.png` file | save the window once, then quit |
 | `BCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed` (the oscilloscope), `supply-wide`, `supply-off`, `supply-trip`, `supply-pending`, `supply-armed`, `supply-power`, `supply-locked` (every supply), `meter-off`, `meter-idle`, `meter-wide`, `meter-cleared`, `meter-armed` (the FNB58) | states of the demo data |

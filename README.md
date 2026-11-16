@@ -112,10 +112,10 @@ BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run
 Demo mode fills the app with fixed sample data, reaches no instrument, and
 neither reads nor writes the settings file. `mixed` shows a disconnected, a
 failed and a missing instrument. `BCP_DEVICES` names the instruments that get
-a tab, in tab order, by the ids their pages in `docs/devices/` have:
-`rigol-dho924s`, `hanmatek-hm310t`, `fnirsi-ips3608`, `fnirsi-fnb58` and
-`sim-psu`, the simulated supply, which gets a tab only when named. The
-variables for the start page, the window size, a capture and the demo states
+a tab, in tab order, by their ids. A device's id is the name of its page in
+[docs/devices/](docs/devices/) without `.md`, such as `fnirsi-ips3608`; a
+device outside the four of the table, such as `sim-psu`, the simulated
+supply, gets a tab only when named. The variables for the start page, the window size, a capture and the demo states
 are in the [demo section of the manual](docs/manual/README.md#demo-mode), the
 choice of instruments in [Active devices](docs/manual/README.md#active-devices).
 
