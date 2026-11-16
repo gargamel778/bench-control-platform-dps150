@@ -26,10 +26,13 @@ Rules that live elsewhere, each linked where a step needs it:
 ## Choose the way
 
 1. A power supply that speaks Modbus RTU over a serial port and keeps what
-   the supply page shows in plain holding registers, read with `0x03` and
-   written with `0x06`
-   ([what a profile can say](../profiles.md#what-a-profile-can-say-and-what-it-cannot)),
-   is a profile: [way 1](#way-1-a-profile). It needs no code.
+   the supply page shows in plain holding registers is a profile:
+   [way 1](#way-1-a-profile). It needs no code. The profile engine reads
+   with `0x03` and writes with `0x06` only
+   ([what a profile can say](../profiles.md#what-a-profile-can-say-and-what-it-cannot)):
+   a supply whose sources say it refuses `0x06` needs what format 1 does
+   not have, and one whose sources do not say is a profile whose page
+   names it (P3).
 2. A power supply with a protocol of its own (text commands, binary
    frames), or with timing a profile cannot say (a write at connect, a
    wait, a sequence of steps, a poll of its own), is a driver:
@@ -279,18 +282,17 @@ has the folder `acme_ps2405` and the driver type `AcmePs2405`.
   `cargo test --locked the_drivers_are_listed_in_id_order_and_named_by_id`
   and `cargo test --locked every_device` (the page's head and outline, its
   tab in demo mode).
-- **D3. The port and the protocol** (`driver.rs`, `model.rs`). Choose the
-  port in [Transports](reuse-catalog.md#transports): `SerialTransport`
-  where every command gets a reply; the raw port of `open_port` where set
-  commands get no reply or the instrument sends frames unasked, as the
-  IPS3608; `ModbusClient` for Modbus registers a profile cannot say
-  ([Protocol clients](reuse-catalog.md#protocol-clients)). In `driver.rs`
-  the driver type holds the port as a type parameter, as
-  `FnirsiIps3608<P: Read + Write>` in `src/devices/fnirsi/driver.rs`
+- **D3. The port and the protocol** (`driver.rs`, `model.rs`). Take the
+  port that [Transports](reuse-catalog.md#transports) gives for your
+  protocol, and the client that
+  [Protocol clients](reuse-catalog.md#protocol-clients) gives where one
+  fits. In `driver.rs` the driver type holds the port as a type
+  parameter, as `FnirsiIps3608<P: Read + Write>` in
+  `src/devices/fnirsi/driver.rs`
   (`<Type><T: Transport>` over a `Transport`): `new(port, timeout)`, one
   method per command that writes its bytes and parses its reply, and a
   `connect` on the real port that opens it, as `FnirsiIps3608::connect`
-  opens its port with `open_port`. In that file:
+  opens its raw port with `open_port`. In that file:
   - a query reads until its reply's length or its deadline, as
     `read_register`; a set command without a reply is written and not
     read (`write`), and the worker's read after it shows what the supply
@@ -341,20 +343,19 @@ has the folder `acme_ps2405` and the driver type `AcmePs2405`.
   and the copy's `the_data_fits_the_info` in `driver.rs`, rewritten for
   your supply: its `INFO` against a decoded reply, its demo data and its
   wide data.
-- **D5. The tests.** Over a fake port, never the instrument. Which fake
-  goes with which port: [Fakes](testing.md#fakes). For the raw port it is
-  a `FakePort` of your own in the folder's `fake` module, a
-  `#[cfg(test)] pub(crate) mod fake` in `mod.rs` after the one in
-  `src/devices/fnirsi/mod.rs`, and it must be `Send`; replies the tests
-  share, such as a status reply, are built there too (`device_frame`
-  there). For a `Transport` it is `FakeTransport`.
+- **D5. The tests.** Over a fake port, never the instrument. The fake
+  that goes with your port, where it sits and what it must be:
+  [Fakes](testing.md#fakes) and
+  [A supply driver through the worker](testing.md#a-supply-driver-through-the-worker).
+  Replies the tests share, such as a status reply, are built in the
+  folder's `fake` module next to its fake port, as `device_frame` in
+  `src/devices/fnirsi/mod.rs`.
   - In `driver.rs`: for each command, the bytes the driver writes and what
-    it makes of the reply, with the bytes of the protocol document. A set
-    command without a reply gets no queued reply. Each name ends in
-    `_as_<source>_documents`, such as `_as_the_manual_documents`; bytes
-    read from the instrument end it in `_captured_from_<model>` instead
-    ([Names](code-style.md#names); which a status needs:
-    [CONTRIBUTING.md](../../CONTRIBUTING.md#devices)). The copy's
+    it makes of the reply, with the bytes of its protocol document, or of
+    the instrument (which a status needs:
+    [CONTRIBUTING.md](../../CONTRIBUTING.md#devices)). A set command
+    without a reply gets no queued reply. Each name ends with where its
+    bytes come from, as [Names](code-style.md#names) says. The copy's
     `writes_are_clamped_and_reported`, and for a supply with presets
     `a_recall_sets_voltage_and_current_only`, become such tests over the
     fake port, and `model.rs`'s tests become tests of the decoding.
@@ -369,9 +370,9 @@ has the folder `acme_ps2405` and the driver type `AcmePs2405`.
     lacks refused with its notice, and Disconnect
     ([A supply driver through the worker](testing.md#a-supply-driver-through-the-worker)).
 
-  Check: `cargo test --locked devices::<folder>`; the worker test also 20
-  times in a row and 3 times beside the whole suite
-  ([Worker tests must not flake](testing.md#worker-tests-must-not-flake)).
+  Check: `cargo test --locked devices::<folder>`, and the worker test runs
+  as [Worker tests must not flake](testing.md#worker-tests-must-not-flake)
+  asks before its commit.
 - **D6. The demo** (`demo.rs`, data only, no I/O): `demo()` gives the
   `SupplyDemo` of `src/kinds/supply/demo.rs`, as the copy does. `data`
   holds values the supply can show, built through `supply_data`; `wide`
@@ -419,17 +420,14 @@ code. The model to follow is the FNB58: its device folder
 
 - **K1. An issue and the page design, before any code.** Open an issue
   with the template `.gitlab/issue_templates/Instrument-request.md` and
-  write the page's design in it, as
+  write the page's design in it, everything
   [A page for a new kind](ui-rules.md#a-page-for-a-new-kind) lists. Ask
-  the maintainer there:
-  - the page design: regions, controls, readings, the states, which
-    values are amber until confirmed and how they go out;
-  - the kind's name, its `label` (the Kind cell of the head table) and
-    its `role` (the word in its tab);
-  - its demo states and their `BCP_STATE` tokens, one with every value at
-    its widest;
+  the maintainer there about that design and, besides it:
+  - the kind's name, named by what the instrument is and not by the
+    device (it stands in the shell: K5 to K7), its `label` (the Kind cell
+    of the head table) and its `role` (the word in its tab);
+  - the `BCP_STATE` token of each of its demo states;
   - what it keeps in the settings, if anything;
-  - whether it has an output, and whether "All outputs off" reaches it;
   - a transport or a client that the catalog lists as
     [missing](reuse-catalog.md#missing-welcome-as-a-contribution-of-its-own):
     that comes first, as a merge request of its own.
@@ -465,9 +463,10 @@ code. The model to follow is the FNB58: its device folder
   `is_<kind>` as `is_meter`, which the demo states and the guards call;
   the variant in the arm of `Kind::supply` that gives `None`; and the two
   lines of D2, `pub mod <folder>;` and `<folder>::ENTRY,`. Check:
-  `cargo build --locked` names each `match` on `Kind` that lacks the
-  variant; `instrument_for` (K6) and the test bench (K8) are among them,
-  so it builds once those are done.
+  `cargo build --locked --all-targets` names each `match` on `Kind` that
+  lacks the variant, `instrument_for` (K6) and the test bench's (K8)
+  among them, so it builds once those are done; a plain `cargo build`
+  does not build the bench, which is in test builds only.
 - **K5. The page folder and its instrument** `src/ui/console/<kind>/`,
   after `src/ui/console/meter/`:
   - `mod.rs`: `show`, which draws the regions, and `summary`, what the
@@ -486,22 +485,34 @@ code. The model to follow is the FNB58: its device folder
     `load_settings` and `store_settings` keep its values in its table
     `[devices.<id>]` (`AppSettings::devices` in `src/core/settings.rs`)
     as the scope's instrument does, or nothing, as the meter's;
+    `has_worker` in test builds, as `MeterInstrument::has_worker`;
   - the line `pub mod <kind>;` in `src/ui/console/mod.rs`.
 
-  The page imports its device's `model`, its instrument also its
-  `runtime` and `demo`, and nothing of another device
-  ([src/ui/console/AGENTS.md](../../src/ui/console/AGENTS.md)). Check:
-  its own fit test over `SIZES` and `SCALES`, after the meter's
+  The folder's name stands in the shell (`src/ui/console/mod.rs`), so
+  `<kind>` holds no id, name, maker or folder of a device, in any case
+  (`the_shell_names_no_device`). Above its test modules, the page folder
+  takes an item of the list (`DeviceEntry`) and its device's `model`, its
+  instrument also its device's `runtime` (and may take its `demo`), and
+  nothing of another device
+  ([src/ui/console/AGENTS.md](../../src/ui/console/AGENTS.md)):
+  `a_device_page_imports_only_its_own_device` (`src/guards.rs`) also fails
+  a page folder without a path into the list or into its device's
+  `model`, and an instrument without one into its `runtime`. Check: its
+  own fit test over `SIZES` and `SCALES`, after the meter's
   `the_whole_meter_page_fits_in_every_state_at_every_size`
   ([Every page fits](ui-rules.md#every-page-fits)).
 - **K6. One arm in `instrument_for`** (`src/app/mod.rs`):
   `Kind::<Kind> => Box::new(<Kind>Instrument::new(entry, wake)),`. No other
-  line of the shell names the kind's device.
+  line of the shell names the kind's device; `Kind::<Kind>` and
+  `<Kind>Instrument` stand in the shell, so they hold no id, name, maker
+  or folder of a device either (`the_shell_names_no_device`).
 - **K7. Its demo states** (`src/app/capture.rs`): a `DemoState` variant
   for each, its token in `DemoState::ALL` (the array's length raised), and
   an arm of `is_for` with `kind.is_<kind>()`; and the tokens in the
   `BCP_STATE` row of the manual's table
-  ([Demo mode](../manual/README.md#demo-mode)). Check:
+  ([Demo mode](../manual/README.md#demo-mode)). The variants and tokens
+  stand in the shell: no id, name, maker or folder of a device in them
+  (`the_shell_names_no_device`). Check:
   `cargo test --locked parses_state_tokens`.
 - **K8. Its probe in the test bench** (`src/ui/console/testing.rs`), as
   the meter's: a `Probe` variant for its commands, its arm in the `match`
@@ -519,17 +530,45 @@ code. The model to follow is the FNB58: its device folder
   fails as shared interface; without its row in `pages`, no guard checks
   that the page imports only its own device. Check:
   `cargo test --locked guards`.
-- **K10. The guards it must pass**:
+- **K10. The guards it must pass, and one test it brings**:
   `every_device_has_an_instrument_with_its_tab_and_demo_data` (alone in
   demo mode it has one instrument, and its tab shows its name, a green dot
-  and values), `a_device_page_imports_only_its_own_device`,
+  and values), `a_device_page_imports_only_its_own_device` (K5),
   `no_worker_names_egui` (no line of its device folder above the test
-  module names egui), and the rest of
+  module names egui), `the_shell_names_no_device` (K5 to K7), and the
+  rest of
   [What a new device gets for free](testing.md#what-a-new-device-gets-for-free).
-  Check: `cargo test --locked`.
-- **K11. The manual**: a page for the kind in `docs/manual/`, as
-  `docs/manual/meter.md`, and its line in the list of pages under "Every
-  page" in `docs/manual/README.md`.
+  `demo_mode_runs_no_instrument_workers` (`src/app/mod.rs`) checks only
+  the starter devices; a new kind adds a test beside it that starts its
+  device alone in demo mode (`DevOptions` with `devices`) and asserts that
+  its instrument's `has_worker()` is false. Check: `cargo test --locked`.
+- **K11. The docs that name each kind.** Each place below lists the
+  scope's, the supply's and the meter's parts today and gets the new
+  kind's:
+  - the manual: a page for the kind in `docs/manual/`, as
+    `docs/manual/meter.md`, and its line in the list of pages under
+    "Every page" in `docs/manual/README.md` (its tokens: K7);
+  - `README.md`: "What it does" (a line for its page) and "How it is
+    built" (the worker threads of `src/devices/<device>/`);
+  - `docs/architecture.md`: the rows `src/devices/mod.rs` (the kinds of
+    `kind`), `src/devices/<device>/`, `src/ui/console/`, `src/core/` (the
+    worker handles) and `src/guards.rs` (the scope's and the meter's
+    pages) of "Layers"; the `devices` row of "What each layer imports"
+    (the two runtimes) and, below it, the instruments that
+    `src/app/mod.rs` builds; "Threads" (the instruments that start a
+    worker, how each worker waits); "Demo mode" (where each instrument's
+    demo comes from);
+  - `AGENTS.md`: the Map's rows `src/devices/`, `src/ui/console/` and
+    `src/core/`, and the hard rules that list the typed commands and the
+    scope's and the meter's private handles;
+  - `src/ui/console/AGENTS.md`: the instruments and their private handles
+    under "An instrument and its page";
+  - `docs/contributing/testing.md`: its fake in the table under "Fakes",
+    and its bench items beside the meter's (`Bench::meter`, `meter_sent`,
+    `meter_events`, `meter_inst`, `with_meter`) under "The test bench".
+
+  Check: `cargo test --locked every_doc_link_resolves` and
+  `cargo test --locked every_path_a_doc_names_exists`.
 - **K12. Capture each of its demo states and look**, as in P6, with its
   `BCP_STATE` tokens, then the four checks, as in P7.
 
@@ -541,8 +580,7 @@ code. The model to follow is the FNB58: its device folder
   ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices)). An agent cannot:
   [AGENTS.md](../../AGENTS.md#what-an-agent-cannot-do).
 - A driver's captured bytes are a test built from bytes read from the
-  instrument, named `_captured_from_<model>`
-  ([Names](code-style.md#names)).
+  instrument, named as [Names](code-style.md#names) says.
 - A profile's captured bytes are the app's debug log of one session with
   the supply: [docs/profiles.md](../profiles.md#from-experimental-to-verified).
 - When a merge request for an instrument makes sense:

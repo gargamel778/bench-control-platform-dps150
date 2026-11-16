@@ -147,7 +147,9 @@ request does not change ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices)).
   (`src/devices/sim_psu/mod.rs`), `a_recall_sets_voltage_and_current_only`
   (`src/devices/sim_psu/driver.rs`).
 - **Where a test's bytes come from.** A test built from an instrument's
-  bytes says where they come from at the end of its name.
+  bytes says where they come from at the end of its name, but for a supply
+  driver's test through the worker, which keeps its fixed name
+  ([step D5 of the recipe](adding-a-device.md#way-2-a-driver)).
   `_captured_from_<model>`: bytes read from the instrument, as in
   `accepts_info_report_captured_from_fnb58` (`src/protocol/fnb58.rs`) and
   `decodes_dump_captured_from_ips3608` (`src/devices/fnirsi/model.rs`).

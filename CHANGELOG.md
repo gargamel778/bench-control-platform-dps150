@@ -12,11 +12,13 @@
   its entry in the device list, its port, its `INFO`, its tests over a
   fake port (the test through the worker keeps its fixed name) and its
   demo; and an instrument of a new kind, planned with a maintainer, with
-  every place it touches. `src/devices/AGENTS.md` holds the local rules
-  of the device code, each with a link to its home. The profile guide, the
-  simulated supply's page and its module comment link the recipe in place
-  of their own steps, and the simulated supply's page says that a start
-  without demo mode loads and saves your settings.
+  every place it touches in the code and the docs. `src/devices/AGENTS.md`
+  holds the local rules of the device code, each with a link to its home.
+  The profile guide, the simulated supply's page and its module comment
+  link the recipe in place of their own steps, the code style guide and
+  the testing guide say that the test through the worker keeps its fixed
+  name, and the simulated supply's page says that a start without demo
+  mode loads and saves your settings.
 - UI rules, `docs/contributing/ui-rules.md`, say how a page looks and
   behaves, each rule with the place in the code that holds it: fixed
   regions and breakpoints in each page's `layout.rs`, one job for each

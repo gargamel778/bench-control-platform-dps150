@@ -17,15 +17,17 @@ hold here as everywhere.
   `cargo fmt` puts it, and `<folder>::ENTRY,` in `DRIVERS`, in the order of the ids. A profile
   needs neither: `build.rs` finds it in `profiles/`.
 - Each file has one job: `model.rs` the values and their decoding, no I/O; `driver.rs` the
-  protocol, each command's bytes and the parse of its reply, over a port type parameter; `demo.rs`
-  the demo data, no I/O and no thread; `runtime.rs` the worker of a scope or a meter:
+  protocol, each command's bytes and the parse of its reply, over a port type parameter or a client
+  (`ScpiClient`, as `Dho900` in `src/devices/rigol/driver.rs`); `demo.rs` the demo data, no I/O
+  and no thread; `runtime.rs` the worker of a scope or a meter:
   [A device's files](../../docs/contributing/code-style.md#a-devices-files).
 - A supply has no worker of its own: the one supply worker (`src/kinds/supply/worker.rs`) runs
   every supply through `SupplyDriver`. A supply driver brings `INFO`, `connect`, the contract and
   `supply_data`, as `src/devices/sim_psu/driver.rs` does.
-- The frames and commands of a protocol only this device speaks stay in its folder.
-  `src/protocol/` holds the formats more than one device speaks; a new file there changes a central
-  file, `src/protocol/mod.rs`.
+- A new device keeps the frames and commands of its protocol in its own folder. `src/protocol/`
+  holds the four formats of before (`scpi.rs`, `modbus.rs`, `fnirsi.rs`, `fnb58.rs`) and, later, a
+  format more than one device speaks; a new file there changes a central file,
+  `src/protocol/mod.rs`.
 
 ## Imports
 
