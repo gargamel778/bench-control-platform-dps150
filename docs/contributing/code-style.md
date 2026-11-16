@@ -155,7 +155,11 @@ request does not change ([AGENTS.md](../../AGENTS.md#you-want-to-add-a-device)).
   `decodes_dump_captured_from_ips3608` (`src/devices/fnirsi/model.rs`).
   `_as_<source>_documents`: bytes written from a protocol document, where
   `<source>` names it, for example `the_manual`; no test in the tree has
-  this form yet. Which of the two a status needs is a rule of
+  this form yet. Bytes that no source gives, such as malformed input a
+  test makes up, take no suffix, and the test's name says what it feeds:
+  `resyncs_after_bad_checksum` (`src/protocol/fnirsi.rs`),
+  `rejects_short_dump` (`src/devices/fnirsi/model.rs`). Which of the two
+  sources a status needs is a rule of
   [CONTRIBUTING.md](../../CONTRIBUTING.md#devices).
 
 ## Errors and log lines
