@@ -89,8 +89,9 @@ driver alike; "the page" is the device's page:
 - **The limits are the rating** the sources state for the model:
   `[limits]` in a profile, `limits` in a driver's `INFO`. A span that only
   a reply's format or an example shows, such as the largest number a
-  reply's digits can hold, is no limit. What the supply takes above its
-  rating is named on the page as not confirmed.
+  reply's digits can hold, is no limit. The page's "Limits" holds the
+  rating; what the supply takes above it is named under "Not supported or
+  not confirmed".
 - **A number is sent in the form** the sources' examples of that command
   show, with their count of digits before and after the point, no shorter
   and no longer; only where they give no example of it, in the form of
@@ -209,7 +210,7 @@ without a reply, replies without a line ending, frames sent unasked.>
 |---|---|---|
 | <Voltage, current, power, presets> | <value> | <the constant or key> |
 
-<What happens to a value above a limit.>
+<What the app does with a value above a limit.>
 
 ## Not supported or not confirmed
 
@@ -260,7 +261,9 @@ runs. Every key, the reads and the writes are in
 - **P4. Fill the page** `docs/devices/<id>.md`: the head table from the
   file, the transport parameters and the registers as on the
   [HM310T's page](../devices/hanmatek-hm310t.md), the limits of
-  `[limits]`, each key left out under "Not supported or not confirmed",
+  `[limits]`, placed as
+  [What the sources leave open](#what-the-sources-leave-open) says, each
+  key left out under "Not supported or not confirmed",
   and the source of the register map under "Sources and licenses". Check:
   P5.
 - **P5. Build and test.** `cargo build --locked` checks the file and lists
