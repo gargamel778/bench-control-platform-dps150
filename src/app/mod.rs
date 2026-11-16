@@ -18,7 +18,7 @@ use crate::core::logging::{LogEntry, LogLevel, LogStore};
 use crate::core::settings::{
     AppSettings, copy_settings_once, load_settings, old_settings_path, save_settings, settings_path,
 };
-use crate::core::types::{AppTab, ConnectionState};
+use crate::core::types::{AppTab, ConnectionState, Wake};
 use crate::devices::fnb58::model::Fnb58Reading;
 use crate::devices::fnb58::recorder::RecordingStatus;
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
@@ -30,7 +30,6 @@ use crate::devices::rigol::model::{
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
 use crate::devices::{self, DeviceEntry, fnb58, rigol};
-use crate::kinds::supply::worker::Wake;
 use crate::transport::hid::HidDeviceSummary;
 use crate::ui;
 use crate::ui::console::tab_bar::{MAX_ACTIVE_DEVICES, TabAction};
@@ -270,28 +269,26 @@ impl BenchControlApp {
 
         // Demo mode gets runtimes without a worker thread, so that nothing in
         // it (Connect, Scan, an output control) can reach an instrument; so
-        // does a scope or meter that is not active.
-        let ctx = &cc.egui_ctx;
+        // does a scope or meter that is not active. A worker wakes the UI with
+        // each of its events.
         let demo = dev.demo.is_some();
-        let scope_active = active.iter().any(|entry| entry.kind.is_scope());
-        let meter_active = active.iter().any(|entry| entry.kind.is_meter());
-        let rigol_runtime = if demo || !scope_active {
-            RigolRuntimeHandle::idle()
-        } else {
-            RigolRuntimeHandle::spawn(ctx.clone())
-        };
-        let fnb58_runtime = if demo || !meter_active {
-            Fnb58RuntimeHandle::idle()
-        } else {
-            Fnb58RuntimeHandle::spawn(ctx.clone())
-        };
-        // Every active supply gets its instrument, with its values from the settings; in demo
-        // mode without a worker. A worker wakes the UI with each of its events.
         let wake = (!demo).then(|| {
-            let ctx = ctx.clone();
+            let ctx = cc.egui_ctx.clone();
             let wake: Wake = Arc::new(move || ctx.request_repaint());
             wake
         });
+        let scope_active = active.iter().any(|entry| entry.kind.is_scope());
+        let meter_active = active.iter().any(|entry| entry.kind.is_meter());
+        let rigol_runtime = match &wake {
+            Some(wake) if scope_active => RigolRuntimeHandle::spawn(Arc::clone(wake)),
+            _ => RigolRuntimeHandle::idle(),
+        };
+        let fnb58_runtime = match &wake {
+            Some(wake) if meter_active => Fnb58RuntimeHandle::spawn(Arc::clone(wake)),
+            _ => Fnb58RuntimeHandle::idle(),
+        };
+        // Every active supply gets its instrument, with its values from the settings; in demo
+        // mode without a worker.
         let mut instruments: Vec<Box<dyn Instrument>> = Vec::new();
         for entry in active.iter().filter(|entry| entry.kind.supply().is_some()) {
             let mut supply = SupplyInstrument::new(entry, wake.clone());

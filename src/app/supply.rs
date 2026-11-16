@@ -13,10 +13,10 @@ use super::instrument::{Instrument, READINGS_ONLY, Shell};
 use super::output_is_live;
 use crate::core::logging::LogLevel;
 use crate::core::settings::AppSettings;
-use crate::core::types::ConnectionState;
+use crate::core::types::{ConnectionState, Wake};
 use crate::devices::{DeviceEntry, Status, SupplyEntry};
 use crate::kinds::supply::demo::SupplyDemo;
-use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, SupplyHandle, Wake};
+use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, SupplyHandle};
 use crate::kinds::supply::{
     ConnectionValues, FieldSpec, Param, ParamKind, SupplyAction, SupplyData, SupplyField,
     SupplyInfo, SupplySample, Write, push_sample,

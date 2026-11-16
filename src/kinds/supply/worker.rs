@@ -2,21 +2,17 @@
 //! carries out the app's commands, polls while connected and reports back.
 //! Every event wakes the UI through the `Wake` callback.
 
-use std::sync::Arc;
-use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use serialport::{SerialPortInfo, SerialPortType};
 
 use super::{
     ConnectionValues, Depth, SupplyData, SupplyDriver, SupplyError, SupplyInfo, Write, Written,
 };
-use crate::core::types::ConnectionState;
+use crate::core::types::{ConnectionState, Wake};
+use crate::core::worker::{Shutdown, WorkerHandle};
 use crate::transport::serial::SerialTransport;
-
-/// Asks the UI to draw a frame, so that it drains the new event.
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// Opens the supply with the values of its connection parameters.
 pub type Connector =
@@ -50,14 +46,14 @@ pub enum SupplyEvent {
     Notice(String),
 }
 
-/// The app's end of a supply's worker: commands go out, events come back.
-pub struct SupplyHandle {
-    sender: Sender<SupplyCommand>,
-    receiver: Receiver<SupplyEvent>,
-    join: Option<JoinHandle<()>>,
+impl Shutdown for SupplyCommand {
+    const SHUTDOWN: Self = Self::Shutdown;
 }
 
-impl SupplyHandle {
+/// The app's end of a supply's worker: commands go out, events come back.
+pub type SupplyHandle = WorkerHandle<SupplyCommand, SupplyEvent>;
+
+impl WorkerHandle<SupplyCommand, SupplyEvent> {
     /// Starts the worker of the supply `name`; it opens the supply with `connect`.
     pub fn spawn(
         name: &'static str,
@@ -65,67 +61,19 @@ impl SupplyHandle {
         connect: Connector,
         wake: Wake,
     ) -> Self {
-        let (command_tx, command_rx) = unbounded();
-        let (event_tx, event_rx) = unbounded();
-        let worker = Worker {
-            name,
-            info,
-            connect,
-            out: Out {
-                events: event_tx,
-                wake,
-            },
-            driver: None,
-        };
-        let join = thread::spawn(move || worker.run(&command_rx));
-        Self {
-            sender: command_tx,
-            receiver: event_rx,
-            join: Some(join),
-        }
-    }
-
-    /// A handle without a worker thread: commands go nowhere and no event
-    /// ever arrives. Demo mode uses it, so nothing there reaches an instrument.
-    pub fn idle() -> Self {
-        let (command_tx, _) = unbounded();
-        let (_, event_rx) = unbounded();
-        Self {
-            sender: command_tx,
-            receiver: event_rx,
-            join: None,
-        }
-    }
-
-    /// No worker either, but the commands can be read and events delivered
-    /// the way a worker does. For tests.
-    #[cfg(test)]
-    pub fn probe() -> (Self, Receiver<SupplyCommand>, Sender<SupplyEvent>) {
-        let (command_tx, command_rx) = unbounded();
-        let (event_tx, event_rx) = unbounded();
-        let handle = Self {
-            sender: command_tx,
-            receiver: event_rx,
-            join: None,
-        };
-        (handle, command_rx, event_tx)
-    }
-
-    pub fn send(&self, command: SupplyCommand) {
-        let _ = self.sender.send(command);
-    }
-
-    pub fn receiver(&self) -> &Receiver<SupplyEvent> {
-        &self.receiver
-    }
-}
-
-impl Drop for SupplyHandle {
-    fn drop(&mut self) {
-        let _ = self.sender.send(SupplyCommand::Shutdown);
-        if let Some(join) = self.join.take() {
-            let _ = join.join();
-        }
+        Self::start(move |command_rx, event_tx| {
+            let worker = Worker {
+                name,
+                info,
+                connect,
+                out: Out {
+                    events: event_tx,
+                    wake,
+                },
+                driver: None,
+            };
+            worker.run(&command_rx);
+        })
     }
 }
 
@@ -383,9 +331,9 @@ mod tests {
     use serialport::{SerialPortInfo, SerialPortType, UsbPortInfo};
 
     use super::{
-        Connector, POLL_INTERVAL, SupplyCommand, SupplyEvent, SupplyHandle, Wake, next_event, scan,
+        Connector, POLL_INTERVAL, SupplyCommand, SupplyEvent, SupplyHandle, next_event, scan,
     };
-    use crate::core::types::ConnectionState;
+    use crate::core::types::{ConnectionState, Wake};
     use crate::kinds::supply::{
         ConnectionValues, Depth, FieldFormat, Limits, SupplyData, SupplyDriver, SupplyError,
         SupplyField, SupplyInfo, Write, Written,

@@ -56,7 +56,7 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 | `src/kinds/` | `supply/`: the supply kind; `mod.rs` the contract `SupplyDriver`, `model.rs` `SupplyInfo`, `SupplyData` and the other shared types, `worker.rs` the one worker of every supply (`SupplyHandle`), `demo.rs` (`SupplyDemo`, `history`), `profile/` the profile format and its checks (`format.rs`), `Profile` and `profiles()` (`mod.rs`) and the profile engine (`engine.rs`, `ProfileSupply`) |
 | `src/app/` | `mod.rs`: the shell `BenchControlApp` (`instruments`: one per active supply; the scope's and meter's own fields), the event draining, the settings save; `instrument.rs` (the `Instrument` trait, the `Shell` it lends), `supply.rs` (`SupplyInstrument`: a supply's handle, data, history, page state, settings), `demo.rs`, `capture.rs`, `consoles.rs` |
 | `src/ui/console/` | the pages (`scope/`, `supply/`, `meter/`, `logs.rs`), `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`, helpers; `testing.rs` in test builds |
-| `src/core/` | `settings.rs` (`settings.toml`), `logging.rs` (`LogStore`), `types.rs` (`AppTab`: `Device(id)` or `Logs`; `ConnectionState`) |
+| `src/core/` | `settings.rs` (`settings.toml`), `logging.rs` (`LogStore`), `types.rs` (`AppTab`: `Device(id)` or `Logs`; `ConnectionState`; `Wake`, the callback a worker wakes the UI with), `worker.rs` (`WorkerHandle`, the one handle of every worker; `RigolRuntimeHandle`, `Fnb58RuntimeHandle` and `SupplyHandle` are its aliases, each with its `spawn`) |
 
 ## Hard rules
 - The UI thread never talks to an instrument. All instrument I/O runs on the instrument's worker
@@ -78,9 +78,8 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   egui's own widgets remain in the tab bar (Connect or Scan, Logs, All outputs off), on the Logs
   page (Clear, Copy All), in the connection fields of the scope and supply pages and in the SCPI
   input. The scope, supply and meter pages keep their regions and breakpoints in their `layout.rs`.
-- Demo mode never reaches a device: `BenchControlApp::new` gives every instrument an idle handle
-  (`RigolRuntimeHandle::idle()`, `SupplyHandle::idle()` and the like: no worker thread). It neither
-  reads nor writes the settings and opens no file dialog.
+- Demo mode never reaches a device, neither reads nor writes the settings, opens no file dialog:
+  `BenchControlApp::new` gives every instrument an idle handle (`WorkerHandle::idle()`, no thread).
 - Nothing switches an output without a user action. `Write::Output` is sent only by a click on a
   supply's output switch and by "All outputs off"; a memory recall sets voltage and current only.
   No write leaves the app for a supply in readings only; "All outputs off" skips it and names it.
@@ -97,9 +96,10 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 - Transports: `Transport` (`src/transport/serial.rs`) with `FakeTransport` and the register map
   `FakeModbusDevice` (`src/protocol/modbus.rs`, test builds); `open_port` for a raw serial port;
   `ReportPort` (`src/transport/hid.rs`); `TcpConnection` (`src/transport/tcp.rs`). The IPS3608 tests
-  share `FakePort` (`devices::fnirsi::fake`), the FNB58 driver tests have their own; a Rigol driver
-  test talks to a fake scope on a local TCP port.
+  share `FakePort` (`devices::fnirsi::fake`), the FNB58 driver tests have their own; the scope
+  worker's tests talk to `FakeScope` (`devices::rigol::fake`), a scope on a local TCP port.
 - Protocol clients: `ScpiClient` (`src/protocol/scpi.rs`), `ModbusClient` (`src/protocol/modbus.rs`).
+- Workers: `WorkerHandle` (`src/core/worker.rs`; `probe()` in tests), `Wake` (`src/core/types.rs`).
 - Controls (`src/ui/console/controls.rs`): `button`, `switch`, `toggle`, `stepper`, `value_field`,
   `dropdown`, `segmented`, `tabs`, `menu` and more. Widgets (`src/ui/console/widgets.rs`): `chip`,
   `dot`, `region`, `kv_row`, `connection_box` and more.

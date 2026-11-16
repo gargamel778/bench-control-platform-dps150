@@ -17,7 +17,7 @@ guard rails, tests of the device list against the files, in `src/guards.rs`.
 | `src/kinds/` | `supply/`: the supply kind: the contract `SupplyDriver`, `SupplyInfo` (which also says what a supply lacks: `missing` OVP, OCP or OPP, `slots` 0, no `has_trips`; the page keeps those places and shows "not available", a bar up to the limit or no protection chip), `SupplyData` (`mod.rs`, with the shared types of `model.rs`), `worker.rs`, the one worker of every supply (`SupplyHandle`), `demo.rs` (`SupplyDemo` with its precomputed `history`, `history`), and `profile/`: the profile format and its checks (`format.rs`, `read`; std, serde and toml only) and `Profile` (`mod.rs`: a checked profile, its `SupplyInfo`, its mark, `open`, which opens its port, and `demo`; `profiles()`, the profiles the build found, loaded once), the profile engine (`engine.rs`: `ProfileSupply`, the one driver that runs a supply from its profile over `ModbusClient`), and the profile's demo (`demo.rs`: the `[demo]` values, or the format's defaults, written into the profile's registers by the engine's encoders and read back by its decoder) |
 | `src/app/` | `mod.rs`: the shell `BenchControlApp` (`active`: the entries with a tab, from `BCP_DEVICES`, else the settings' `active_devices` (`active_from_settings`, which leaves out what it cannot use with a warning), else `STARTER`; `selected`: the page, changed by `select`; `instruments`: one per active supply, in tab order), the scope's and the meter's state and commands (an inactive one keeps an idle handle and gets no tab, no demo data and no first command), the event draining, the settings save, "All outputs off" (`all_outputs_off`: every instrument whose output is live; one in readings only refuses and is named in the one log line, `outputs_off_skips` names it in the button's hover text before the click). `instrument.rs`: the `Instrument` trait and the `Shell` the shell lends to each call (the log, the settings' changed flag, the keys pause, demo mode). `supply.rs`: `SupplyInstrument`, a supply's handle, data, history, page state, connection values and `control`: `Free`, or for an experimental device `Locked` (readings only: `act` drops every write, `switch_output_off` refuses) until `unlock` (the page's Unlock, two clicks) makes it `Unlocked`; `writable()` is live and not locked, and the page's controls that write work only while it holds. `demo.rs`: the demo data of the scope and the meter. `capture.rs`: `DevOptions` from the `BCP_` variables (`parse_devices` first, then `BCP_TAB` and `BCP_STATE` against the devices of the run), and the window capture. `consoles.rs`: scope values for the oscilloscope page |
 | `src/ui/console/` | The pages (`scope/`, `supply/`, `meter/`, `logs.rs`; `mod.rs` picks the one of the selected entry's `Kind`, a supply's through its instrument's `show`), `tab_bar.rs` (a tab per active device), `status_bar.rs`, the controls (`controls.rs`), small shared pieces (`widgets.rs`), the theme (`theme.rs`) and helpers (`format.rs`, `axis.rs`, `arming.rs`, `plotting.rs`). `testing.rs` drives the app without a window, in test builds only |
-| `src/core/` | `settings.rs`: the settings file. `logging.rs`: `LogStore`, the entries of the Logs page and the status bar. `types.rs`: `AppTab` (`Device(id)` or `Logs`), `ConnectionState` |
+| `src/core/` | `settings.rs`: the settings file. `logging.rs`: `LogStore`, the entries of the Logs page and the status bar. `types.rs`: `AppTab` (`Device(id)` or `Logs`), `ConnectionState`, `Wake` (the callback a worker wakes the UI with). `worker.rs`: `WorkerHandle<C, E>`, the one handle of every worker (`start`, `idle`, `send`, `receiver`, `is_idle`; a command type names its `Shutdown`); `RigolRuntimeHandle`, `Fnb58RuntimeHandle` and `SupplyHandle` are its aliases, each with its own `spawn` |
 | `src/guards.rs` | Test builds only: the guard rails of the device list, so that a new device's mistake fails `cargo test`. The ids unique, kebab case and in order; for each id `docs/devices/<id>.md` with the head table the list gives, and no page without a device; a README row for each `STARTER` id; `docs/profiles.md` with the HM310T's profile as it is and every key of the full test profile; no supply's id, name, maker or driver folder in the shell (`src/app/{mod,demo,capture}.rs`, `src/ui/console/{mod,tab_bar,status_bar}.rs`, `src/core/types.rs`); no device folder importing another, `kinds` no device, `protocol` and `transport` neither `devices` nor `kinds`, `ui` neither `protocol` nor `transport` but the meter page's `transport::hid`; for each supply (`contract_problems`) its slots against the page's six tiles, what it lacks (only OVP, OCP or OPP, each once), its connection params, and its demo data against its `SupplyInfo` (no trip state without trips). The supply page's tests add, for every supply of the list and three test profiles outside it (`supply_ids()`: the bare `acme-ps3005`, which starts in readings only, the full `acme-ps6010` and the partial `acme-ps0305`), the page fit at every size and scale and the regions, and scan the page, `src/kinds/`, `src/app/supply.rs` and `src/app/instrument.rs` for any id, name, maker or folder of the list; the output safety (`only_the_switch_and_all_outputs_off_send_an_output_write`) runs for each of them too, as the app makes it and unlocked, also after every worker event |
 
 ### What each layer imports
@@ -29,13 +29,13 @@ lines of test modules and counts `src/ui/console/testing.rs`.
 |---|---|
 | `transport` | nothing |
 | `protocol` | `transport` (`scpi.rs` takes `tcp`, `modbus.rs` takes `serial`) |
-| `devices` | `protocol`, `transport`, its own modules, `kinds::supply` in `mod.rs`, the IPS3608's `supply.rs` and `demo.rs` and `sim_psu`'s `model.rs`, `driver.rs` and `demo.rs`, and `core::types::ConnectionState` in the two runtimes |
-| `kinds` | `core::types` and `transport::serial` in the supply worker; `protocol::modbus` and `transport::serial` in the profile engine (`profile/engine.rs`, `profile/mod.rs`) |
+| `devices` | `protocol`, `transport`, its own modules, `kinds::supply` in `mod.rs`, the IPS3608's `supply.rs` and `demo.rs` and `sim_psu`'s `model.rs`, `driver.rs` and `demo.rs`, and `core::types` and `core::worker` in the two runtimes |
+| `kinds` | `core::types`, `core::worker` and `transport::serial` in the supply worker; `protocol::modbus` and `transport::serial` in the profile engine (`profile/engine.rs`, `profile/mod.rs`) |
 | `app` | `core`, `devices`, `kinds`, `transport::hid` and `ui` |
 | `ui/console` | `app`, `core`, `devices`, `kinds` and `transport::hid` |
 | `core` | `devices::rigol::model` |
 
-The two runtimes also take `egui::Context`, for repaints. The leaks that remain:
+No file of `devices`, `kinds` or `core` names egui. The leaks that remain:
 
 - `core/settings.rs` imports `devices::rigol::model` (measurement slots).
 - `app` and `ui` import each other: `app/mod.rs` holds the pages'
@@ -50,10 +50,10 @@ The two runtimes also take `egui::Context`, for repaints. The leaks that remain:
 
 - One worker thread per active instrument, started outside demo mode by
   `BenchControlApp::new` (`<Device>RuntimeHandle::spawn` for the scope and the
-  meter, `SupplyInstrument::new` for a supply). A handle holds two unbounded
-  crossbeam channels: commands to the worker, events back; dropping it sends
-  `Shutdown` and joins the thread. The worker does the blocking I/O, sends an
-  event and wakes egui (a supply's through `Wake`, from `ctx.request_repaint`).
+  meter, `SupplyInstrument::new` for a supply), each behind a `WorkerHandle`:
+  two unbounded crossbeam channels, commands to the worker, events back;
+  dropping it sends `Shutdown` and joins the thread. The worker does the
+  blocking I/O, sends an event and calls `Wake` (`ctx.request_repaint`).
 - Each frame, `update` drains every pending event of the workers with `try_recv`
   (a supply's in its instrument's `drain`), settles the supplies' pending values
   (`tick`), draws the pages (`ui::console::show`), saves the settings if one

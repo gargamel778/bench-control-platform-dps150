@@ -1,6 +1,14 @@
 # Changelog
 ## 2026-11-16
 
+### One handle for every worker
+
+- The workers of the oscilloscope, the FNB58 and the supplies share one
+  handle (`WorkerHandle`, `src/core/worker.rs`), and the oscilloscope's and
+  the FNB58's wake the UI through a callback, as the supplies' did, instead
+  of egui's `Context`. What they send to the instruments, in which order
+  and how often stays the same.
+
 ### The scope and the meter in the log
 
 - The Logs page and the status bar name the oscilloscope and the FNB58 by
