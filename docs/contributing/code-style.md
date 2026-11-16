@@ -41,8 +41,9 @@ of it.
   `src/devices/fnb58/driver.rs`). A SCPI instrument on the network takes a
   `ScpiClient` instead, which holds a `TcpConnection`
   (`src/protocol/scpi.rs`), as `Dho900` in `src/devices/rigol/driver.rs`
-  does; its tests answer it from a local TCP port (`FakeScope` in
-  `src/devices/rigol/fake.rs`).
+  does. The driver's own test answers it from an inline `TcpListener` on a
+  local port, in that file; `FakeScope` (`src/devices/rigol/fake.rs`)
+  serves the scope worker's tests in `src/devices/rigol/runtime.rs`.
 - The supply contract code: `INFO`, `connect`, the `SupplyDriver` impl and
   the one conversion into `SupplyData`. A new supply driver keeps it in
   `driver.rs`, as `src/devices/sim_psu/driver.rs` does. Only when the
@@ -65,13 +66,18 @@ of it.
   recording is `src/devices/fnb58/recorder.rs`.
 
 Tests stand in a `#[cfg(test)] mod tests {` at the end of the file they
-test. Some guards read only what is above that line (`production_part` in
-`src/guards.rs`): the scans of the shell's names and imports, of the
-imports of the interface and of each page, and of egui in `src/devices/`,
-`src/kinds/` and `src/core/`; to them, test code anywhere else is
-production code. The scan of a device folder's imports reads the whole
-file, tests included (`no_device_folder_imports_another`): a driver's tests
-use no other device's fake either. A new supply driver keeps its test of
+test. Only these scans stop at that line (`production_part` in
+`src/guards.rs`): `the_shell_names_no_device`, the device and transport
+imports of `src/app/` (in `no_device_folder_imports_another`),
+`a_device_page_imports_only_its_own_device`,
+`the_shared_interface_imports_no_device`, `no_worker_names_egui` and
+`the_supply_page_and_the_supply_code_name_no_device`
+(`src/ui/console/supply/mod.rs`); to them, test code anywhere else is
+production code. Every other scan reads the tests too: a device folder's
+imports and the layer bans in `no_device_folder_imports_another`, the
+protocol ban of `src/app/` included, and
+`ui_imports_neither_protocol_nor_transport`. So a driver's tests use no
+other device's fake either. A new supply driver keeps its test of
 the whole supply through the worker in `mod.rs`, as
 `sim_psu_runs_end_to_end_through_the_worker` in
 `src/devices/sim_psu/mod.rs` (the IPS3608 keeps its own in
@@ -170,16 +176,24 @@ request does not change ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices)).
   `src/ui/console/supply/instrument.rs`. The shell's own lines have the
   source `"app"` (`src/app/mod.rs`). A worker records no line of the Logs
   page itself: it sends an event, and its instrument records it in `drain`.
-- The level, as the instruments set it: `LogLevel::Error` for an operation
-  of the instrument that failed (a connection; the scope's waveform fetch,
-  screenshot, SCPI command and screenshot save in
-  `src/ui/console/scope/instrument/`); `LogLevel::Warn` for what the user
-  has to act on or what did not take effect
-  (`"Choose a serial port for the {} first."` and a value the supply did
-  not confirm within 3 s, both in `src/ui/console/supply/instrument.rs`);
-  `LogLevel::Info` for the rest. A supply's refused write comes from its
-  worker as a notice and is an `Info` line (`SupplyEvent::Notice` in `drain`
-  of `src/ui/console/supply/instrument.rs`).
+- The level follows how a line reaches the instrument. Whatever a worker
+  sends as a notice is a `LogLevel::Info` line, a failure included: each
+  instrument's `drain` records at `Info` its worker's `SupplyEvent::Notice`
+  (`"Refresh failed: {error}"` in `src/kinds/supply/worker.rs`, a refused
+  write too), `Fnb58Event::Notice` (`"USB HID scan failed: {error}"` in
+  `src/devices/fnb58/runtime.rs`) and `RigolEvent::Notice`
+  (`"Waveform export failed: {error}"` in `src/devices/rigol/runtime.rs`).
+  `LogLevel::Error` is for a failure reported as a typed error: a
+  connection's, `ConnectionState::Error`, in all three instruments; the
+  scope worker's `WaveformError`, `ScreenshotError` and a `ConsoleResult`
+  with an error; and the scope instrument's own failed decode or save of a
+  screenshot (`src/ui/console/scope/instrument/`). `LogLevel::Warn` is for
+  an instrument's own line on what the user has to act on or what did not
+  take effect (`"Choose a serial port for the {} first."` and a value the
+  supply did not confirm within 3 s, in
+  `src/ui/console/supply/instrument.rs`). A new kind's worker reports a
+  failure the user has to see as a typed error event, logged at `Error`, as
+  the scope's `WaveformError`.
 - The terminal's log is `tracing`, filtered by `RUST_LOG`. A driver traces
   each frame it sends at `debug`:
   `tracing::debug!(frame = %format_bytes(frame), "FNIRSI TX")` in
