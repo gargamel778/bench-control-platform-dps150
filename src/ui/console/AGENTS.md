@@ -15,12 +15,9 @@ values, clicks): [the UI rules](../../../docs/contributing/ui-rules.md). The
 - Only the instrument sends to its worker. The scope's and the meter's handle is a private field:
   their pages call the instrument (`reset_click` in `src/ui/console/meter/mod.rs` calls
   `reset_totals`). The supply's handle is `pub(crate)`: the test bench sets it and tests in
-  `src/app/mod.rs` read it; its page sends each `SupplyAction` through `SupplyInstrument::act`.
-  Home: [the hard rules](../../../AGENTS.md#hard-rules).
-- A page draws from its instrument, which `drain` fills from its worker's events every frame, and
-  from the `Shell` each call lends (`src/app/instrument.rs`: the log, the settings flag, the save
-  dialog, whether a page is shown). It writes the instrument's fields directly (settings, inputs,
-  view flags); the save dialog is the one call that blocks. Home:
+  `src/app/mod.rs` read it and send on it; its page sends each `SupplyAction` through
+  `SupplyInstrument::act`. Home: [the hard rules](../../../AGENTS.md#hard-rules).
+- A page draws from its instrument and the `Shell` each call lends (`src/app/instrument.rs`):
   [the hard rules](../../../AGENTS.md#hard-rules).
 
 ## Imports

@@ -66,11 +66,11 @@ Each colour has one job:
 | Colour | Tokens | Means | Where the code uses it |
 |---|---|---|---|
 | Green | `ok`, `ok_bg`, `ok_ink` | running, connected, regulating, an output that is on | `Dot::Ok`, `ChipKind::Ok`, `ChipKind::OkSolid` (`src/ui/console/widgets.rs`); RUN, AUTO and CV chips; a switch that is on |
-| Amber | `warn`, `warn_bg` | limited, busy, not confirmed, armed | CC, `Dot::Busy` (connecting), SINGLE; a value not confirmed (`ValueSpec::pending` in `src/ui/console/controls.rs`); `Look::Armed` |
-| Red | `bad`, `bad_bg`, `bad_line` | a fault, a recording, a button that ends something | a trip, `Dot::Error`, STOP, `ChipKind::Rec`, `Look::Danger` ("Stop recording"), typed text that does not parse |
-| Grey | `text2`, `text3`, `bg3`, `bg4` | off, unknown, not connected | `ChipKind::Neutral` (OFF, an unknown mode), `Dot::Off`, a switch that is off |
+| Amber | `warn`, `warn_bg` | limited, busy, not confirmed, armed for a second click | CC, `Dot::Busy` (connecting), SINGLE; a value not confirmed (`ValueSpec::pending` in `src/ui/console/controls.rs`); `Look::Armed`, an armed memory tile |
+| Red | `bad`, `bad_bg`, `bad_line` | a fault, a stopped acquisition, a recording, a button that ends something | a trip, `Dot::Error`, STOP, `ChipKind::Rec`, `Look::Danger` ("Stop recording"), typed text that does not parse |
+| Grey | `text2`, `text3`, `bg3`, `bg4` | off, unknown, not connected; `text3` also labels and units | `ChipKind::Neutral` (OFF, an unknown mode), `Dot::Off`, a switch that is off; the label of `kv_row`, the unit of `digits_and_unit` |
 | Selection | `sel_bg`, `sel_line`, `sel_text` | what is selected or on | `Look::Selected`, the selected segment of `segmented`, a toggle that is on, the selected menu row |
-| Accent | `accent`, `accent_ink` | the one item chosen or in focus | the line of the selected tab, the outline of the field being typed, the frame of the scope's armed cursor button, a checked checkbox, the memory tile that holds the setpoints |
+| Accent | `accent`, `accent_ink` | the one item chosen or in focus | the line of the selected tab, the outline of the field being typed, the frame of the scope's armed cursor button (the cursor the next click on the plot places, not a two-click arming), a checked checkbox, the memory tile that holds the setpoints |
 | Channel | `channel_color` | a scope channel, nothing else | traces and channel controls in `src/ui/console/scope/` |
 | Series | `series_v`, `series_a`, `series_w` | voltage, current and power in a trend | `src/ui/console/supply/trend.rs`, `src/ui/console/meter/trend.rs` |
 | Plot | `plot_bg`, `plot_grid`, `plot_grid_center`, `plot_text`, `plot_cursor` | the inside of a plot, dark like an instrument's screen | `plotting::plot_box`, the scope's plot region |
@@ -103,17 +103,28 @@ family of its own:
 | `ICONS` | the Material icons, then the fonts of `UI` | icons | `controls::icon_button`, `controls::mini_button` |
 
 Icons go through `ICONS`: Inter has glyphs of its own at some icon
-codepoints (the doc comment of `ICONS`). The one older exception is the
-Logs button of the tab bar, an egui button with its icon in `UI_MEDIUM`
-(`tools` in `src/ui/console/tab_bar.rs`). The controls carry their own font;
-text a page draws itself takes a size the pages use: 12 for interface text
-and the values of rows, 11 for hints and captions, 10 for section labels.
+codepoints (the doc comment of `ICONS`). Two older buttons are the
+exception: Logs and "All outputs off" in the tab bar, egui buttons with
+their icons in `UI_MEDIUM` (`tools` in `src/ui/console/tab_bar.rs`); a new
+page does not copy them.
+
+The controls carry their own font. Text a page draws itself takes a size
+the pages use:
+
+- 15 in `UI_SEMIBOLD` for the instrument's name in the page header
+  (`src/ui/console/meter/header.rs`, `src/ui/console/supply/header.rs`; the
+  title of the Logs page);
+- 14 in `MONO_SEMIBOLD` for the scope's measurement values
+  (`src/ui/console/scope/inspector.rs`);
+- 12 for interface text and the values of rows;
+- 11 for hints and captions;
+- 10 for section labels (`controls::section_label`).
 
 ## Numbers
 
 - Numbers do not jump. A live value is drawn in a monospace family, with a
-  fixed number of decimals, in a slot of fixed width
-  (`src/ui/console/format.rs`, `src/ui/console/controls.rs`):
+  fixed form, in a slot of fixed width (`src/ui/console/format.rs`,
+  `src/ui/console/controls.rs`):
   - `format::reading(value, decimals)`: fixed decimals, `--` for a value
     that is not finite, never `-0.000`. The supply takes its decimals from
     `SupplyInfo::readout_decimals`; the meter has 4, 4 and 3 for voltage,
@@ -155,11 +166,13 @@ and the values of rows, 11 for hints and captions, 10 for section labels.
     stays amber until the next snapshot replaces it, at most
     `STEP_READBACK_TIMEOUT` (3 s), without a log line
     (`handle_pending_steps`).
-- Switches, segmented controls, dropdowns and toggles are never amber:
-  they show what the instrument reports and change with its next report.
-  A click sends the state wanted, taken from the report, never a toggle:
-  `output_click` in `src/ui/console/supply/readouts.rs` sends the opposite
-  of what the supply reports, and `draw_tile` in
+- Switches, segmented controls, dropdowns and toggles that set the
+  instrument are never amber: they show what it reports and change with its
+  next report. Those that set only what the page shows or fetches show the
+  page's own state (`scope.live`, `scope.view`, the trends' windows and
+  modes). A click sends the state wanted, taken from the report, never a
+  toggle: `output_click` in `src/ui/console/supply/readouts.rs` sends the
+  opposite of what the supply reports, and `draw_tile` in
   `src/ui/console/scope/channels.rs` calls
   `set_channel_enabled(channel, !model.on)`.
 - The scroll wheel changes a value only over the scope's plot
@@ -183,17 +196,23 @@ and the values of rows, 11 for hints and captions, 10 for section labels.
   name a test finds, measures and clicks it
   ([The test bench](testing.md#the-test-bench)). A name starts with the
   page's kind: `meter.trend.clear`, `supply.output`, `scope.screen.auto`.
-- Each control takes exactly its size, whatever its text (the `//!` of
-  `src/ui/console/controls.rs`): `button`, `dropdown`, `toggle` and
-  `value_field` take their width as an argument, `stepper` the width of its
-  value slot. A text wider than that is cut, and the control keeps its
-  size.
+- A value never changes a control's size (`src/ui/console/controls.rs`).
+  `button`, `small_button`, `dropdown`, `toggle` and `value_field` take
+  their width as an argument, `stepper` the width of its value slot,
+  `segmented` the width of each segment; `icon_button`, `mini_button`,
+  `channel_chip` and a `switch` without a label have a size of their own. A
+  text wider than that is cut, and the control keeps its size. The controls
+  with a label grow with it: a `switch` with a label, a `checkbox`, each
+  tab of `tabs` (which spans the width it is given) and the rows of a
+  `menu`, as wide as its widest row or its anchor.
 - A control that does nothing at the moment is disabled and says why on
   hover: `controls::tip` gives the text to a disabled control too, and
   `widgets::NOT_CONNECTED` is the text while its instrument is not
-  connected. An enabled control's hover text says what it does, and that it
-  takes two clicks where it does (`reset_tip` in
-  `src/ui/console/meter/side.rs`).
+  connected. Many enabled controls have a hover text that says what they
+  do, not all (`meter.trend.window` has none). The meter's Reset says in
+  its hover text that it takes two clicks (`reset_tip` in
+  `src/ui/console/meter/side.rs`), and a memory tile says "click twice"
+  while the output is on (`tiles` in `src/ui/console/supply/memory.rs`).
 
 ## Text that fits
 
@@ -208,6 +227,9 @@ and the values of rows, 11 for hints and captions, 10 for section labels.
   port or a file name, is drawn with `controls::cut`, which is not
   recorded, and the whole text goes on hover with `controls::tip`:
   `widgets::cut_row` and `widgets::connection_box` do both.
+- The scope's inspector and drawer still draw some text with egui's own
+  `Label` and its `truncate` or `wrap` (`src/ui/console/scope/inspector.rs`,
+  `src/ui/console/scope/drawer.rs`); a new page does not copy that.
 - A tab shows the values its instrument gives, in that order, and drops
   from the end the ones that do not fit; the first always stays (`fitting`
   in `src/ui/console/tab_bar.rs`). A kind gives its most important value
@@ -220,19 +242,24 @@ and the values of rows, 11 for hints and captions, 10 for section labels.
 - Every page fits at each window size of `SIZES` (1200 x 740, 1280 x 800,
   1440 x 900 and 1920 x 1080) and each display scale of `SCALES` (1, 1.5
   and 2; text is wider in points at 1.5 and 2), both in
-  `src/ui/console/testing.rs`, in the demo states its tests list. The fit
-  tests check that each region is where `layout.rs` puts it, that each
-  named control lies inside its region and over no other, that no text was
-  cut by `fitted` and that every hover text found its control. The
-  whole-page tests are `the_whole_page_fits_in_every_state_at_every_size`
-  in `src/ui/console/scope/mod.rs` and `src/ui/console/supply/mod.rs`, and
-  `the_whole_meter_page_fits_in_every_state_at_every_size` in
-  `src/ui/console/meter/mod.rs`; each region's file has its own, such as
-  `the_meter_trend_fits_at_every_size_and_scale`
-  (`src/ui/console/meter/trend.rs`).
-- Every supply gets these tests for free. The page of a new kind brings its
-  own, as the meter's, with a bench for its page
-  ([The test bench](testing.md#the-test-bench)).
+  `src/ui/console/testing.rs`, in the demo states its tests list.
+- The model is the meter's
+  `the_whole_meter_page_fits_in_every_state_at_every_size`
+  (`src/ui/console/meter/mod.rs`): each region is where `layout.rs` puts
+  it, each named control lies inside its region and reaches into no other,
+  no two controls of a region overlap, no text was cut by `fitted` and
+  every hover text found its control. Each region's file adds a test of
+  its own, such as `the_meter_trend_fits_at_every_size_and_scale`
+  (`src/ui/console/meter/trend.rs`). The supply's
+  `the_whole_page_fits_in_every_state_at_every_size`
+  (`src/ui/console/supply/mod.rs`) checks the same. The scope's test of
+  that name (`src/ui/console/scope/mod.rs`) checks the regions, the cut
+  texts and the hover texts; its regions' own tests place the controls
+  (`assert_laid_out` in `src/ui/console/testing.rs`).
+- Every supply gets these tests for free
+  ([What a new device gets for free](testing.md#what-a-new-device-gets-for-free)).
+  The page of a new kind brings its own, as the meter's, with a bench for
+  its page ([The test bench](testing.md#the-test-bench)).
 - The fit tests do not see a wrong value, a wrong colour or a page that
   looks wrong: capture the page in its demo states and look at each PNG
   ([Demo states and captures](testing.md#demo-states-and-captures)).
@@ -241,27 +268,36 @@ and the values of rows, 11 for hints and captions, 10 for section labels.
 
 The click rules are in `src/ui/console/arming.rs`.
 
-- Click hold: a control that changes its meaning with a click ignores a
-  click that comes less than `CLICK_HOLD` (0.5 s) after the previous click
-  on it, acted on or not (`too_soon`), so that a double click counts once:
-  Connect and Disconnect, Record and Stop recording (`connect_click` and
-  `record_click` in `src/ui/console/meter/mod.rs`), the supply's output
-  switch (`output_click` in `src/ui/console/supply/readouts.rs`).
-- Two-click arming: an action that cannot be undone from the page, or that
-  changes an output that is on, acts on a second click only. The first
-  click arms the control for `ARM_SECS` (3 s): it reads "Click again", in
-  amber (a button in `Look::Armed`). A second click at least `ARM_MIN_GAP`
-  (0.5 s) and at most 3 s later acts; a sooner one arms it anew, so a burst
-  of clicks never acts (`arm_click`, `still_armed`). The page repaints just
-  after the arming ends (`repaint_after_end`) and drops the arming when its
-  instrument disconnects. Examples: the meter's Reset of the session totals
-  (`reset_click` in `src/ui/console/meter/mod.rs`), the supply's Unlock
-  (`unlock_button` in `src/ui/console/supply/side.rs`), a memory recall
-  while the output is on (`recall_click` in
+- Click hold (`too_soon`): a click that comes less than `CLICK_HOLD`
+  (0.5 s) after the previous click on the same control, acted on or not,
+  does nothing, so that a double click counts once. Three controls hold
+  today: the meter's Connect and Disconnect and its Record and Stop
+  recording (`connect_click` and `record_click` in
+  `src/ui/console/meter/mod.rs`) and the supply's output switch
+  (`output_click` in `src/ui/console/supply/readouts.rs`). The supply's
+  Connect and Disconnect (`connect_or_disconnect` in
+  `src/ui/console/supply/mod.rs`) and the scope's Run and Stop
+  (`toggle_run_stop` in `src/ui/console/scope/toolbar.rs`) do not.
+- Two-click arming (`arm_click`, `still_armed`): the first click arms the
+  control for `ARM_SECS` (3 s), and it reads "Click again", in amber (a
+  button in `Look::Armed`). A second click at least `ARM_MIN_GAP` (0.5 s)
+  and at most 3 s later acts; a sooner one arms it anew, so a burst of
+  clicks never acts. The page repaints just after the arming ends
+  (`repaint_after_end`) and drops the arming when its instrument
+  disconnects. Three actions arm today: the meter's Reset of the session
+  totals (`reset_click` in `src/ui/console/meter/mod.rs`), the supply's
+  Unlock (`unlock_button` in `src/ui/console/supply/side.rs`), and a
+  memory recall while the output is on or was switched on by the page less
+  than `ON_SETTLE` (2 s) ago (`recall_click` and `counts_as_on` in
   `src/ui/console/supply/memory.rs`).
-- One click is enough for the rest: Clear of the meter's trend, which
-  refills by itself (`clear_click` in `src/ui/console/meter/mod.rs`), a
-  recall while the output is off (`recall_click`).
+- Every other action takes one click, also where something is lost or an
+  output changes: Clear of the meter's trend (`clear_click`) and of the
+  Logs page (`src/ui/console/logs.rs`), Store of a memory tile, the output
+  switch, the apply of a setpoint (`apply_field` in
+  `src/ui/console/supply/mod.rs`), "All outputs off", a recall while the
+  output is off.
+- Which controls of a new kind hold and which of its actions arm is part
+  of its page design (below).
 
 ## A page for a new kind
 
@@ -274,11 +310,21 @@ names:
   breakpoints between, as its `layout.rs` will have them;
 - each control with its name, its piece of `controls.rs` or `widgets.rs`
   and what it sends;
-- the readings with their units, their decimals and the widest value of
-  each slot;
-- which values are amber until confirmed, and whether they wait for apply,
-  as the supply's do, or go out by themselves, as the scope's do;
-- which buttons hold a click and which actions arm;
+- the readings with their units, their decimals, the widest value of each
+  slot and each large reading's size per size step;
+- the page while its instrument is not connected, connecting and failed:
+  what is disabled and what its hover text says;
+- which values are amber until confirmed, and how they go out: the
+  maintainer decides in the design review between the two patterns there
+  are, apply first as the supply's values or out by themselves as the
+  scope's;
+- which controls hold a click and which actions arm;
+- for a kind with an output: which control switches it, and whether "All
+  outputs off" reaches it (`Instrument::output_live` and
+  `Instrument::switch_output_off` in `src/app/instrument.rs`);
+- its keys and their hints in the status bar (`Instrument::keys` and
+  `Instrument::hints`: the scope's shortcuts; the supply takes Enter and
+  Esc in its `show`);
 - the tab's chips and values, the most important value first;
 - the demo states, one with every value at its widest among them.
 
