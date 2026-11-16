@@ -212,7 +212,9 @@ pub fn profile_entry(profile: &'static Profile, legacy: Option<Legacy>) -> Devic
     let file = &profile.file;
     let status = match file.status.as_str() {
         "verified" => Status::Verified,
-        _ => Status::Experimental,
+        "experimental" => Status::Experimental,
+        // The format's checks allow only these two: a third is a mistake of the format's.
+        other => unreachable!("{}: the format allows no status {other:?}", file.id),
     };
     DeviceEntry {
         id: &file.id,

@@ -147,8 +147,8 @@ current and OCP, the power limit for the power and OPP.
 |---|---|---|---|
 | `format` | integer | required | `1` |
 | `id` | string | required | kebab case, `^[a-z0-9]+(-[a-z0-9]+)*$`, equal to the file name without `.toml` |
-| `name` | string | required | 1 to 10 characters; the model, as the tab, the header and the log show it (the page fit tests are the final judge) |
-| `maker` | string | required | 1 to 12 characters |
+| `name` | string | required | 1 to 10 characters; the model, as the tab, the header and the log show it; a name longer than its place in the header shows there cut, with the whole name on hover |
+| `maker` | string | required | 1 to 12 characters; the header shows it with the limits, `Acme, 60 V / 10 A`, and a line longer than its place cut, with the whole line on hover |
 | `status` | string | required | `"verified"` or `"experimental"` |
 | `protocol` | string | required | `"modbus-rtu"` |
 | `transport` | string | required | 1 to 60 characters; the transport of the head of its page in `docs/devices/` |
@@ -156,8 +156,8 @@ current and OCP, the power limit for the power and OPP.
 | `[serial]` `baud` | integer | required | 1200 to 115200, the range of the page |
 | `[serial]` `slave` | integer | required | 1 to 247 |
 | `[serial]` `timeout_ms` | integer | required | 100 to 5000 |
-| `[limits]` `voltage`, `current` | float | required | finite, above 0 |
-| `[limits]` `power` | float | `voltage * current` | finite, above 0 |
+| `[limits]` `voltage`, `current` | float | required | finite, above 0 and below 100, also as a memory tile shows it: rounded to the scale of `[presets]` and written with two decimals (voltage) or three (current), so `99.995` at scale 100 is `100.00` and refused |
+| `[limits]` `power` | float | `voltage * current` | finite, above 0; as the OPP's field shows it, rounded to the scale of `[set]` `opp` and written with its decimals, at most 7 characters: below 10000 at scale 100 (`9999.99`), below 100000 at scale 10 |
 | `[output]` `register` | register | required | writes 1 (on) or 0 (off); any value but 0 reads as on |
 | `[measured]` `voltage`, `current` | value | required | |
 | `[measured]` `power` | value | none: the measured voltage times the current | |
@@ -172,7 +172,7 @@ current and OCP, the power limit for the power and OPP.
 | `[protection]` `bits` | array of strings | required with the table | 1 to 16 labels of 1 to 8 characters; bit n set shows label n, any set bit beyond the list one `UNKNOWN` |
 | `[presets]` `count` | integer | none: no slots | 1 to 6, the tiles of the memory strip |
 | `[presets]` `base`, `stride` | register, integer | required with the table | slot n (from 0) starts at `base + n * stride`; `stride` at least the distance of the two offsets plus one; the last slot's registers at most `0xFFFF` |
-| `[presets]` `voltage`, `current` | `{ offset, scale }` | required with the table | the two `offset` values differ, each below `stride`; each `scale` a scale, and the voltage or current limit times it fits one register (65535) |
+| `[presets]` `voltage`, `current` | `{ offset, scale }` | required with the table | the two `offset` values differ, each below `stride`, and span at most 125 registers (the higher minus the lower plus one): a slot is one read, which takes the registers between them too; each `scale` a scale, and the voltage or current limit times it fits one register (65535) |
 | `[buzzer]` `register` | register | none: no buzzer | reads 0 as off, else on; a failed read shows "not available"; writes 1 or 0 |
 | `[[info]]` `label`, `register` | string, register | none: no Device rows | at most 6 rows; `label` 1 to 14 characters; the value shown as a decimal number |
 | `[[info]]` `expect` | integer | none | 0 to 65535, at most one row has it; checked at connect |
@@ -187,7 +187,12 @@ current and OCP, the power limit for the power and OPP.
 
 What the page makes of a profile:
 
-- The limits are those of `[limits]`, not read from the supply.
+- The limits are those of `[limits]`, not read from the supply. The
+  page's value slots show at most two digits before the point of a voltage
+  or a current (a memory tile writes `99.99 V` and `99.999 A`) and seven
+  characters of the power limit in the OPP's field (`9999.99 W`), so the
+  checks bound the limits to that; a supply above a bound needs a page
+  change first.
 - A set value's field has the resolution `1 / scale`, as many decimals as
   the scale has zeros, and the step `step`. The readouts take the decimals
   of the measured voltage's and current's scales, and of the power's, or

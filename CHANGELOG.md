@@ -75,6 +75,17 @@
   that fails a check fails the build with its file and key. Every write is
   the same as before, byte for byte; its settings, its tab names and its
   `BCP_TAB` name `hanmatek` stay.
+- The checks bound the limits to what the supply page can show:
+  `limits.voltage` and `limits.current` below 100, also as a memory tile
+  shows them (99.995 V at a preset scale of 100 is `100.00 V` and refused),
+  and the power limit in at most seven characters as the OPP's field shows
+  it (below 10000 W at scale 100). The two offsets of a preset slot span at
+  most 125 registers, the most one read gets. The HM310T's profile passes
+  them as it is.
+- The supply page's header shows a name or a line of maker and limits too
+  long for its place cut, with the whole text on hover; one that fits is
+  drawn as before. Every other text that a slot cuts still fails the page's
+  fit tests.
 - Its poll no longer reads the comm address. The full read (on connect, on
   Refresh and after a buzzer or preset command) reads it right after the
   model, and the Device section shows it as read, also above 255, where the

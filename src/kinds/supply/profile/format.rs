@@ -16,6 +16,9 @@ pub const FORMAT: i64 = 1;
 pub const SCALES: [u32; 5] = [1, 10, 100, 1_000, 10_000];
 /// The most preset slots: the tiles of the supply page's memory strip.
 pub const MAX_SLOTS: usize = 6;
+/// The most registers one read gets (`ModbusClient::read_holding_registers`): a preset slot is
+/// one read, from the lower of its two registers to the higher.
+pub const MAX_READ: u32 = 125;
 /// The ranges of the connection numbers, as the supply page offers them.
 pub const BAUD: RangeInclusive<u32> = 1_200..=115_200;
 pub const SLAVE: RangeInclusive<u32> = 1..=247;
@@ -23,6 +26,14 @@ pub const TIMEOUT_MS: RangeInclusive<u32> = 100..=5_000;
 
 const MAX_BITS: usize = 16;
 const MAX_INFO_ROWS: usize = 6;
+/// What the voltage and current limits stay below: the memory tiles of the supply page show two
+/// digits before the point ("99.99 V", "99.999 A").
+const LIMIT_BELOW: f64 = 100.0;
+/// Why a limit stays below `LIMIT_BELOW`.
+const TWO_DIGITS: &str = "the page's value slots show at most two digits before the point";
+/// The characters, the point included, that the OPP's field of the supply page shows of the
+/// power limit ("9999.99" at scale 100).
+const OPP_CHARACTERS: usize = 7;
 
 /// A profile as its file says it: one struct per table, each refusing keys it does not know.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -279,6 +290,13 @@ pub fn read(id: &str, text: &str) -> Result<ProfileFile, Vec<String>> {
 
 /// The parse error as one line: the key path of its place as far as the lines of the file tell
 /// (the table header above it and the key of its line), toml's message and the line.
+///
+/// A guess from the lines, not from toml's tables, so the path is wrong where the lines mislead
+/// it: a line inside a multi-line array that looks like a header, such as `[48.0]`, counts as
+/// one (`48.0.buzzer2` for `demo.buzzer2`); in a file that starts with a table header, a missing
+/// top-level key gets that table's path (`serial.format` for `format`); and a quoted table name,
+/// such as `["serial"]`, is no header to it, so its keys get the table above (`baud` for
+/// `serial.baud`). The message and the line stay right.
 fn parse_problem(text: &str, error: &toml::de::Error) -> String {
     let message = error.message().trim().replace('\n', "; ");
     let Some(span) = error.span() else {
@@ -337,6 +355,14 @@ fn header(line: &str) -> Option<String> {
 /// that does not, whose own problem says enough.
 fn usable(limit: f64) -> bool {
     limit.is_finite() && limit > 0.0
+}
+
+/// `limit` as the page shows a value of `scale` at that limit: rounded to the scale in `f32`, as
+/// the engine writes it and reads it back, then written with `decimals` decimals.
+fn shown(limit: f64, scale: u32, decimals: usize) -> String {
+    let scale = scale as f32;
+    let counts = (limit as f32 * scale).round();
+    format!("{:.decimals$}", f64::from(counts / scale))
 }
 
 /// Lower-case letters and digits in parts joined by single `-`: `^[a-z0-9]+(-[a-z0-9]+)*$`.
@@ -450,6 +476,7 @@ impl Problems {
         if let Some(power) = file.limits.power {
             self.positive("limits.power", power);
         }
+        self.shown_limits(file);
         self.values(file);
         if let Some(protection) = &file.protection {
             let labels = protection.bits.len();
@@ -479,6 +506,65 @@ impl Problems {
         }
         self.registers(file);
         self.demo(file);
+    }
+
+    /// That the page can show the limits: the voltage and the current below 100, also as the
+    /// memory tiles show them, rounded to the scale of the presets and written with two and three
+    /// decimals; the power limit in at most `OPP_CHARACTERS` as the OPP's field shows it, with
+    /// the decimals of its scale.
+    fn shown_limits(&mut self, file: &ProfileFile) {
+        let presets = file.presets.as_ref();
+        let tiles = [
+            ("voltage", 2, presets.map(|presets| presets.voltage.scale)),
+            ("current", 3, presets.map(|presets| presets.current.scale)),
+        ];
+        for (key, decimals, scale) in tiles {
+            let limit = file.limits.of(key);
+            if !usable(limit) {
+                continue;
+            }
+            let path = format!("limits.{key}");
+            if limit >= LIMIT_BELOW {
+                let what = format!("{limit} is not below {LIMIT_BELOW}");
+                self.add(&path, format!("{what}: {TWO_DIGITS}"));
+                continue;
+            }
+            let Some(scale) = scale.filter(|scale| SCALES.contains(scale)) else {
+                continue;
+            };
+            let text = shown(limit, scale, decimals);
+            if text.parse::<f64>().is_ok_and(|shown| shown >= LIMIT_BELOW) {
+                let what = format!("{limit} shows as {text} at the scale {scale} of presets.{key}");
+                self.add(
+                    &path,
+                    format!("{what}, not below {LIMIT_BELOW}: {TWO_DIGITS}"),
+                );
+            }
+        }
+        let limit = file.limits.power();
+        let opp = file
+            .set
+            .opp
+            .as_ref()
+            .filter(|opp| SCALES.contains(&opp.scale));
+        if let Some(opp) = opp.filter(|_| usable(limit)) {
+            let scale = opp.scale;
+            let text = shown(limit, scale, scale.ilog10() as usize);
+            let count = text.chars().count();
+            if count > OPP_CHARACTERS {
+                let default = match file.limits.power {
+                    Some(_) => "",
+                    None => " (voltage times current)",
+                };
+                let what =
+                    format!("{limit}{default} shows as {text} at the scale {scale} of set.opp");
+                let most = format!("the page's value slots show at most {OPP_CHARACTERS}");
+                self.add(
+                    "limits.power",
+                    format!("{what}, {count} characters: {most}"),
+                );
+            }
+        }
     }
 
     /// The scale and words of every value and set value, that its limit times its scale fits
@@ -554,6 +640,13 @@ impl Problems {
         if u32::from(stride) < least {
             let what = format!("{stride} is less than the span of the offsets plus one ({least})");
             self.add("presets.stride", what);
+        }
+        if least > MAX_READ {
+            let what = format!("the two offsets span {least} registers, at most {MAX_READ}");
+            self.add(
+                "presets.current.offset",
+                format!("{what}: a slot is read in one request"),
+            );
         }
         for (key, value) in [("voltage", &presets.voltage), ("current", &presets.current)] {
             if value.offset >= stride {

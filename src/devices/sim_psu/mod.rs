@@ -1,6 +1,7 @@
 //! The simulated supply `sim-psu`: a supply in memory (`model.rs`), its driver (`driver.rs`) and
 //! its demo (`demo.rs`). The supply to copy: a new supply is its folder like this one, its page in
-//! `docs/devices/` and two lines in `src/devices/mod.rs`.
+//! `docs/devices/` and two lines in `src/devices/mod.rs`; the copy's `ENTRY` gets the status
+//! `Status::Experimental`, not this one's `Status::Simulated`, so that it starts in readings only.
 
 pub mod demo;
 pub mod driver;

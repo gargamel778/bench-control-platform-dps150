@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 
 use super::Profile;
 use super::engine::{counts, decode, encode, encode_preset, words};
-use crate::kinds::supply::SupplyField;
 use crate::kinds::supply::demo::{SupplyDemo, history};
+use crate::kinds::supply::{SupplyError, SupplyField};
 
 /// The ports of a demo whose profile names none.
 const PORT: &str = "/dev/cu.usbserial-1420";
@@ -33,14 +33,13 @@ struct Values {
 pub(super) fn demo(profile: &'static Profile) -> SupplyDemo {
     let demo = &profile.file.demo;
     let values = values(profile);
-    let limits = profile.info.limits;
-    let (volts, amps, watts) = (limits.voltage, limits.current, limits.power);
-    let wide = Values {
-        measured: [volts, amps, watts],
-        set: [volts, amps, volts, amps, watts],
-        presets: vec![(volts, amps); values.presets.len()],
-        ..values.clone()
-    };
+    // The format's checks rule an error out, and a test encodes the demo of every profile; demo
+    // mode shows the registers at 0 and warns rather than stop.
+    let [data, wide] = states(profile, &values).unwrap_or_else(|error| {
+        let id = &profile.file.id;
+        tracing::warn!("{id}: the demo values do not encode: {error}");
+        Default::default()
+    });
     let protection = profile.file.protection.as_ref();
     // The values as the file gives them, not as their registers round them.
     let [voltage, current, _] = values.measured;
@@ -48,8 +47,8 @@ pub(super) fn demo(profile: &'static Profile) -> SupplyDemo {
     SupplyDemo {
         port: demo.port.as_deref().unwrap_or(PORT),
         wide_port: demo.wide_port.as_deref().unwrap_or(WIDE_PORT),
-        data: decode(profile, &encoded(profile, &values)),
-        wide: decode(profile, &encoded(profile, &wide)),
+        data: decode(profile, &data),
+        wide: decode(profile, &wide),
         trip: protection.map_or_else(Vec::new, |protection| protection.bits.clone()),
         mixed: None,
         history: history(|share, n| {
@@ -65,9 +64,23 @@ pub(super) fn demo(profile: &'static Profile) -> SupplyDemo {
     }
 }
 
+/// The registers of the demo's data and of its wide state, every value at its limit, as the
+/// engine encodes them.
+fn states(profile: &Profile, values: &Values) -> Result<[BTreeMap<u16, u16>; 2], SupplyError> {
+    let limits = profile.info.limits;
+    let (volts, amps, watts) = (limits.voltage, limits.current, limits.power);
+    let wide = Values {
+        measured: [volts, amps, watts],
+        set: [volts, amps, volts, amps, watts],
+        presets: vec![(volts, amps); values.presets.len()],
+        ..values.clone()
+    };
+    Ok([encoded(profile, values)?, encoded(profile, &wide)?])
+}
+
 /// The registers of the demo: a read of them shows the demo's data.
 #[cfg(test)]
-pub(super) fn registers(profile: &Profile) -> BTreeMap<u16, u16> {
+pub(super) fn registers(profile: &Profile) -> Result<BTreeMap<u16, u16>, SupplyError> {
     encoded(profile, &values(profile))
 }
 
@@ -122,9 +135,9 @@ fn values(profile: &Profile) -> Values {
 }
 
 /// `values` in the profile's registers, as the engine encodes them; the protection register
-/// holds no trip. The format's checks keep every demo value within its limit and its registers,
-/// so no encoder refuses one.
-fn encoded(profile: &Profile, values: &Values) -> BTreeMap<u16, u16> {
+/// holds no trip. An error if an encoder refuses a value: the format's checks keep every demo
+/// value within its limit and its registers, so none does.
+fn encoded(profile: &Profile, values: &Values) -> Result<BTreeMap<u16, u16>, SupplyError> {
     let (file, info) = (&profile.file, &profile.info);
     let limits = info.limits;
     let mut writes = vec![(file.output.register, u16::from(values.output))];
@@ -132,9 +145,8 @@ fn encoded(profile: &Profile, values: &Values) -> BTreeMap<u16, u16> {
     let measured = measured.zip([limits.voltage, limits.current, limits.power]);
     for (((key, value), reading), limit) in measured {
         if let Some(value) = value {
-            let scaled = counts(reading, limit, value.scale, value.words, key);
-            let scaled = scaled.map(|scaled| words(value.register, value.words, scaled));
-            writes.extend(scaled.unwrap_or_default());
+            let scaled = counts(reading, limit, value.scale, value.words, key)?;
+            writes.extend(words(value.register, value.words, scaled));
         }
     }
     let fields = SupplyField::ALL
@@ -142,10 +154,10 @@ fn encoded(profile: &Profile, values: &Values) -> BTreeMap<u16, u16> {
         .filter(|&field| info.has(field));
     for field in fields {
         let value = values.set[field.index()];
-        writes.extend(encode(profile, field, value).unwrap_or_default());
+        writes.extend(encode(profile, field, value)?);
     }
     for (slot, &(voltage, current)) in (0..).zip(&values.presets) {
-        writes.extend(encode_preset(profile, slot, voltage, current).unwrap_or_default());
+        writes.extend(encode_preset(profile, slot, voltage, current)?);
     }
     if let Some(buzzer) = &file.buzzer {
         writes.push((buzzer.register, u16::from(values.buzzer)));
@@ -155,20 +167,20 @@ fn encoded(profile: &Profile, values: &Values) -> BTreeMap<u16, u16> {
     }
     let rows = file.info.iter().map(|row| row.register);
     writes.extend(rows.zip(values.info.iter().copied()));
-    writes.into_iter().collect()
+    Ok(writes.into_iter().collect())
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::registers;
+    use super::{encoded, registers, states, values};
     use crate::kinds::supply::SupplyField;
     use crate::kinds::supply::demo::history;
-    use crate::kinds::supply::profile::Profile;
     use crate::kinds::supply::profile::engine::decode;
     use crate::kinds::supply::profile::engine::tests::REGISTERS;
-    use crate::kinds::supply::profile::tests::{ACME_PS3005, ACME_PS6010, edited};
+    use crate::kinds::supply::profile::tests::{ACME_PS0305, ACME_PS3005, ACME_PS6010, edited};
+    use crate::kinds::supply::profile::{Profile, profiles};
 
     /// The made-up supply that uses every key of the format.
     fn full() -> &'static Profile {
@@ -185,7 +197,7 @@ mod tests {
         let profile = full();
         // The engine's test registers hold the full test profile's `[demo]` values.
         let expected: BTreeMap<u16, u16> = REGISTERS.iter().copied().collect();
-        assert_eq!(registers(profile), expected);
+        assert_eq!(registers(profile), Ok(expected.clone()));
 
         let demo = profile.demo();
         assert_eq!(demo.data, decode(profile, &expected));
@@ -204,6 +216,25 @@ mod tests {
             ("/dev/cu.usbserial-AC01", "/dev/cu.usbserial-AC0123456789")
         );
         assert_eq!(demo.mixed, None, "disconnected in the mixed demo");
+    }
+
+    #[test]
+    fn the_demo_of_every_profile_encodes_without_an_error() {
+        let tests = [
+            ("acme-ps6010", ACME_PS6010),
+            ("acme-ps3005", ACME_PS3005),
+            ("acme-ps0305", ACME_PS0305),
+        ];
+        let tests = tests.map(|(id, text)| Profile::load(id, text).unwrap());
+        for profile in profiles().iter().copied().chain(tests) {
+            let id = &profile.file.id;
+            states(profile, &values(profile)).unwrap_or_else(|error| panic!("{id}: {error}"));
+        }
+
+        // An encoder's error is returned, not dropped: a value no checked profile gives.
+        let mut negative = values(full());
+        negative.set[SupplyField::Voltage.index()] = -1.0;
+        assert!(encoded(full(), &negative).is_err());
     }
 
     #[test]

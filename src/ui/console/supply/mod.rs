@@ -1010,7 +1010,8 @@ mod tests {
 
     /// The regions are where the layout puts them, every named control lies inside its own region
     /// and reaches into no other, no two controls of a region overlap (a store button lies inside
-    /// its tile), no text is cut and every hover text found its control.
+    /// its tile), no text is cut but a name or maker line with its hover, and every hover text
+    /// found its control.
     fn assert_page_fits(bench: &mut Bench, id: &str, what: &str) {
         let regions: Vec<(&str, Rect)> = REGIONS.into_iter().zip(expected_regions(bench)).collect();
         for (name, expected) in &regions {
@@ -1059,7 +1060,8 @@ mod tests {
                 }
             }
         }
-        // The names that only carry a hover text lie inside the side column where they are drawn.
+        // The names that only carry a hover text lie inside the side column or the header where
+        // they are drawn.
         let side = bench.rect("supply.region.side");
         for name in hover_only_side(bench.inst(id).info()) {
             if bench.shown(&name) {
@@ -1067,6 +1069,16 @@ mod tests {
                 assert!(
                     side.contains_rect(rect),
                     "{what}: {name} at {rect:?} leaves the side column at {side:?}"
+                );
+            }
+        }
+        let header = bench.rect("supply.region.header");
+        for name in ["supply.header.name", "supply.header.sub"] {
+            if bench.shown(name) {
+                let rect = bench.rect(name);
+                assert!(
+                    header.contains_rect(rect),
+                    "{what}: {name} at {rect:?} leaves the header at {header:?}"
                 );
             }
         }

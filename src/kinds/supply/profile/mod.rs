@@ -241,8 +241,8 @@ pub(crate) mod tests {
     use crate::kinds::supply::worker::{
         Connector, SupplyCommand, SupplyEvent, SupplyHandle, next_event, until_data, written,
     };
-    use crate::kinds::supply::{MAX_SLOTS, Write};
-    use crate::protocol::modbus::{FakeModbusDevice, build_write_single_request};
+    use crate::kinds::supply::{Depth, MAX_SLOTS, Write};
+    use crate::protocol::modbus::{FakeModbusDevice, ModbusClient, build_write_single_request};
     use crate::transport::serial::{SerialError, Transport};
 
     /// A made-up supply that uses every key of the format.
@@ -376,6 +376,13 @@ pub(crate) mod tests {
             ("ovp = { register = 0x0122, scale = 100, step = 0.5 }\n", "", "demo.set.ovp"),
             ("[48.0, 1.0]]", "[48.0, 1.0, 9.0]]", "demo.presets"),
             ("current_before = 0.5", "current_before = 11.0", "demo.trend.current_before"),
+            // The memory tiles show two digits before the point: "99.99 V", "99.999 A".
+            ("voltage = 60.0", "voltage = 120.0", "limits.voltage"),
+            // 99.995 V shows as 100.00 V in a slot of scale 100.
+            ("voltage = 60.0", "voltage = 99.995", "limits.voltage"),
+            ("current = 10.0", "current = 120.0", "limits.current"),
+            // The OPP's field, scale 10, would show 100000.0: eight characters.
+            ("power = 600.0", "power = 100000.0", "limits.power"),
         ];
         for (from, to, path) in cases.into_iter().chain(more) {
             assert_refused(ID, &edited(from, to), path);
@@ -386,11 +393,86 @@ pub(crate) mod tests {
             &edited("id = \"acme-ps6010\"", "id = \"Acme\""),
             "id",
         );
+        // A slot is one read: its two offsets span at most 125 registers.
+        assert_refused(ID, &slot_span(126), "presets.current.offset");
+        read(ID, &slot_span(125)).unwrap_or_else(|problems| panic!("{problems:#?}"));
 
         // A key the format does not know: the parse fails, and its one problem names the key.
         let problems = read(ID, &edited("[set]\nvoltage =", "[set]\nvoltge =")).unwrap_err();
         assert_eq!(problems.len(), 1, "{problems:#?}");
         assert!(problems[0].contains("voltge"), "{problems:#?}");
+    }
+
+    /// `ACME_PS6010` with the current of each slot at the offset `span - 1` and the stride `span`:
+    /// its two offsets span `span` registers.
+    fn slot_span(span: u16) -> String {
+        let current = format!("offset = {}, scale = 1000 }}", span - 1);
+        edited("stride = 4", &format!("stride = {span}")).replacen(
+            "offset = 2, scale = 1000 }",
+            &current,
+            1,
+        )
+    }
+
+    #[test]
+    fn a_limit_the_page_cannot_show_is_refused_with_why() {
+        let problems = |text: &str| read("acme-ps6010", text).unwrap_err();
+        let rule = "the page's value slots show at most two digits before the point";
+        assert_eq!(
+            problems(&edited("voltage = 60.0", "voltage = 120.0")),
+            [format!("limits.voltage: 120 is not below 100: {rule}")]
+        );
+        assert_eq!(
+            problems(&edited("voltage = 60.0", "voltage = 99.995")),
+            [format!(
+                "limits.voltage: 99.995 shows as 100.00 at the scale 100 of presets.voltage, not \
+                 below 100: {rule}"
+            )]
+        );
+        // The tiles write a current with three decimals; 99.995 A fits no register of scale 1000.
+        let text = edited("current = 10.0", "current = 99.995").replacen(
+            "offset = 2, scale = 1000 }",
+            "offset = 2, scale = 100 }",
+            1,
+        );
+        let problems_of_current: Vec<String> = problems(&text)
+            .into_iter()
+            .filter(|problem| problem.starts_with("limits."))
+            .collect();
+        assert_eq!(
+            problems_of_current,
+            [format!(
+                "limits.current: 99.995 shows as 100.000 at the scale 100 of presets.current, not \
+                 below 100: {rule}"
+            )]
+        );
+        assert_eq!(
+            problems(&edited("power = 600.0", "power = 100000.0")),
+            [
+                "limits.power: 100000 shows as 100000.0 at the scale 10 of set.opp, 8 characters: \
+                 the page's value slots show at most 7"
+            ]
+        );
+        // Without a power limit, voltage times current.
+        let text = edited("power = 600.0\n", "").replacen(
+            "scale = 10, words = 2, step = 10.0 }",
+            "scale = 10000, words = 2, step = 10.0 }",
+            1,
+        );
+        assert_eq!(
+            problems(&text),
+            [
+                "limits.power: 600 (voltage times current) shows as 600.0000 at the scale 10000 of \
+                 set.opp, 8 characters: the page's value slots show at most 7"
+            ]
+        );
+        assert_eq!(
+            problems(&slot_span(126)),
+            [
+                "presets.current.offset: the two offsets span 126 registers, at most 125: a slot is \
+              read in one request"
+            ]
+        );
     }
 
     #[test]
@@ -651,7 +733,8 @@ pub(crate) mod tests {
         let id = file.id.as_str();
         let slave = u8::try_from(file.serial.slave).unwrap();
         let timeout = Duration::from_millis(u64::from(file.serial.timeout_ms));
-        let registers: Vec<(u16, u16)> = demo::registers(profile).into_iter().collect();
+        let registers = demo::registers(profile).unwrap_or_else(|error| panic!("{id}: {error}"));
+        let registers: Vec<(u16, u16)> = registers.into_iter().collect();
         let fake = FakeModbusDevice::new(slave, &registers);
         let log = Arc::clone(&fake.log);
         let device = Shared(Arc::new(Mutex::new(fake)));
@@ -782,6 +865,22 @@ pub(crate) mod tests {
         ] {
             run_through_the_worker(Profile::load(id, text).unwrap());
         }
+    }
+
+    /// The widest slot the format allows is the most registers a Modbus read gets, and a profile
+    /// with it reads each slot in one request through the worker.
+    #[test]
+    fn a_slot_of_the_widest_span_is_one_read() {
+        let device = FakeModbusDevice::new(1, &[]);
+        let mut client = ModbusClient::new(device, 1, Duration::from_millis(100));
+        let most = u16::try_from(format::MAX_READ).unwrap();
+        assert!(client.read_holding_registers(0, most).is_ok());
+        assert!(client.read_holding_registers(0, most + 1).is_err());
+
+        let profile = Profile::load("acme-ps6010", &slot_span(most)).unwrap();
+        let full = engine::requests(profile, Depth::Full);
+        assert!(full.contains(&(0x0200, most)), "{full:?}");
+        run_through_the_worker(profile);
     }
 
     #[test]

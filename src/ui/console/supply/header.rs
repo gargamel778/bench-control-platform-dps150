@@ -1,7 +1,7 @@
 //! The header of a supply page: name, maker and limits, connection, regulation and protection,
 //! Refresh and Connect / Disconnect.
 
-use eframe::egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use eframe::egui::{Align, Color32, FontId, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use super::values::plain;
 use super::{NOT_CONNECTED, connect_or_disconnect, paint_from};
@@ -110,6 +110,20 @@ pub(crate) fn model(supply: &SupplyInstrument) -> HeaderModel {
     }
 }
 
+/// `text` from the left of `rect`. One that fits is drawn as it is; a longer one, such as a
+/// profile's name or maker with large limits, is cut, and `rect` is registered as the control
+/// `name` with the whole text on hover, as `widgets::cut_row` does for a Device row.
+fn label(ui: &Ui, rect: Rect, name: &str, text: &str, font: FontId, color: Color32) {
+    let galley = controls::cut(ui, text, font, color, rect.width());
+    let cut = galley.elided;
+    paint_from(ui, rect, galley);
+    if cut {
+        let id = controls::id(name);
+        ui.interact(rect, id, Sense::hover());
+        tip(ui, &[id], Some(text));
+    }
+}
+
 fn chip(text: &str, kind: ChipKind) -> Chip {
     Chip {
         text: text.to_string(),
@@ -128,11 +142,10 @@ pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut 
 
     let name = column(area.left() + PADDING, NAME_SLOT);
     let font = theme::font(UI_SEMIBOLD, 15.0);
-    let galley = controls::fitted(ui, model.name, font, p.text, NAME_SLOT);
-    paint_from(ui, name, galley);
+    label(ui, name, "supply.header.name", model.name, font, p.text);
     let sub = column(name.right() + GAP, SUB_SLOT);
-    let galley = controls::fitted(ui, &model.sub, theme::font(UI, 12.0), p.text3, SUB_SLOT);
-    paint_from(ui, sub, galley);
+    let font = theme::font(UI, 12.0);
+    label(ui, sub, "supply.header.sub", &model.sub, font, p.text3);
 
     let connect = Rect::from_center_size(
         pos2(
@@ -217,10 +230,13 @@ pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut 
 mod tests {
     use super::*;
     use crate::app::capture::DemoState;
+    use crate::devices::{DeviceEntry, profile_entry};
+    use crate::kinds::supply::profile::Profile;
+    use crate::kinds::supply::profile::tests::ACME_PS6010;
     use crate::ui::console::supply::tests::warnings;
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PSU, assert_region_fits,
-        supply_benches, supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, SCALES, SIZES, TEST_BARE, TEST_PSU,
+        assert_region_fits, supply_benches, supply_ids,
     };
 
     fn model_of(id: &str, states: &[DemoState]) -> HeaderModel {
@@ -407,6 +423,73 @@ mod tests {
         .fold(f32::MIN, f32::max)
     }
 
+    /// The full test profile with a name and a maker that the format allows but that are too
+    /// long for their slots: "PS6010-XYZ" and "Acme Devices, 60 V / 10 A".
+    fn long_texts() -> &'static DeviceEntry {
+        let text = ACME_PS6010
+            .replacen("id = \"acme-ps6010\"", "id = \"acme-ps6011\"", 1)
+            .replacen("name = \"PS6010\"", "name = \"PS6010-XYZ\"", 1)
+            .replacen("maker = \"Acme\"", "maker = \"Acme Devices\"", 1);
+        let profile = Profile::load("acme-ps6011", &text);
+        let profile = profile.unwrap_or_else(|problems| panic!("{problems:#?}"));
+        Box::leak(Box::new(profile_entry(profile, None)))
+    }
+
+    /// The header's names: the buttons, and the name and the maker line, which are cut.
+    const CUT_HEADER: [&str; 4] = [
+        "supply.refresh",
+        "supply.connect",
+        "supply.header.name",
+        "supply.header.sub",
+    ];
+
+    #[test]
+    fn a_name_or_maker_line_too_long_for_its_slot_is_cut_with_the_whole_text_on_hover() {
+        let entry = long_texts();
+        for size in SIZES {
+            for scale in SCALES {
+                let mut bench = Bench::with_extra_at(entry, size, &[], scale);
+                let what = format!("{}x{}, scale {scale}", size[0], size[1]);
+                // The fit test takes the two cut texts, each registered with its hover.
+                assert_region_fits(&mut bench, "supply.region.header", &CUT_HEADER, &what);
+            }
+        }
+        let mut bench = Bench::with_extra(entry, [1200.0, 740.0], &[]);
+        let header = model(bench.inst(entry.id));
+        for (name, text) in [
+            ("supply.header.name", header.name),
+            ("supply.header.sub", header.sub.as_str()),
+        ] {
+            let hover = bench.hover_texts(bench.rect(name).center());
+            assert!(hover.iter().any(|shown| shown == text), "{name}: {hover:?}");
+        }
+        // A name and a maker line that fit are drawn as before, without a hover.
+        for id in supply_ids() {
+            let bench = Bench::supply(id, [1200.0, 740.0], &[]);
+            for name in ["supply.header.name", "supply.header.sub"] {
+                assert!(!bench.shown(name), "{id}: {name}");
+            }
+        }
+    }
+
+    /// Only the name and the maker line may be cut: a tile's value cut on the same page still
+    /// fails the fit test.
+    #[test]
+    #[should_panic(expected = "left: [\"120.00 V\"]")]
+    fn another_cut_text_still_fails_the_fit_test() {
+        let entry = long_texts();
+        let mut bench = Bench::with_extra(entry, [1200.0, 740.0], &[]);
+        // Three digits before the point, which the format rules out.
+        bench.inst_mut(entry.id).data.as_mut().unwrap().presets[0] = (120.0, 2.0);
+        bench.frame();
+        assert_region_fits(
+            &mut bench,
+            "supply.region.header",
+            &CUT_HEADER,
+            "a cut tile",
+        );
+    }
+
     #[test]
     fn the_header_fits_at_every_size_and_scale() {
         let names = ["supply.refresh", "supply.connect"];
@@ -419,6 +502,9 @@ mod tests {
         ] {
             for (label, _, mut bench) in supply_benches(states) {
                 let what = format!("{label} {states:?}");
+                // The name and the maker line, registered only when they are cut.
+                let mut names = names.to_vec();
+                names.extend(CUT_HEADER[2..].iter().filter(|name| bench.shown(name)));
                 assert_region_fits(&mut bench, region, &names, &what);
                 let right = last_item_right(&bench);
                 assert!(
