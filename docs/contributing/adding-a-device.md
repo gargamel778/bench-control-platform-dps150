@@ -61,6 +61,49 @@ confirmed":
 
 A supply that the contract cannot carry at all is a new kind: way 3.
 
+## What the sources leave open
+
+A profile or a driver is written from its sources: the maker's manual and
+protocol document, other projects that talk to the supply, bytes captured
+from it. The device's page credits each under "Sources and licenses".
+Where the sources leave a point open, these rules decide it, for a profile
+and a driver alike:
+
+- **What the sources do not settle is left out** and named on the page
+  under "Not supported or not confirmed": a register or command whose
+  values the sources do not state; a value they disagree on, also where
+  one source disagrees with itself; a register or command that one
+  source's list of the device has and another source's list lacks. A
+  register or command stays where the sources give it and what its values
+  mean, also where they do not confirm that a write to it works; the page
+  names that write as not confirmed.
+- **The limits are the rating** the sources state for the model:
+  `[limits]` in a profile, `limits` in a driver's `INFO`. A span that only
+  a reply's format or an example shows, such as the largest number a
+  reply's digits can hold, is no limit. What the supply takes above its
+  rating is named on the page as not confirmed.
+- **A number is sent in the form** the sources' examples and replies show,
+  with their count of digits before and after the point, no shorter and
+  no longer. In a profile the count after the point is the register's
+  scale: two digits are scale 100.
+- **Presets.** The tile M`n` shows the group the supply itself numbers
+  `n`, and the page has at most six tiles. In a profile `base` is where
+  the supply's group 1 starts, slot 0 of
+  [the format](../profiles.md#the-format-version-1), and `count` is at
+  most 6; in a driver slot 0 of `Write::Store` and `Write::Recall` is its
+  group 1, and `slots` is at most 6. The groups left out, such as a
+  group 0 or a seventh, are named on the page.
+- **Power.** A supply without a power reading gives the measured voltage
+  times the measured current of the same read: a profile leaves out
+  `[measured] power` and the engine multiplies
+  ([What the engine reads, and when](../profiles.md#what-the-engine-reads-and-when)),
+  a driver multiplies in `supply_data`. The page says under "Protocol"
+  that the power is calculated.
+
+What only a driver meets has its rule at its step of
+[way 2](#way-2-a-driver): what `connect` sends and the wait after a set
+command without a reply in D3, the reply deadline in D4.
+
 ## Before code: the device page
 
 1. **Pick the id.** The maker and the model in lower case, in kebab case,
@@ -177,11 +220,11 @@ runs. Every key, the reads and the writes are in
   sources state the value every unit reports
   ([Connect](../profiles.md#connect)); and `[demo]`, values the supply can
   show ([Demo values](../profiles.md#demo-values)). Leave out each
-  optional key the supply lacks or the sources disagree on, as
-  [Choose the way](#choose-the-way) lists, and name it on the page. A key
-  whose registers the sources give stays, also where they do not confirm
-  that a write to them works; the page names what is not confirmed. The
-  engine writes with `0x06` only
+  optional key the supply lacks, as [Choose the way](#choose-the-way)
+  lists, and name it on the page.
+  [What the sources leave open](#what-the-sources-leave-open) decides the
+  limits, the scales, the presets, the power and each key the sources do
+  not settle. The engine writes with `0x06` only
   ([How it writes](../profiles.md#how-it-writes)): where the sources do
   not say that the supply takes it, name that on the page; where they say
   it does not, the supply needs what
@@ -293,10 +336,24 @@ has the folder `acme_ps2405` and the driver type `AcmePs2405`.
   method per command that writes its bytes and parses its reply, and a
   `connect` on the real port that opens it, as `FnirsiIps3608::connect`
   opens its raw port with `open_port`. In that file:
+  - `connect` opens the port and sends only what the protocol needs to
+    open a session, never a write that changes the supply, such as a
+    setpoint or the output. It sends an identity query only where the
+    sources state where its reply ends and the text every unit gives, and
+    refuses the connection when the reply differs, as `expect` does in a
+    profile ([Connect](../profiles.md#connect)); otherwise the worker's
+    first read is the first exchange;
+  - each number a command sends has the form that
+    [What the sources leave open](#what-the-sources-leave-open) gives;
   - a query reads until its reply's length or its deadline, as
     `read_register`; a set command without a reply is written and not
     read (`write`), and the worker's read after it shows what the supply
     kept;
+  - where nothing in a command, such as a line ending or a length, marks
+    where it ends, a set command without a reply is followed by a wait: the
+    time the sources give, else 50 ms, the value of `WRITE_GAP` in
+    `src/devices/fnirsi/driver.rs`; the page names a wait the sources do
+    not give under "Quirks and timing" as not confirmed;
   - the baud rate and each wait the protocol needs are named constants
     (`BAUD`, `WRITE_GAP`, `SESSION_SETTLE`), each frame sent is traced at
     debug, and the driver's error type turns into `SupplyError` with
@@ -318,13 +375,17 @@ has the folder `acme_ps2405` and the driver type `AcmePs2405`.
     ([AGENTS.md](../../AGENTS.md#hard-rules)); what the supply lacks is
     refused with a `SupplyError` that says so, as the Sim PSU's
     `"The Sim PSU has no buzzer"`;
-  - `supply_data`, the one conversion of a reading into `SupplyData`.
+  - `supply_data`, the one conversion of a reading into `SupplyData`, the
+    power of a supply without a power reading included
+    ([What the sources leave open](#what-the-sources-leave-open)).
 
   What each item of the contract is: [The supply kind](reuse-catalog.md#the-supply-kind).
   Check: `cargo build --locked`, and the tests of D5.
 - **D4. `INFO` from what the supply has** (`driver.rs`, as `INFO` in
   `src/devices/fnirsi/supply.rs`; the fields are documented on
-  `SupplyInfo` in `src/kinds/supply/model.rs`):
+  `SupplyInfo` in `src/kinds/supply/model.rs`), with the limits, the
+  presets and what is left out as
+  [What the sources leave open](#what-the-sources-leave-open) decides:
   - `limits`, the most the driver writes, and `limits_reported` only for a
     supply that reports its own limits in a read;
   - `fields`, the resolution, step and decimals of the set voltage,
@@ -334,7 +395,9 @@ has the folder `acme_ps2405` and the driver type `AcmePs2405`.
   - `protection_rows` and `device_rows`, with as many values in
     `supply_data`, in the same order;
   - `connection`: `port` first (`ParamKind::Port`), then the numbers the
-    page offers, such as `timeout_ms`, each with its default and range;
+    page offers, each with its default and range. The reply deadline is
+    `timeout_ms`; where the sources give none, it has the IPS3608's
+    default 1000 and range 200 to 5000;
   - `usb_ids` only where the document gives the vendor and product id
     (then a port scan marks the port as detected), else `None`;
     `connection_hint` and `note` or `None`.
@@ -429,6 +492,10 @@ code. The model to follow is the FNB58: its device folder
     of the head table) and its `role` (the word in its tab);
   - the `BCP_STATE` token of each of its demo states;
   - what it keeps in the settings, if anything;
+  - what its worker sends on its own and how often (a poll, a keep-alive),
+    and what reading does to the instrument (a remote mode, a locked front
+    panel), settled in the issue from its documents, or else asked there
+    as a question for the person at the bench;
   - a transport or a client that the catalog lists as
     [missing](reuse-catalog.md#missing-welcome-as-a-contribution-of-its-own):
     that comes first, as a merge request of its own.
