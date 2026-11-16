@@ -1,8 +1,8 @@
 //! The tab bar of the new interface: one tab per active device, in tab order,
 //! with its key state and values, and the global tools. What a tab says is
-//! decided by the summary functions (here `supply_summary`; the scope's
-//! `scope::summary` and the meter's `meter::summary` next to their pages),
-//! which need no egui and are unit tested.
+//! decided by the summary functions next to the pages (`scope::summary`,
+//! `supply::summary`, `meter::summary`), which need no egui and are unit
+//! tested.
 
 use eframe::egui::{
     self, Align, Context, CursorIcon, Frame, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder,
@@ -16,7 +16,6 @@ use crate::app::BenchControlApp;
 use crate::app::instrument::READINGS_ONLY;
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::DeviceEntry;
-use crate::kinds::supply::{Regulation, SupplyData, SupplyInfo};
 
 pub const TAB_BAR_HEIGHT: f32 = 52.0;
 
@@ -119,57 +118,6 @@ pub(crate) fn summary(
 }
 
 pub(crate) const NOT_CONNECTED: (&str, TabAction) = ("Not connected", TabAction::Connect);
-
-fn output_chip(enabled: bool) -> Chip {
-    if enabled {
-        chip("ON", ChipKind::OkSolid)
-    } else {
-        chip("OFF", ChipKind::Neutral)
-    }
-}
-
-/// A supply's chips (its trips, its regulation mode if it reports one, the output) and its
-/// readings with `decimals` (voltage, current, power).
-fn supply_values(data: &SupplyData, decimals: [usize; 3]) -> (Vec<Chip>, Vec<String>) {
-    let mut chips = Vec::new();
-    if !data.trips.is_empty() {
-        chips.push(chip(&data.trips.join(" | "), ChipKind::Bad));
-    }
-    if let Some(regulation) = &data.regulation {
-        chips.push(match regulation {
-            Regulation::Cv => chip("CV", ChipKind::Ok),
-            Regulation::Cc => chip("CC", ChipKind::Warn),
-            Regulation::Unknown(mode) => chip(mode, ChipKind::Neutral),
-        });
-    }
-    chips.push(output_chip(data.output_on));
-    let [volts, amps, watts] = decimals;
-    (
-        chips,
-        vec![
-            format!("{:.volts$} V", data.voltage),
-            format!("{:.amps$} A", data.current),
-            format!("{:.watts$} W", data.power),
-        ],
-    )
-}
-
-/// The tab of the supply `entry`: its trips, regulation mode and output, and its readings with
-/// the decimals of `info`.
-pub fn supply_summary(
-    entry: &'static DeviceEntry,
-    info: &SupplyInfo,
-    connection: &ConnectionState,
-    data: Option<&SupplyData>,
-) -> TabSummary {
-    let decimals = info.readout_decimals;
-    summary(
-        entry,
-        connection,
-        NOT_CONNECTED,
-        data.map(|data| supply_values(data, decimals)),
-    )
-}
 
 /// Minutes and seconds, e.g. `03:12`. The minutes do not wrap at one hour.
 pub fn mmss(seconds: f64) -> String {
@@ -501,8 +449,10 @@ mod tests {
     use crate::devices::fnirsi::model::ProtectionState;
     use crate::devices::rigol::{self, demo};
     use crate::devices::{find, fnb58, fnirsi};
+    use crate::kinds::supply::SupplyData;
     use crate::ui::console::meter;
     use crate::ui::console::scope;
+    use crate::ui::console::supply;
     use crate::ui::console::testing::{HM, hm_read_with_trips, supply_entry};
     use eframe::egui::Pos2;
 
@@ -520,12 +470,12 @@ mod tests {
     /// The tab of the HM310T for `connection` and `data`.
     fn hm_summary(connection: &ConnectionState, data: Option<&SupplyData>) -> TabSummary {
         let entry = find(HM).expect("the HM310T is in the list");
-        supply_summary(entry, supply_entry(HM).info, connection, data)
+        supply::summary(entry, supply_entry(HM).info, connection, data)
     }
 
     /// The tab of the IPS3608 for `connection` and `data`.
     fn ips_summary(connection: &ConnectionState, data: Option<&SupplyData>) -> TabSummary {
-        supply_summary(&fnirsi::ENTRY, &fnirsi::INFO, connection, data)
+        supply::summary(&fnirsi::ENTRY, &fnirsi::INFO, connection, data)
     }
 
     #[test]

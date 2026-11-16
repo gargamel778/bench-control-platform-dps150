@@ -2,6 +2,7 @@
 //! instrument and asks the supply's contract (`SupplyInfo`, `SupplyData`) what to show.
 
 pub mod header;
+pub mod instrument;
 pub mod layout;
 pub mod memory;
 pub mod pending;
@@ -14,14 +15,18 @@ pub mod values;
 use eframe::egui::{self, Color32, Context, Event, FontId, Frame, Key, Rect, Ui};
 
 use crate::app::instrument::Shell;
-use crate::app::supply::SupplyInstrument;
 use crate::core::types::ConnectionState;
-use crate::kinds::supply::{FieldSpec, SupplyAction, SupplyField};
+use crate::devices::DeviceEntry;
+use crate::kinds::supply::{
+    FieldSpec, Regulation, SupplyAction, SupplyData, SupplyField, SupplyInfo,
+};
 use crate::ui::console::controls::{self, Edit};
+use crate::ui::console::tab_bar::{self, TabSummary, chip};
 use crate::ui::console::theme::{self, UI, palette};
-use crate::ui::console::widgets::{self, Edges, region};
+use crate::ui::console::widgets::{self, Chip, ChipKind, Edges, region};
 // The page's modules take these through `super::`.
 use crate::ui::console::widgets::{NOT_CONNECTED, paint_from};
+use instrument::SupplyInstrument;
 use pending::Pending;
 use values::StepSize;
 
@@ -190,6 +195,57 @@ fn keys(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ctx: &Context) {
     }
 }
 
+fn output_chip(enabled: bool) -> Chip {
+    if enabled {
+        chip("ON", ChipKind::OkSolid)
+    } else {
+        chip("OFF", ChipKind::Neutral)
+    }
+}
+
+/// A supply's chips (its trips, its regulation mode if it reports one, the output) and its
+/// readings with `decimals` (voltage, current, power).
+fn supply_values(data: &SupplyData, decimals: [usize; 3]) -> (Vec<Chip>, Vec<String>) {
+    let mut chips = Vec::new();
+    if !data.trips.is_empty() {
+        chips.push(chip(&data.trips.join(" | "), ChipKind::Bad));
+    }
+    if let Some(regulation) = &data.regulation {
+        chips.push(match regulation {
+            Regulation::Cv => chip("CV", ChipKind::Ok),
+            Regulation::Cc => chip("CC", ChipKind::Warn),
+            Regulation::Unknown(mode) => chip(mode, ChipKind::Neutral),
+        });
+    }
+    chips.push(output_chip(data.output_on));
+    let [volts, amps, watts] = decimals;
+    (
+        chips,
+        vec![
+            format!("{:.volts$} V", data.voltage),
+            format!("{:.amps$} A", data.current),
+            format!("{:.watts$} W", data.power),
+        ],
+    )
+}
+
+/// The tab of the supply `entry`: its trips, regulation mode and output, and its readings with
+/// the decimals of `info`.
+pub fn summary(
+    entry: &'static DeviceEntry,
+    info: &SupplyInfo,
+    connection: &ConnectionState,
+    data: Option<&SupplyData>,
+) -> TabSummary {
+    let decimals = info.readout_decimals;
+    tab_bar::summary(
+        entry,
+        connection,
+        tab_bar::NOT_CONNECTED,
+        data.map(|data| supply_values(data, decimals)),
+    )
+}
+
 /// What the page shows in place of a part the supply lacks.
 const NOT_AVAILABLE: &str = "not available";
 
@@ -337,13 +393,13 @@ mod tests {
     use super::values::StepSize;
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::supply::Control;
     use crate::core::logging::LogLevel;
     use crate::core::types::{AppTab, ConnectionState};
     use crate::devices::{fnb58, rigol};
     use crate::guards::{production_part, rust_files};
     use crate::kinds::supply::{ParamKind, SupplyField, SupplyInfo};
     use crate::ui::console::controls;
+    use crate::ui::console::supply::instrument::Control;
     use crate::ui::console::testing::{
         Bench, Driver, HM, IPS, REAL_SUPPLIES, SCALES, SIZES, TEST_PSU, focused, others,
         supply_benches, supply_ids, tab, toward_room,
@@ -356,9 +412,11 @@ mod tests {
         let mut files = Vec::new();
         rust_files(&root.join("src/ui/console/supply"), &mut files);
         rust_files(&root.join("src/kinds"), &mut files);
-        files.push(root.join("src/app/supply.rs"));
         files.push(root.join("src/app/instrument.rs"));
         files.sort();
+        // The supply's instrument lives in the page's folder, so the scan reads it.
+        let instrument = root.join("src/ui/console/supply/instrument.rs");
+        assert!(files.contains(&instrument), "{instrument:?} is not scanned");
 
         // Every id, name and maker of the list, and every folder of a device.
         let entries = crate::devices::devices().iter();

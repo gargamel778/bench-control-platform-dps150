@@ -54,8 +54,8 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 | `profiles/`, `build.rs` | a supply profile per file, `<id>.toml` (the HM310T's); `build.rs` checks each with `src/kinds/supply/profile/format.rs` (a broken one fails the build) and writes the list the app includes (`profiles()`); the format: [docs/profiles.md](docs/profiles.md) |
 | `src/guards.rs` | test builds: the guard rails of the device list (see the definition of done) |
 | `src/kinds/` | `supply/`: the supply kind; `mod.rs` the contract `SupplyDriver`, `model.rs` `SupplyInfo`, `SupplyData` and the other shared types, `worker.rs` the one worker of every supply (`SupplyHandle`), `demo.rs` (`SupplyDemo`, `history`), `profile/` the profile format and its checks (`format.rs`), `Profile` and `profiles()` (`mod.rs`) and the profile engine (`engine.rs`, `ProfileSupply`) |
-| `src/app/` | `mod.rs`: the shell `BenchControlApp`, no device state (`instruments`: one per active device, in tab order, built by kind in `instrument_for`), the event draining, the settings save; `instrument.rs` (the `Instrument` trait, the `Shell` it lends: the log, the settings flag, the save dialog and its folder, whether a page is shown), `supply.rs` (`SupplyInstrument`: a supply's handle, data, history, page state, settings), `demo.rs` (the shell calls each instrument's `apply_demo` in tab order), `capture.rs` |
-| `src/ui/console/` | the pages (`scope/`, `supply/`, `meter/`, `logs.rs`; the scope's and the meter's `mod.rs` give their tab's `summary`, `scope/texts.rs` the scope's number texts, `scope/instrument/` the `ScopeInstrument`, `meter/instrument.rs` the `MeterInstrument`), `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`, helpers; `testing.rs` in test builds |
+| `src/app/` | `mod.rs`: the shell `BenchControlApp`, no device state (`instruments`: one per active device, in tab order, built by kind in `instrument_for`), the event draining, the settings save; `instrument.rs` (the `Instrument` trait, the `Shell` it lends: the log, the settings flag, the save dialog and its folder, whether a page is shown), `demo.rs` (the shell calls each instrument's `apply_demo` in tab order), `capture.rs` |
+| `src/ui/console/` | the pages (`scope/`, `supply/`, `meter/`, `logs.rs`; the scope's, the supply's and the meter's `mod.rs` give their tab's `summary`, `scope/texts.rs` the scope's number texts, `scope/instrument/` the `ScopeInstrument`, `supply/instrument.rs` the `SupplyInstrument` (a supply's handle, data, history, page state, settings), `meter/instrument.rs` the `MeterInstrument`), `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`, helpers; `testing.rs` in test builds |
 | `src/core/` | `settings.rs` (`settings.toml`), `logging.rs` (`LogStore`), `types.rs` (`AppTab`: `Device(id)` or `Logs`; `ConnectionState`; `Wake`, the callback a worker wakes the UI with), `worker.rs` (`WorkerHandle`, the one handle of every worker; `RigolRuntimeHandle`, `Fnb58RuntimeHandle` and `SupplyHandle` are its aliases, each with its `spawn`) |
 
 ## Hard rules
@@ -106,8 +106,8 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 - In `src/ui/console/`: `format.rs` (number formats, `parse_value` for typed values), `axis.rs`
   (trend axes), `plotting.rs` (trend plots), `arming.rs` (click hold, two-click arming).
 - The supply page: `supply::show(inst, shell, ctx)` serves every supply from `SupplyInfo` and
-  `SupplyData`. Its `SupplyInstrument` holds the state, draws the page (`Instrument::show`) and
-  sends a command per `SupplyAction`; its `SupplyDriver` runs on `SupplyHandle`.
+  `SupplyData`. `supply::instrument::SupplyInstrument` holds the state, draws the page and sends a
+  command per `SupplyAction` (`Instrument::show`, `act`); its `SupplyDriver` runs on `SupplyHandle`.
 - `src/ui/console/testing.rs`: `Bench` runs the whole app on a page without a window; a test clicks
   a control by its name and reads what went to a worker. `Bench::with_extra(&TEST_PSU, ..)` adds a
   made-up supply without a port; `Bench::with_devices(ids, ..)` activates exactly `ids`.

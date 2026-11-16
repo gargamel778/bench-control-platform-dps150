@@ -10,12 +10,12 @@ use eframe::egui::{
     UiBuilder, pos2, vec2,
 };
 
+use super::instrument::SupplyInstrument;
 use super::layout::{self, Size};
 use super::setpoint;
 use super::values;
 use super::write_blocked;
 use crate::app::instrument::Shell;
-use crate::app::supply::SupplyInstrument;
 use crate::kinds::supply::{Regulation, SupplyAction, SupplyData, SupplyField, SupplyInfo};
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, DigitSlot, tip};

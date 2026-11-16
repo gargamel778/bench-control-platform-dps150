@@ -17,7 +17,6 @@ use eframe::egui::{
 
 use crate::app::capture::{DemoState, DemoVariant};
 use crate::app::instrument::Shell;
-use crate::app::supply::{Control, SupplyInstrument};
 use crate::app::{BenchControlApp, DevOptions, starter_devices};
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
@@ -37,6 +36,7 @@ use crate::kinds::supply::{
 use crate::ui::console::controls::{self, id};
 use crate::ui::console::meter::instrument::MeterInstrument;
 use crate::ui::console::scope::instrument::ScopeInstrument;
+use crate::ui::console::supply::instrument::{Control, SupplyInstrument};
 use crate::ui::console::supply::values::{StepSize, same, stepped};
 use crate::ui::console::theme;
 
@@ -1695,8 +1695,8 @@ mod tests {
 
     #[test]
     fn the_test_profiles_take_the_branches_the_supplies_of_the_tree_do_not() {
-        use crate::app::supply::Control;
         use crate::kinds::supply::SupplyField::{Ocp, Opp, Ovp};
+        use crate::ui::console::supply::instrument::Control;
 
         // The bare one lacks every part a supply may lack and starts locked: the tests over
         // `supply_ids()` take their branches for a lacking part on it.
@@ -1760,7 +1760,7 @@ mod tests {
     fn the_supply_benches_unlock_a_locked_supply_and_the_others_leave_it() {
         use crate::app::capture::DemoVariant;
         use crate::app::starter_devices;
-        use crate::app::supply::Control;
+        use crate::ui::console::supply::instrument::Control;
 
         // The benches of `Bench::supply` open the test profile the way they open an experimental
         // supply of the list.
@@ -1857,7 +1857,7 @@ mod tests {
     fn a_supply_bench_asked_for_readings_only_stays_locked() {
         use crate::app::capture::{DemoState, DemoVariant};
         use crate::app::starter_devices;
-        use crate::app::supply::Control;
+        use crate::ui::console::supply::instrument::Control;
 
         let locked = [DemoState::SupplyLocked];
         let size = [1200.0, 740.0];

@@ -831,7 +831,7 @@ mod tests {
     #[test]
     fn supply_locked_locks_every_active_supply() {
         use crate::app::instrument::Instrument;
-        use crate::app::supply::Control;
+        use crate::ui::console::supply::instrument::Control;
         use crate::ui::console::testing::{Bench, TEST_PROFILE, TEST_PSU, supply_ids};
 
         let size = [1440.0, 900.0];

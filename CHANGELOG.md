@@ -1,6 +1,14 @@
 # Changelog
 ## 2026-11-16
 
+### The supplies' instrument next to their page
+
+- A supply's instrument (`SupplyInstrument`) and its tab's summary
+  (`supply::summary`) live next to the supply page, in
+  `src/ui/console/supply/`, as the scope's and the meter's do; `src/app/`
+  holds the shell alone. What the app shows and what it sends to the
+  supplies stay the same.
+
 ### The scope as an instrument
 
 - The oscilloscope and the FNB58 are instruments of the app's shell, as

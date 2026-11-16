@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 
 use eframe::egui::{Align, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2};
 
-use crate::app::supply::SupplyInstrument;
+use super::instrument::SupplyInstrument;
 use crate::kinds::supply::{SupplyField, SupplySample};
 use crate::ui::console::axis;
 pub use crate::ui::console::axis::Axis;

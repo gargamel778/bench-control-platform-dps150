@@ -4,13 +4,13 @@ use eframe::egui::{
     Align, Color32, DragValue, FontId, Layout, Rect, Sense, TextEdit, Ui, UiBuilder, pos2, vec2,
 };
 
+use super::instrument::{Control, SupplyInstrument};
 use super::setpoint;
 use super::{
     NOT_AVAILABLE, NOT_CONNECTED, connect_or_disconnect, header, not_available, not_available_look,
     paint_from, write_blocked,
 };
 use crate::app::instrument::Shell;
-use crate::app::supply::{Control, SupplyInstrument};
 use crate::kinds::supply::{ConnectionValues, ParamKind, SupplyAction, SupplyField};
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, Look, tip};
@@ -494,12 +494,12 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::supply::Control;
     use crate::core::types::{AppTab, ConnectionState};
     use crate::devices::Status;
     use crate::kinds::supply::SupplyField;
     use crate::ui::console::controls;
     use crate::ui::console::supply::SupplyUi;
+    use crate::ui::console::supply::instrument::Control;
     use crate::ui::console::supply::pending::Pending;
     use crate::ui::console::supply::readouts;
     use crate::ui::console::supply::setpoint::row_model;

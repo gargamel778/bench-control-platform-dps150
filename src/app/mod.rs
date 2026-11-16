@@ -18,14 +18,13 @@ use crate::devices::{self, DeviceEntry, Kind};
 use crate::ui;
 use crate::ui::console::meter::instrument::MeterInstrument;
 use crate::ui::console::scope::instrument::ScopeInstrument;
+use crate::ui::console::supply::instrument::SupplyInstrument;
 use crate::ui::console::tab_bar::{MAX_ACTIVE_DEVICES, TabAction};
 use instrument::{Instrument, Shell};
-use supply::SupplyInstrument;
 
 pub(crate) mod capture;
 pub(crate) mod demo;
 pub(crate) mod instrument;
-pub(crate) mod supply;
 
 pub use capture::DevOptions;
 
@@ -676,8 +675,8 @@ mod tests {
     #[test]
     fn the_app_holds_one_instrument_per_active_device_in_tab_order() {
         use super::instrument::Instrument;
-        use super::supply::SupplyInstrument;
         use crate::core::types::AppTab;
+        use crate::ui::console::supply::instrument::SupplyInstrument;
         use crate::ui::console::testing::{Bench, HM, IPS};
         const METER: &str = "fnirsi-fnb58";
 
@@ -1368,11 +1367,11 @@ port = "/dev/cu.usbserial-88"
     fn only_the_switch_and_all_outputs_off_send_an_output_write() {
         use super::capture::{DemoState, DemoVariant};
         use super::{demo, starter_devices};
-        use crate::app::supply::Control;
         use crate::core::types::{AppTab, ConnectionState};
         use crate::devices::Status;
         use crate::kinds::supply::worker::SupplyEvent;
         use crate::kinds::supply::{SupplyAction, SupplyField};
+        use crate::ui::console::supply::instrument::Control;
         use crate::ui::console::testing::{Bench, Driver, bench_device, supply_ids};
 
         let size = [1440.0, 900.0];
@@ -1605,8 +1604,8 @@ port = "/dev/cu.usbserial-88"
     #[test]
     fn a_locked_supply_disables_every_control_that_writes() {
         use super::capture::DemoState;
-        use crate::app::supply::Control;
         use crate::kinds::supply::SupplyField;
+        use crate::ui::console::supply::instrument::Control;
         use crate::ui::console::testing::{Bench, Driver, REAL_SUPPLIES, TEST_PROFILE, TEST_PSU};
         use eframe::egui::{Key, Pos2};
 

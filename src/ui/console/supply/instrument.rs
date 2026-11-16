@@ -8,9 +8,13 @@ use std::time::Duration;
 
 use eframe::egui::Context;
 
-use super::capture::{DemoState, DemoVariant};
-use super::instrument::{Instrument, READINGS_ONLY, Shell};
-use super::output_is_live;
+use super::SupplyUi;
+use super::pending::{self, CONFIRM_TIMEOUT, Outcome, Pending};
+use super::trend::{TrendMode, TrendWindow};
+use super::values::{self, StepSize, stepped};
+use crate::app::capture::{DemoState, DemoVariant};
+use crate::app::instrument::{Instrument, READINGS_ONLY, Shell};
+use crate::app::output_is_live;
 use crate::core::logging::LogLevel;
 use crate::core::settings::AppSettings;
 use crate::core::types::{ConnectionState, Wake};
@@ -21,11 +25,7 @@ use crate::kinds::supply::{
     ConnectionValues, FieldSpec, Param, ParamKind, SupplyAction, SupplyData, SupplyField,
     SupplyInfo, SupplySample, Write, push_sample,
 };
-use crate::ui::console::supply::pending::{self, CONFIRM_TIMEOUT, Outcome, Pending};
-use crate::ui::console::supply::trend::{TrendMode, TrendWindow};
-use crate::ui::console::supply::values::{self, StepSize, stepped};
-use crate::ui::console::supply::{self, SupplyUi};
-use crate::ui::console::tab_bar::{TabAction, TabSummary, supply_summary};
+use crate::ui::console::tab_bar::{TabAction, TabSummary};
 
 /// Whether the app writes to a supply. A supply whose device nobody confirmed on the instrument
 /// starts locked: readings only, no write leaves the app for it until the user unlocks it.
@@ -373,7 +373,7 @@ impl Instrument for SupplyInstrument {
     }
 
     fn summary(&self) -> TabSummary {
-        supply_summary(
+        super::summary(
             self.entry,
             self.info(),
             &self.connection,
@@ -518,7 +518,7 @@ impl Instrument for SupplyInstrument {
 
     /// The supply page, drawn from this instrument and its contract.
     fn show(&mut self, shell: &mut Shell<'_>, ctx: &Context) {
-        supply::show(self, shell, ctx);
+        super::show(self, shell, ctx);
     }
 
     fn output_live(&self) -> bool {

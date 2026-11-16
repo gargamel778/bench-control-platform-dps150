@@ -5,11 +5,11 @@
 use eframe::egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use egui_material_icons::icons::{ICON_CHECK, ICON_CLOSE};
 
+use super::instrument::SupplyInstrument;
 use super::pending::{self, Pending};
 use super::values::{self, plain, step_size};
 use super::{apply_field, discard_field, send_typed, step_field, write_blocked};
 use crate::app::instrument::Shell;
-use crate::app::supply::SupplyInstrument;
 use crate::kinds::supply::SupplyField;
 use crate::ui::console::controls::{self, Look, Stepped, ValueSpec, tip};
 use crate::ui::console::theme::{self, UI, palette};

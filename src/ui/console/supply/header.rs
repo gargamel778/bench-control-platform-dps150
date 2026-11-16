@@ -3,10 +3,10 @@
 
 use eframe::egui::{Align, Color32, FontId, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
+use super::instrument::SupplyInstrument;
 use super::values::plain;
 use super::{NOT_CONNECTED, connect_or_disconnect, paint_from};
 use crate::app::instrument::Shell;
-use crate::app::supply::SupplyInstrument;
 use crate::core::types::ConnectionState;
 use crate::kinds::supply::{Regulation, SupplyAction};
 use crate::ui::console::controls::{self, Look, tip};

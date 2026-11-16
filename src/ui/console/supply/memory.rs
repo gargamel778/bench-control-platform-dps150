@@ -9,9 +9,9 @@ use eframe::egui::{
 };
 use egui_material_icons::icons::ICON_SAVE;
 
+use super::instrument::SupplyInstrument;
 use super::{NOT_CONNECTED, not_available, write_blocked};
 use crate::app::instrument::Shell;
-use crate::app::supply::SupplyInstrument;
 use crate::kinds::supply::{MAX_SLOTS, SupplyAction, SupplyField};
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, Look, tip};
