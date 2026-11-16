@@ -99,13 +99,14 @@ driver alike; "the page" is the device's page:
   after the point (two digits are scale 100), and a driver's `fields` take
   that step as their resolution, to which the page rounds a value before
   it sends it.
-- **Presets.** The tile M`n` shows the group the supply itself numbers
-  `n`, and the page has at most six tiles. In a profile `base` is where
-  the supply's group 1 starts, slot 0 of
-  [the format](../profiles.md#the-format-version-1), and `count` is at
-  most 6; in a driver slot 0 of `Write::Store` and `Write::Recall` is its
-  group 1, and `slots` is at most 6. The groups left out, such as a
-  group 0 or a seventh, are named on the page.
+- **Presets.** The tiles take the supply's groups from its group 1 on, as
+  many as it has, at most six: the tile M`n` shows the group the supply
+  itself numbers `n`. That number is `count` in a profile, whose `base` is
+  where the supply's group 1 starts, slot 0 of
+  [the format](../profiles.md#the-format-version-1), and `slots` in a
+  driver, whose slot 0 of `Write::Store` and `Write::Recall` is its
+  group 1. The groups left out, such as a group 0 or a seventh, are named
+  on the page.
 - **Power.** A supply without a power reading, or whose power reading the
   sources do not settle, gives the measured voltage times the measured
   current of the same read: a profile leaves out `[measured] power` and
