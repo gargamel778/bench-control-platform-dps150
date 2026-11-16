@@ -1814,7 +1814,7 @@ port = "/dev/cu.usbserial-88"
             assert_eq!((settings.host.as_str(), settings.port), ("127.0.0.1", port));
             app
         };
-        // Nothing listens on the port, a listener's dropped before the start: the app starts,
+        // Nothing listens on the port of a listener dropped before the start: the app starts,
         // holds the scope with its worker and drops it.
         let gone = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = gone.local_addr().unwrap().port();

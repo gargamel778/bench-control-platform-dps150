@@ -29,7 +29,8 @@
   values, so that a build of 0.8.0 or older loads the file as before. A
   build of 0.7.0 or 0.8.0 keeps the table and saves a change of the scope's
   settings in the older keys only, which this app then does not see and
-  overwrites; the manual says how to keep such a change. A
+  overwrites while the oscilloscope is active; the manual says how to keep
+  such a change. A
   `rigol_measurement_slots` of the wrong type no longer costs the whole
   file: the scope takes its next value. The settings code (`src/core/`)
   holds no type of a device any more.

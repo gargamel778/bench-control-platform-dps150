@@ -808,7 +808,7 @@ mod tests {
             vec![RigolCommand::SetTriggerSweep(TriggerSweep::Normal)]
         );
 
-        // Settings of the inst itself: nothing is sent.
+        // The instrument's own settings: nothing goes to the scope.
         bench.click_item("scope.view", 1);
         assert!(!bench.scope_inst().screen_view);
         bench.pick("scope.rate", 4);

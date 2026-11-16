@@ -70,6 +70,7 @@ impl<C: Shutdown, E: Send + 'static> WorkerHandle<C, E> {
         let _ = self.sender.send(command);
     }
 
+    /// The receiver of the worker's events, which the instrument drains every frame.
     pub fn receiver(&self) -> &Receiver<E> {
         &self.receiver
     }

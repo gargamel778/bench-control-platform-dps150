@@ -187,8 +187,8 @@ order, or `revision` and a number for a driver, for example
 [Supply pages](supplies.md)) unlocks it, and the app writes the key while the
 supply is unlocked. A mark that does not match, because the profile or the
 driver changed, starts the supply in readings only again and stays in the
-table until the next unlock writes the new one. A build of before the key
-keeps it in the table as read; a build of before the tables drops it with
+table until the next unlock writes the new one. A build from before the key
+keeps it in the table as read; a build from before the tables drops it with
 them.
 
 An entry of `devices` that is not a table, such as

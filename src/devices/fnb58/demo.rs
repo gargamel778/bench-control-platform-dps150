@@ -149,8 +149,8 @@ mod tests {
         peak_power: 2.604,
     };
 
-    /// A demo reading at `t` with these values, as the demo data of `src/app/demo.rs` had them
-    /// before they moved into the device folder.
+    /// A demo reading at `t` with these values and the D+, D-, temperature and totals that every
+    /// reading of `readings()` has.
     fn reading(t: f64, voltage: f64, current: f64, power: f64) -> Fnb58Reading {
         Fnb58Reading {
             t,
