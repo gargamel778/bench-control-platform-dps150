@@ -10,20 +10,28 @@
   page and its credits, and links the recipe for the steps and `AGENTS.md`
   for the files each way touches in place of its own lists; it says that
   the recipe's third way covers a new kind, which is still more work than
-  a supply and starts with a maintainer. The `Device` template asks for
+  a supply and starts with a maintainer, and that only a `verified` device
+  needs somebody who ran it on the hardware. The `Device` template asks for
   the checks with `--locked`, the status `experimental` until review, the
   device page's eight sections and its credits, unlocking control of an
-  `experimental` supply, the files of a profile, a supply driver (with its
-  `revision`) and an instrument of its own, and the name of the test built
-  from captured bytes; its hardware list is a supply's, and a scope or a
-  meter lists its own operations. The `Device` template and
-  `CONTRIBUTING.md` say that the start for a profile's debug log loads and
-  saves your settings and talks to the instrument. The `Default` template
-  asks for the checks with `--locked` and names `docs/profiles.md` among
-  the docs to keep true. The README leads each way with its step in the
-  recipe, says that a new kind has its guide and still needs a maintainer,
-  dates the Linux run (0.6.0), names the worker handle in `src/core/` and
-  says that the workers run outside demo mode.
+  `experimental` supply, memory presets, the buzzer and a protection trip
+  where the supply has them, the files of a profile, a supply driver (with
+  its `revision`) and an instrument of its own, and the name of the test
+  built from captured bytes; its hardware list is a supply's, and a scope
+  or a meter lists its own operations. It says what to write for a device
+  written without the instrument, and it and `CONTRIBUTING.md` point at
+  `docs/profiles.md` for a profile's debug log, which now says that its
+  start also saves your settings when a setting changes. The `Default`
+  template asks for the checks with `--locked` and names
+  `docs/profiles.md` among the docs to keep true. The README leads each
+  way with its step in the recipe, says that a new kind has its guide and
+  still needs a maintainer, dates the Linux run (0.6.0), names the worker
+  handle in `src/core/` and says that the workers run outside demo mode.
+  The README and `CONTRIBUTING.md` give the driver's way to a supply with
+  a protocol or timing of its own and the third way also to a supply that
+  the supply contract cannot carry. The code style and the reuse catalog link `AGENTS.md` for the files a
+  merge request changes, and the recipe asks for the page design in the
+  instrument's issue.
 - `AGENTS.md` is the short start for agents, at most 150 lines: what the
   project is, led by adding your own instrument; the commands; a map of
   one line per folder; the hard rules, one bullet each, the one on colours,

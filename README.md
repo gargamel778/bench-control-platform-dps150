@@ -44,7 +44,7 @@ page to the checks.
   HM310T runs from its profile `profiles/hanmatek-hm310t.toml`, the one to
   copy. [docs/profiles.md](docs/profiles.md) explains every key and what
   the app reads and writes.
-- A supply with a protocol of its own needs a driver,
+- A supply with a protocol or timing of its own needs a driver,
   [way 2](docs/contributing/adding-a-device.md#way-2-a-driver): a folder in
   `src/devices/` that starts as a copy of the simulated supply
   `src/devices/sim_psu/`, which runs in memory without hardware
@@ -52,12 +52,13 @@ page to the checks.
   `BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run`.
 - Every other instrument is an instrument of its own,
   [way 3](docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own):
-  a new kind, such as a multimeter or an electronic load, and also a second
-  oscilloscope or USB power meter, since the scope's page and the meter's
-  page each serve one device. The recipe has its steps too, but it is more
-  work than a supply: it needs a worker and a page of its own, and it
-  starts with a maintainer, in an issue, where you agree on its page's
-  design before any code.
+  a new kind, such as a multimeter or an electronic load, a supply that the
+  supply contract cannot carry, and also a second oscilloscope or USB power
+  meter, since the scope's page and the meter's page each serve one
+  device. The recipe has its steps too, but it is more work than a supply:
+  it needs a worker and a page of its own, and it starts with a
+  maintainer, in an issue, where you agree on its page's design before any
+  code.
 
 A new device starts as `experimental`, and the app starts an
 `experimental` supply in readings only: it sends it no write until you
@@ -89,8 +90,8 @@ Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
 These four are the examples: each shows one transport and protocol at work.
 All four are `verified`: the project's owner runs each of them with the app.
 When a device counts as `verified` is a rule of
-[CONTRIBUTING.md](CONTRIBUTING.md#devices). Each device page lists the
-protocol, the timing, the limits and what is not supported or not
+[CONTRIBUTING.md](CONTRIBUTING.md#devices). The page of each of the four
+lists the protocol, the timing, the limits and what is not supported or not
 confirmed. The table lists only the four the app starts with; every other
 device, such as the simulated supply `sim-psu`, has just its page in
 [docs/devices/](docs/devices/).

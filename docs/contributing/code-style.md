@@ -102,7 +102,7 @@ send when and the wait for its reply (`read_register` in
 (`scpi.rs`, `modbus.rs`, `fnirsi.rs`, `fnb58.rs`) and, later, a format that
 more than one device speaks. A new file there needs a line in
 `src/protocol/mod.rs`, a central file, which a supply driver's merge
-request does not change ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices)).
+request does not change ([AGENTS.md](../../AGENTS.md#you-want-to-add-a-device)).
 
 ## Names
 

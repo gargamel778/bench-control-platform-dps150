@@ -418,9 +418,10 @@ code. The model to follow is the FNB58: its device folder
 `src/devices/fnb58/` and its page folder `src/ui/console/meter/`. Below,
 `<kind>` is the kind's name in snake case and `<Kind>` in CamelCase.
 
-- **K1. An issue and the page design, before any code.** Open an issue
-  with the template `.gitlab/issue_templates/Instrument-request.md` and
-  write the page's design in it, everything
+- **K1. An issue and the page design, before any code.** In the
+  instrument's issue, or a new one from
+  `.gitlab/issue_templates/Instrument-request.md`, add a section with the
+  page's design, everything
   [A page for a new kind](ui-rules.md#a-page-for-a-new-kind) lists. Ask
   the maintainer there about that design and, besides it:
   - the kind's name, named by what the instrument is and not by the

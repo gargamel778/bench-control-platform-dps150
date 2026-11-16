@@ -1,3 +1,5 @@
+<!-- Written without the instrument? Then the device stays `experimental` (`CONTRIBUTING.md`, "Devices"). Write "not recorded" for the hardware revision and the firmware, and "Not tried on the instrument." under Operating system, Tried on the hardware, Capture and Captured bytes. Under Captured bytes a driver names instead its tests built from its protocol document, whose names end in `_as_<source>_documents` (`docs/contributing/code-style.md`, "Names"). -->
+
 ## Instrument
 
 - Maker and model:
@@ -17,6 +19,9 @@
 - [ ] Unlock control (an `experimental` supply: Unlock, right of Connect, two clicks)
 - [ ] Each setpoint
 - [ ] Output on and off
+- [ ] Memory presets: store and recall (where the supply has them)
+- [ ] Buzzer on and off (where the supply has one)
+- [ ] A protection trip, as the page's protection chip shows it (where the supply reports trips)
 - [ ] Disconnect
 - [ ] Cable pulled while connected
 
@@ -30,7 +35,7 @@
 
 ## Captured bytes
 
-<!-- A driver: the name of its test built from bytes captured from the real instrument, which ends in `_captured_from_<model>` (`docs/contributing/code-style.md`, "Names"). A profile: the app's debug log of one session with the instrument, as `docs/profiles.md` says under "From experimental to verified": `RUST_LOG=bench_control_platform::protocol::modbus=debug BCP_DEVICES=<id> cargo run` with the supply on its port. That is a normal start, not demo mode: it loads your settings, saves them when a setting changes, and talks to the instrument. -->
+<!-- A driver: the name of its test built from bytes captured from the real instrument, which ends in `_captured_from_<model>` (`docs/contributing/code-style.md`, "Names"). A profile: the app's debug log of one session with the instrument, made as `docs/profiles.md` says under "From experimental to verified". -->
 
 ## Checklist
 

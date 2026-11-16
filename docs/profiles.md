@@ -75,7 +75,8 @@ RUST_LOG=bench_control_platform::protocol::modbus=debug BCP_DEVICES=<id> cargo r
 Then connect, unlock control, try what the template lists and add the log
 to the merge request. Each exchange that completes is one line with the
 request and the response in hex bytes. This is a normal start: it loads
-your settings and talks to the instrument.
+your settings, saves them when a setting changes, and talks to the
+instrument.
 
 ### For yourself today, a merge request from 1.0 on
 

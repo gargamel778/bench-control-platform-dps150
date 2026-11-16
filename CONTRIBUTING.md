@@ -40,17 +40,19 @@ they cover. How a commit message and a merge request look:
 [the code style](docs/contributing/code-style.md#commits-and-merge-requests).
 
 Contributions made with an AI agent are welcome. The rule is the same for
-everybody: a new device needs somebody who ran it on the hardware. An agent
-starts at [AGENTS.md](AGENTS.md).
+everybody: a device becomes `verified` only when somebody ran it on the
+hardware, and one written without the instrument is welcome as
+`experimental`. An agent starts at [AGENTS.md](AGENTS.md).
 
 ## Devices
 
 The steps of adding a device, way by way, are in
 [the recipe](docs/contributing/adding-a-device.md#choose-the-way): a
 profile for a power supply that speaks Modbus RTU with plain registers, a
-driver for a supply with a protocol of its own, and an instrument of its
-own for everything else. The files each way adds or changes, and no
-others: [AGENTS.md](AGENTS.md#you-want-to-add-a-device).
+driver for a supply with a protocol or timing of its own, and an instrument
+of its own for everything else, also for a supply that the supply contract
+cannot carry. The files each way adds or changes, and no others:
+[AGENTS.md](AGENTS.md#you-want-to-add-a-device).
 
 - A device is `verified` when its merge request has everything the
   template `.gitlab/merge_request_templates/Device.md` asks for, otherwise
@@ -71,12 +73,9 @@ others: [AGENTS.md](AGENTS.md#you-want-to-add-a-device).
   instrument tests the bytes its protocol document gives and says so in its
   tests' names ([Names](docs/contributing/code-style.md#names)).
 - A profile has no test of its own, so its captured bytes are the app's
-  debug log of one session with the instrument, in the merge request, as
-  [docs/profiles.md](docs/profiles.md#from-experimental-to-verified) says:
-  `RUST_LOG=bench_control_platform::protocol::modbus=debug BCP_DEVICES=<id> cargo run`
-  with the supply on its port. That is a normal start, not demo mode: it
-  loads your settings, saves them when a setting changes, and talks to the
-  instrument.
+  debug log of one session with the instrument, in the merge request; how
+  to make it:
+  [docs/profiles.md](docs/profiles.md#from-experimental-to-verified).
 - A new device brings its page `docs/devices/<id>.md`, with the head table
   and the eight sections of the skeleton in
   [the recipe](docs/contributing/adding-a-device.md#before-code-the-device-page);

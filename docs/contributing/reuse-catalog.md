@@ -136,7 +136,7 @@ fonts and regions come from: [the UI rules](ui-rules.md).
 
 The tree has none of these. Each is welcome as a merge request of its own,
 with its tests, not inside a device's merge request; what a device's merge
-request changes is in [CONTRIBUTING.md](../../CONTRIBUTING.md#devices).
+request changes is in [AGENTS.md](../../AGENTS.md#you-want-to-add-a-device).
 
 | Missing | What there is |
 |---|---|
