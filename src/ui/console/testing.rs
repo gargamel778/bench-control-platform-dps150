@@ -21,7 +21,7 @@ use crate::app::supply::{Control, SupplyInstrument};
 use crate::app::{BenchControlApp, DevOptions, starter_devices};
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
-use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
+use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
 use crate::devices::{
     DeviceEntry, Kind, STARTER, Source, Status, SupplyEntry, devices, find, profile_entry,
 };
@@ -709,6 +709,9 @@ enum Probe {
 /// no worker. Every frame runs `BenchControlApp::update`.
 pub(crate) struct Bench {
     pub app: BenchControlApp,
+    /// Events delivered here reach the app as if the oscilloscope's worker sent them; nobody
+    /// while the scope is not active.
+    pub scope_events: Sender<RigolEvent>,
     /// Events delivered here reach the app as if the FNB58's worker sent them; nobody while the
     /// meter is not active.
     pub meter_events: Sender<Fnb58Event>,
@@ -860,13 +863,15 @@ impl Bench {
         );
         let unlock = unlock && !states.contains(&DemoState::SupplyLocked);
         let mut probes = Vec::new();
-        // Without an active meter, events sent here reach nobody.
+        // Without an active scope or meter, events sent here reach nobody.
+        let mut scope_events = crossbeam_channel::unbounded().0;
         let mut meter_events = crossbeam_channel::unbounded().0;
         for entry in app.active.clone() {
             match entry.kind {
                 Kind::Scope => {
-                    let (handle, commands) = RigolRuntimeHandle::probe();
+                    let (handle, commands, events) = RigolRuntimeHandle::probe();
                     app.rigol_runtime = handle;
+                    scope_events = events;
                     probes.push((entry.id, Probe::Rigol { commands }));
                 }
                 Kind::Supply(_) => {
@@ -891,6 +896,7 @@ impl Bench {
 
         let mut bench = Self {
             app,
+            scope_events,
             meter_events,
             ctx,
             frame: eframe::Frame::_new_kittest(),

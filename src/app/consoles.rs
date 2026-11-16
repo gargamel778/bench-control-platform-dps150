@@ -170,6 +170,36 @@ mod tests {
     }
 
     #[test]
+    fn a_sent_step_without_readback_is_forgotten_after_3_s() {
+        use std::time::Instant;
+
+        let mut bench = bench();
+        let setting = SteppedSetting::TimebaseScale;
+        // An instant `seconds` before now: the bench's clock does not drive `Instant`.
+        let ago = |seconds: f64| Instant::now() - Duration::from_secs_f64(seconds);
+        bench.app.set_rigol_value(setting, 1e-3);
+        assert_eq!(bench.app.rigol_pending_steps.len(), 1);
+        // The pause after the step is over: it goes out once and is shown until the readback.
+        bench.app.rigol_pending_steps[0].changed_at = ago(0.25);
+        bench.frame();
+        assert_eq!(bench.sent(), [RigolCommand::SetTimebaseScale(1e-3)]);
+        assert!(bench.app.rigol_value_pending(setting));
+        // No readback 2 s after the send: still shown, nothing sent again.
+        bench.app.rigol_pending_steps[0].changed_at = ago(2.0);
+        bench.frames(2);
+        assert!(bench.app.rigol_value_pending(setting));
+        assert_eq!(bench.app.rigol_stepped_value(setting), Some(1e-3));
+        assert!(bench.sent().is_empty());
+        // 3 s after the send the next frame drops it: the reported value is back.
+        bench.app.rigol_pending_steps[0].changed_at = ago(3.0);
+        bench.frame();
+        assert!(bench.app.rigol_pending_steps.is_empty());
+        assert!(!bench.app.rigol_value_pending(setting));
+        assert_eq!(bench.app.rigol_stepped_value(setting), Some(200e-6));
+        assert!(bench.sent().is_empty());
+    }
+
+    #[test]
     fn a_typed_value_needs_a_connection_and_a_finite_number() {
         let mut bench = bench();
         bench

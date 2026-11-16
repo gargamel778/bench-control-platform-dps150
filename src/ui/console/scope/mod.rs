@@ -592,6 +592,53 @@ mod tests {
     }
 
     #[test]
+    fn a_scope_shortcut_on_another_page_sends_nothing() {
+        use eframe::egui::Key;
+
+        use crate::app::WaveformStatus;
+        use crate::devices::rigol::runtime::RigolCommand;
+
+        const KEYS: [Key; 5] = [Key::Space, Key::S, Key::F, Key::R, Key::Num1];
+        let size = [1440.0, 900.0];
+        // On the scope's page the keys act.
+        let mut bench = Bench::scope(size, &[]);
+        assert_eq!(bench.sent(), Vec::new());
+        for key in KEYS {
+            bench.key(key);
+        }
+        let refresh = RigolCommand::RefreshWaveforms {
+            channels: vec![1, 2],
+        };
+        let acted = [
+            RigolCommand::Stop,
+            RigolCommand::Single,
+            RigolCommand::ForceTrigger,
+            refresh,
+        ];
+        assert_eq!(bench.sent(), acted);
+        let visible = bench.app.rigol_waveform_visible_channels;
+        assert_eq!(visible, [false, true, false, false]);
+
+        for (page, mut bench) in [
+            ("the meter's page", Bench::meter(size, &[])),
+            ("the HM310T's page", Bench::supply(HM, size, &[])),
+        ] {
+            assert_eq!(bench.sent(), Vec::new(), "{page}");
+            let visible = bench.app.rigol_waveform_visible_channels;
+            assert_eq!(visible, [true, true, false, false], "{page}");
+            assert_eq!(bench.app.rigol_waveform_status, WaveformStatus::Ready);
+            for key in KEYS {
+                bench.key(key);
+                bench.frame();
+            }
+            assert_eq!(bench.sent(), Vec::new(), "{page}");
+            let app = &bench.app;
+            assert_eq!(app.rigol_waveform_visible_channels, visible, "{page}");
+            assert_eq!(app.rigol_waveform_status, WaveformStatus::Ready, "{page}");
+        }
+    }
+
+    #[test]
     fn supply_meter_and_log_pages_are_untouched() {
         let mut bench = Bench::scope([1440.0, 900.0], &[]);
         for tab in [

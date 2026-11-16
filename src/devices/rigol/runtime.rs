@@ -166,11 +166,12 @@ impl RigolRuntimeHandle {
         self.idle
     }
 
-    /// No worker either, but the commands can be read back. For tests.
+    /// No worker either, but the commands can be read and events delivered
+    /// the way a worker does. For tests.
     #[cfg(test)]
-    pub fn probe() -> (Self, Receiver<RigolCommand>) {
+    pub fn probe() -> (Self, Receiver<RigolCommand>, Sender<RigolEvent>) {
         let (command_tx, command_rx) = unbounded();
-        let (_, event_rx) = unbounded();
+        let (event_tx, event_rx) = unbounded();
 
         let handle = Self {
             sender: command_tx,
@@ -178,7 +179,7 @@ impl RigolRuntimeHandle {
             join: None,
             idle: false,
         };
-        (handle, command_rx)
+        (handle, command_rx, event_tx)
     }
 
     pub fn send(&self, command: RigolCommand) {

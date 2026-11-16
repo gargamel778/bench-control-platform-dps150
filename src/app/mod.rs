@@ -3183,6 +3183,602 @@ parity = "none"
         assert_eq!(bench.app.fnb58_last_recording, last);
     }
 
+    /// The source of the oscilloscope's log lines.
+    const SCOPE_LOG: &str = "rigol";
+    /// The source of the FNB58's log lines.
+    const METER_LOG: &str = "fnb58";
+
+    /// The log lines of `bench` from the `logged`-th on: level and message. Panics if one of
+    /// them has another source than `source`.
+    fn logged_since<'a>(
+        bench: &'a crate::ui::console::testing::Bench,
+        logged: usize,
+        source: &str,
+    ) -> Vec<(crate::core::logging::LogLevel, &'a str)> {
+        let entries = bench.app.logs.entries().iter().skip(logged);
+        entries
+            .map(|entry| {
+                assert_eq!(entry.source, source, "{}", entry.message);
+                (entry.level, entry.message.as_str())
+            })
+            .collect()
+    }
+
+    /// `event` as the scope's worker sends it, then one frame; returns the number of log lines
+    /// before.
+    fn from_scope(
+        bench: &mut crate::ui::console::testing::Bench,
+        event: crate::devices::rigol::runtime::RigolEvent,
+    ) -> usize {
+        use crate::ui::console::testing::Driver;
+        let logged = bench.app.logs.entries().len();
+        bench.scope_events.send(event).expect("the scope is active");
+        bench.frame();
+        logged
+    }
+
+    /// `event` as the meter's worker sends it, then one frame; returns the number of log lines
+    /// before.
+    fn from_meter(
+        bench: &mut crate::ui::console::testing::Bench,
+        event: crate::devices::fnb58::runtime::Fnb58Event,
+    ) -> usize {
+        use crate::ui::console::testing::Driver;
+        let logged = bench.app.logs.entries().len();
+        bench.meter_events.send(event).expect("the meter is active");
+        bench.frame();
+        logged
+    }
+
+    /// A PNG of 2 x 2 pixels.
+    fn png_2x2() -> Vec<u8> {
+        let image = image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]));
+        let mut png = Vec::new();
+        let written = image.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png);
+        written.expect("the PNG is written");
+        png
+    }
+
+    #[test]
+    fn every_scope_event_reaches_the_state_and_the_log_as_before() {
+        use std::path::PathBuf;
+        use std::time::Instant;
+
+        use super::{
+            PendingStep, ScreenshotStatus, SteppedSetting, WaveformCursorTarget, WaveformStatus,
+            demo,
+        };
+        use crate::core::logging::LogLevel::{self, Error, Info};
+        use crate::core::types::{AppTab, ConnectionState};
+        use crate::devices::rigol::model::Field;
+        use crate::devices::rigol::runtime::RigolEvent;
+        use crate::ui::console::scope::{Moved, screen::View};
+        use crate::ui::console::testing::{Bench, Driver};
+
+        let size = [1440.0, 900.0];
+        let no_line = Vec::<(LogLevel, &str)>::new();
+        let state = |state: ConnectionState| RigolEvent::ConnectionStateChanged(state);
+
+        // The connection. The plot forgets a moved view itself while it draws no traces: what the
+        // shell forgets shows while another page is shown.
+        let moved = Moved {
+            screen: true,
+            base_x: [-1e-3, 1e-3],
+            view: View {
+                x: [-0.8e-3, 1.2e-3],
+                y: [-4.0, 4.0],
+            },
+        };
+        let dragged = Some((moved.view, moved.base_x));
+        let away = || {
+            let mut bench = Bench::scope(size, &[]);
+            bench.app.select(AppTab::Logs);
+            bench.app.console.scope.moved = Some(moved);
+            bench.app.console.scope.drag_from = dragged;
+            bench.frame();
+            bench
+        };
+        for (reported, line) in [
+            (ConnectionState::Connecting, (Info, "Connecting")),
+            (ConnectionState::Connected, (Info, "Connected")),
+        ] {
+            let mut bench = away();
+            let logged = from_scope(&mut bench, state(reported.clone()));
+            assert_eq!(logged_since(&bench, logged, SCOPE_LOG), [line]);
+            let app = &bench.app;
+            assert_eq!(app.rigol_connection, reported);
+            let scope = &app.console.scope;
+            assert_eq!((scope.moved, scope.drag_from), (Some(moved), dragged));
+            assert!(app.rigol_snapshot.is_some(), "{reported:?}");
+            assert!(app.rigol_waveforms[..2].iter().all(Option::is_some));
+        }
+
+        // An error forgets the moved view and leaves the rest as it was.
+        let error = "Failed to connect to 192.168.1.50:5555: Connection refused (os error 61)";
+        let mut bench = away();
+        let time_cursors = bench.app.rigol_waveform_time_cursors;
+        let logged = from_scope(&mut bench, state(ConnectionState::Error(error.into())));
+        assert_eq!(logged_since(&bench, logged, SCOPE_LOG), [(Error, error)]);
+        let app = &bench.app;
+        assert_eq!(app.rigol_connection, ConnectionState::Error(error.into()));
+        let scope = &app.console.scope;
+        assert_eq!((scope.moved, scope.drag_from), (None, None));
+        assert!(app.rigol_snapshot.is_some());
+        assert!(app.rigol_waveforms[..2].iter().all(Option::is_some));
+        assert_eq!(app.rigol_waveform_status, WaveformStatus::Ready);
+        assert!(app.rigol_waveform_last_fetch.is_some());
+        assert_eq!(app.rigol_waveform_time_cursors, time_cursors);
+
+        // A disconnect forgets the moved view and clears waveforms, statuses, cursors and the
+        // snapshot; the screenshot's error text stays.
+        let mut bench = away();
+        let app = &mut bench.app;
+        app.screenshot_status = ScreenshotStatus::Error;
+        app.screenshot_error = Some("Screenshot failed".to_string());
+        app.rigol_waveform_status = WaveformStatus::Error;
+        app.rigol_waveform_error = Some("Waveform refresh failed".to_string());
+        app.rigol_waveform_voltage_cursors = [Some(1.0), Some(2.0)];
+        app.set_rigol_waveform_cursor_target(Some(WaveformCursorTarget::TimeA));
+        assert!(app.rigol_waveform_last_fetch.is_some());
+        assert!(app.rigol_waveform_time_cursors.iter().all(Option::is_some));
+        let logged = from_scope(&mut bench, state(ConnectionState::Disconnected));
+        assert_eq!(
+            logged_since(&bench, logged, SCOPE_LOG),
+            [(Info, "Disconnected")]
+        );
+        let app = &bench.app;
+        assert_eq!(app.rigol_connection, ConnectionState::Disconnected);
+        let scope = &app.console.scope;
+        assert_eq!((scope.moved, scope.drag_from), (None, None));
+        assert_eq!(app.screenshot_status, ScreenshotStatus::Idle);
+        assert_eq!(app.screenshot_error.as_deref(), Some("Screenshot failed"));
+        assert_eq!(app.rigol_waveform_status, WaveformStatus::Idle);
+        assert!(app.rigol_waveforms.iter().all(Option::is_none));
+        assert_eq!(app.rigol_waveform_error, None);
+        assert_eq!(app.rigol_waveform_last_fetch, None);
+        assert_eq!(app.rigol_waveform_time_cursors, [None, None]);
+        assert_eq!(app.rigol_waveform_voltage_cursors, [None, None]);
+        assert_eq!(app.rigol_waveform_cursor_target, None);
+        assert!(app.rigol_snapshot.is_none());
+
+        // A snapshot drops the sent steps, keeps the unsent ones and the waveform of every
+        // channel it reports on.
+        let mut bench = Bench::scope(size, &[]);
+        let step = |setting, sent| PendingStep {
+            setting,
+            value: 1e-3,
+            changed_at: Instant::now(),
+            sent,
+        };
+        bench.app.rigol_pending_steps = vec![
+            step(SteppedSetting::TimebaseScale, true),
+            step(SteppedSetting::TimebaseOffset, false),
+        ];
+        let mut snapshot = demo::rigol_snapshot();
+        snapshot.channels[1].enabled = Field::ok(false);
+        let event = RigolEvent::SnapshotUpdated(Box::new(snapshot.clone()));
+        let logged = from_scope(&mut bench, event);
+        assert_eq!(logged_since(&bench, logged, SCOPE_LOG), no_line);
+        let app = &bench.app;
+        let pending: Vec<SteppedSetting> = app
+            .rigol_pending_steps
+            .iter()
+            .map(|pending| pending.setting)
+            .collect();
+        assert_eq!(pending, [SteppedSetting::TimebaseOffset]);
+        assert!(app.rigol_waveforms[0].is_some() && app.rigol_waveforms[1].is_none());
+        let stored = format!("{:?}", app.rigol_snapshot);
+        assert_eq!(stored, format!("{:?}", Some(&snapshot)));
+        assert_eq!(app.rigol_waveform_status, WaveformStatus::Ready);
+        // Every channel off: no waveform. The status, its error and the armed cursor go only
+        // with a snapshot after one without a shown channel that is on: the check reads the
+        // snapshot before the new one is stored.
+        let app = &mut bench.app;
+        app.rigol_waveform_status = WaveformStatus::Error;
+        app.rigol_waveform_error = Some("Waveform refresh failed".to_string());
+        app.set_rigol_waveform_cursor_target(Some(WaveformCursorTarget::VoltageB));
+        for channel in &mut snapshot.channels {
+            channel.enabled = Field::ok(false);
+        }
+        let event = RigolEvent::SnapshotUpdated(Box::new(snapshot.clone()));
+        let logged = from_scope(&mut bench, event);
+        assert_eq!(logged_since(&bench, logged, SCOPE_LOG), no_line);
+        let app = &bench.app;
+        assert!(app.rigol_waveforms.iter().all(Option::is_none));
+        assert_eq!(app.rigol_waveform_status, WaveformStatus::Error);
+        let waveform_error = app.rigol_waveform_error.as_deref();
+        assert_eq!(waveform_error, Some("Waveform refresh failed"));
+        let armed = Some(WaveformCursorTarget::VoltageB);
+        assert_eq!(app.rigol_waveform_cursor_target, armed);
+        let logged = from_scope(&mut bench, RigolEvent::SnapshotUpdated(Box::new(snapshot)));
+        assert_eq!(logged_since(&bench, logged, SCOPE_LOG), no_line);
+        let app = &bench.app;
+        assert_eq!(app.rigol_waveform_status, WaveformStatus::Idle);
+        assert_eq!(app.rigol_waveform_error, None);
+        assert_eq!(app.rigol_waveform_cursor_target, None);
+
+        // Waveforms: stored by channel (one of no channel 1 to 4 is dropped); a cursor inside
+        // the focus channel's new waveform stays, the others go to 30 and 70 % of its time span
+        // and 35 and 65 % of its volts.
+        let mut bench = Bench::scope(size, &[]);
+        let wave = |channel: u8, points: Vec<[f64; 2]>| RigolWaveform {
+            channel,
+            sample_count: points.len(),
+            points,
+            x_increment: 5.0,
+            y_increment: 1.0,
+            x_origin: 0.0,
+            y_origin: 0.0,
+            fetched_at: SystemTime::now(),
+        };
+        let ch1 = wave(1, vec![[0.0, 0.0], [5.0, 10.0], [10.0, 5.0]]);
+        let ch2 = wave(2, vec![[0.0, -1.0], [10.0, 1.0]]);
+        let ch5 = wave(5, vec![[0.0, 0.0]]);
+        let app = &mut bench.app;
+        app.rigol_waveform_status = WaveformStatus::Error;
+        app.rigol_waveform_error = Some("Waveform refresh failed".to_string());
+        app.rigol_waveform_last_fetch = None;
+        app.rigol_waveform_time_cursors = [Some(4.0), Some(12.0)];
+        app.rigol_waveform_voltage_cursors = [Some(2.0), None];
+        let event = RigolEvent::WaveformsUpdated(vec![ch1.clone(), ch2.clone(), ch5]);
+        let logged = from_scope(&mut bench, event);
+        assert_eq!(logged_since(&bench, logged, SCOPE_LOG), no_line);
+        let app = &bench.app;
+        let stored = |index: usize| {
+            let waveform = app.rigol_waveforms[index].as_ref();
+            waveform.map(|waveform| (waveform.channel, waveform.points.clone()))
+        };
+        assert_eq!(stored(0), Some((1, ch1.points)));
+        assert_eq!(stored(1), Some((2, ch2.points)));
+        assert_eq!((stored(2), stored(3)), (None, None));
+        assert_eq!(app.rigol_waveform_status, WaveformStatus::Ready);
+        assert_eq!(app.rigol_waveform_error, None);
+        assert!(app.rigol_waveform_last_fetch.is_some());
+        assert_eq!(app.rigol_waveform_time_cursors, [Some(4.0), Some(7.0)]);
+        assert_eq!(app.rigol_waveform_voltage_cursors, [Some(2.0), Some(6.5)]);
+
+        // A failed waveform fetch; the waveforms of before stay.
+        let message =
+            "Waveform refresh failed: timed out waiting for a response from 192.168.1.50:5555";
+        let mut bench = Bench::scope(size, &[]);
+        let logged = from_scope(&mut bench, RigolEvent::WaveformError(message.into()));
+        assert_eq!(logged_since(&bench, logged, SCOPE_LOG), [(Error, message)]);
+        let app = &bench.app;
+        assert_eq!(app.rigol_waveform_status, WaveformStatus::Error);
+        assert_eq!(app.rigol_waveform_error.as_deref(), Some(message));
+        assert!(app.rigol_waveforms[..2].iter().all(Option::is_some));
+
+        // A screenshot: decoded into a texture and kept as PNG.
+        let png = png_2x2();
+        let mut bench = Bench::scope(size, &[]);
+        assert_eq!(bench.app.screenshot_status, ScreenshotStatus::Idle);
+        assert!(bench.app.screenshot_texture.is_none());
+        let logged = from_scope(&mut bench, RigolEvent::ScreenshotFetched(png.clone()));
+        let fetched = format!("Screenshot fetched ({} bytes)", png.len());
+        assert_eq!(
+            logged_since(&bench, logged, SCOPE_LOG),
+            [(Info, fetched.as_str())]
+        );
+        let app = &bench.app;
+        let texture_size = |app: &super::BenchControlApp| {
+            let texture = app.screenshot_texture.as_ref();
+            texture.map(|texture| texture.size())
+        };
+        assert_eq!(app.screenshot_status, ScreenshotStatus::Ready);
+        assert_eq!(texture_size(app), Some([2, 2]));
+        assert_eq!(app.screenshot_png_cache.as_ref(), Some(&png));
+        assert_eq!(app.screenshot_error, None);
+        assert!(app.screenshot_last_fetch.is_some());
+        // Bytes that are no PNG: an error; the screenshot of before stays.
+        let logged = from_scope(
+            &mut bench,
+            RigolEvent::ScreenshotFetched(b"no png".to_vec()),
+        );
+        let lines = logged_since(&bench, logged, SCOPE_LOG);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(lines[0], (Info, "Screenshot fetched (6 bytes)"));
+        let (level, message) = lines[1];
+        assert_eq!(level, Error);
+        assert!(
+            message.starts_with("Screenshot decode failed: "),
+            "{message}"
+        );
+        let app = &bench.app;
+        assert_eq!(app.screenshot_status, ScreenshotStatus::Error);
+        let error = app.screenshot_error.as_deref().unwrap_or_default();
+        assert!(error.starts_with("PNG decode failed: "), "{error}");
+        assert_eq!(texture_size(app), Some([2, 2]));
+        assert_eq!(app.screenshot_png_cache.as_ref(), Some(&png));
+
+        // A failed screenshot.
+        let message = "Screenshot failed: timed out";
+        let mut bench = Bench::scope(size, &[]);
+        let logged = from_scope(&mut bench, RigolEvent::ScreenshotError(message.into()));
+        assert_eq!(logged_since(&bench, logged, SCOPE_LOG), [(Error, message)]);
+        assert_eq!(bench.app.screenshot_status, ScreenshotStatus::Error);
+        assert_eq!(bench.app.screenshot_error.as_deref(), Some(message));
+
+        // The console: an entry for each result, a log line with the response or the error.
+        let mut bench = Bench::scope(size, &[]);
+        let entries = bench.app.rigol_console_history.len();
+        let idn = "RIGOL TECHNOLOGIES,DHO924S,DHO9S254400123,00.01.04";
+        for (added, (command, response, error, line)) in [
+            ("*IDN?", Some(idn), None, (Info, format!("*IDN? -> {idn}"))),
+            (
+                ":TIM:SCAL 1",
+                None,
+                Some("Rigol is not connected"),
+                (Error, ":TIM:SCAL 1: Rigol is not connected".to_string()),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let event = RigolEvent::ConsoleResult {
+                command: command.to_string(),
+                response: response.map(str::to_string),
+                error: error.map(str::to_string),
+            };
+            let logged = from_scope(&mut bench, event);
+            let line = (line.0, line.1.as_str());
+            assert_eq!(logged_since(&bench, logged, SCOPE_LOG), [line], "{command}");
+            let history = &bench.app.rigol_console_history;
+            assert_eq!(history.len(), entries + added + 1, "{command}");
+            let entry = history.back().unwrap();
+            let got = (
+                entry.command.as_str(),
+                entry.response.as_deref(),
+                entry.error.as_deref(),
+            );
+            assert_eq!(got, (command, response, error));
+        }
+
+        // A saved file and a notice: a line each.
+        let mut bench = Bench::scope(size, &[]);
+        for (kind, path) in [
+            ("Rigol screenshot", "/Users/bench/rigol-screenshot.png"),
+            ("Rigol CH1 waveform CSV", "/Users/bench/rigol-waveform.csv"),
+        ] {
+            let event = RigolEvent::FileSaved {
+                kind: kind.to_string(),
+                path: PathBuf::from(path),
+            };
+            let logged = from_scope(&mut bench, event);
+            let line = format!("{kind} saved to {path}");
+            assert_eq!(
+                logged_since(&bench, logged, SCOPE_LOG),
+                [(Info, line.as_str())]
+            );
+        }
+        let notice = "Live refresh failed: timed out";
+        let logged = from_scope(&mut bench, RigolEvent::Notice(notice.into()));
+        assert_eq!(logged_since(&bench, logged, SCOPE_LOG), [(Info, notice)]);
+    }
+
+    #[test]
+    fn every_meter_event_reaches_the_state_and_the_log_as_before() {
+        use std::path::PathBuf;
+
+        use crate::core::logging::LogLevel::{self, Error, Info};
+        use crate::core::types::ConnectionState;
+        use crate::devices::fnb58::model::Fnb58Reading;
+        use crate::devices::fnb58::recorder::RecordingStatus;
+        use crate::devices::fnb58::runtime::Fnb58Event;
+        use crate::transport::hid::HidDeviceSummary;
+        use crate::ui::console::testing::{Bench, Driver};
+
+        let size = [1440.0, 900.0];
+        let no_line = Vec::<(LogLevel, &str)>::new();
+
+        // The meters found: a line for each the first time, none while a list was there.
+        let mut bench = Bench::meter_mixed(size);
+        assert!(bench.app.fnb58_devices.is_empty());
+        let meter = |serial: &str| HidDeviceSummary {
+            product: "FNB58".to_string(),
+            serial: serial.to_string(),
+        };
+        let two = vec![meter("FN58A2301147"), meter("FN58A2301148")];
+        let logged = from_meter(&mut bench, Fnb58Event::DevicesUpdated(two.clone()));
+        assert_eq!(
+            logged_since(&bench, logged, METER_LOG),
+            [
+                (Info, "Detected FNB58 (serial FN58A2301147)"),
+                (Info, "Detected FNB58 (serial FN58A2301148)"),
+            ]
+        );
+        assert_eq!(bench.app.fnb58_devices, two);
+        for list in [vec![meter("FN58A2301148")], two.clone(), Vec::new()] {
+            let logged = from_meter(&mut bench, Fnb58Event::DevicesUpdated(list.clone()));
+            assert_eq!(logged_since(&bench, logged, METER_LOG), no_line, "{list:?}");
+            assert_eq!(bench.app.fnb58_devices, list);
+        }
+        // After an empty list a meter is detected again.
+        let one = vec![meter("FN58A2309999")];
+        let logged = from_meter(&mut bench, Fnb58Event::DevicesUpdated(one.clone()));
+        assert_eq!(
+            logged_since(&bench, logged, METER_LOG),
+            [(Info, "Detected FNB58 (serial FN58A2309999)")]
+        );
+        assert_eq!(bench.app.fnb58_devices, one);
+
+        // Readings: the newest is the reading, the history keeps the last 6000.
+        let mut bench = Bench::meter(size, &[]);
+        let demo: Vec<Fnb58Reading> = bench.app.fnb58_history.iter().copied().collect();
+        assert_eq!(demo.len(), 600);
+        let reading = |n: usize| Fnb58Reading {
+            t: 1_000.0 + n as f64 / 10.0,
+            ..demo[599]
+        };
+        let logged = bench.app.logs.entries().len();
+        for n in 0..5_400 {
+            let event = Fnb58Event::Reading(reading(n));
+            bench.meter_events.send(event).expect("the meter is active");
+        }
+        bench.frame();
+        let history = &bench.app.fnb58_history;
+        assert_eq!(history.len(), 6_000);
+        let ends = (history.front().copied(), history.back().copied());
+        assert_eq!(ends, (Some(demo[0]), Some(reading(5_399))));
+        assert_eq!(bench.app.fnb58_reading, Some(reading(5_399)));
+        from_meter(&mut bench, Fnb58Event::Reading(reading(5_400)));
+        let history = &bench.app.fnb58_history;
+        assert_eq!(history.len(), 6_000);
+        let ends = (history.front().copied(), history.back().copied());
+        assert_eq!(ends, (Some(demo[1]), Some(reading(5_400))));
+        assert_eq!(bench.app.fnb58_reading, Some(reading(5_400)));
+        assert_eq!(logged_since(&bench, logged, METER_LOG), no_line);
+
+        // The connection: a line each; a new connection clears the history.
+        let error = "FNB58 stopped answering";
+        let reading = bench.app.fnb58_reading;
+        for (reported, line, history) in [
+            (ConnectionState::Connecting, (Info, "Connecting"), 6_000),
+            (ConnectionState::Disconnected, (Info, "Disconnected"), 6_000),
+            (ConnectionState::Error(error.into()), (Error, error), 6_000),
+            (ConnectionState::Connected, (Info, "Connected"), 0),
+        ] {
+            let event = Fnb58Event::ConnectionStateChanged(reported.clone());
+            let logged = from_meter(&mut bench, event);
+            assert_eq!(logged_since(&bench, logged, METER_LOG), [line]);
+            let app = &bench.app;
+            assert_eq!(app.fnb58_connection, reported);
+            assert_eq!(app.fnb58_history.len(), history, "{reported:?}");
+            assert_eq!(app.fnb58_reading, reading, "{reported:?}");
+        }
+
+        // A recording runs, then ends: it stays as the last recording.
+        assert!(bench.app.fnb58_recording.is_some());
+        assert_eq!(bench.app.fnb58_last_recording, None);
+        let next = RecordingStatus {
+            path: PathBuf::from("/Users/bench/fnb58-next.csv"),
+            rows: 5,
+        };
+        let logged = from_meter(&mut bench, Fnb58Event::Recording(Some(next.clone())));
+        assert_eq!(logged_since(&bench, logged, METER_LOG), no_line);
+        assert_eq!(bench.app.fnb58_recording, Some(next.clone()));
+        assert_eq!(bench.app.fnb58_last_recording, None);
+        let logged = from_meter(&mut bench, Fnb58Event::Recording(None));
+        assert_eq!(logged_since(&bench, logged, METER_LOG), no_line);
+        assert_eq!(bench.app.fnb58_recording, None);
+        assert_eq!(bench.app.fnb58_last_recording, Some(next));
+
+        // A notice: a line.
+        let notice = "Recording stopped: disk full";
+        let logged = from_meter(&mut bench, Fnb58Event::Notice(notice.into()));
+        assert_eq!(logged_since(&bench, logged, METER_LOG), [(Info, notice)]);
+    }
+
+    #[test]
+    fn the_scope_frame_work_is_as_before() {
+        use std::time::{Duration, Instant};
+
+        use eframe::egui::Event;
+
+        use super::{ScreenshotStatus, WaveformStatus, demo};
+        use crate::core::types::{AppTab, ConnectionState};
+        use crate::devices::rigol::runtime::{RigolCommand, RigolEvent};
+        use crate::ui::console::testing::{Bench, Driver, FRAME_DT, HM};
+
+        const SCOPE: &str = "rigol-dho924s";
+        const METER: &str = "fnirsi-fnb58";
+        let size = [1440.0, 900.0];
+        let nothing = Vec::<RigolCommand>::new();
+        // An instant `seconds` before now: the bench's clock does not drive `Instant`.
+        let ago = |seconds: f64| Some(Instant::now() - Duration::from_secs_f64(seconds));
+
+        // The screenshot with auto refresh: one fetch at once, the next once the last one lies
+        // 2 s back; none without a connection.
+        let mut bench = Bench::scope(size, &[]);
+        assert_eq!(bench.sent(), nothing);
+        bench.app.screenshot_auto_refresh = true;
+        bench.frame();
+        assert_eq!(bench.sent(), [RigolCommand::FetchScreenshot]);
+        assert_eq!(bench.app.screenshot_status, ScreenshotStatus::Fetching);
+        bench.frames(3);
+        assert_eq!(bench.sent(), nothing, "while it fetches");
+        from_scope(&mut bench, RigolEvent::ScreenshotFetched(png_2x2()));
+        assert_eq!(bench.app.screenshot_status, ScreenshotStatus::Ready);
+        assert_eq!(bench.sent(), nothing, "just fetched");
+        bench.app.screenshot_last_fetch = ago(1.0);
+        bench.frames(3);
+        assert_eq!(bench.sent(), nothing, "1 s after the fetch");
+        bench.app.screenshot_last_fetch = ago(2.0);
+        bench.frame();
+        assert_eq!(bench.sent(), [RigolCommand::FetchScreenshot]);
+        let disconnected = ConnectionState::Disconnected;
+        from_scope(&mut bench, RigolEvent::ConnectionStateChanged(disconnected));
+        bench.app.screenshot_last_fetch = ago(10.0);
+        bench.frames(3);
+        assert_eq!(bench.sent(), nothing, "not connected");
+
+        // Live waveforms on the scope's page: one refresh per interval of the rate.
+        let mut bench = Bench::scope(size, &[]);
+        let refresh = RigolCommand::RefreshWaveforms {
+            channels: vec![1, 2],
+        };
+        bench.app.rigol_waveform_live = true;
+        bench.app.rigol_waveform_last_fetch = Some(Instant::now());
+        bench.frame();
+        assert_eq!(bench.sent(), nothing, "just fetched");
+        // The default rate, 4 per second.
+        assert_eq!(bench.app.rigol_waveform_rate_hz(), 4);
+        bench.app.rigol_waveform_last_fetch = ago(0.25);
+        bench.frame();
+        assert_eq!(bench.sent(), std::slice::from_ref(&refresh));
+        assert_eq!(bench.app.rigol_waveform_status, WaveformStatus::Fetching);
+        bench.frames(3);
+        assert_eq!(bench.sent(), nothing, "while it fetches");
+        from_scope(
+            &mut bench,
+            RigolEvent::WaveformsUpdated(demo::rigol_waveforms()),
+        );
+        assert_eq!(bench.sent(), nothing, "just fetched");
+        // 2 per second: none 0.25 s after the last fetch, one 0.5 s after it.
+        bench.app.set_rigol_waveform_rate_hz(2);
+        bench.app.rigol_waveform_last_fetch = ago(0.25);
+        bench.frame();
+        assert_eq!(bench.sent(), nothing, "0.25 s at 2 per second");
+        bench.app.rigol_waveform_last_fetch = ago(0.5);
+        bench.frame();
+        assert_eq!(bench.sent(), std::slice::from_ref(&refresh));
+        from_scope(
+            &mut bench,
+            RigolEvent::WaveformsUpdated(demo::rigol_waveforms()),
+        );
+        // None while another page is shown, one once the scope's page is back.
+        for tab in [AppTab::Device(HM), AppTab::Device(METER), AppTab::Logs] {
+            bench.app.select(tab);
+            bench.app.rigol_waveform_last_fetch = ago(10.0);
+            bench.frames(3);
+            assert_eq!(bench.sent(), nothing, "{tab:?}");
+        }
+        bench.app.select(AppTab::Device(SCOPE));
+        bench.frame();
+        assert_eq!(bench.sent(), [refresh]);
+
+        // The plot's hover: true while the pointer is over the plot, false after any other frame.
+        let mut bench = Bench::scope(size, &[]);
+        let plot = bench.rect("scope.plot").center();
+        let toolbar = bench.rect("scope.region.toolbar").center();
+        bench.step(vec![Event::PointerMoved(plot)], FRAME_DT);
+        assert!(bench.app.rigol_waveform_plot_hovered);
+        bench.step(vec![Event::PointerMoved(toolbar)], FRAME_DT);
+        assert!(!bench.app.rigol_waveform_plot_hovered);
+        bench.app.rigol_waveform_plot_hovered = true;
+        bench.frame();
+        assert!(
+            !bench.app.rigol_waveform_plot_hovered,
+            "the pointer on the toolbar"
+        );
+        // Another page draws no plot: the frame alone puts it back.
+        bench.app.select(AppTab::Device(METER));
+        bench.frame();
+        bench.app.rigol_waveform_plot_hovered = true;
+        bench.frame();
+        assert!(!bench.app.rigol_waveform_plot_hovered, "the meter's page");
+        assert_eq!(bench.sent(), nothing);
+    }
+
     #[test]
     fn default_waveform_cursor_values_land_inside_ranges() {
         let waveform = RigolWaveform {

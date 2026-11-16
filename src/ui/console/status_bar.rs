@@ -200,4 +200,52 @@ mod tests {
             (LogLevel::Warn, "fnirsi", "Regulation changed to CC")
         );
     }
+
+    #[test]
+    fn the_status_bar_shows_the_scope_hints_on_the_scope_page_only() {
+        use eframe::egui::{Rect, pos2};
+
+        use super::STATUS_BAR_HEIGHT;
+        use crate::core::types::AppTab;
+        use crate::devices::fnb58;
+        use crate::ui::console::testing::{Bench, Driver, HM, IPS};
+
+        const HINTS: [&str; 6] = [
+            "Run/Stop",
+            "Single",
+            "Force",
+            "Refresh",
+            "Channels",
+            "Disarm cursor",
+        ];
+        const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+        let size = [1440.0, 900.0];
+        let bar = Rect::from_min_max(
+            pos2(0.0, size[1] - STATUS_BAR_HEIGHT),
+            pos2(size[0], size[1]),
+        );
+        let mut bench = Bench::scope(size, &[]);
+        let texts = bench.texts_in(bar);
+        for hint in HINTS.into_iter().chain([VERSION]) {
+            assert!(texts.iter().any(|text| text == hint), "{hint}: {texts:?}");
+        }
+        for tab in [
+            AppTab::Device(HM),
+            AppTab::Device(IPS),
+            AppTab::Device(fnb58::ENTRY.id),
+            AppTab::Logs,
+        ] {
+            bench.app.select(tab);
+            bench.frame();
+            let texts = bench.texts_in(bar);
+            // The status bar is there, without the hints.
+            assert!(
+                texts.iter().any(|text| text == VERSION),
+                "{tab:?}: {texts:?}"
+            );
+            for hint in HINTS {
+                assert!(!texts.iter().any(|text| text == hint), "{tab:?}: {hint}");
+            }
+        }
+    }
 }
