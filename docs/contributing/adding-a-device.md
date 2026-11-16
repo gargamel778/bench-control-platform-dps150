@@ -662,9 +662,9 @@ code. The model to follow is the FNB58: its device folder
     keep these additions short, or make room;
   - `AGENTS.md`: the Map's rows `src/devices/` and `src/ui/console/`, and
     the hard rules that list the typed commands and the scope's and the
-    meter's private handles;
+    meter's private handles; the same guard holds it to 150 lines;
   - `src/ui/console/AGENTS.md`: the instruments under "An instrument and
-    its page";
+    its page"; the same guard holds it to 60 lines (`NESTED_MOST_LINES`);
   - `docs/contributing/code-style.md`: under "A device's files" the job of
     `runtime.rs`; under "Errors and log lines" the notices each
     instrument's `drain` records and the connection errors "in all three

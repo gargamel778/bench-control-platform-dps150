@@ -92,10 +92,11 @@ it; any other instrument takes way 3:
 ## Settings
 
 One TOML file, `settings.toml`, in `dirs::config_dir()` plus `benchControlPlatform`; test builds use
-a folder of their own under the temporary directory. `read_settings` reads it, and no file gives the
-defaults. What a start copies from the old folder `homeControlPlatform`, and what a file that does
-not load or a value of a wrong type gives: [the manual](manual/README.md#settings-and-local-state).
-A changed setting is saved at the end of the frame, through `settings.toml.tmp` and a rename.
+a folder of their own under the temporary directory. No file gives the defaults; a file that does
+not load gives the defaults and the warning `Using default settings: ...` on the Logs page. What a
+start copies from the old folder `homeControlPlatform`, and which values of a wrong type cost the
+file (`read_settings`): [the manual](manual/README.md#settings-and-local-state). A changed setting
+is saved at the end of the frame, through `settings.toml.tmp` and a rename.
 
 | Keys | Defaults | When the file lacks one |
 |---|---|---|
