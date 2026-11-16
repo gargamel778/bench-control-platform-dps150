@@ -87,7 +87,7 @@ A power supply that speaks Modbus RTU with plain registers is a profile:
 copy `profiles/hanmatek-hm310t.toml`, the HM310T's, as
 [docs/profiles.md](docs/profiles.md) says. A supply with a protocol of its
 own is a driver: copy the simulated supply in `src/devices/sim_psu/`, as
-[AGENTS.md](AGENTS.md#you-want-to-add-a-supply) says. Its `mod.rs` holds
+[AGENTS.md](AGENTS.md#you-want-to-add-a-device) says. Its `mod.rs` holds
 its entry in the device list, `model.rs` the supply in memory, `driver.rs`
 its `INFO`, its `connect` and its implementation of the supply contract
 `SupplyDriver`, and `demo.rs` its demo data. The IPS3608 keeps that

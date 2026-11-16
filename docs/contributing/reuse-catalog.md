@@ -10,7 +10,7 @@ still names one of them.
 Rules that live elsewhere:
 
 - which files a profile, a driver or a new kind of instrument adds or
-  changes: [AGENTS.md](../../AGENTS.md#you-want-to-add-a-supply);
+  changes: [AGENTS.md](../../AGENTS.md#you-want-to-add-a-device);
 - the hard rules (threads, layers, pages, theme and controls):
   [AGENTS.md](../../AGENTS.md#hard-rules);
 - what each layer may import:
@@ -90,7 +90,7 @@ and one page: the supply kind in `src/kinds/supply/` and the supply page in
 ## Workers and the shell
 
 Which files a new kind of instrument adds, its worker and its instrument
-among them: [AGENTS.md](../../AGENTS.md#you-want-to-add-a-supply).
+among them: [AGENTS.md](../../AGENTS.md#you-want-to-add-a-device).
 
 | Need | Item | File | Example |
 |---|---|---|---|
@@ -109,8 +109,7 @@ among them: [AGENTS.md](../../AGENTS.md#you-want-to-add-a-supply).
 ## Page pieces
 
 For the page of a new kind of instrument. Where its controls, colours,
-fonts and regions come from is a hard rule of
-[AGENTS.md](../../AGENTS.md#hard-rules).
+fonts and regions come from: [the UI rules](ui-rules.md).
 
 | Need | Item | File | Example |
 |---|---|---|---|

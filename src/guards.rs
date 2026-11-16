@@ -3,9 +3,11 @@
 //! folder names, the doc pages with their heads and their outline, the README rows, the profile
 //! reference, the names the shell may not mention, the imports between the layers and of each
 //! device page, egui below the interface, the contract checks of every supply, the lines that
-//! cite an internal plan, the links and paths the docs name and the pieces the reuse catalog
-//! names. Each scan asserts that what it looks for is not empty, so that a broken source of names
-//! or paths cannot let it pass.
+//! cite an internal plan, the links and paths the docs name, the pieces the reuse catalog names,
+//! the length and the links of the guides an agent reads first, no second file of rules for
+//! agents, and no normal start or hardware test in the guides an agent follows. Each scan asserts
+//! that what it looks for is not empty, so that a broken source of names or paths cannot let it
+//! pass.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -2262,4 +2264,184 @@ fn the_reuse_catalog_names_what_exists() {
         wrong.len(),
         wrong.join("\n")
     );
+}
+
+/// The most lines of the guides an agent reads first: `AGENTS.md` and `docs/architecture.md`
+/// each, and each `AGENTS.md` under `src/` (`NESTED_MOST_LINES`).
+const MOST_LINES: [(&str, usize); 2] = [("AGENTS.md", 150), ("docs/architecture.md", 150)];
+
+/// The most lines of each `AGENTS.md` under `src/`, the local rules of a folder.
+const NESTED_MOST_LINES: usize = 60;
+
+/// Every `AGENTS.md` under `src/`, as paths from the checkout, sorted.
+fn nested_agent_guides() -> Vec<PathBuf> {
+    let mut files = files_in("src", true, |path| path.ends_with("AGENTS.md"));
+    files.sort();
+    files
+}
+
+/// The guides of `docs/contributing/`, as paths from the checkout, sorted.
+fn contributing_guides() -> Vec<PathBuf> {
+    let mut files = files_in("docs/contributing", false, |path| has_extension(path, "md"));
+    files.sort();
+    files
+}
+
+#[test]
+fn the_agent_guides_stay_short_and_link_every_guide() {
+    // An agent reads `AGENTS.md` on every task and finds the rest through its links: it stays
+    // short, and a guide it does not link is a guide the agent never opens.
+    let nested = nested_agent_guides();
+    assert!(!nested.is_empty(), "src/ has no AGENTS.md");
+    let guides = contributing_guides();
+    assert!(!guides.is_empty(), "docs/contributing/ has no guide");
+
+    let mut wrong = Vec::new();
+    let most = MOST_LINES.map(|(file, most)| (PathBuf::from(file), most));
+    let nested_most = nested.iter().map(|file| (file.clone(), NESTED_MOST_LINES));
+    for (file, most) in most.into_iter().chain(nested_most) {
+        let lines = read(&file).lines().count();
+        if lines > most {
+            let (shown, first) = (file.display(), most + 1);
+            wrong.push(format!("{shown}:{first}: {lines} lines, at most {most}"));
+        }
+    }
+
+    // `AGENTS.md` stands in the checkout's folder: its links lead from there.
+    let links = markdown_links(&read("AGENTS.md"));
+    assert!(!links.is_empty(), "AGENTS.md has no link");
+    let linked: BTreeSet<PathBuf> = links
+        .iter()
+        .filter_map(|(_, target)| {
+            let path = target.split('#').next().unwrap_or_default();
+            normalized(Path::new(path))
+        })
+        .collect();
+    let more = ["docs/profiles.md", "docs/architecture.md"].map(PathBuf::from);
+    for file in guides.iter().chain(&more).chain(&nested) {
+        if !linked.contains(file) {
+            wrong.push(format!("AGENTS.md: no link to {}", file.display()));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the guides an agent reads first, too long or not linked from AGENTS.md:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn there_is_no_claude_md() {
+    // Claude Code reads `AGENTS.md` only while the project has no file of that name, and a second
+    // file of rules would split them. Any case: a Mac finds `claude.md` by the upper-case name.
+    const NAME: &str = "CLAUDE.md";
+    let ignored = ignored_paths();
+    let skipped = |relative: &Path| {
+        relative == Path::new(".git") || ignored.iter().any(|path| relative.starts_with(path))
+    };
+    let mut folders = vec![PathBuf::new()];
+    let mut files = 0;
+    let mut wrong = Vec::new();
+    while let Some(folder) = folders.pop() {
+        let path = root().join(&folder);
+        let entries = std::fs::read_dir(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+        for entry in entries {
+            let entry = entry.unwrap();
+            let relative = folder.join(entry.file_name());
+            if skipped(&relative) {
+                continue;
+            }
+            // `file_type` does not follow a link: a linked folder is not walked, and a link of
+            // that name counts as the file.
+            if entry.file_type().unwrap().is_dir() {
+                folders.push(relative);
+                continue;
+            }
+            files += 1;
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(NAME)
+            {
+                wrong.push(relative.display().to_string());
+            }
+        }
+    }
+    assert!(files > 0, "no file of the checkout was found");
+    wrong.sort();
+    assert!(
+        wrong.is_empty(),
+        "the rules for agents are AGENTS.md; remove each {NAME}:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// Whether `line` starts the app in demo mode where it runs `cargo run`: it holds `BCP_DEMO=`
+/// with a value (an empty one counts as unset).
+fn starts_in_demo_mode(line: &str) -> bool {
+    line.match_indices("BCP_DEMO=").any(|(at, mark)| {
+        let value = line[at + mark.len()..].chars().next();
+        value.is_some_and(|c| !c.is_whitespace())
+    })
+}
+
+#[test]
+fn the_agent_guides_show_no_normal_start_and_no_hardware_test() {
+    // An agent runs what its guides show. A start without demo mode loads and saves the user's
+    // settings and starts the instruments' workers; a hardware test drives an instrument. Those
+    // commands stand in the manual and in `docs/profiles.md`, at the text that says what they
+    // need, and the guides link them. Every line counts, those in code blocks too.
+    let mut guides = vec![PathBuf::from("AGENTS.md")];
+    guides.extend(nested_agent_guides());
+    guides.extend(contributing_guides());
+    assert!(
+        guides.len() > 2,
+        "no guide of an agent was found: {guides:?}"
+    );
+    let mut starts = 0;
+    let mut wrong = Vec::new();
+    for file in &guides {
+        for (index, line) in read(file).lines().enumerate() {
+            let at = format!("{}:{}", file.display(), index + 1);
+            if line.contains("cargo run") {
+                starts += 1;
+                if !starts_in_demo_mode(line) {
+                    wrong.push(format!(
+                        "{at}: a start without `BCP_DEMO=` and a value: {}",
+                        line.trim()
+                    ));
+                }
+            }
+            if line.contains("cargo test") && line.contains("--ignored") {
+                wrong.push(format!("{at}: a hardware test: {}", line.trim()));
+            }
+        }
+    }
+    assert!(
+        starts > 0,
+        "the guides of an agent show no `cargo run` at all"
+    );
+    assert!(
+        wrong.is_empty(),
+        "the guides of an agent show a command it must not run; link the manual instead:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn a_demo_start_has_a_value_for_bcp_demo() {
+    for line in [
+        "BCP_DEMO=1 cargo run",
+        "BCP_DEMO=mixed BCP_DEVICES=sim-psu cargo run",
+        "  BCP_DEMO=1 BCP_DEVICES=<id> cargo run",
+    ] {
+        assert!(starts_in_demo_mode(line), "{line}");
+    }
+    for line in [
+        "cargo run",
+        "BCP_DEMO= cargo run",
+        "BCP_DEVICES=sim-psu cargo run   # not BCP_DEMO=",
+    ] {
+        assert!(!starts_in_demo_mode(line), "{line}");
+    }
 }

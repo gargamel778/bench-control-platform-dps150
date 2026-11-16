@@ -3,6 +3,24 @@
 
 ### Guides for adding your own instrument
 
+- `AGENTS.md` is the short start for agents, at most 150 lines: what the
+  project is, led by adding your own instrument; the commands; a map of
+  one line per folder; the hard rules, one line each, the one on colours,
+  fonts, controls and regions linking the UI rules, which now hold the
+  egui widgets that remain and the one colour literal; the files each of
+  the three ways adds or changes, with the recipe's steps linked; the
+  definition of done with the guards by group; what an agent cannot do;
+  and a link to every guide. Links to its section on adding a device
+  follow its new name. `docs/architecture.md` gets a section on the kinds
+  and, under the import table, what each layer knows and never knows; its
+  guards row names the guards by group. `docs/platforms.md` dates its
+  results (Linux at 0.6.0, macOS at 0.9.0) and links the testing guide for
+  the four checks, and the README says that a start without demo mode
+  loads and saves your settings. New tests keep `AGENTS.md` and the
+  architecture at most 150 lines and each `AGENTS.md` under `src/` at most
+  60, check that `AGENTS.md` links every guide, fail on a CLAUDE.md
+  anywhere in the checkout, and fail on a `cargo run` without `BCP_DEMO=`
+  or a hardware test command in the guides an agent follows.
 - A recipe for adding a device, `docs/contributing/adding-a-device.md`,
   holds the steps of each way, each with its file, what to copy and reuse
   and the check that proves it: which way a device takes; its page in
@@ -12,8 +30,8 @@
   its entry in the device list, its port, its `INFO`, its tests over a
   fake port (the test through the worker keeps its fixed name) and its
   demo; and an instrument of a new kind, planned with a maintainer, with
-  every place it touches in the code and the docs and a search that lists
-  each doc line naming the kinds. `src/devices/AGENTS.md`
+  every place it touches in the code and the docs and a search for the doc
+  lines that name the meter's parts or count the kinds. `src/devices/AGENTS.md`
   holds the local rules of the device code, each with a link to its home.
   The profile guide, the simulated supply's page and its module comment
   link the recipe in place of their own steps, the code style guide and

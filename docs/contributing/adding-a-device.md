@@ -9,7 +9,7 @@ hardware test runs.
 Rules that live elsewhere, each linked where a step needs it:
 
 - which files each way adds or changes:
-  [AGENTS.md](../../AGENTS.md#you-want-to-add-a-supply);
+  [AGENTS.md](../../AGENTS.md#you-want-to-add-a-device);
 - the hard rules (threads, layers, demo mode, outputs, tests):
   [AGENTS.md](../../AGENTS.md#hard-rules);
 - the profile format, what the engine reads and writes, the debug log:
@@ -552,18 +552,20 @@ code. The model to follow is the FNB58: its device folder
     built" (the worker threads of `src/devices/<device>/`);
   - `CONTRIBUTING.md`: its first sentence, the kinds of instrument the
     app controls;
-  - `docs/architecture.md`: the rows `src/devices/mod.rs` (the kinds of
-    `kind`), `src/devices/<device>/`, `src/ui/console/`, `src/core/` (the
-    worker handles) and `src/guards.rs` (the scope's and the meter's
-    pages) of "Layers"; the `devices` row of "What each layer imports"
-    (the two runtimes) and, below it, the instruments that
-    `src/app/mod.rs` builds; "Threads" (the instruments that start a
+  - `docs/architecture.md`: the rows `src/devices/<device>/`,
+    `src/ui/console/`, `src/core/` (the worker handles) and
+    `src/guards.rs` (a second scope or meter) of "Layers"; the `devices`
+    row (the scope's and the meter's `runtime.rs`) and the `app` row (the
+    instruments that `src/app/mod.rs` builds) of "What each layer
+    imports", and the rows of the table below it that name the scope's and
+    the meter's worker and page; "Kinds" (the variants of `Kind`, the
+    pages that serve one device); "Threads" (the instruments that start a
     worker, how each worker waits); "Demo mode" (where each instrument's
     demo comes from);
-  - `AGENTS.md`: the Map's rows `src/devices/`, `src/ui/console/` and
-    `src/core/`, and the hard rules that list the typed commands, the
-    scope's and the meter's private handles, and the pages that keep their
-    regions and breakpoints in their `layout.rs`;
+  - `AGENTS.md`: the Map's rows `src/devices/` and `src/ui/console/`, the
+    hard rules that list the typed commands and the scope's and the
+    meter's private handles, and the definition of done (a second scope or
+    meter);
   - `src/ui/console/AGENTS.md`: the instruments and their private handles
     under "An instrument and its page";
   - `src/devices/AGENTS.md`: the job of `runtime.rs`, the worker of a
@@ -579,7 +581,11 @@ code. The model to follow is the FNB58: its device folder
     fit test;
   - `docs/contributing/testing.md`: its fake in the table under "Fakes",
     and its bench items beside the meter's (`Bench::meter`, `meter_sent`,
-    `meter_events`, `meter_inst`, `with_meter`) under "The test bench".
+    `meter_events`, `meter_inst`, `with_meter`) under "The test bench";
+  - for a kind that keeps settings (K1, K5): its keys beside the scope's
+    in the manual's
+    [Settings and Local State](../manual/README.md#settings-and-local-state)
+    and in the architecture's [Settings](../architecture.md#settings).
 
   Where its page has them, also the lists of `ui-rules.md` that name the
   pages that have them today: the readout decimals and the sizes of large

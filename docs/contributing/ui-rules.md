@@ -8,9 +8,9 @@ that holds it. Where the pages differ, the rule says how.
 
 Rules that live elsewhere:
 
-- the hard rules for pages: where colours, fonts and controls come from,
-  where egui's own widgets remain, pages that draw from their instrument,
-  the UI thread that never blocks: [AGENTS.md](../../AGENTS.md#hard-rules);
+- the hard rules for pages: pages that draw from their instrument, the UI
+  thread that never blocks, and the one line on colours, fonts, controls
+  and regions that leads here: [AGENTS.md](../../AGENTS.md#hard-rules);
 - the pieces a page is built from, each with its file:
   [Page pieces](reuse-catalog.md#page-pieces) in the reuse catalog;
 - the local rules of the page code (where an instrument lives, what a page
@@ -58,8 +58,9 @@ Rules that live elsewhere:
 
 Every colour comes from `theme::palette()`, the tokens of `Palette` in
 `src/ui/console/theme.rs`, and a scope channel's from
-`theme::channel_color`. The hard rule and the one literal it allows:
-[AGENTS.md](../../AGENTS.md#hard-rules).
+`theme::channel_color`. Add no colour literal outside `theme.rs`; the one
+drawn today is the white knob of `controls::switch` (`Color32::WHITE` in
+`src/ui/console/controls.rs`).
 
 Each colour has one job:
 
@@ -189,9 +190,10 @@ the pages use:
 ## Controls
 
 - New controls come from `src/ui/console/controls.rs` and
-  `src/ui/console/widgets.rs`; which of egui's own widgets remain, and
-  where, is the hard rule's list in
-  [AGENTS.md](../../AGENTS.md#hard-rules).
+  `src/ui/console/widgets.rs`. egui's own widgets remain in the tab bar
+  (Connect or Scan, Logs, All outputs off), on the Logs page (Clear, Copy
+  All), in the connection fields of the scope and supply pages and in the
+  SCPI input.
 - Each control has a name, and its egui id is `controls::id(name)`. By that
   name a test finds, measures and clicks it
   ([The test bench](testing.md#the-test-bench)). A name starts with the
@@ -329,4 +331,4 @@ names:
 - the demo states, one with every value at its widest among them.
 
 The page's code follows the design the maintainer agreed to. Which files a
-new kind adds: [AGENTS.md](../../AGENTS.md#you-want-to-add-a-supply).
+new kind adds: [AGENTS.md](../../AGENTS.md#you-want-to-add-a-device).

@@ -68,9 +68,9 @@ easy as a supply is planned, and so is a guide for it. Until then:
 - [CONTRIBUTING.md](CONTRIBUTING.md#devices) says what a device needs.
 - [docs/architecture.md](docs/architecture.md#how-a-supply-reaches-the-screen-the-ips3608)
   follows one supply through the files that name it.
-- [AGENTS.md](AGENTS.md#you-want-to-add-a-supply) lists the steps for a
-  supply, the tests it gets for free and the files another kind needs, and
-  above them what to reuse before you write.
+- [AGENTS.md](AGENTS.md#you-want-to-add-a-device) lists the files each way
+  adds or changes, another kind's among them, and links the steps, the
+  tests a new device gets for free and what to reuse before you write.
 
 The project is on its way to 1.0; the steps are on its
 [roadmap](https://benchcontrolplatform.com/roadmap/). Until then the code an
@@ -143,6 +143,10 @@ git clone https://gitlab.com/commanderk33n/bench-control-platform.git
 cd bench-control-platform
 cargo run
 ```
+
+Without `BCP_DEMO` the start is a normal one: it loads your
+`settings.toml`, saves it when a setting changes and starts the workers of
+the instruments that have a tab.
 
 - Rust: stable, tested with 1.94.1.
 - macOS: where the app is used and tested with the instruments.

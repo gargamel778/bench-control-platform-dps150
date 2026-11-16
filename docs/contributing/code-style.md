@@ -11,7 +11,7 @@ Rules that live elsewhere:
 - what each layer may import:
   [docs/architecture.md](../architecture.md#what-each-layer-imports);
 - which files a profile or a driver adds or changes:
-  [AGENTS.md](../../AGENTS.md#you-want-to-add-a-supply);
+  [AGENTS.md](../../AGENTS.md#you-want-to-add-a-device);
 - a device's status, its `revision`, the captured bytes and the credits it
   needs: [CONTRIBUTING.md](../../CONTRIBUTING.md#devices).
 
