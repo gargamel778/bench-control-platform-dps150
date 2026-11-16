@@ -120,7 +120,9 @@ driver alike; "the page" is the device's page:
   profile `[serial] timeout_ms = 1000` (the format takes 100 to 5000), in
   a driver the connection value `timeout_ms` with the IPS3608's default
   1000 and range 200 to 5000. Where they give one, it is the default, and
-  a driver's range stays 200 to 5000.
+  a driver's range stays 200 to 5000; a deadline outside the range is
+  brought to its nearer end (100 ms in a profile and 200 ms in a driver
+  below it, 5000 ms above it), and the page names that.
 
 What only a driver meets has its rule at its step of
 [way 2](#way-2-a-driver): what `connect` sends and the wait after a set
@@ -356,8 +358,10 @@ has the folder `acme_ps2405` and the driver type `AcmePs2405`.
   `src/devices/fnirsi/driver.rs`
   (`<Type><T: Transport>` over a `Transport`): `new(port, timeout)`, one
   method per command that writes its bytes and parses its reply, and a
-  `connect` that opens the real port with `open_port`, as the first line
-  of `FnirsiIps3608::connect` does. In that file:
+  `connect` that opens the real port: a raw one with `open_port`, as the
+  first line of `FnirsiIps3608::connect` does, or a `SerialTransport`, as
+  [Transports](reuse-catalog.md#transports) says for a protocol whose
+  every command gets a reply. In that file:
   - `connect` opens the port and sends only what the protocol needs to
     open a session, never a write that changes the supply, such as a
     setpoint or the output. It sends an identity query only where the
