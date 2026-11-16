@@ -19,7 +19,8 @@ Rules that live elsewhere:
 
 A device's folder in `src/devices/` holds its files from this list, each
 with one job. `src/devices/sim_psu/` has four of them: `mod.rs`,
-`model.rs`, `driver.rs` and `demo.rs`.
+`model.rs`, `driver.rs` and `demo.rs`; a new supply driver starts as a copy
+of it.
 
 - `mod.rs`: the module list (`pub mod model;` and so on), the `ENTRY` of the
   device list, and what the list takes from the folder
@@ -28,19 +29,25 @@ with one job. `src/devices/sim_psu/` has four of them: `mod.rs`,
   `device_folders()` in `src/guards.rs` finds the id by that line, and a
   constant in its place fails `cargo test`.
 - `model.rs`: the instrument's values and snapshots, and the decoding of a
-  reply into them; no I/O. `SimSupply` in `src/devices/sim_psu/model.rs` is
-  the supply in memory; `FnirsiSnapshot::from_dump` in
-  `src/devices/fnirsi/model.rs` decodes the IPS3608's state dump.
+  whole reply into a snapshot; no I/O. `SimSupply` in
+  `src/devices/sim_psu/model.rs` is the supply in memory;
+  `FnirsiSnapshot::from_dump` in `src/devices/fnirsi/model.rs` decodes the
+  IPS3608's state dump.
 - `driver.rs`: the instrument's operations over a port type parameter, as
   `FnirsiIps3608<P: Read + Write>` in `src/devices/fnirsi/driver.rs`. Its
   tests put a fake port in the parameter's place; `FnirsiIps3608::connect`
   opens the real one with `open_port` (`src/transport/serial.rs`). The
   FNB58's driver takes its port the same way (`Fnb58<P: ReportPort>` in
-  `src/devices/fnb58/driver.rs`).
+  `src/devices/fnb58/driver.rs`). A SCPI instrument on the network takes a
+  `ScpiClient` instead, which holds a `TcpConnection`
+  (`src/protocol/scpi.rs`), as `Dho900` in `src/devices/rigol/driver.rs`
+  does; its tests answer it from a local TCP port (`FakeScope` in
+  `src/devices/rigol/fake.rs`).
 - The supply contract code: `INFO`, `connect`, the `SupplyDriver` impl and
-  the one conversion into `SupplyData`. It stands in `driver.rs` when the
-  driver holds nothing else (`src/devices/sim_psu/driver.rs`), or in
-  `supply.rs` next to a `driver.rs` that speaks the protocol
+  the one conversion into `SupplyData`. A new supply driver keeps it in
+  `driver.rs`, as `src/devices/sim_psu/driver.rs` does. Only when the
+  protocol code is large does the contract code move to `supply.rs`, next
+  to a `driver.rs` that speaks the protocol, as in the IPS3608's folder
   (`src/devices/fnirsi/supply.rs`).
 - `demo.rs`: what the device shows in demo mode, data only: no I/O, no
   thread. `demo()` in `src/devices/sim_psu/demo.rs` gives the Sim PSU's
@@ -58,12 +65,17 @@ with one job. `src/devices/sim_psu/` has four of them: `mod.rs`,
   recording is `src/devices/fnb58/recorder.rs`.
 
 Tests stand in a `#[cfg(test)] mod tests {` at the end of the file they
-test. The guards' scans of names and imports read each file above that line
-(`production_part` in `src/guards.rs`), so test code anywhere else counts as
-production code. `sim_psu` keeps its test of the whole supply through the
-worker in `mod.rs` (`sim_psu_runs_end_to_end_through_the_worker` in
-`src/devices/sim_psu/mod.rs`); the IPS3608 keeps its own in
-`src/devices/fnirsi/supply.rs`.
+test. Some guards read only what is above that line (`production_part` in
+`src/guards.rs`): the scans of the shell's names and imports, of the
+imports of the interface and of each page, and of egui in `src/devices/`,
+`src/kinds/` and `src/core/`; to them, test code anywhere else is
+production code. The scan of a device folder's imports reads the whole
+file, tests included (`no_device_folder_imports_another`): a driver's tests
+use no other device's fake either. A new supply driver keeps its test of
+the whole supply through the worker in `mod.rs`, as
+`sim_psu_runs_end_to_end_through_the_worker` in
+`src/devices/sim_psu/mod.rs` (the IPS3608 keeps its own in
+`src/devices/fnirsi/supply.rs`).
 
 A new folder is the device's id with `_` for `-`: the id `sim-psu` has the
 folder `src/devices/sim_psu/`. The test
@@ -71,12 +83,20 @@ folder `src/devices/sim_psu/`. The test
 checks it; only the three older folders `fnb58`, `fnirsi` and `rigol` keep
 their names (`OLD_FOLDERS` there).
 
-A new driver keeps its frames and commands in its own folder, in
-`driver.rs`. `src/protocol/` holds the four formats that are there
+A new driver keeps its protocol in its own folder, in `driver.rs`: each
+command, its bytes and the parse of its reply, as `Dho900` keeps its SCPI
+commands and the parsers of their replies (`parse_identity_response` in
+`src/devices/rigol/driver.rs`). The values a parse yields, and a snapshot
+decoded from a whole reply (`FnirsiSnapshot::from_dump`), sit in
+`model.rs`. The IPS3608 and the FNB58 keep their frame code in
+`src/protocol/` (`fnirsi.rs` builds the requests and parses the frames,
+`fnb58.rs` builds and decodes the reports) and in their `driver.rs` what to
+send when and the wait for its reply (`read_register` in
+`src/devices/fnirsi/driver.rs`). `src/protocol/` holds those four formats
 (`scpi.rs`, `modbus.rs`, `fnirsi.rs`, `fnb58.rs`) and, later, a format that
 more than one device speaks. A new file there needs a line in
-`src/protocol/mod.rs`, a central file, and a driver's merge request changes
-no central file but its two lines in `src/devices/mod.rs`.
+`src/protocol/mod.rs`, a central file, which a supply driver's merge
+request does not change ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices)).
 
 ## Names
 
@@ -90,23 +110,32 @@ no central file but its two lines in `src/devices/mod.rs`.
   devices by it. The doc comment of `DeviceEntry::id` in
   `src/devices/mod.rs` says so; `ids_are_unique_kebab_case_and_sorted` in
   `src/guards.rs` checks the form.
-- **No device prefix inside a device's folders.** The folder already names
-  the device, in `src/devices/` and in a page folder of `src/ui/console/`:
-  `sim_psu::INFO`, `fnirsi::connect`. 0.9.0 dropped the `rigol_` prefixes
-  of the scope's functions when they moved from the shell into the scope's
-  instrument: `set_rigol_value` became `set_value` in
-  `src/ui/console/scope/instrument/view.rs`. The driver's type is the one
-  name that names the instrument (`FnirsiIps3608`, `Fnb58`, `Dho900`).
-  Older types still carry a prefix (`RigolSnapshot` and `RigolCommand` in
-  `src/devices/rigol/`, `FnirsiSnapshot` in `src/devices/fnirsi/model.rs`);
-  a new folder does not copy that.
-- **Units in names.** A number with a unit ends in the unit: `timeout_ms`
+- **No device prefix inside a device's folder.** The folder names the
+  device: `sim_psu::INFO`, `fnirsi::connect`. A page folder is named by its
+  kind (`src/ui/console/scope/`), and its items take no device prefix
+  either: 0.9.0 dropped the `rigol_` prefixes of the scope's functions when
+  they moved from the shell into the scope's instrument, `set_rigol_value`
+  became `set_value` in `src/ui/console/scope/instrument/view.rs`. Older
+  types of the device folders still carry a prefix (`RigolSnapshot` and
+  `RigolCommand` in `src/devices/rigol/`, `FnirsiSnapshot` in
+  `src/devices/fnirsi/model.rs`); a new folder does not copy that.
+- **The driver's type** is the one name that names the instrument: its
+  maker and its model in CamelCase, as `FnirsiIps3608` in
+  `src/devices/fnirsi/driver.rs`. `Fnb58` and `Dho900` are older forms.
+- **Units in names.** Voltage, current, power and temperature are in V, A,
+  W and degree C, and their names carry no unit: `voltage` in `SupplyData`
+  (`src/kinds/supply/model.rs`), `temperature` in `FnirsiSnapshot`
+  (`src/devices/fnirsi/model.rs`); `src/protocol/fnirsi.rs` calls them
+  engineering units. Any other unit ends the name: `energy_wh` and
+  `charge_ah` (`Totals` in `src/kinds/supply/model.rs`), `timeout_ms`
   (`RigolConfig` in `src/devices/rigol/model.rs`, and a supply's connection
   value in `src/devices/fnirsi/supply.rs`), `trend_window_s`
   (`src/ui/console/meter/instrument.rs`), `waveform_rate_hz`
   (`src/ui/console/scope/instrument/view.rs`), `LOAD_OHMS`
   (`src/devices/sim_psu/model.rs`). A `Duration` carries its unit and needs
-  none: `POLL_INTERVAL` in `src/kinds/supply/worker.rs`.
+  none: `POLL_INTERVAL` in `src/kinds/supply/worker.rs`. Older names break
+  the rule both ways (`level_volts` and `sample_rate` in
+  `src/devices/rigol/model.rs`); a new name does not copy them.
 - **Tests as sentences.** A test's name says what holds, as a sentence in
   snake case: `sim_psu_runs_end_to_end_through_the_worker`
   (`src/devices/sim_psu/mod.rs`), `a_recall_sets_voltage_and_current_only`
@@ -141,10 +170,16 @@ no central file but its two lines in `src/devices/mod.rs`.
   `src/ui/console/supply/instrument.rs`. The shell's own lines have the
   source `"app"` (`src/app/mod.rs`). A worker records no line of the Logs
   page itself: it sends an event, and its instrument records it in `drain`.
-- `LogLevel::Error` is for a failed connection, `LogLevel::Warn` for what
-  the user has to act on (`"Choose a serial port for the {} first."`),
-  `LogLevel::Info` for the rest; all three in
-  `src/ui/console/supply/instrument.rs`.
+- The level, as the instruments set it: `LogLevel::Error` for an operation
+  of the instrument that failed (a connection; the scope's waveform fetch,
+  screenshot, SCPI command and screenshot save in
+  `src/ui/console/scope/instrument/`); `LogLevel::Warn` for what the user
+  has to act on or what did not take effect
+  (`"Choose a serial port for the {} first."` and a value the supply did
+  not confirm within 3 s, both in `src/ui/console/supply/instrument.rs`);
+  `LogLevel::Info` for the rest. A supply's refused write comes from its
+  worker as a notice and is an `Info` line (`SupplyEvent::Notice` in `drain`
+  of `src/ui/console/supply/instrument.rs`).
 - The terminal's log is `tracing`, filtered by `RUST_LOG`. A driver traces
   each frame it sends at `debug`:
   `tracing::debug!(frame = %format_bytes(frame), "FNIRSI TX")` in
@@ -207,5 +242,4 @@ For code, comments, docs, log lines, error texts and commit messages:
   `.gitlab/merge_request_templates/Default.md`. What the `Device` template
   asks for, and when a device counts as `verified`:
   [CONTRIBUTING.md](../../CONTRIBUTING.md#devices).
-- The four checks pass before it:
-  [AGENTS.md](../../AGENTS.md#definition-of-done).
+- The four checks pass before it: [AGENTS.md](../../AGENTS.md#commands).
