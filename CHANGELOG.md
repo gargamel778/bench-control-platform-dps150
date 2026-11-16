@@ -1,6 +1,15 @@
 # Changelog
 ## 2026-11-16
 
+### Guides for adding your own instrument
+
+- Comments in the code and in the HM310T profile say their reasons in words
+  instead of citing the numbers of planning documents that are not part of
+  the repository, and point at no design file a clone does not have. A new
+  test fails on any line of the code, `build.rs`, the profiles, the guides or
+  this changelog that cites such a number again. What the app shows and sends
+  stays the same.
+
 ### Version 0.9.0
 
 - The version is 0.9.0, was 0.8.0.

@@ -238,9 +238,10 @@ impl ScopeInstrument {
             .find(|snapshot| snapshot.channel == channel)
     }
 
-    /// The focus rule of the new page (spec 7.4): if the scope reports the
-    /// focus channel off, the focus moves to the lowest channel that is on and
-    /// shown, if any. A failed or missing read of the focus channel keeps it.
+    /// The focus rule of the page, so that the focus is a channel that is on:
+    /// if the scope reports the focus channel off, the focus moves to the
+    /// lowest channel that is on and shown, if any. A failed or missing read
+    /// of the focus channel keeps it.
     /// Sets `waveform_channel` only; fetches nothing.
     pub(crate) fn follow_focus(&mut self) {
         let reported_off = self

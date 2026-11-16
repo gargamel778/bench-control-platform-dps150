@@ -9,7 +9,7 @@ pub const INSPECTOR_WIDE: f32 = 320.0;
 pub const INSPECTOR_NARROW: f32 = 280.0;
 /// From this page width on the inspector is wide.
 pub const WIDE_FROM: f32 = 1360.0;
-/// From this page width on the toolbar fits into one row (Task 6 has the sum).
+/// From this page width on the toolbar fits into one row (the sum is `toolbar::one_row_width`).
 pub const TOOLBAR_ONE_ROW_FROM: f32 = 1409.0;
 /// The drawer only opens if this much height stays for the plot.
 pub const MIN_PLOT_HEIGHT: f32 = 160.0;

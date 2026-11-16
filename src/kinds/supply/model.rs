@@ -187,7 +187,8 @@ pub struct SupplySample {
 
 /// How far back a supply's history reaches, in seconds.
 pub const SUPPLY_HISTORY_SECS: f64 = 900.0;
-/// The most entries a supply's history keeps (deviation 20).
+/// The most entries a supply's history keeps: the data read back after each write comes between
+/// the polls, and the cap bounds the memory whatever the rate.
 pub const MAX_SUPPLY_HISTORY: usize = 3_600;
 
 /// Appends `sample`, then drops from the front what is older than 900 s before it or beyond the cap.
@@ -209,7 +210,8 @@ pub struct FieldFormat {
     pub decimals: usize,
 }
 
-/// How a field of a supply is stepped, limited and written (spec 8.4).
+/// How a field of a supply is stepped, limited and written: the page rounds and limits a value
+/// with it before it sends it, so that what it shows as sent is what the driver writes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FieldSpec {
     pub resolution: f64,

@@ -1,9 +1,9 @@
 //! Test only: the guard rails of the device list. What a contributor must not get wrong when
 //! adding a device fails here instead of waiting for a review: the ids, the doc pages and their
 //! heads, the README rows, the profile reference, the names the shell may not mention, the
-//! imports between the layers and of each device page, egui below the interface and the contract
-//! checks of every supply. Each scan asserts that what it looks for is not empty, so that a broken
-//! source of names or paths cannot let it pass.
+//! imports between the layers and of each device page, egui below the interface, the contract
+//! checks of every supply and the lines that cite an internal plan. Each scan asserts that what it
+//! looks for is not empty, so that a broken source of names or paths cannot let it pass.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -1025,4 +1025,169 @@ fn every_supply_entry_passes_the_contract_checks() {
         .flat_map(|id| contract_problems(id, supply_entry(id)))
         .collect();
     assert!(wrong.is_empty(), "supply contract:\n{}", wrong.join("\n"));
+}
+
+/// The files in `dir` (from the checkout) that `keep` takes, also in its folders if `deep`, as
+/// paths from the checkout; none if `dir` does not exist (yet).
+fn files_in(dir: &str, deep: bool, keep: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut folders = vec![root().join(dir)];
+    while let Some(folder) = folders.pop() {
+        let entries = match std::fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => panic!("{}: {e}", folder.display()),
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                if deep {
+                    folders.push(path);
+                }
+            } else if keep(&path) {
+                files.push(path.strip_prefix(root()).unwrap().to_path_buf());
+            }
+        }
+    }
+    files
+}
+
+/// Whether the file `path` ends in `.` and `extension`.
+fn has_extension(path: &Path, extension: &str) -> bool {
+    path.extension().is_some_and(|own| own == extension)
+}
+
+/// The Markdown the doc guards read, as paths from the checkout, sorted: the root's `*.md` but
+/// `CHANGELOG.md` (history), `docs/*.md`, everything under `docs/contributing/`, `docs/manual/`,
+/// `docs/devices/` and `.gitlab/`, and every `AGENTS.md` under `src/`. Never `docs/superpowers/`
+/// or `docs/research/`: the owner's checkout has them, clones and CI do not.
+fn tracked_markdown() -> Vec<PathBuf> {
+    const TREES: [&str; 4] = [
+        "docs/contributing",
+        "docs/manual",
+        "docs/devices",
+        ".gitlab",
+    ];
+    let markdown = |path: &Path| has_extension(path, "md");
+    let not_history = |path: &Path| markdown(path) && !path.ends_with("CHANGELOG.md");
+    let agents = |path: &Path| path.ends_with("AGENTS.md");
+    let mut files = files_in("", false, not_history);
+    files.extend(files_in("docs", false, markdown));
+    for dir in TREES {
+        files.extend(files_in(dir, true, markdown));
+    }
+    files.extend(files_in("src", true, agents));
+    files.sort();
+    files
+}
+
+/// The words that cite a plan by its numbers (`cites_an_internal_plan`).
+const PLAN_WORDS: [&str; 4] = ["deviation", "ruling", "milestone", "task"];
+
+/// Whether `line` cites an internal plan: a word of `PLAN_WORDS` in any case, also in the plural,
+/// then spaces and a number, with at most one letter right before it (`R2`); or `gate` in any
+/// case, then spaces and a capital `A`, `B` or `C` that ends a word. The word starts a word of the
+/// line. No word of this file stands that way before a number or a letter, so the scan passes it.
+fn cites_an_internal_plan(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    let (lower, line) = (lower.as_bytes(), line.as_bytes());
+    let joined = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
+    // The index after the spaces or tabs at `at`; `None` without one.
+    let spaces_end = |at: usize| {
+        let rest = lower.get(at..).unwrap_or_default();
+        let spaces = rest
+            .iter()
+            .take_while(|byte| matches!(byte, b' ' | b'\t'))
+            .count();
+        Some(at + spaces).filter(|end| *end > at)
+    };
+    (0..lower.len()).any(|start| {
+        if start > 0 && joined(&lower[start - 1]) {
+            return false;
+        }
+        let rest = &lower[start..];
+        let numbered = PLAN_WORDS.iter().any(|word| {
+            let Some(after) = rest.strip_prefix(word.as_bytes()) else {
+                return false;
+            };
+            let plural = usize::from(after.first() == Some(&b's'));
+            let Some(at) = spaces_end(start + word.len() + plural) else {
+                return false;
+            };
+            let letter = usize::from(lower.get(at).is_some_and(u8::is_ascii_lowercase));
+            lower.get(at + letter).is_some_and(u8::is_ascii_digit)
+        });
+        let lettered = rest.starts_with(b"gate")
+            && spaces_end(start + 4).is_some_and(|at| {
+                matches!(line.get(at), Some(b'A' | b'B' | b'C'))
+                    && !line.get(at + 1).is_some_and(joined)
+            });
+        numbered || lettered
+    })
+}
+
+#[test]
+fn a_plan_is_cited_by_a_word_and_its_number() {
+    // Built from parts, so that this file cites nothing.
+    let [deviation, ruling, milestone, task] = PLAN_WORDS;
+    let gate = "Gate";
+    let cited = [
+        format!("// Reset stays armed ({deviation} 5)."),
+        format!("/// {}s 6 and 29", deviation.to_uppercase()),
+        format!("as {ruling} P1 says"),
+        format!("({milestone} 1, not this page)"),
+        format!("the fit tests of {}s 5 to 8", task.to_uppercase()),
+        format!("see\t{task} 7b"),
+        format!("{gate} B"),
+        format!("# {} C.", gate.to_lowercase()),
+    ];
+    for line in &cited {
+        assert!(cites_an_internal_plan(line), "{line}");
+    }
+    let plain = [
+        "the ruling of the court".to_string(),
+        "a task for later; 3 more".to_string(),
+        "milestones, tasks and gates".to_string(),
+        format!("multi{task} 3"),
+        format!("{task}3 and {task}_4"),
+        format!("{gate} a, {gate} Bravo, navi{} B", gate.to_lowercase()),
+        String::new(),
+    ];
+    for line in &plain {
+        assert!(!cites_an_internal_plan(line), "{line}");
+    }
+}
+
+#[test]
+fn no_tracked_text_cites_an_internal_plan() {
+    // Agents copy comments with the code they copy, and a clone has no planning documents: a
+    // comment or a guide says its reason in words, not by a plan's number for it.
+    let mut texts = files_under("src");
+    let markdown = tracked_markdown();
+    assert!(!markdown.is_empty(), "no tracked Markdown was found");
+    let toml = |path: &Path| has_extension(path, "toml");
+    let profiles = files_in("profiles", false, toml);
+    assert!(!profiles.is_empty(), "profiles/ has no profile");
+    let more = [PathBuf::from("CHANGELOG.md"), PathBuf::from("build.rs")];
+    for file in markdown.into_iter().chain(profiles).chain(more) {
+        let text = read(&file);
+        texts.push((file, text));
+    }
+    texts.sort();
+
+    let mut wrong = Vec::new();
+    for (file, text) in &texts {
+        for (index, line) in text.lines().enumerate() {
+            if cites_an_internal_plan(line) {
+                let (shown, number) = (file.display(), index + 1);
+                wrong.push(format!("{shown}:{number}: {}", line.trim()));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} lines cite an internal plan by its numbers; say the reason in words:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
 }

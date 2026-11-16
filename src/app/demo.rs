@@ -1,6 +1,6 @@
 //! Fixed sample data for the demo mode (`BCP_DEMO`): what the pages show
-//! without any instrument. The values follow the UI mockups in
-//! `docs/research/ui-redesign-mockups.html`. Every device's demo comes through its instrument
+//! without any instrument. The values are those the pages were designed with, the same in every
+//! run. Every device's demo comes through its instrument
 //! (`Instrument::apply_demo`, `apply_state`): the scope's and the meter's data from the `demo.rs`
 //! of their device folders, each supply's from its driver's folder or its profile
 //! (`SupplyEntry::demo`).

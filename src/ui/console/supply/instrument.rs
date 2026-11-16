@@ -50,7 +50,8 @@ pub(crate) struct SupplyInstrument {
     pub(crate) ports: Vec<String>,
     /// What the supply reported last, also in an earlier connection.
     pub(crate) data: Option<SupplyData>,
-    /// Data arrived since the supply last connected (deviation 31).
+    /// Data arrived since the supply last connected; until then `data` is the previous
+    /// connection's.
     pub(crate) fresh: bool,
     /// The last 15 minutes of readings, oldest first, for the trend.
     pub(crate) history: VecDeque<SupplySample>,
@@ -97,7 +98,8 @@ impl SupplyInstrument {
         supply_of(self.entry).info
     }
 
-    /// Connected, and data arrived since the supply last connected (deviation 31).
+    /// Connected, and data arrived since the supply last connected, so that no step and no switch
+    /// starts from the previous connection's values.
     pub(crate) fn live(&self) -> bool {
         self.connection == ConnectionState::Connected && self.fresh
     }
@@ -330,7 +332,7 @@ impl Instrument for SupplyInstrument {
     }
 
     /// Ends the pending values that are confirmed or timed out, and all of them while the supply
-    /// is not live (deviation 5).
+    /// is not live: a value meant for a connection that ended does not wait for the next one.
     fn tick(&mut self, shell: &mut Shell<'_>, ctx: &Context) {
         let data = match &self.data {
             Some(data) if self.live() => data.clone(),

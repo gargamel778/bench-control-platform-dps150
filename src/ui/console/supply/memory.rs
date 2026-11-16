@@ -1,7 +1,8 @@
 //! The memory strip of a supply page: a tile M1, M2, ... per preset slot of the supply, on a grid
 //! of `MAX_SLOTS`, with the stored voltage and current. A click on a tile recalls it, two separate
-//! clicks while the output is on (deviations 6 and 29); the store button of a tile writes the
-//! reported setpoints into it (deviation 7).
+//! clicks while the output is on or coming on, so that a double click by habit does not jump the
+//! voltage on a live output; the store button of a tile writes the reported setpoints into it,
+//! since a pending value is not at the supply yet.
 
 use eframe::egui::{
     Align, CornerRadius, CursorIcon, Layout, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2,
@@ -17,7 +18,8 @@ use crate::ui::console::arming;
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_SEMIBOLD, palette};
 
-/// For this long after the page switched the output on, it counts as on (deviation 29).
+/// For this long after the page switched the output on, it counts as on: until the readback the
+/// supply still reports it off, and the next report can be older than the click.
 pub const ON_SETTLE: f64 = 2.0;
 
 /// Space left and right inside the strip.
@@ -31,7 +33,7 @@ const TILE_GAP: f32 = 8.0;
 const TILE_HEIGHT: f32 = 44.0;
 /// Inside a tile, left of its name.
 const TILE_PAD: f32 = 8.0;
-/// The slot of `M1`. "Sizes" says 16; `M4` is 17.2 wide at scale 1.
+/// The slot of a tile's name: `M4` is 17.2 wide at scale 1.
 const NAME_SLOT: f32 = 18.0;
 /// Between the name and the values.
 const NAME_GAP: f32 = 7.0;
@@ -55,8 +57,9 @@ pub fn still_armed(armed: Option<(usize, f64)>, now: f64) -> Option<(usize, f64)
 
 /// What a click on tile `slot` (counted from 0) at `now` does: the new armed tile, and whether to recall.
 /// While the output is on the tile follows `arming::arm_click`, and the arming of another tile
-/// counts as none: a click less than 0.5 s after the previous click on that tile does not recall
-/// (deviations 6 and 36); it re-arms the tile at `now`, so the 3 s count from it.
+/// counts as none: a click less than 0.5 s after the previous click on that tile does not recall,
+/// so that neither a double click nor a burst of clicks does; it re-arms the tile at `now`, so the
+/// 3 s count from it.
 pub fn recall_click(
     armed: Option<(usize, f64)>,
     slot: usize,
@@ -76,8 +79,8 @@ pub fn preset_matches(preset: (f64, f64), voltage_setpoint: f64, current_setpoin
     (preset.0 - voltage_setpoint).abs() < 0.005 && (preset.1 - current_setpoint).abs() < 0.0005
 }
 
-/// Whether the output counts as on for a recall (deviation 29): it is reported on, or the page
-/// switched it on less than `ON_SETTLE` ago (`SupplyUi::switched_on`, Task 7).
+/// Whether the output counts as on for a recall: it is reported on, or the page switched it on
+/// less than `ON_SETTLE` ago (`SupplyUi::switched_on`).
 pub fn counts_as_on(reported_on: bool, switched_on: Option<f64>, now: f64) -> bool {
     reported_on || switched_on.is_some_and(|at| now - at < ON_SETTLE)
 }
@@ -233,7 +236,9 @@ pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut 
 
 /// A click on tile `slot` of a writable supply: arms it or recalls it (`recall_click`). A recall
 /// drops the pending Set and Limit, `Edited` or `Sent`, without a warning, closes their text field
-/// and ends them as the active field (deviations 5 and 37); OVP, OCP and OPP stay.
+/// and ends them as the active field: a recall is a newer decision about both setpoints, and a
+/// sent value it replaces would be logged as not confirmed although the supply took it. OVP, OCP
+/// and OPP stay.
 fn click_tile(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, slot: usize, now: f64) {
     let Some(output_on) = inst.data.as_ref().map(|data| data.output_on) else {
         return;
@@ -431,9 +436,8 @@ mod tests {
         assert_eq!(recall_click(Some((2, 10.0)), 2, 10.5, true), (None, true));
         assert_eq!(recall_click(Some((2, 10.0)), 2, 11.0, true), (None, true));
         assert_eq!(recall_click(Some((2, 10.0)), 2, 13.0, true), (None, true));
-        // A double click only arms, and the ignored click counts as the previous one (deviation 36;
-        // these two vectors and the two chains were changed and added by that ruling, after Task 10
-        // was committed with `(Some((2, 10.0)), false)` in both).
+        // A double click only arms, and the ignored click counts as the previous one: it arms the
+        // tile anew at its own time, so a burst of three is held back as one of two is.
         assert_eq!(
             recall_click(Some((2, 10.0)), 2, 10.2, true),
             (Some((2, 10.2)), false)
@@ -748,7 +752,8 @@ mod tests {
                 );
             }
 
-            // The recall itself (a click on a tile also ends the row by its press, deviation 28):
+            // The recall itself (a click on a tile also ends the row by its press, as any press
+            // outside the row does):
             // an open text field of Set or Limit is closed and the field is no longer active.
             for field in [SupplyField::Voltage, SupplyField::Current] {
                 let what = format!("{id} {field:?}");

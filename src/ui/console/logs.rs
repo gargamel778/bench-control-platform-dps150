@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn a_long_source_is_not_cut_and_the_message_starts_after_it() {
-        // A supply logs under its device id (D10), wider than the 76 px of the old cell. Two of
+        // A supply logs under its device id, wider than the 76 px of the old cell. Two of
         // them of different widths, alone on the page (the demo logs under the device ids too),
         // in both orders: the widest sets the column, not the first or the last.
         let widest = ("hanmatek-hm310t", "Output set ON");

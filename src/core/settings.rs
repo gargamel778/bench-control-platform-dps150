@@ -729,7 +729,8 @@ name = "Profile 1"
 
     #[test]
     fn a_file_written_now_has_every_key_an_older_build_needs() {
-        // A build from between the rename and this task reads the same folder (design 7.5).
+        // A build made after the rename but before the device tables reads the same folder, and
+        // falls back to its defaults where a key it needs is missing.
         let text = serialize_settings(&AppSettings::default()).unwrap();
         let table: toml::Table = text.parse().unwrap();
         for key in [

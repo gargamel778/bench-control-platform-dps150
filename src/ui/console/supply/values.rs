@@ -14,7 +14,7 @@ pub enum StepSize {
     Coarse,
 }
 
-/// Alt: `Fine`; else Shift: `Coarse`; else `Normal` (deviation 22).
+/// Alt: `Fine`; else Shift: `Coarse`; else `Normal`. Alt wins when both are held.
 pub fn step_size(modifiers: egui::Modifiers) -> StepSize {
     if modifiers.alt {
         StepSize::Fine
@@ -73,8 +73,9 @@ pub fn number(value: f64, spec: &FieldSpec) -> String {
 }
 
 /// A typed value: `parse_value(text, spec.unit)`, rounded to the resolution. `None` if it is not a
-/// number in that unit, negative after rounding, or more than half a resolution step above `max`
-/// (deviation 2: rejected, not clamped).
+/// number in that unit, negative after rounding, or more than half a resolution step above `max`:
+/// rejected, not clamped, since a typed value goes out on Enter and a clamped one would never have
+/// been shown (`50` typed for `5.0` would send the limit).
 pub fn typed(text: &str, spec: &FieldSpec) -> Option<f64> {
     let value = parse_value(text, spec.unit)?;
     let rounded = (value / spec.resolution).round() * spec.resolution;
@@ -95,8 +96,8 @@ pub fn headroom(measured: f64, limit: f64) -> f32 {
 }
 
 /// Energy or charge: four decimals below 100, three below 1000, two below 10000, one below 100000,
-/// else none, judged by the value rounded to those decimals, so at most six significant digits
-/// (deviation 12): 99.99996 is "100.000".
+/// else none, judged by the value rounded to those decimals, so at most six significant digits,
+/// which fit the fixed slot under the power readout: 99.99996 is "100.000".
 pub fn metered(value: f64, unit: &str) -> String {
     if !value.is_finite() {
         return "--".to_string();

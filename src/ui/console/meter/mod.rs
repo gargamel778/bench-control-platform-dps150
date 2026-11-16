@@ -55,7 +55,8 @@ pub(crate) fn show(inst: &mut MeterInstrument, shell: &mut Shell<'_>, ctx: &Cont
     let now = ctx.input(|input| input.time);
     let connected = inst.connection == ConnectionState::Connected;
     let meter = &mut inst.ui;
-    // Reset stays armed only while the meter is connected (deviation 5), for at most `ARM_SECS`.
+    // Reset stays armed only while the meter is connected, for at most `ARM_SECS`: an arming from
+    // earlier must not turn a later single click into a reset.
     if !connected {
         meter.reset_armed = None;
     }
@@ -162,7 +163,7 @@ pub(crate) fn record_click(inst: &mut MeterInstrument, shell: &mut Shell<'_>, no
 }
 
 /// A click on Reset at `now`: nothing unless connected; else `arming::arm_click` on `reset_armed`
-/// (deviation 3), and on act `reset_totals()`.
+/// (two clicks, since nothing brings the totals of a long run back), and on act `reset_totals()`.
 pub(crate) fn reset_click(inst: &mut MeterInstrument, now: f64) {
     if inst.connection != ConnectionState::Connected {
         return;
@@ -174,12 +175,13 @@ pub(crate) fn reset_click(inst: &mut MeterInstrument, now: f64) {
     }
 }
 
-/// A click on Scan: `scan()`, whatever the connection (deviation 8).
+/// A click on Scan: `scan()`, whatever the connection: a scan opens no device.
 pub(crate) fn scan_click(inst: &mut MeterInstrument) {
     inst.scan();
 }
 
-/// A click on Clear: `history.clear()`, one click (ruling P1). Sends nothing.
+/// A click on Clear: `history.clear()`, one click: the trend refills by itself, and clearing it
+/// before a measurement is its ordinary use. Sends nothing.
 pub(crate) fn clear_click(inst: &mut MeterInstrument) {
     inst.history.clear();
 }
@@ -322,8 +324,8 @@ mod tests {
     const CLEAR: &str = "meter.trend.clear";
     const RESET: &str = "meter.totals.reset";
 
-    /// The named controls of the page by region, as the fit tests of Tasks 5 to 8 name them: the
-    /// REC chip of the header and the chip of the Recording section where their models have one.
+    /// The named controls of the page by region, as `assert_page_fits` checks them: the REC chip
+    /// of the header and the chip of the Recording section where their models have one.
     fn page_controls(bench: &Bench) -> Vec<(&'static str, Vec<&'static str>)> {
         let mut header_names = vec!["meter.header.box", "meter.connect", "meter.record"];
         if header::model(bench.meter_inst()).rec.is_some() {
@@ -551,9 +553,9 @@ mod tests {
         targets
     }
 
-    /// What a click on `name` sends to the meter with the demo data (connected, recording), as
-    /// "What each control does" says. Reset arms and sends nothing; Clear and the window send
-    /// nothing; neither does a name that only carries a hover text.
+    /// What a click on `name` sends to the meter with the demo data (connected, recording). Reset
+    /// arms and sends nothing; Clear and the window send nothing; neither does a name that only
+    /// carries a hover text.
     fn table_row(name: &str) -> Vec<Fnb58Command> {
         match name {
             "meter.connect" => vec![Fnb58Command::Disconnect],
@@ -705,7 +707,8 @@ mod tests {
 
     #[test]
     fn a_pointer_over_the_strips_shows_no_values() {
-        // Deviation 13: no time or value under the pointer.
+        // The strips are a painted scene, not an interactive plot: no time or value under the
+        // pointer.
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
         let trend = bench.rect("meter.region.trend");
         let texts = |bench: &Bench| -> Vec<String> {
@@ -733,7 +736,8 @@ mod tests {
     fn a_click_that_did_nothing_still_restarts_the_hold() {
         // A click is three frames of 1/60 s, so each `wait(0.3)` and click put the next click
         // 0.35 s after the one before. The third click comes 0.7 s after the first, which acted,
-        // and 0.35 s after the second, which did nothing: it does nothing either (deviation 1).
+        // and 0.35 s after the second, which did nothing: it does nothing either, since every click
+        // counts as the previous one, also one that did nothing.
         let none = Vec::<Fnb58Command>::new();
 
         // The probe has no worker: the meter stays disconnected and the button reads "Connect".

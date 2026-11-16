@@ -153,9 +153,9 @@ impl<P: io::Read + io::Write + Send> SupplyDriver for FnirsiIps3608<P> {
     }
 }
 
-/// What the supply reports, but never more than the driver writes; a report
-/// of zero or not a number counts as none (deviation 16). `reported` is the
-/// snapshot's (`max_voltage`, `max_current`).
+/// What the supply reports, but never more than the driver writes, so that a
+/// value shown as sent is the value written; a report of zero or not a number
+/// counts as none. `reported` is the snapshot's (`max_voltage`, `max_current`).
 pub(crate) fn limits(reported: Option<(f32, f32)>) -> Limits {
     let limit = |reported: Option<f32>, driver: f64| match reported {
         Some(value) if value.is_finite() && value > 0.0 => f64::from(value).min(driver),
@@ -321,9 +321,9 @@ mod contract {
     use crate::ui::console::supply::side;
     use crate::ui::console::testing::{Bench, IPS};
 
-    /// Task 3's sequence of `ips3608_frames_are_pinned`, as the contract's
-    /// reads and writes after `connect` opened the session; dropping the
-    /// driver closes it.
+    /// The sequence of `ips3608_frames_are_pinned`, as the contract's reads
+    /// and writes after `connect` opened the session; dropping the driver
+    /// closes it.
     #[test]
     fn the_ips3608_contract_sends_the_pinned_frames() {
         let (mut device, written) = fake_device(replies());
@@ -404,9 +404,10 @@ mod contract {
         );
     }
 
-    /// The writes Task 3's sequence leaves out: the output on and off, then current, OVP and
-    /// OCP, once through the contract and once through the driver's own methods, each over a
-    /// port of its own. Writes are not acknowledged, so neither port has anything to answer.
+    /// The writes the sequence of `ips3608_frames_are_pinned` leaves out: the output on and off,
+    /// then current, OVP and OCP, once through the contract and once through the driver's own
+    /// methods, each over a port of its own. Writes are not acknowledged, so neither port has
+    /// anything to answer.
     #[test]
     fn the_ips3608_contract_writes_what_the_driver_methods_write() {
         let (device, contract_bytes) = fake_device(Vec::new());

@@ -50,7 +50,7 @@ pub struct Readout {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReadoutsModel {
-    /// 4, 4 and 3 decimals (spec 9.2).
+    /// 4, 4 and 3 decimals.
     pub voltage: Readout,
     pub current: Readout,
     pub power: Readout,
@@ -131,7 +131,7 @@ pub(crate) fn show(inst: &MeterInstrument, ui: &mut Ui, size: Size) {
         let digits_and_unit = Rect::from_x_y_ranges(left..=left + digit_slot.span(), line);
         let id = controls::id(&format!("meter.readout.{name}"));
         ui.interact(digits_and_unit, id, Sense::hover());
-        // A reading of more than `SLOT_CHARS` characters is drawn smaller (deviation 15).
+        // A reading of more than `SLOT_CHARS` characters is drawn smaller, never cut.
         let at = pos2(left, baseline);
         let (digits, unit) = (&readout.digits, readout.unit);
         controls::digits_and_unit(ui, at, digit_slot, SLOT_CHARS, digits, unit, color);

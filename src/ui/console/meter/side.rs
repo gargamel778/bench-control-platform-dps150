@@ -100,8 +100,9 @@ pub struct DeviceModel {
 
 /// The totals of the last reading: mWh and mAh with three decimals, the duration as hh:mm:ss, the
 /// peak current with four decimals and the peak power with three; dimmed while the meter is not
-/// connected (deviation 17). Reset is armed while `reset_armed` is not over at `now` and the meter
-/// is connected; it is enabled while the meter is connected (deviation 7).
+/// connected, as the readings are: they are the last session's. Reset is armed while `reset_armed`
+/// is not over at `now` and the meter is connected; it is enabled while the meter is connected,
+/// since the totals it zeroes live in the worker's session.
 pub(crate) fn totals(inst: &MeterInstrument, now: f64) -> TotalsModel {
     let connected = inst.connection == ConnectionState::Connected;
     let totals = inst.reading.map(|shown| shown.totals);
@@ -128,7 +129,8 @@ pub(crate) fn totals(inst: &MeterInstrument, now: f64) -> TotalsModel {
     }
 }
 
-/// The running recording, else the last one that ended (deviation 9), else none.
+/// The running recording; else the last one that ended, so that the page shows that it ended and
+/// where its file is; else none.
 pub(crate) fn recording(inst: &MeterInstrument) -> RecordingModel {
     let chip = |text: &str, kind| {
         Some(Chip {
@@ -378,7 +380,7 @@ fn hint(ui: &Ui, rect: Rect, text: &str) {
     paint_from(ui, rect, galley);
 }
 
-/// Values of the column: `MONO` 12 (deviation 30).
+/// Values of the column: `MONO` 12, the size of the same rows in the supply page's side column.
 fn mono() -> FontId {
     theme::font(MONO, 12.0)
 }
@@ -598,8 +600,8 @@ mod tests {
             header::model(bench.meter_inst()).record_label,
             "Stop recording"
         );
-        // Stop recording works in this frame too (deviation 7); the click changes nothing the
-        // assertions below read.
+        // Stop recording works in this frame too, as whenever the worker reports a recording:
+        // stopping is the safe direction. The click changes nothing the assertions below read.
         assert!(header::model(bench.meter_inst()).record_enabled);
         bench.click("meter.record");
         assert_eq!(bench.meter_sent(), [Fnb58Command::StopRecording]);

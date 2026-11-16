@@ -1,5 +1,4 @@
-//! The IPS3608 in demo mode: the values of the UI mockups
-//! (`docs/research/ui-redesign-mockups.html`).
+//! The IPS3608 in demo mode: the values the supply page was designed with.
 
 use super::model::{FnirsiSnapshot, MemoryPreset, PRESET_COUNT, ProtectionState, RegulationMode};
 use super::supply::supply_data;
@@ -229,7 +228,7 @@ mod tests {
             (demo.port, demo.wide_port),
             ("/dev/cu.usbmodem14201", "/dev/cu.usbmodem1420112345")
         );
-        // The mockup's values: in constant current, the load asks for more than 1.2 A.
+        // The demo's values: in constant current, the load asks for more than 1.2 A.
         let readings = (demo.data.voltage, demo.data.current, demo.data.power);
         let f = f64::from;
         assert_eq!(readings, (f(4.862_f32), f(1.2_f32), f(5.834_f32)));

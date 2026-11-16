@@ -1,8 +1,9 @@
 //! The trend of the meter page: voltage, current and power as three strips over one time axis,
-//! the meter's sample time, ending at the newest reading (deviation 12). The scene is computed
-//! from the instrument's `history` (pure) and painted with egui's painter (deviation 13). The
-//! window and Clear act on its `trend_window_s` and `history` (deviation 22), send nothing and
-//! work while the meter is not connected (deviation 24).
+//! the meter's sample time, ending at the newest reading: sample time has no gaps while the stream
+//! runs, and frames that pause do not bend it. The scene is computed from the instrument's
+//! `history` (pure) and painted with egui's painter, so that it is tested without a window. The
+//! window and Clear act on its `trend_window_s` and `history`, send nothing and so work while the
+//! meter is not connected.
 
 use std::collections::VecDeque;
 
@@ -26,7 +27,7 @@ pub const WINDOWS: [(f64, &str); 4] = [
 ];
 /// Rows of each strip's value grid.
 pub const ROWS: usize = 3;
-/// The voltage axis spans at least this (deviation 11).
+/// The voltage axis spans at least this, so that a steady 5 V does not fill the strip with noise.
 pub const VOLT_MIN_SPAN: f64 = 0.1;
 pub const HINT: &str = "No readings yet";
 
@@ -83,8 +84,8 @@ impl Series {
         }
     }
 
-    /// The axis for the finite values from `low` to `high` (deviation 11): voltage around them,
-    /// at least `VOLT_MIN_SPAN`; current and power from zero to above `high`.
+    /// The axis for the finite values from `low` to `high`: voltage around them, at least
+    /// `VOLT_MIN_SPAN`; current and power from zero to above `high`.
     fn axis(self, low: f64, high: f64) -> Axis {
         match self {
             Self::Voltage => axis::axis_around(low, high, VOLT_MIN_SPAN, ROWS),
@@ -141,7 +142,7 @@ pub fn time_labels(window_s: f64) -> Vec<String> {
 }
 
 /// The readings of the last `window_s` seconds of sample time (newest.t - t <= window_s, with 1e-9),
-/// the newest at each plot's right edge; per strip the axis of deviation 11. Values that are not
+/// the newest at each plot's right edge; per strip the axis of `Series::axis`. Values that are not
 /// finite are left out of the axis and the line.
 pub fn scene(history: &VecDeque<Fnb58Reading>, window_s: f64, plots: [Rect; 3]) -> Scene {
     let newest = history.back().map_or(0.0, |reading| reading.t);

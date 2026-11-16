@@ -92,8 +92,9 @@ pub(crate) fn model(inst: &MeterInstrument) -> HeaderModel {
     }
 }
 
-/// "2E3C:5558, <serial>" with the serial of the first meter the last scan found (deviation 19);
-/// the USB ID alone if the scan found none or the meter reports no serial (the scan gives "").
+/// "2E3C:5558, <serial>" with the serial of the first meter the last scan found, the one the
+/// Device section says is used (with two meters the worker may have opened the other one); the
+/// USB ID alone if the scan found none or the meter reports no serial (the scan gives "").
 fn usb_id_and_serial(inst: &MeterInstrument) -> String {
     let usb_id = format!("{USB_VID:04X}:{USB_PID:04X}");
     match inst.found.first() {

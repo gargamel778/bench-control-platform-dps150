@@ -1,7 +1,9 @@
 //! The trend of a supply page: voltage and current, or power, over the last 1, 5 or 15 minutes.
-//! The scene is computed from the history (pure) and painted with egui's painter (deviation 18).
-//! It ends at the newest sample, not at the clock (deviation 17). Mode and window are session
-//! state of the page and send nothing; they work while the supply is not connected (deviation 34).
+//! The scene is computed from the history (pure) and painted with egui's painter: `egui_plot` has
+//! one transform for both value axes, and a pure scene is tested without a window. It ends at the
+//! newest sample, not at the clock, so that after a disconnect it keeps the last values and the
+//! plot needs no repaint timer. Mode and window are session state of the page and send nothing,
+//! so they work while the supply is not connected.
 
 use std::collections::VecDeque;
 
@@ -90,7 +92,9 @@ impl Series {
     }
 }
 
-/// Two neighbouring samples further apart than this are not joined by a line (deviation 33).
+/// Two neighbouring samples further apart than this are not joined by a line: a sample gets the
+/// time of the frame that reads it, so while no frame runs nothing is recorded, and a line would
+/// cross the hole. 5 s is ten polling periods.
 pub const GAP_SECS: f64 = 5.0;
 
 const HINT: &str = "No trend data yet";
@@ -157,7 +161,8 @@ fn pieces(
 }
 
 /// The newest sample is at the right edge; samples older than the window are left out. The mode
-/// and window controls work whether the supply is connected or not (deviation 34).
+/// and window controls work whether the supply is connected or not: they change only how the last
+/// data is shown.
 pub fn scene(
     history: &VecDeque<SupplySample>,
     mode: TrendMode,
@@ -470,8 +475,8 @@ mod tests {
 
         // Voltage: around the data, at least 0.6 V.
         for (min, max, low, step) in [
-            (12.0, 12.0, 11.7, 0.1),  // the mockup's HM310T axis
-            (4.862, 5.003, 4.6, 0.1), // the mockup's IPS3608 axis
+            (12.0, 12.0, 11.7, 0.1),  // an HM310T held at 12 V
+            (4.862, 5.003, 4.6, 0.1), // an IPS3608 sagging below 5 V
             (0.0, 0.0, 0.0, 0.1),
             (0.0, 30.0, 0.0, 5.0),
             (3.3, 24.0, 0.0, 5.0),
@@ -504,7 +509,7 @@ mod tests {
         ] {
             assert_eq!(label_decimals(step), decimals, "{step}");
         }
-        // The mockup's IPS3608 current axis.
+        // The current axis for at most 1.2 A, an IPS3608 in constant current.
         let axis = axis_from_zero(1.2);
         let labels: Vec<String> = (0..=ROWS)
             .map(|row| {

@@ -30,7 +30,7 @@ use instrument::SupplyInstrument;
 use pending::Pending;
 use values::StepSize;
 
-/// Session state of one supply page. Not saved. Later tasks add fields.
+/// Session state of one supply page. Not saved.
 #[derive(Debug, Default)]
 pub struct SupplyUi {
     /// The value being typed, if any.
@@ -146,13 +146,15 @@ pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ctx: &Con
         });
 }
 
-/// Enter and Esc of the page: apply and discard of the active field (table "The confirm step").
-/// An open list, or the keyboard with anything but a text field of the page's steppers, ends the
-/// active field (deviation 28). The keys do nothing while a list is open, in the frame of a Tab
-/// press and the frame after it (deviation 30), while anything has the keyboard or a text field
-/// of the page is open, in a frame in which a pointer button is pressed (deviation 38: this runs
-/// before the rows see the press, which may end the active field), and for repeats and presses
-/// with a modifier.
+/// Enter and Esc of the page: apply and discard of the active field, the one stepped or opened
+/// last. An open list, or the keyboard with anything but a text field of the page's steppers, ends
+/// the active field, as it would end a keyboard focus: a stepped value must not go out by an Enter
+/// meant for something else. The keys do nothing while a list is open (egui closes it on Esc, and
+/// that Esc must not also discard a value), in the frame of a Tab press and the frame after it
+/// (nothing has the focus yet when the page looks), while anything has the keyboard or a text
+/// field of the page is open, in a frame in which a pointer button is pressed (this runs before
+/// the rows see the press, which may end the active field), and for repeats and presses with a
+/// modifier.
 fn keys(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ctx: &Context) {
     let list_open = ctx.memory(|memory| memory.any_popup_open());
     let focused = ctx.memory(|memory| memory.focused()).is_some();
@@ -288,7 +290,8 @@ pub(crate) fn connect_or_disconnect(inst: &mut SupplyInstrument, shell: &mut She
 }
 
 /// `value` as it may go out: finite, not below zero and at most half a resolution step above the
-/// limit (then the limit); `None` if not (deviation 32). A zero is `+0.0`.
+/// limit (then the limit); `None` if not. Checked again here, where the value is sent, whatever
+/// control produced it. A zero is `+0.0`.
 fn sendable(value: f64, spec: &FieldSpec) -> Option<f64> {
     if !value.is_finite() || value < 0.0 || (value - spec.max) / spec.resolution > 0.5 {
         return None;
@@ -345,7 +348,7 @@ pub(crate) fn step_field(
 
 /// `Edited` becomes `Sent` and its command goes out. Nothing in any other state. A value that is
 /// not finite, below zero or more than half a resolution step above `inst.spec(..).max` is not
-/// sent: the pending value is dropped (deviation 32).
+/// sent: the pending value is dropped (`sendable`).
 pub(crate) fn apply_field(
     inst: &mut SupplyInstrument,
     shell: &mut Shell<'_>,
@@ -942,10 +945,10 @@ mod tests {
         }
     }
 
-    /// The named controls of the page by region, as the fit tests of Tasks 6 to 11 name them: the
-    /// apply and discard buttons of every `Edited` field, a tile and its store button per slot,
-    /// the chips the header model has, the controls of the connection parameters and the buzzer
-    /// where the supply exposes it.
+    /// The named controls of the page by region, as `assert_page_fits` checks them: the apply and
+    /// discard buttons of every `Edited` field, a tile and its store button per slot, the chips
+    /// the header model has, the controls of the connection parameters and the buzzer where the
+    /// supply exposes it.
     fn page_controls(bench: &Bench, id: &str) -> Vec<(&'static str, Vec<String>)> {
         let edited =
             |field: SupplyField| matches!(pending(bench, id, field), Some(Pending::Edited(_)));
@@ -1485,8 +1488,7 @@ mod tests {
     }
 
     /// What a click on `name` sends to the supply with the demo data (output on, buzzer on:
-    /// `switch_on_as_the_table_says`), as "What each control does" says; a store sends
-    /// `SavePreset(n - 1, ..)`, given as its start.
+    /// `switch_on_as_the_table_says`); a store sends `SavePreset(n - 1, ..)`, given as its start.
     fn table_row(name: &str) -> Vec<String> {
         let sent = match name {
             "supply.output" => "SetOutput(false)",

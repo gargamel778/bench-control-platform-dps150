@@ -1,5 +1,5 @@
 //! One setpoint row of a supply page: a label, a stepper, and the apply and discard buttons of a
-//! value that is stepped and not sent (plan, "The confirm step"). Used by the readouts (Set and
+//! value that is stepped and not sent (`pending::Pending::Edited`). Used by the readouts (Set and
 //! Limit) and by Protection.
 
 use eframe::egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
@@ -130,7 +130,8 @@ pub(crate) fn row(
 
     // (1) Whether this field's text field is open.
     let was_open = is_open(inst);
-    // (2) A press outside the row's controls ends the active field (deviation 28).
+    // (2) A press outside the row's controls ends the active field, as a click elsewhere ends a
+    // keyboard focus: an Enter after it must not send the stepped value.
     let width = label_slot
         + LABEL_GAP
         + 2.0 * STEPPER_SIDE
@@ -274,7 +275,7 @@ mod tests {
         matches!(pending(bench, id, field), Some(Pending::Edited(_)))
     }
 
-    /// The centre of the trend region, which is empty in this task.
+    /// The centre of the trend region: its plot, which senses hover only, no click.
     fn background(bench: &Bench) -> eframe::egui::Pos2 {
         bench.rect("supply.region.trend").center()
     }
@@ -561,7 +562,8 @@ mod tests {
         for id in REAL_SUPPLIES {
             let (_, _, command) = up(id);
             // A press outside the row and Enter in one frame, in both orders: the press ends the
-            // active field and Enter applies nothing (deviation 38).
+            // active field and Enter applies nothing, although the keys run before the rows see
+            // the press.
             for enter_first in [false, true] {
                 let what = format!("{id} outside, Enter first: {enter_first}");
                 let (mut bench, pos) = stepped_with_the_pointer_at(id, background);

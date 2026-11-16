@@ -42,7 +42,7 @@ pub enum InspectorTab {
     Device,
 }
 
-/// Session state of the oscilloscope page. Not saved. Later tasks add fields.
+/// Session state of the oscilloscope page. Not saved.
 #[derive(Debug, Default)]
 pub struct ScopeUi {
     pub tab: InspectorTab,
@@ -650,8 +650,8 @@ mod tests {
     fn a_window_far_below_the_minimum_panics_nowhere() {
         use eframe::egui::{PointerButton, vec2};
         for states in [&[][..], &[DemoState::Wide, DemoState::Drawer][..]] {
-            // 308 points: below that the shell's tab bar trips an egui debug
-            // assertion (milestone 1, not this page).
+            // 308 points: below that the shell's tab bar, not this page, trips an
+            // egui debug assertion.
             let mut bench = Bench::scope([308.0, 200.0], states);
             bench.frames(3);
             let plot = bench.rect("scope.region.plot");

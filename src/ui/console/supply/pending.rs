@@ -1,6 +1,6 @@
-//! The confirm step of a supply field (plan, "The confirm step"): a value that
-//! is stepped but not sent, or sent but not reported back yet. Pure; the time
-//! is egui's clock (deviation 21).
+//! The confirm step of a supply field: a value that is stepped but not sent,
+//! or sent but not reported back yet. Pure; the time is egui's clock, which
+//! the test bench sets, so that no test sleeps.
 
 use super::values::{StepSize, same, stepped};
 use crate::kinds::supply::FieldSpec;
@@ -33,10 +33,10 @@ pub fn shown(pending: Option<Pending>, reported: f64) -> (f64, bool) {
     }
 }
 
-/// The state after `steps` steps from the shown value (table "The confirm step", deviation 4):
-/// from a `Sent` value always `Edited`; otherwise nothing if the result is what the supply
-/// reports, else `Edited`. A shown value that is not finite (a pending one, or without one the
-/// reported one) is not stepped: `pending` is returned unchanged.
+/// The state after `steps` steps from the shown value: from a `Sent` value always `Edited`;
+/// otherwise nothing if the result is what the supply reports, since there is nothing to confirm,
+/// else `Edited`. A shown value that is not finite (a pending one, or without one the reported
+/// one) is not stepped: `pending` is returned unchanged.
 pub fn step(
     pending: Option<Pending>,
     reported: f64,

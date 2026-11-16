@@ -1,5 +1,5 @@
-//! The DHO924S in demo mode: the values of the UI mockups
-//! (`docs/research/ui-redesign-mockups.html`). Data only; the app puts it on the page.
+//! The DHO924S in demo mode: the values the scope page was designed with. Data only; the app puts
+//! it on the page.
 
 use std::f64::consts::PI;
 use std::time::SystemTime;
@@ -456,7 +456,7 @@ mod tests {
 
     #[test]
     fn the_demo_is_todays() {
-        // The DHO924S of the mockups: running at 200 us/div, CH1 and CH2 on, triggered on CH1.
+        // The demo's DHO924S: running at 200 us/div, CH1 and CH2 on, triggered on CH1.
         let scope = snapshot();
         let identity = InstrumentIdentity {
             manufacturer: "RIGOL TECHNOLOGIES".to_string(),

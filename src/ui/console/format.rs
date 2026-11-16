@@ -90,7 +90,8 @@ pub fn hms(seconds: f64) -> String {
     )
 }
 
-/// A reading with fixed decimals; "--" if not finite; never "-0.000" (M3-11).
+/// A reading with fixed decimals; "--" if not finite, as a float a device sends may be; never
+/// "-0.000".
 pub fn reading(value: f64, decimals: usize) -> String {
     if !value.is_finite() {
         return "--".to_string();

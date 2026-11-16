@@ -239,8 +239,8 @@ const UNIT_GAP: f32 = 8.0;
 /// Letter spacing of a reading's large digits, times their size.
 const DIGIT_SPACING: f32 = -0.03;
 
-/// The large digits of a reading and their unit ("Sizes"): the size of the digits and the width
-/// of their slot, the size of the unit and the width of its slot.
+/// The large digits of a reading and their unit: the size of the digits and the width of their
+/// slot, the size of the unit and the width of its slot.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DigitSlot {
     pub size: f32,

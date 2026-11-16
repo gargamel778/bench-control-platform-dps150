@@ -462,7 +462,7 @@ mod tests {
             }]
         );
 
-        // Values show at once; they go out after the pause (Task 3).
+        // Values show at once; they go out once stepping pauses for `STEP_SEND_DELAY`.
         bench.click_part("scope.ch2.scale", "minus");
         assert_eq!(
             bench

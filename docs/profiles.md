@@ -380,7 +380,8 @@ register = 0x0003
 label = "Comm address"
 register = 0x9999
 
-# The values of the UI mockups: 12 V at 0.482 A, the load at 0.3 A before 40 % of the trend.
+# The values the supply page was designed with: 12 V at 0.482 A, the load at 0.3 A before 40 % of
+# the trend.
 [demo]
 output = true
 measured = { voltage = 12.0, current = 0.482, power = 5.784 }

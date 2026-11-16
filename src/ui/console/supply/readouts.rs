@@ -102,7 +102,8 @@ pub(crate) fn model(supply: &SupplyInstrument) -> ReadoutsModel {
     let info = supply.info();
     let data = supply.data.clone();
     let live = supply.live();
-    // Lamps and the amber bar only while the output of a live supply is on (deviation 13).
+    // Lamps and the amber bar only while the output of a live supply is on: with the output off
+    // nothing regulates.
     let mode = data
         .as_ref()
         .filter(|data| live && data.output_on)
@@ -204,7 +205,8 @@ pub(crate) fn model(supply: &SupplyInstrument) -> ReadoutsModel {
             Some(false) => "OFF",
             None => "--",
         },
-        // Deviation 14: green only for what a live supply reports.
+        // Green only for what a live supply reports: a last state from before a disconnect is
+        // no output that is on now.
         output_lit: live && on == Some(true),
         caption: match (live, supply.writable(), on) {
             (false, _, _) => "not connected",
@@ -239,9 +241,11 @@ fn scale(info: &SupplyInfo, data: &SupplyData, field: SupplyField) -> String {
     )
 }
 
-/// What a click on the switch at `now` sends (deviation 27): `None` if `last_click`, the previous
-/// click on the switch (sent or not), was less than `arming::CLICK_HOLD` ago (`arming::too_soon`);
-/// otherwise the opposite of what the supply reports.
+/// What a click on the switch at `now` sends: `None` if `last_click`, the previous click on the
+/// switch (sent or not), was less than `arming::CLICK_HOLD` ago (`arming::too_soon`); otherwise
+/// the opposite of what the supply reports. So a double click counts once, whenever the readback
+/// arrives: without the hold, a readback between its clicks would let the second toggle back, and
+/// a double click from off would send a short pulse to the load.
 pub fn output_click(reported_on: bool, last_click: Option<f64>, now: f64) -> Option<bool> {
     if arming::too_soon(last_click, now) {
         None
@@ -283,7 +287,7 @@ fn rows(column: Rect, size: Size) -> Rows {
     }
 }
 
-/// Font size, slot width, unit size and unit slot of the digits ("Sizes").
+/// Font size, slot width, unit size and unit slot of the digits.
 fn slot_of(size: Size, power: bool) -> DigitSlot {
     let slot = |size, width, unit_size, unit_width| DigitSlot {
         size,
@@ -395,8 +399,8 @@ fn digits(ui: &Ui, row: Rect, slot: &DigitSlot, baseline: f32, name: &str, reado
 }
 
 /// The colors of the fill and of the setpoint tick of a headroom bar. A supply that is not live
-/// shows its last values dimmed (spec 8.8): the tick as the digits (`text` to `text3`), the fill
-/// one step below it.
+/// shows its last values dimmed, so that they do not pass for current ones: the tick as the digits
+/// (`text` to `text3`), the fill one step below it.
 pub fn bar_colors(readout: &Readout) -> (Color32, Color32) {
     let p = palette();
     match (readout.dim, readout.amber) {
@@ -875,7 +879,8 @@ mod tests {
             bench.wait(0.15);
             bench.click("supply.output");
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id} at 0.2 s");
-            // 0.4 s after the ignored click, 0.6 s after the first: ignored as well (deviation 27).
+            // 0.4 s after the ignored click, 0.6 s after the first: ignored as well, since an
+            // ignored click counts as the previous one.
             bench.wait(0.35);
             bench.click("supply.output");
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id} at 0.6 s");

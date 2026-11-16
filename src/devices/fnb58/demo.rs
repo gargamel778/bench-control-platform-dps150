@@ -1,5 +1,5 @@
-//! The FNB58 in demo mode: the values of the UI mockups
-//! (`docs/research/ui-redesign-mockups.html`). Data only; the app puts it on the page.
+//! The FNB58 in demo mode: the values the meter page was designed with. Data only; the app puts
+//! it on the page.
 
 use std::path::PathBuf;
 

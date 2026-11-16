@@ -261,8 +261,9 @@ mod tests {
             assert_eq!(data.buzzer.is_some(), INFO.has_buzzer, "{what}");
             assert_eq!(data.limits, INFO.limits, "{what}");
         }
-        // D26: 30 V, 5 A, 150 W, six slots, CV and CC, no totals, no buzzer, no port, the
-        // Device row Load.
+        // The simulated supply: 30 V, 5 A, 150 W, six slots, CV and CC, no totals, no buzzer, no
+        // port, the Device row Load; it runs the paths a contributor copies, without a port to
+        // scan.
         let limits = Limits {
             voltage: 30.0,
             current: 5.0,

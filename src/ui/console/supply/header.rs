@@ -46,7 +46,8 @@ pub struct HeaderModel {
     /// With data of a supply that has trips: "Protection OK" (`Ok`) or the trip labels joined
     /// with " | " (`Bad`).
     pub protection: Option<Chip>,
-    /// The supply's note (deviation 23): the hover text of the protection chips and the OPP label.
+    /// The supply's note: the hover text of the protection chips and the OPP label, so that the
+    /// page looks no more certain than the driver is.
     pub note: Option<&'static str>,
     pub refresh_enabled: bool,
     pub connect_label: &'static str,
@@ -76,7 +77,7 @@ pub(crate) fn model(supply: &SupplyInstrument) -> HeaderModel {
         ConnectionState::Disconnected => (Dot::Off, STATE_DISCONNECTED, String::new()),
         ConnectionState::Error(error) => (Dot::Error, "Error", error.clone()),
     };
-    // The chips only for data of this connection (deviation 31).
+    // The chips only for data of this connection: the previous one's would show as current.
     let live = data.filter(|_| supply.live());
     let mode = live
         .as_ref()
@@ -342,7 +343,8 @@ mod tests {
     fn connected_with_only_the_snapshot_of_the_previous_connection_shows_no_chips() {
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
-            // The worker announces a connection and no snapshot follows (deviation 31).
+            // The worker announces a connection and no snapshot follows yet, as when a frame falls
+            // between the two events.
             bench.deliver_connection(id, ConnectionState::Connected);
             bench.frames(2);
             assert!(bench.inst(id).data.is_some(), "{id}");

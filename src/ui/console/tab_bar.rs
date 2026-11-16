@@ -801,7 +801,7 @@ mod tests {
                 .collect();
             for (index, summary) in summaries.iter().enumerate() {
                 // The HM310T's chip of five trip labels and OFF need about 275 px, more than a tab
-                // has at four tabs already (the plan's "Observations"): its tab is left out here.
+                // has at four tabs already: its tab is left out here.
                 if summary.name == "HM310T" && states.contains(&DemoState::SupplyTrip) {
                     continue;
                 }
