@@ -3,138 +3,33 @@
 
 ### Guides for adding your own instrument
 
-- Each rule is stated once, at its home, and every other place links it or
-  names it in one line with the link: the README sums up each way in a
-  line or two, of the docs `testing.md` alone lists the guards, the two
-  folder `AGENTS.md` files hold one line per local rule, `testing.md` links the
-  hard rules on outputs, hardware tests and test isolation, and the
-  `Device` template points at `AGENTS.md` for the files of every way.
-  `src/devices/AGENTS.md` no longer names the scope or the meter, so the
-  files of the third way in `AGENTS.md` and the recipe's list of the docs
-  that name each kind leave it out, and that list names the sentence on a
-  second scope or meter in the testing guide.
-- `CONTRIBUTING.md`, the `Device` template and the README point at the
-  guides. `CONTRIBUTING.md` leads with adding your own instrument,
-  lists the four checks with `--locked` as the pipeline runs them, keeps
-  the rules on a device's status, its `revision`, its captured bytes, its
-  page and its credits, and links the recipe for the steps and `AGENTS.md`
-  for the files each way touches in place of its own lists; it says that
-  the recipe's third way covers a new kind, which is still more work than
-  a supply and starts in an issue with a maintainer, and that an agent's
-  contribution follows the same rules for devices. The `Device` template
-  asks for the checks with `--locked`, the status `experimental` until
-  review, the device page's eight sections and its credits, unlocking
-  control of an `experimental` supply, memory presets, the buzzer and a
-  protection trip where the supply has them, the files of the device's
-  way as `AGENTS.md` lists them, a supply driver's `revision`, and the
-  name of the test built from captured bytes; its hardware list is a
-  supply's, and a scope or a meter lists its own operations. It says what
-  to write for a device written without the instrument, and it and
-  `CONTRIBUTING.md` point at
-  `docs/profiles.md` for a profile's debug log, which now says that its
-  start also saves your settings when a setting changes. The `Default`
-  template asks for the checks with `--locked` and names
-  `docs/profiles.md` among the docs to keep true. The README leads each
-  way with its step in the recipe, says that a new kind has its guide and
-  still needs a maintainer, dates the Linux run (0.6.0), names the worker
-  handle in `src/core/` and says that the workers run outside demo mode.
-  The README and `CONTRIBUTING.md` give the driver's way to a supply with
-  a protocol or timing of its own, and `CONTRIBUTING.md` gives the third
-  way also to a supply that the supply contract cannot carry. The code
-  style and the reuse catalog link `AGENTS.md` for the files a merge
-  request changes, and the recipe asks for the page design in the
-  instrument's issue.
-- `AGENTS.md` is the short start for agents, at most 150 lines: what the
-  project is, led by adding your own instrument; the commands; a map of
-  one line per folder; the hard rules, one bullet each, the one on colours,
-  fonts, controls and regions linking the UI rules, which now hold the
-  egui widgets that remain and the one colour literal; the files each of
-  the three ways adds or changes, with the recipe's steps linked; the
-  definition of done, which links the testing guide for what each guard
-  checks; what an agent cannot do; and a link to every guide. Links to its
-  section on adding a device follow its new name. `docs/architecture.md`
-  gets a section on the kinds and, under the import table, what each
-  layer knows and never knows; its guards row links the testing guide's
-  list of them. `docs/platforms.md` dates its results (Linux at 0.6.0,
-  macOS at 0.9.0) and links the testing guide for
-  the four checks, and the README says that a start without demo mode
-  loads and saves your settings. New tests keep `AGENTS.md` and the
-  architecture at most 150 lines and each `AGENTS.md` under `src/` at most
-  60, check that `AGENTS.md` links every guide, fail on a CLAUDE.md
-  anywhere in the checkout (`.gitignore` now keeps out the pipeline's
-  `.cargo-home`, which holds the sources of the dependencies), and fail on
-  a `cargo run` without a value for `BCP_DEMO=` or a `cargo test` with
-  `--ignored` or `--include-ignored` in the guides an agent follows.
-- A recipe for adding a device, `docs/contributing/adding-a-device.md`,
-  holds the steps of each way, each with its file, what to copy and reuse
-  and the check that proves it: which way a device takes; its page in
-  `docs/devices/`, written before the code, with the skeleton of its head
-  table and its eight sections; a supply profile from the register table
-  to the checks; a supply driver from a copy of the simulated supply, with
-  its entry in the device list, its port, its `INFO`, its tests over a
-  fake port (the test through the worker keeps its fixed name) and its
-  demo; and an instrument of a new kind, planned with a maintainer, with
-  every place it touches in the code and the docs and a search for the doc
-  lines that name the meter's parts or count the kinds. `src/devices/AGENTS.md`
-  holds the local rules of the device code, each with a link to its home.
-  The profile guide, the simulated supply's page and its module comment
-  link the recipe in place of their own steps, the code style guide and
-  the testing guide say that the test through the worker keeps its fixed
-  name, and the simulated supply's page says that a start without demo
-  mode loads and saves your settings.
-- UI rules, `docs/contributing/ui-rules.md`, say how a page looks and
-  behaves, each rule with the place in the code that holds it: fixed
-  regions and breakpoints in each page's `layout.rs`, one job for each
-  colour, the font families, numbers that do not jump, values in amber
-  until the instrument reports them, named controls of a fixed size, the
-  wheel that changes values only over the scope's plot, text that fits or
-  is cut with the whole text on hover, the click hold and the two-click
-  arming, the fit at every size and scale, and the design of a new kind's
-  page, which goes to a maintainer before its code.
-  `src/ui/console/AGENTS.md` holds the local rules of the page code, each
-  with a link to its home: the instrument next to its page and alone in
-  sending to its worker, what a page folder imports, the test bench.
-- A reuse catalog, `docs/contributing/reuse-catalog.md`, leads from a need
-  to the piece of the tree that serves it, the file that defines it and one
-  place where it is used: the transports and which port a new serial driver
-  builds on, the protocol clients, the fakes, the supply kind, the workers
-  and the shell, the pieces of a page, and what the tree lacks (SCPI over
-  serial, USBTMC, VISA, Bluetooth LE, a line-based text client over
-  serial). A new test checks that each file defines the items its row names
-  and that each example still names one of them. `AGENTS.md` links the
-  catalog in place of its own list.
-- A testing guide, `docs/contributing/testing.md`, says how the app is
-  tested without an instrument: the four checks and how to run one test,
-  the tests a new device runs through without a line of its own, the fakes
-  and what each stands in for, a supply driver's test through the worker,
-  where a test's bytes come from, the test bench, the demo states and
-  captures a new supply needs, the hardware tests, and how a test that runs
-  a worker is kept from failing at random. `CONTRIBUTING.md` asks a test
-  built from captured bytes of every `verified` driver, no longer of every
-  driver of a real instrument; an `experimental` driver written without the
-  instrument tests the bytes of its protocol document and says so in its
-  tests' names.
-- A code style guide, `docs/contributing/code-style.md`, holds what
-  `cargo fmt` and clippy do not check, each rule with its example in the
-  code: the files of a device's folder and what goes in each, names (ids,
-  no device prefix inside a device's folders, units, tests as sentences that
-  say where their bytes come from), error texts and log lines, comments, the
-  text rules, and the form of a commit and a merge request.
-- New tests check the docs and the device list: every link of the guides,
-  the manual, the device pages and the templates leads to a file of the
-  repository, and an anchor to a heading as GitLab names it; every path they
-  name in backticks exists, in the same case; the page of each device that is
-  not simulated has the sections Status, What was tested, Transport
-  parameters, Protocol, Quirks and timing, Limits, Not supported or not
-  confirmed and Sources and licenses, in this order; and `DRIVERS` in
-  `src/devices/mod.rs` has one line per driver folder, in the order of the
-  ids, and a new driver's folder is its id with `_` for `-`.
-- Comments in the code and in the HM310T profile say their reasons in words
-  instead of citing the numbers of planning documents that are not part of
-  the repository, and point at no design file a clone does not have. A new
-  test fails on any line of the code, `build.rs`, the profiles, the guides or
-  this changelog that cites such a number again. What the app shows and sends
-  stays the same.
+- A recipe, `docs/contributing/adding-a-device.md`, takes each way (a
+  profile, a driver, an instrument of its own) from the device's page to
+  the checks, and settles what the sources leave open.
+- `docs/contributing/code-style.md` holds what neither `cargo fmt` nor
+  clippy checks.
+- `docs/contributing/testing.md` says how the app is tested without an
+  instrument.
+- `docs/contributing/reuse-catalog.md` lists what to reuse, and what the
+  tree lacks.
+- `docs/contributing/ui-rules.md` says how a page looks and behaves.
+- `src/devices/AGENTS.md` and `src/ui/console/AGENTS.md` hold the local
+  rules of the device and page code.
+- `AGENTS.md` is the agents' short start, with the files each way touches;
+  `docs/architecture.md` explains the kinds.
+- New tests check the docs' links and paths, each real device page's eight
+  sections, the drivers' order and folder names, the reuse catalog and the
+  agent guides' length and links; they refuse a normal start or a hardware
+  test in the agent guides, an internal plan number and a CLAUDE.md.
+- `CONTRIBUTING.md` asks a test from captured bytes of a `verified` driver
+  only; an `experimental` driver written without the instrument tests its
+  protocol document's bytes. It and the merge request templates write the
+  checks with `--locked`, as the pipeline runs them; it and the `Device`
+  template ask for a device page's eight sections. The `AGENTS.md` section
+  on adding a supply is now "You want to add a device". `docs/profiles.md`
+  says the debug log's start loads and saves your settings. `.gitignore`
+  keeps out the pipeline's cargo home; `docs/platforms.md` dates its
+  results.
 
 ### Version 0.9.0
 
