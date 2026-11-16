@@ -6,9 +6,10 @@ use eframe::egui::{
     RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
 
+use super::instrument::{ScopeInstrument, ScreenshotStatus, WaveformCursorTarget};
 use super::texts::measurement;
 use super::{InspectorTab, connection_fields, slot};
-use crate::app::{BenchControlApp, ScreenshotStatus, WaveformCursorTarget};
+use crate::app::instrument::{Instrument, Shell};
 use crate::core::types::ConnectionState;
 use crate::devices::rigol::model::{
     AcquireType, Field, MeasurementKind, MeasurementSlotConfig, MemoryDepth, format_sample_rate,
@@ -88,14 +89,14 @@ pub struct MeasurementRow {
 }
 
 /// One row per configured slot (four), also without a snapshot.
-pub fn measurement_rows(app: &BenchControlApp) -> Vec<MeasurementRow> {
-    let results = app
-        .rigol_snapshot
+pub(crate) fn measurement_rows(inst: &ScopeInstrument) -> Vec<MeasurementRow> {
+    let results = inst
+        .snapshot
         .as_ref()
-        .filter(|_| app.rigol_connection.is_connected())
+        .filter(|_| inst.connection.is_connected())
         .map_or(&[][..], |snapshot| snapshot.measurements.as_slice());
-    app.settings
-        .rigol_measurement_slots
+    inst.settings
+        .measurement_slots
         .iter()
         .enumerate()
         .map(|(index, slot)| {
@@ -141,22 +142,22 @@ pub struct CursorModel {
     pub dv: String,
 }
 
-pub fn cursors(app: &BenchControlApp) -> CursorModel {
-    let [t1, t2] = app.rigol_waveform_time_cursors;
-    let [v1, v2] = app.rigol_waveform_voltage_cursors;
+pub(crate) fn cursors(inst: &ScopeInstrument) -> CursorModel {
+    let [t1, t2] = inst.waveform_time_cursors;
+    let [v1, v2] = inst.waveform_voltage_cursors;
     let dt = t1.zip(t2).map(|(a, b)| (b - a).abs());
     let dv = v1.zip(v2).map(|(a, b)| (b - a).abs());
     let text = |value: Option<f64>, unit: &str| value.map_or("--".to_string(), |v| si(v, unit));
     CursorModel {
-        enabled: app.primary_rigol_waveform().is_some(),
+        enabled: inst.primary_waveform().is_some(),
         values: [
             t1.map(|t| si(t, "s")),
             t2.map(|t| si(t, "s")),
             v1.map(|v| si(v, "V")),
             v2.map(|v| si(v, "V")),
         ],
-        armed: app
-            .rigol_waveform_cursor_target
+        armed: inst
+            .waveform_cursor_target
             .and_then(|target| CURSORS.iter().position(|(each, ..)| *each == target)),
         dt: text(dt, "s"),
         inverse_dt: text(dt.filter(|dt| *dt > 0.0).map(|dt| 1.0 / dt), "Hz"),
@@ -182,11 +183,11 @@ pub struct AcquireModel {
     pub averages_hover: Option<String>,
 }
 
-pub fn acquire(app: &BenchControlApp) -> AcquireModel {
-    let snapshot = app
-        .rigol_snapshot
+pub(crate) fn acquire(inst: &ScopeInstrument) -> AcquireModel {
+    let snapshot = inst
+        .snapshot
         .as_ref()
-        .filter(|_| app.rigol_connection.is_connected());
+        .filter(|_| inst.connection.is_connected());
     let reported = snapshot.and_then(|snapshot| snapshot.acquire_type.value.as_ref());
     let kind = reported.and_then(|reported| ACQUIRE_TYPES.iter().position(|each| each == reported));
     let kind_hover = match (reported, kind) {
@@ -225,11 +226,11 @@ pub struct DeviceModel {
 }
 
 /// The identity the scope reported; "--" without one.
-pub fn device(app: &BenchControlApp) -> DeviceModel {
-    let identity = app
-        .rigol_snapshot
+pub(crate) fn device(inst: &ScopeInstrument) -> DeviceModel {
+    let identity = inst
+        .snapshot
         .as_ref()
-        .filter(|_| app.rigol_connection.is_connected())
+        .filter(|_| inst.connection.is_connected())
         .and_then(|snapshot| snapshot.identity.as_ref());
     let text = |value: Option<String>| value.unwrap_or_else(|| "--".to_string());
     DeviceModel {
@@ -246,9 +247,9 @@ fn read_error<T>(field: &Field<T>) -> Option<String> {
 
 /// The sections from the top, each with a 1 px line under it; the tab group
 /// takes what they leave.
-pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
+pub(crate) fn show(inst: &mut ScopeInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
     let area = ui.max_rect();
-    let acquire = acquire(app);
+    let acquire = acquire(inst);
     let acquire_height = HEADER
         + 2.0 * FORM_ROW
         + if acquire.averages.is_some() {
@@ -267,13 +268,14 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
         rect.shrink2(vec2(PADDING, 0.0))
     };
     let inner = section(ui, MEASUREMENTS_HEIGHT);
-    measurements(app, ui, inner);
+    measurements(inst, shell, ui, inner);
     let inner = section(ui, CURSORS_HEIGHT);
-    cursor_section(app, ui, inner);
+    cursor_section(inst, ui, inner);
     let inner = section(ui, acquire_height);
-    acquire_section(app, ui, inner, &acquire);
+    acquire_section(inst, ui, inner, &acquire);
     tab_group(
-        app,
+        inst,
+        shell,
         ui,
         Rect::from_min_max(pos2(area.left(), top), area.max),
     );
@@ -281,7 +283,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
 
 /// The tab row at the top of `area`, the body of the selected tab below it.
 /// The body scrolls when it is higher than what is left.
-fn tab_group(app: &mut BenchControlApp, ui: &mut Ui, area: Rect) {
+fn tab_group(inst: &mut ScopeInstrument, shell: &mut Shell<'_>, ui: &mut Ui, area: Rect) {
     let row = Rect::from_min_size(area.min, vec2(area.width(), TABS_HEIGHT));
     let stroke = Stroke::new(1.0, palette().line);
     ui.painter()
@@ -290,10 +292,10 @@ fn tab_group(app: &mut BenchControlApp, ui: &mut Ui, area: Rect) {
         let labels = TABS.map(|(_, label)| label);
         let selected = TABS
             .iter()
-            .position(|(tab, _)| *tab == app.console.scope.tab)
+            .position(|(tab, _)| *tab == inst.ui.tab)
             .unwrap_or(0);
         if let Some(index) = controls::tabs(ui, "scope.tabs", &labels, selected) {
-            app.console.scope.tab = TABS[index].0;
+            inst.ui.tab = TABS[index].0;
         }
     });
 
@@ -317,22 +319,22 @@ fn tab_group(app: &mut BenchControlApp, ui: &mut Ui, area: Rect) {
                 .inner_margin(Margin::same(PADDING as i8))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(GAP, TAB_GAP);
-                    match app.console.scope.tab {
-                        InspectorTab::Screen => screen_tab(app, ui),
-                        InspectorTab::Export => export_tab(app, ui),
-                        InspectorTab::Device => device_tab(app, ui),
+                    match inst.ui.tab {
+                        InspectorTab::Screen => screen_tab(inst, shell, ui),
+                        InspectorTab::Export => export_tab(inst, shell, ui),
+                        InspectorTab::Device => device_tab(inst, shell, ui),
                     }
                 });
         });
 }
 
-fn screen_tab(app: &mut BenchControlApp, ui: &mut Ui) {
+fn screen_tab(inst: &mut ScopeInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
     let p = palette();
-    let connected = app.rigol_connection.is_connected();
+    let connected = inst.connection.is_connected();
     let width = ui.available_width();
     let radius = CornerRadius::same(6);
     let stroke = Stroke::new(1.0, p.line);
-    if let Some(texture) = &app.screenshot_texture {
+    if let Some(texture) = &inst.screenshot_texture {
         let size = texture.size_vec2();
         let height = width * size.y / size.x.max(1.0);
         let response = ui.add(
@@ -362,37 +364,37 @@ fn screen_tab(app: &mut BenchControlApp, ui: &mut Ui) {
 
     let off = (!connected).then_some(NOT_CONNECTED);
     ui.horizontal(|ui| {
-        let can_capture = connected && app.screenshot_status != ScreenshotStatus::Fetching;
+        let can_capture = connected && inst.screenshot_status != ScreenshotStatus::Fetching;
         let clicked = ui
             .add_enabled_ui(can_capture, |ui| {
                 controls::small_button(ui, "scope.screen.capture", "Capture", 62.0).clicked()
             })
             .inner;
         if clicked {
-            app.fetch_screenshot();
+            inst.fetch_screenshot();
         }
         tip(ui, &[controls::id("scope.screen.capture")], off);
         let clicked = ui
-            .add_enabled_ui(app.screenshot_png_cache.is_some(), |ui| {
+            .add_enabled_ui(inst.screenshot_png_cache.is_some(), |ui| {
                 controls::small_button(ui, "scope.screen.save", "Save PNG", 72.0).clicked()
             })
             .inner;
         if clicked {
-            app.save_screenshot_to_file();
+            inst.save_screenshot_to_file(shell);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let auto = app.screenshot_auto_refresh;
+            let auto = inst.screenshot_auto_refresh;
             if controls::checkbox(ui, "scope.screen.auto", "Auto-refresh", auto).clicked() {
-                app.screenshot_auto_refresh = !auto;
+                inst.screenshot_auto_refresh = !auto;
             }
         });
     });
 
-    let (text, color) = match app.screenshot_status {
+    let (text, color) = match inst.screenshot_status {
         ScreenshotStatus::Idle => ("No preview yet".to_string(), p.text3),
         ScreenshotStatus::Fetching => ("Fetching screenshot...".to_string(), p.warn),
         ScreenshotStatus::Ready => {
-            let text = app
+            let text = inst
                 .screenshot_last_fetch
                 .map_or("Ready".to_string(), |last| {
                     format!("Updated {} s ago", last.elapsed().as_secs())
@@ -400,7 +402,7 @@ fn screen_tab(app: &mut BenchControlApp, ui: &mut Ui) {
             (text, p.ok)
         }
         ScreenshotStatus::Error => {
-            let error = app.screenshot_error.as_deref().unwrap_or("Unknown error");
+            let error = inst.screenshot_error.as_deref().unwrap_or("Unknown error");
             (error.to_string(), p.bad)
         }
     };
@@ -408,9 +410,9 @@ fn screen_tab(app: &mut BenchControlApp, ui: &mut Ui) {
     ui.add(Label::new(text).truncate());
 }
 
-fn export_tab(app: &mut BenchControlApp, ui: &mut Ui) {
+fn export_tab(inst: &mut ScopeInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
     let p = palette();
-    let connected = app.rigol_connection.is_connected();
+    let connected = inst.connection.is_connected();
     let off = (!connected).then_some(NOT_CONNECTED);
     let name = "scope.export.screenshot";
     let clicked = ui
@@ -419,18 +421,18 @@ fn export_tab(app: &mut BenchControlApp, ui: &mut Ui) {
         })
         .inner;
     if clicked {
-        app.save_rigol_screenshot();
+        inst.save_screenshot(shell);
     }
     tip(ui, &[controls::id(name)], off);
     let name = "scope.export.csv";
-    let text = format!("Export CH{} as CSV", app.rigol_waveform_channel);
+    let text = format!("Export CH{} as CSV", inst.waveform_channel);
     let clicked = ui
         .add_enabled_ui(connected, |ui| {
             controls::button(ui, name, &text, 200.0, Look::Plain).clicked()
         })
         .inner;
     if clicked {
-        app.export_rigol_waveform();
+        inst.export_waveform(shell);
     }
     tip(ui, &[controls::id(name)], off);
     let note = "Waveform export stops acquisition, reads memory, writes CSV, then resumes.";
@@ -440,9 +442,9 @@ fn export_tab(app: &mut BenchControlApp, ui: &mut Ui) {
     ui.add(Label::new(note).wrap());
 }
 
-fn device_tab(app: &mut BenchControlApp, ui: &mut Ui) {
+fn device_tab(inst: &mut ScopeInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
     let p = palette();
-    let model = device(app);
+    let model = device(inst);
     ui.scope(|ui| {
         ui.style_mut().interaction.selectable_labels = true;
         for (label, value) in [
@@ -467,11 +469,11 @@ fn device_tab(app: &mut BenchControlApp, ui: &mut Ui) {
         }
     });
 
-    connection_fields(app, ui, "scope.device");
+    connection_fields(inst, shell, ui, "scope.device");
 
-    let connected = app.rigol_connection.is_connected();
+    let connected = inst.connection.is_connected();
     let idle = matches!(
-        app.rigol_connection,
+        inst.connection,
         ConnectionState::Disconnected | ConnectionState::Error(_)
     );
     let off = (!connected).then_some(NOT_CONNECTED);
@@ -481,7 +483,7 @@ fn device_tab(app: &mut BenchControlApp, ui: &mut Ui) {
             &'static str,
             f32,
             bool,
-            fn(&mut BenchControlApp),
+            fn(&mut ScopeInstrument, &mut Shell<'_>),
         );
         let buttons: [DeviceButton; 3] = [
             (
@@ -489,21 +491,21 @@ fn device_tab(app: &mut BenchControlApp, ui: &mut Ui) {
                 "Connect",
                 80.0,
                 idle,
-                BenchControlApp::connect_rigol,
+                |inst, shell| inst.connect(shell),
             ),
             (
                 "scope.device.disconnect",
                 "Disconnect",
                 96.0,
                 connected,
-                BenchControlApp::disconnect_rigol,
+                |inst, _| inst.disconnect(),
             ),
             (
                 "scope.device.refresh",
                 "Refresh status",
                 116.0,
                 connected,
-                BenchControlApp::refresh_rigol,
+                |inst, _| inst.refresh(),
             ),
         ];
         for (name, text, width, enabled, action) in buttons {
@@ -517,7 +519,7 @@ fn device_tab(app: &mut BenchControlApp, ui: &mut Ui) {
                 })
                 .inner;
             if clicked {
-                action(app);
+                action(inst, shell);
             }
             if name != "scope.device.connect" {
                 tip(ui, &[controls::id(name)], off);
@@ -538,7 +540,7 @@ fn centred(row: Rect, x: f32, width: f32, height: f32) -> Rect {
     Rect::from_min_size(pos2(x, row.center().y - height / 2.0), vec2(width, height))
 }
 
-fn measurements(app: &mut BenchControlApp, ui: &mut Ui, inner: Rect) {
+fn measurements(inst: &mut ScopeInstrument, shell: &mut Shell<'_>, ui: &mut Ui, inner: Rect) {
     let p = palette();
     header(ui, inner, "measurements", "Measurements");
     let kinds: Vec<String> = MeasurementKind::ALL
@@ -546,7 +548,7 @@ fn measurements(app: &mut BenchControlApp, ui: &mut Ui, inner: Rect) {
         .map(|kind| kind.label().to_string())
         .collect();
     let channels: Vec<String> = (1..=4).map(|channel| format!("CH{channel}")).collect();
-    for (index, row) in measurement_rows(app).into_iter().enumerate() {
+    for (index, row) in measurement_rows(inst).into_iter().enumerate() {
         let name = |part: &str| format!("scope.meas{}.{part}", index + 1);
         let rect = Rect::from_min_size(
             pos2(
@@ -569,7 +571,8 @@ fn measurements(app: &mut BenchControlApp, ui: &mut Ui, inner: Rect) {
             let selected = Some(usize::from(row.channel) - 1);
             if let Some(picked) = controls::menu(ui, &name, &anchor, &channels, selected) {
                 let channel = picked as u8 + 1;
-                app.update_rigol_measurement_slot(
+                inst.update_measurement_slot(
+                    shell,
                     index,
                     MeasurementSlotConfig {
                         channel,
@@ -588,7 +591,8 @@ fn measurements(app: &mut BenchControlApp, ui: &mut Ui, inner: Rect) {
             if let Some(picked) = controls::dropdown(ui, &name, text, KIND_WIDTH, &kinds, selected)
             {
                 let kind = MeasurementKind::ALL[picked];
-                app.update_rigol_measurement_slot(
+                inst.update_measurement_slot(
+                    shell,
                     index,
                     MeasurementSlotConfig {
                         channel: row.channel,
@@ -614,15 +618,15 @@ fn measurements(app: &mut BenchControlApp, ui: &mut Ui, inner: Rect) {
     }
 }
 
-fn cursor_section(app: &mut BenchControlApp, ui: &mut Ui, inner: Rect) {
+fn cursor_section(inst: &mut ScopeInstrument, ui: &mut Ui, inner: Rect) {
     let p = palette();
-    let model = cursors(app);
+    let model = cursors(inst);
     let off = (!model.enabled).then_some("No waveform to place cursors on");
     let head = header(ui, inner, "cursors", "Cursors");
     let reset = centred(head, head.right() - 48.0, 48.0, 22.0);
     slot(ui, reset, "reset", model.enabled, |ui| {
         if controls::small_button(ui, "scope.cursor.reset", "Reset", 48.0).clicked() {
-            app.reset_rigol_waveform_cursors();
+            inst.reset_waveform_cursors();
         }
         let hint = "Put the cursors back to their default places";
         tip(
@@ -647,7 +651,7 @@ fn cursor_section(app: &mut BenchControlApp, ui: &mut Ui, inner: Rect) {
         let armed = model.armed == Some(index);
         slot(ui, rect, name, model.enabled, |ui| {
             if cursor_button(ui, name, label, value, armed).clicked() {
-                app.set_rigol_waveform_cursor_target(Some(target));
+                inst.set_waveform_cursor_target(Some(target));
             }
             let hint = "Arm, then click or drag in the plot to place this cursor (Esc disarms)";
             tip(ui, &[controls::id(name)], off.or(Some(hint)));
@@ -723,9 +727,9 @@ fn cursor_button(
     response
 }
 
-fn acquire_section(app: &mut BenchControlApp, ui: &mut Ui, inner: Rect, model: &AcquireModel) {
+fn acquire_section(inst: &mut ScopeInstrument, ui: &mut Ui, inner: Rect, model: &AcquireModel) {
     let p = palette();
-    let connected = app.rigol_connection.is_connected();
+    let connected = inst.connection.is_connected();
     let off = (!connected).then_some(NOT_CONNECTED);
     let head = header(ui, inner, "acquire", "Acquire");
     let rate = controls::fitted(
@@ -760,7 +764,7 @@ fn acquire_section(app: &mut BenchControlApp, ui: &mut Ui, inner: Rect, model: &
     slot(ui, kind, "type", connected, |ui| {
         let name = "scope.acquire.type";
         if let Some(index) = controls::segmented(ui, name, &segments, model.kind, true) {
-            app.set_rigol_acquire_type(ACQUIRE_TYPES[index].clone());
+            inst.set_acquire_type(ACQUIRE_TYPES[index].clone());
         }
         tip(
             ui,
@@ -779,7 +783,7 @@ fn acquire_section(app: &mut BenchControlApp, ui: &mut Ui, inner: Rect, model: &
             .map_or("--".to_string(), |index| rows[index].clone());
         if let Some(index) = controls::dropdown(ui, name, &text, FORM_DROPDOWN, &rows, model.depth)
         {
-            app.set_rigol_memory_depth(DEPTHS[index]);
+            inst.set_memory_depth(DEPTHS[index]);
         }
         tip(
             ui,
@@ -798,7 +802,7 @@ fn acquire_section(app: &mut BenchControlApp, ui: &mut Ui, inner: Rect, model: &
             if let Some(index) =
                 controls::dropdown(ui, name, averages, FORM_DROPDOWN, &rows, selected)
             {
-                app.set_rigol_averages(2 << index);
+                inst.set_averages(2 << index);
             }
             tip(
                 ui,
@@ -823,13 +827,13 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::{BenchControlApp, ScreenshotStatus, WaveformCursorTarget};
     use crate::core::types::ConnectionState;
     use crate::devices::rigol::model::{
         AcquireType, Field, MeasurementKind, MeasurementResult, MemoryDepth,
     };
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::ui::console::scope::InspectorTab;
+    use crate::ui::console::scope::instrument::{ScreenshotStatus, WaveformCursorTarget};
     use crate::ui::console::testing::{Bench, Driver, SCALES, assert_laid_out};
 
     const SIZES: [[f32; 2]; 4] = [
@@ -856,14 +860,15 @@ mod tests {
         "scope.acquire.depth",
     ];
 
-    fn demo(states: &[DemoState]) -> BenchControlApp {
-        Bench::scope([1440.0, 900.0], states).app
+    fn demo(states: &[DemoState]) -> Bench {
+        Bench::scope([1440.0, 900.0], states)
     }
 
     #[test]
     fn measurements_show_four_slots_with_four_digits() {
-        let mut app = demo(&[]);
-        let rows = measurement_rows(&app);
+        let mut bench = demo(&[]);
+        let inst = bench.scope_inst_mut();
+        let rows = measurement_rows(inst);
         let shown: Vec<(u8, &str, &str)> = rows
             .iter()
             .map(|row| (row.channel, row.kind.label(), row.value.as_str()))
@@ -880,33 +885,34 @@ mod tests {
         assert_eq!(rows[0].hover.as_deref(), Some("Frequency on CH1"));
 
         // A failed read shows dashes and says why; so does the scope's "no value" marker.
-        let snapshot = app.rigol_snapshot.as_mut().unwrap();
+        let snapshot = inst.snapshot.as_mut().unwrap();
         snapshot.measurements[1].result = Field::err("timeout");
         snapshot.measurements[0].result = Field::ok(MeasurementResult {
             kind: MeasurementKind::Frequency,
             channel: 1,
             value: 9.9e37,
         });
-        let rows = measurement_rows(&app);
+        let rows = measurement_rows(inst);
         assert_eq!(
             (rows[1].value.as_str(), rows[1].hover.as_deref()),
             ("--", Some("timeout"))
         );
         assert_eq!(rows[0].value, "--");
         // Without a snapshot the four slots are still there.
-        app.rigol_snapshot = None;
-        let rows = measurement_rows(&app);
+        inst.snapshot = None;
+        let rows = measurement_rows(inst);
         assert_eq!(rows.len(), 4);
         assert!(rows.iter().all(|row| row.value == "--"));
     }
 
     #[test]
     fn a_result_of_another_slot_setting_shows_dashes() {
-        let mut app = demo(&[]);
+        let mut bench = demo(&[]);
+        let inst = bench.scope_inst_mut();
         // Slot 2 measured Vpp on CH1; it now asks for Vmax on CH1, slot 3 for VRMS on CH2.
-        app.settings.rigol_measurement_slots[1].kind = MeasurementKind::Vmax;
-        app.settings.rigol_measurement_slots[2].channel = 2;
-        let rows = measurement_rows(&app);
+        inst.settings.measurement_slots[1].kind = MeasurementKind::Vmax;
+        inst.settings.measurement_slots[2].channel = 2;
+        let rows = measurement_rows(inst);
         assert_eq!(
             (rows[1].value.as_str(), rows[1].hover.as_deref()),
             ("--", Some("Vpp on CH1"))
@@ -924,7 +930,8 @@ mod tests {
 
     #[test]
     fn cursor_values_and_differences() {
-        let model = cursors(&demo(&[])); // T1 at -500 us, T2 at 500 us, no voltage cursors
+        // T1 at -500 us, T2 at 500 us, no voltage cursors.
+        let model = cursors(demo(&[]).scope_inst());
         assert!(model.enabled);
         assert_eq!(
             model.values,
@@ -945,16 +952,16 @@ mod tests {
         );
         assert_eq!(model.armed, None);
 
-        let armed = cursors(&demo(&[DemoState::Armed]));
+        let armed = cursors(demo(&[DemoState::Armed]).scope_inst());
         assert_eq!(armed.armed, Some(1));
         assert!(armed.values.iter().all(Option::is_some));
         assert_eq!(armed.dv, "1.017 V"); // 30 % of CH1's 3.39 V span
-        assert!(!cursors(&demo(&[DemoState::NoWaveform])).enabled);
+        assert!(!cursors(demo(&[DemoState::NoWaveform]).scope_inst()).enabled);
     }
 
     #[test]
     fn acquire_shows_rate_type_depth_and_averages() {
-        let model = acquire(&demo(&[]));
+        let model = acquire(demo(&[]).scope_inst());
         assert_eq!(
             (
                 model.rate.as_str(),
@@ -964,7 +971,7 @@ mod tests {
             ),
             ("5 MSa/s", Some(0), Some(2), None)
         );
-        let wide = acquire(&demo(&[DemoState::Wide]));
+        let wide = acquire(demo(&[DemoState::Wide]).scope_inst());
         assert_eq!(
             (
                 wide.rate.as_str(),
@@ -976,14 +983,18 @@ mod tests {
         );
 
         // A type that is none of the four selects no segment and is named on hover.
-        let mut app = demo(&[]);
-        app.rigol_snapshot.as_mut().unwrap().acquire_type = Field::ok(AcquireType::HighResolution);
-        let model = acquire(&app);
+        let mut bench = demo(&[]);
+        let inst = bench.scope_inst_mut();
+        inst.snapshot.as_mut().unwrap().acquire_type = Field::ok(AcquireType::HighResolution);
+        let model = acquire(inst);
         assert_eq!(
             (model.kind, model.kind_hover.as_deref()),
             (None, Some("The scope reports: High Resolution"))
         );
-        assert_eq!(acquire(&demo(&[DemoState::ScopeOff])).rate, "--");
+        assert_eq!(
+            acquire(demo(&[DemoState::ScopeOff]).scope_inst()).rate,
+            "--"
+        );
     }
 
     #[test]
@@ -1013,11 +1024,12 @@ mod tests {
 
     #[test]
     fn failed_reads_of_the_acquire_settings_show_on_hover() {
-        let mut app = demo(&[DemoState::Wide]); // averaging
-        let snapshot = app.rigol_snapshot.as_mut().unwrap();
+        let mut bench = demo(&[DemoState::Wide]); // averaging
+        let inst = bench.scope_inst_mut();
+        let snapshot = inst.snapshot.as_mut().unwrap();
         snapshot.memory_depth = Field::err("depth timeout");
         snapshot.averages = Field::err("averages timeout");
-        let model = acquire(&app);
+        let model = acquire(inst);
         assert_eq!(
             (model.depth, model.depth_hover.as_deref()),
             (None, Some("depth timeout"))
@@ -1027,7 +1039,7 @@ mod tests {
             (Some("--"), Some("averages timeout"))
         );
         // A value that was read has no hover text.
-        let model = acquire(&demo(&[DemoState::Wide]));
+        let model = acquire(demo(&[DemoState::Wide]).scope_inst());
         assert_eq!((model.depth_hover, model.averages_hover), (None, None));
     }
 
@@ -1035,10 +1047,10 @@ mod tests {
     fn a_disconnected_scope_shows_no_measurement_and_takes_no_acquire_setting() {
         let mut bench = Bench::scope([1440.0, 900.0], &[DemoState::Wide]);
         // The last snapshot is still there.
-        bench.app.rigol_connection = ConnectionState::Disconnected;
+        bench.scope_inst_mut().connection = ConnectionState::Disconnected;
         bench.frame();
-        assert!(bench.app.rigol_snapshot.is_some());
-        let rows = measurement_rows(&bench.app);
+        assert!(bench.scope_inst().snapshot.is_some());
+        let rows = measurement_rows(bench.scope_inst());
         assert_eq!(rows.len(), 4);
         assert!(rows.iter().all(|row| row.value == "--"), "{rows:?}");
 
@@ -1057,7 +1069,7 @@ mod tests {
         // A slot's channel and kind are stored in the settings and sent to the worker.
         bench.pick("scope.meas2.channel", 2);
         bench.pick("scope.meas2.kind", 1);
-        let slots = bench.app.settings.rigol_measurement_slots.clone();
+        let slots = bench.scope_inst().settings.measurement_slots.clone();
         assert_eq!(
             (slots[1].channel, slots[1].kind),
             (3, MeasurementKind::Period)
@@ -1070,21 +1082,21 @@ mod tests {
         // A cursor button arms its cursor; a second click disarms it.
         bench.click("scope.cursor.t1");
         assert_eq!(
-            bench.app.rigol_waveform_cursor_target,
+            bench.scope_inst().waveform_cursor_target,
             Some(WaveformCursorTarget::TimeA)
         );
         bench.click("scope.cursor.v2");
         assert_eq!(
-            bench.app.rigol_waveform_cursor_target,
+            bench.scope_inst().waveform_cursor_target,
             Some(WaveformCursorTarget::VoltageB)
         );
         bench.click("scope.cursor.v2");
-        assert_eq!(bench.app.rigol_waveform_cursor_target, None);
+        assert_eq!(bench.scope_inst().waveform_cursor_target, None);
         bench.click("scope.cursor.reset");
         assert!(
             bench
-                .app
-                .rigol_waveform_voltage_cursors
+                .scope_inst()
+                .waveform_voltage_cursors
                 .iter()
                 .all(Option::is_some)
         );
@@ -1104,7 +1116,7 @@ mod tests {
         let mut empty = Bench::scope([1440.0, 900.0], &[DemoState::NoWaveform]);
         empty.click("scope.cursor.t1");
         empty.click("scope.cursor.reset");
-        assert_eq!(empty.app.rigol_waveform_cursor_target, None);
+        assert_eq!(empty.scope_inst().waveform_cursor_target, None);
 
         // In the smallest window the list of averages opens upwards and stays inside it.
         let mut small = Bench::scope([1200.0, 740.0], &[DemoState::Wide]);
@@ -1118,7 +1130,7 @@ mod tests {
 
     #[test]
     fn the_device_tab_shows_identity_or_dashes() {
-        let shown = device(&demo(&[]));
+        let shown = device(demo(&[]).scope_inst());
         assert_eq!(
             (
                 shown.model.as_str(),
@@ -1127,7 +1139,7 @@ mod tests {
             ),
             ("RIGOL TECHNOLOGIES DHO924S", "DHO9S254400123", "00.01.04")
         );
-        let off = device(&demo(&[DemoState::ScopeOff]));
+        let off = device(demo(&[DemoState::ScopeOff]).scope_inst());
         assert_eq!(
             (
                 off.model.as_str(),
@@ -1138,9 +1150,10 @@ mod tests {
         );
         // A connection error keeps the last snapshot; the identity is not shown.
         let mut failed = demo(&[]);
-        failed.rigol_connection = ConnectionState::Error("timeout".to_string());
-        assert!(failed.rigol_snapshot.is_some());
-        let failed = device(&failed);
+        let inst = failed.scope_inst_mut();
+        inst.connection = ConnectionState::Error("timeout".to_string());
+        assert!(inst.snapshot.is_some());
+        let failed = device(inst);
         assert_eq!(
             (
                 failed.model.as_str(),
@@ -1159,13 +1172,16 @@ mod tests {
         bench.click("scope.screen.save"); // nothing captured yet: disabled
         bench.click("scope.screen.capture");
         assert_eq!(bench.sent(), vec![RigolCommand::FetchScreenshot]);
-        assert_eq!(bench.app.screenshot_status, ScreenshotStatus::Fetching);
+        assert_eq!(
+            bench.scope_inst().screenshot_status,
+            ScreenshotStatus::Fetching
+        );
         bench.click("scope.screen.auto");
-        assert!(bench.app.screenshot_auto_refresh);
+        assert!(bench.scope_inst().screenshot_auto_refresh);
 
         bench.click_item("scope.tabs", 1);
         bench.frame();
-        assert_eq!(bench.app.console.scope.tab, InspectorTab::Export);
+        assert_eq!(bench.scope_inst().ui.tab, InspectorTab::Export);
         assert!(bench.shown("scope.export.csv") && !bench.shown("scope.screen.capture"));
         // Demo mode: no file dialog, one log line per click.
         let logged = bench.app.logs.entries().len();

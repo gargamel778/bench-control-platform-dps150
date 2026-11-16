@@ -1,5 +1,5 @@
 //! Status bar of the interface: the latest log entry, the shortcuts of the
-//! oscilloscope page and the version.
+//! page shown (its instrument's `hints`) and the version.
 
 use eframe::egui::{
     self, Align, Color32, Context, CornerRadius, CursorIcon, Frame, Layout, Margin, RichText,
@@ -13,16 +13,6 @@ use crate::core::types::AppTab;
 
 pub const STATUS_BAR_HEIGHT: f32 = 24.0;
 
-/// Shortcuts of the oscilloscope page, as `scope::shortcuts::handle_shortcuts`
-/// handles them.
-const SHORTCUTS: [(&str, &str); 6] = [
-    ("Space", "Run/Stop"),
-    ("S", "Single"),
-    ("F", "Force"),
-    ("R", "Refresh"),
-    ("1-4", "Channels"),
-    ("Esc", "Disarm cursor"),
-];
 /// The hints are only shown if this much width stays for the log entry.
 const MIN_LOG_WIDTH: f32 = 320.0;
 
@@ -43,9 +33,7 @@ pub fn level_color(level: LogLevel) -> Color32 {
 
 pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     let p = palette();
-    let on_scope = app
-        .selected_entry()
-        .is_some_and(|entry| entry.kind.is_scope());
+    let shortcuts = app.selected_hints();
     let mut open_logs = false;
 
     egui::TopBottomPanel::bottom("console_status_bar")
@@ -69,8 +57,10 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
                         .font(theme::font(UI, 11.0))
                         .color(p.text3),
                 );
-                if on_scope && ui.available_width() >= hints_width(ui) + MIN_LOG_WIDTH {
-                    hints(ui);
+                if !shortcuts.is_empty()
+                    && ui.available_width() >= hints_width(ui, shortcuts) + MIN_LOG_WIDTH
+                {
+                    hints(ui, shortcuts);
                 }
 
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -130,8 +120,8 @@ fn hint_fonts() -> (egui::FontId, egui::FontId) {
     (theme::font(MONO, 10.0), theme::font(UI, 11.0))
 }
 
-/// Width the shortcut hints need.
-fn hints_width(ui: &Ui) -> f32 {
+/// Width the shortcut hints `shortcuts` need.
+fn hints_width(ui: &Ui, shortcuts: &[(&str, &str)]) -> f32 {
     let (key_font, label_font) = hint_fonts();
     let width = |text: &str, font: &egui::FontId| {
         ui.painter()
@@ -139,20 +129,20 @@ fn hints_width(ui: &Ui) -> f32 {
             .size()
             .x
     };
-    SHORTCUTS
+    shortcuts
         .iter()
         .map(|(key, label)| {
             width(key, &key_font) + 2.0 * KEY_PADDING + KEY_GAP + width(label, &label_font)
         })
         .sum::<f32>()
-        + HINT_GAP * SHORTCUTS.len() as f32
+        + HINT_GAP * shortcuts.len() as f32
 }
 
-/// The shortcut hints, drawn in a right-to-left layout.
-fn hints(ui: &mut Ui) {
+/// The shortcut hints `shortcuts`, drawn in a right-to-left layout.
+fn hints(ui: &mut Ui, shortcuts: &[(&str, &str)]) {
     let p = palette();
     let (key_font, label_font) = hint_fonts();
-    for (key, label) in SHORTCUTS.iter().rev() {
+    for (key, label) in shortcuts.iter().rev() {
         ui.spacing_mut().item_spacing.x = KEY_GAP;
         ui.add(
             egui::Label::new(

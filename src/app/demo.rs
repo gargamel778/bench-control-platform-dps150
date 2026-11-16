@@ -1,181 +1,47 @@
 //! Fixed sample data for the demo mode (`BCP_DEMO`): what the pages show
 //! without any instrument. The values follow the UI mockups in
-//! `docs/research/ui-redesign-mockups.html`. Here the scope, its data from its folder
-//! (`devices::rigol::demo`); every other device's demo comes through its instrument
-//! (`Instrument::apply_demo`, `apply_state`): the meter's data from its folder
-//! (`devices::fnb58::demo`), each supply's from its driver's folder or its profile
-//! (`SupplyEntry::demo`).
+//! `docs/research/ui-redesign-mockups.html`. Every device's demo comes through its instrument
+//! (`Instrument::apply_demo`, `apply_state`): the scope's and the meter's data from their folders
+//! (`devices::rigol::demo`, `devices::fnb58::demo`), each supply's from its driver's folder or
+//! its profile (`SupplyEntry::demo`).
 
-use std::time::Instant;
-
+use super::BenchControlApp;
 use super::capture::{DemoState, DemoVariant};
-use super::{BenchControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
 use crate::core::logging::LogLevel;
-use crate::core::types::ConnectionState;
-use crate::devices::rigol::demo;
-use crate::devices::rigol::model::Field;
-use crate::devices::{Kind, rigol};
-use crate::ui::console::scope::InspectorTab;
 
 /// Fill the app state as if the instruments had reported `variant`. Nothing
-/// is sent to a worker. The active devices in tab order, each with its log
-/// lines; the scope's last line closes the list.
+/// is sent to a worker. The demo's line, then every active device's
+/// instrument in tab order, each with its log lines.
 pub(crate) fn apply(app: &mut BenchControlApp, variant: DemoVariant) {
     app.record(
         "app",
         LogLevel::Info,
         "Demo mode: sample data, no instruments",
     );
-    let mut scope = false;
-    for entry in app.active.clone() {
-        match entry.kind {
-            Kind::Scope => {
-                apply_scope(app, variant);
-                scope = true;
-            }
-            Kind::Supply(_) | Kind::Meter => {
-                app.with_instrument(entry.id, |instrument, shell| {
-                    instrument.apply_demo(shell, variant);
-                });
-            }
-        }
+    let (instruments, mut shell) = app.split();
+    for instrument in instruments {
+        instrument.apply_demo(&mut shell, variant);
     }
-    if scope {
-        app.record(rigol::ENTRY.id, LogLevel::Info, "Waveform CH1, CH2 updated");
-    }
-}
-
-/// The oscilloscope is connected in both variants; with `Mixed` one read failed.
-fn apply_scope(app: &mut BenchControlApp, variant: DemoVariant) {
-    app.settings.rigol_host = demo::HOST.to_string();
-    let mut scope = demo::snapshot();
-    if variant != DemoVariant::Connected {
-        scope.sample_rate = Field::err("timeout");
-    }
-    app.rigol_connection = ConnectionState::Connected;
-    app.rigol_snapshot = Some(scope);
-    for waveform in demo::waveforms() {
-        let index = usize::from(waveform.channel - 1);
-        app.rigol_waveforms[index] = Some(waveform);
-    }
-    app.rigol_waveform_visible_channels = [true, true, false, false];
-    app.rigol_waveform_status = WaveformStatus::Ready;
-    app.rigol_waveform_last_fetch = Some(Instant::now());
-    app.rigol_waveform_time_cursors = [Some(-500e-6), Some(500e-6)];
 }
 
 /// Put the demo data in `states`, in this order (`BCP_STATE`). Call after
-/// `apply`. Nothing is sent to a worker. A state of an instrument's kind goes
-/// to it (a supply state to every active supply, in tab order); the scope's
-/// to the shell.
+/// `apply`. Nothing is sent to a worker. Each state goes to every active
+/// instrument in tab order; one of another kind leaves it (a supply state
+/// goes to every active supply).
 pub(crate) fn apply_states(app: &mut BenchControlApp, states: &[DemoState]) {
     for &state in states {
         let (instruments, mut shell) = app.split();
-        let mut taken = false;
         for instrument in instruments {
-            taken |= instrument.apply_state(&mut shell, state);
-        }
-        if !taken {
-            apply_shell_state(app, state);
+            instrument.apply_state(&mut shell, state);
         }
     }
-}
-
-/// A state of the scope, which the shell keeps itself.
-fn apply_shell_state(app: &mut BenchControlApp, state: DemoState) {
-    match state {
-        DemoState::ScopeOff => {
-            disconnect_scope(app, ConnectionState::Disconnected);
-            app.record(rigol::ENTRY.id, LogLevel::Info, "Disconnected");
-        }
-        DemoState::ScopeFailed => {
-            let error = ConnectionState::Error(demo::CONNECT_ERROR.to_string());
-            disconnect_scope(app, error);
-            app.record(rigol::ENTRY.id, LogLevel::Error, demo::CONNECT_ERROR);
-        }
-        DemoState::NoChannel => {
-            app.rigol_waveform_visible_channels = [false; 4];
-            app.rigol_waveforms.fill(None);
-            app.rigol_waveform_status = WaveformStatus::Idle;
-        }
-        DemoState::NoWaveform => {
-            app.rigol_waveforms.fill(None);
-            app.rigol_waveform_time_cursors = [None, None];
-            app.rigol_waveform_voltage_cursors = [None, None];
-            app.rigol_waveform_status = WaveformStatus::Idle;
-            app.rigol_waveform_last_fetch = None;
-        }
-        DemoState::WaveError => {
-            app.rigol_waveform_status = WaveformStatus::Error;
-            app.rigol_waveform_error = Some(demo::WAVEFORM_ERROR.to_string());
-            app.record(rigol::ENTRY.id, LogLevel::Error, demo::WAVEFORM_ERROR);
-        }
-        DemoState::Wide => apply_wide(app),
-        DemoState::Drawer => {
-            app.console.scope.drawer_open = true;
-            for (command, response) in demo::CONSOLE {
-                app.push_console_entry(command.to_string(), Some(response.to_string()), None);
-            }
-        }
-        DemoState::TabExport => app.console.scope.tab = InspectorTab::Export,
-        DemoState::TabDevice => app.console.scope.tab = InspectorTab::Device,
-        DemoState::Fit => app.rigol_waveform_screen_view = false,
-        DemoState::Armed => {
-            app.reset_rigol_waveform_cursors();
-            app.rigol_waveform_cursor_target = Some(WaveformCursorTarget::TimeB);
-        }
-        // The states of the supplies and the meter, with no active instrument to take them.
-        DemoState::SupplyWide
-        | DemoState::SupplyOff
-        | DemoState::SupplyTrip
-        | DemoState::SupplyPending
-        | DemoState::SupplyArmed
-        | DemoState::SupplyPower
-        | DemoState::SupplyLocked
-        | DemoState::MeterOff
-        | DemoState::MeterIdle
-        | DemoState::MeterWide
-        | DemoState::MeterCleared
-        | DemoState::MeterArmed => {}
-    }
-}
-
-/// What the app does when the scope reports `state` after a disconnect.
-fn disconnect_scope(app: &mut BenchControlApp, state: ConnectionState) {
-    app.rigol_connection = state;
-    app.screenshot_status = ScreenshotStatus::Idle;
-    app.rigol_waveform_status = WaveformStatus::Idle;
-    app.rigol_waveforms.fill(None);
-    app.rigol_waveform_error = None;
-    app.rigol_waveform_last_fetch = None;
-    app.rigol_waveform_time_cursors = [None, None];
-    app.rigol_waveform_voltage_cursors = [None, None];
-    app.rigol_waveform_cursor_target = None;
-    app.rigol_snapshot = None;
-    app.forget_moved_scope_view();
-}
-
-/// The wide data of the scope, all four channels shown, focus on CH1.
-fn apply_wide(app: &mut BenchControlApp) {
-    let scope = demo::snapshot_wide();
-    app.settings.rigol_measurement_slots = demo::wide_measurement_slots();
-    app.rigol_snapshot = Some(scope);
-    for waveform in demo::waveforms_wide() {
-        let index = usize::from(waveform.channel - 1);
-        app.rigol_waveforms[index] = Some(waveform);
-    }
-    app.rigol_waveform_visible_channels = [true; 4];
-    app.rigol_waveform_channel = 1;
-    app.rigol_waveform_status = WaveformStatus::Ready;
-    app.rigol_waveform_error = None;
-    app.rigol_waveform_last_fetch = Some(Instant::now());
-    app.reset_rigol_waveform_cursors();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::logging::LogEntry;
+    use crate::core::types::ConnectionState;
     use crate::devices::fnb58;
     use crate::kinds::supply::Regulation;
     use crate::ui::console::testing::{Bench, HM, IPS, supply_entry, supply_ids};
@@ -248,7 +114,7 @@ mod tests {
     }
 
     #[test]
-    fn the_demo_logs_the_devices_in_tab_order_and_the_scope_last() {
+    fn the_demo_logs_the_devices_in_tab_order() {
         use LogLevel::{Error, Info, Warn};
         let connected = app(&[]);
         let entries: Vec<LogEntry> = connected.logs.entries().iter().cloned().collect();
@@ -256,6 +122,7 @@ mod tests {
             lines(&entries),
             [
                 ("app", Info, "Demo mode: sample data, no instruments"),
+                ("rigol-dho924s", Info, "Waveform CH1, CH2 updated"),
                 (HM, Info, "Connected"),
                 (IPS, Info, "Connected"),
                 (
@@ -263,7 +130,6 @@ mod tests {
                     Info,
                     "Recording to fnb58-20261111-193855.csv"
                 ),
-                ("rigol-dho924s", Info, "Waveform CH1, CH2 updated"),
             ]
         );
 
@@ -274,10 +140,10 @@ mod tests {
             lines(&entries),
             [
                 ("app", Info, "Demo mode: sample data, no instruments"),
+                ("rigol-dho924s", Info, "Waveform CH1, CH2 updated"),
                 (HM, Info, "Disconnected"),
                 (IPS, Error, error),
                 ("fnirsi-fnb58", Warn, "No FNB58 found"),
-                ("rigol-dho924s", Info, "Waveform CH1, CH2 updated"),
             ]
         );
 
@@ -352,63 +218,61 @@ mod tests {
 
     #[test]
     fn states_change_what_the_scope_page_starts_with() {
-        use crate::app::WaveformCursorTarget;
         use crate::app::capture::DemoState;
         use crate::devices::rigol::model::MeasurementKind;
         use crate::ui::console::scope::InspectorTab;
+        use crate::ui::console::scope::instrument::{WaveformCursorTarget, WaveformStatus};
         use crate::ui::console::testing::Bench;
-        let app = |states: &[DemoState]| Bench::scope([1440.0, 900.0], states).app;
+        let bench = |states: &[DemoState]| Bench::scope([1440.0, 900.0], states);
 
-        let off = app(&[DemoState::ScopeOff]);
-        assert_eq!(off.rigol_connection, ConnectionState::Disconnected);
-        assert!(off.rigol_snapshot.is_none());
-        assert!(off.rigol_waveforms.iter().all(Option::is_none));
+        let off = bench(&[DemoState::ScopeOff]);
+        let off = off.scope_inst();
+        assert_eq!(off.connection, ConnectionState::Disconnected);
+        assert!(off.snapshot.is_none());
+        assert!(off.waveforms.iter().all(Option::is_none));
 
-        let failed = app(&[DemoState::ScopeFailed]);
-        assert!(matches!(&failed.rigol_connection,
+        let failed = bench(&[DemoState::ScopeFailed]);
+        assert!(matches!(&failed.scope_inst().connection,
             ConnectionState::Error(text) if text.contains("Connection refused")));
 
         assert!(
-            app(&[DemoState::NoChannel])
-                .visible_enabled_rigol_waveform_channels()
+            bench(&[DemoState::NoChannel])
+                .scope_inst()
+                .visible_enabled_waveform_channels()
                 .is_empty()
         );
 
-        let empty = app(&[DemoState::NoWaveform]);
-        assert!(empty.primary_rigol_waveform().is_none());
-        assert_eq!(empty.rigol_waveform_status, WaveformStatus::Idle);
+        let empty = bench(&[DemoState::NoWaveform]);
+        let empty = empty.scope_inst();
+        assert!(empty.primary_waveform().is_none());
+        assert_eq!(empty.waveform_status, WaveformStatus::Idle);
 
-        let error = app(&[DemoState::WaveError]);
-        assert_eq!(error.rigol_waveform_status, WaveformStatus::Error);
-        assert!(error.rigol_waveform_error.is_some());
+        let error = bench(&[DemoState::WaveError]);
+        let error = error.scope_inst();
+        assert_eq!(error.waveform_status, WaveformStatus::Error);
+        assert!(error.waveform_error.is_some());
 
-        let all = app(&[
+        let all = bench(&[
             DemoState::Wide,
             DemoState::Drawer,
             DemoState::TabDevice,
             DemoState::Fit,
             DemoState::Armed,
         ]);
+        let all = all.scope_inst();
+        assert_eq!(all.visible_enabled_waveform_channels(), vec![1, 2, 3, 4]);
         assert_eq!(
-            all.visible_enabled_rigol_waveform_channels(),
-            vec![1, 2, 3, 4]
-        );
-        assert_eq!(
-            all.settings.rigol_measurement_slots[0].kind,
+            all.settings.measurement_slots[0].kind,
             MeasurementKind::PositiveSlewRate
         );
-        assert!(all.console.scope.drawer_open);
-        assert_eq!(all.rigol_console_history.len(), 4);
-        assert_eq!(all.console.scope.tab, InspectorTab::Device);
-        assert!(!all.rigol_waveform_screen_view);
+        assert!(all.ui.drawer_open);
+        assert_eq!(all.console_history.len(), 4);
+        assert_eq!(all.ui.tab, InspectorTab::Device);
+        assert!(!all.screen_view);
         assert_eq!(
-            all.rigol_waveform_cursor_target,
+            all.waveform_cursor_target,
             Some(WaveformCursorTarget::TimeB)
         );
-        assert!(
-            all.rigol_waveform_voltage_cursors
-                .iter()
-                .all(Option::is_some)
-        );
+        assert!(all.waveform_voltage_cursors.iter().all(Option::is_some));
     }
 }

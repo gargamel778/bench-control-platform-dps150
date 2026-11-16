@@ -1,8 +1,10 @@
-//! The oscilloscope page of the new interface.
+//! The oscilloscope page of the new interface, drawn from the scope's instrument
+//! (`instrument/`).
 
 pub mod channels;
 pub mod drawer;
 pub mod inspector;
+pub mod instrument;
 pub mod layout;
 pub mod plot;
 pub mod screen;
@@ -19,12 +21,13 @@ use super::format::si_short;
 use super::tab_bar::{self, NOT_CONNECTED, TabSummary};
 use super::theme::{self as console_theme, UI, palette};
 use super::widgets::{Edges, region};
-use crate::app::{BenchControlApp, SteppedSetting};
+use crate::app::instrument::Shell;
 use crate::core::types::ConnectionState;
 use crate::devices::DeviceEntry;
 use crate::devices::rigol::model::{
     MeasurementKind, RigolSnapshot, format_measurement_value, format_sample_rate,
 };
+use instrument::{ScopeInstrument, SteppedSetting};
 use screen::View;
 use texts::compact_time;
 
@@ -94,14 +97,14 @@ pub struct Setting {
 
 /// `which` as the page shows it, in `unit`. Without a connection nothing is known.
 pub(super) fn setting(
-    app: &BenchControlApp,
+    inst: &ScopeInstrument,
     which: SteppedSetting,
     unit: &str,
     per_div: bool,
 ) -> Setting {
-    let connected = app.rigol_connection.is_connected();
+    let connected = inst.connection.is_connected();
     let value = if connected {
-        app.rigol_stepped_value(which)
+        inst.stepped_value(which)
     } else {
         None
     };
@@ -113,9 +116,9 @@ pub(super) fn setting(
     Setting {
         value,
         text,
-        pending: value.is_some() && app.rigol_value_pending(which),
+        pending: value.is_some() && inst.value_pending(which),
         error: (connected && value.is_none())
-            .then(|| app.rigol_value_error(which))
+            .then(|| inst.value_error(which))
             .flatten(),
     }
 }
@@ -141,8 +144,13 @@ pub(super) const CONNECTION_FIELDS_HEIGHT: f32 = 26.0 + 6.0 + 26.0;
 
 /// Host as a text field, port (1 to 65535) and timeout (100 to 20000 ms) as
 /// number fields.
-/// The host field has the id `controls::id("<prefix>.host")`.
-pub(super) fn connection_fields(app: &mut BenchControlApp, ui: &mut Ui, prefix: &str) {
+/// The host field has the id `controls::id("<prefix>.host")`. A change is a changed setting.
+pub(super) fn connection_fields(
+    inst: &mut ScopeInstrument,
+    shell: &mut Shell<'_>,
+    ui: &mut Ui,
+    prefix: &str,
+) {
     // Label widths: "Host" and "Port", and "Timeout".
     const SHORT: f32 = 40.0;
     const LONG: f32 = 54.0;
@@ -185,7 +193,7 @@ pub(super) fn connection_fields(app: &mut BenchControlApp, ui: &mut Ui, prefix: 
         &mut |ui| {
             ui.add_sized(
                 ui.max_rect().size(),
-                TextEdit::singleline(&mut app.settings.rigol_host)
+                TextEdit::singleline(&mut inst.settings.host)
                     .id(host)
                     .vertical_align(egui::Align::Center),
             )
@@ -198,7 +206,7 @@ pub(super) fn connection_fields(app: &mut BenchControlApp, ui: &mut Ui, prefix: 
         &mut |ui| {
             ui.add_sized(
                 ui.max_rect().size(),
-                DragValue::new(&mut app.settings.rigol_port).range(1..=65535),
+                DragValue::new(&mut inst.settings.port).range(1..=65535),
             )
         },
     );
@@ -211,7 +219,7 @@ pub(super) fn connection_fields(app: &mut BenchControlApp, ui: &mut Ui, prefix: 
         &mut |ui| {
             ui.add_sized(
                 ui.max_rect().size(),
-                DragValue::new(&mut app.settings.rigol_timeout_ms)
+                DragValue::new(&mut inst.settings.timeout_ms)
                     .speed(10)
                     .range(100..=20_000)
                     .suffix(" ms"),
@@ -219,19 +227,18 @@ pub(super) fn connection_fields(app: &mut BenchControlApp, ui: &mut Ui, prefix: 
         },
     );
     if changed {
-        app.mark_settings_dirty();
+        shell.mark_settings_changed();
     }
 }
 
 /// The oscilloscope page: fixed regions, each in its own child `Ui`.
-pub fn show(app: &mut BenchControlApp, ctx: &Context) {
-    app.follow_rigol_focus();
+pub(crate) fn show(inst: &mut ScopeInstrument, shell: &mut Shell<'_>, ctx: &Context) {
     let p = palette();
     egui::CentralPanel::default()
         .frame(Frame::new().fill(p.bg1))
         .show(ctx, |ui| {
             ui.style_mut().interaction.selectable_labels = false;
-            let r = layout::regions(ui.max_rect(), app.console.scope.drawer_open);
+            let r = layout::regions(ui.max_rect(), inst.ui.drawer_open);
             let bottom = Edges {
                 bottom: true,
                 ..Edges::default()
@@ -245,7 +252,7 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
                 ..Edges::default()
             };
             region(ui, r.toolbar, "scope.region.toolbar", p.bg1, bottom, |ui| {
-                toolbar::show(app, ui)
+                toolbar::show(inst, shell, ui)
             });
             region(
                 ui,
@@ -253,16 +260,16 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
                 "scope.region.plot",
                 p.plot_bg,
                 Edges::default(),
-                |ui| plot::show(app, ui),
+                |ui| plot::show(inst, shell, ui),
             );
             if let Some(drawer) = r.drawer {
                 region(ui, drawer, "scope.region.drawer", p.bg1, top, |ui| {
-                    drawer::show(app, ui)
+                    drawer::show(inst, ui)
                 });
             }
-            app.console.scope.drawer_was_open = r.drawer.is_some();
+            inst.ui.drawer_was_open = r.drawer.is_some();
             region(ui, r.strip, "scope.region.strip", p.bg1, top, |ui| {
-                channels::show(app, ui)
+                channels::show(inst, ui)
             });
             region(
                 ui,
@@ -270,7 +277,7 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
                 "scope.region.inspector",
                 p.bg1,
                 left,
-                |ui| inspector::show(app, ui),
+                |ui| inspector::show(inst, shell, ui),
             );
         });
 }
@@ -312,8 +319,8 @@ pub fn summary(
 mod tests {
     use eframe::egui::{Pos2, Rect};
 
+    use super::instrument::SteppedSetting;
     use super::{layout, setting, summary};
-    use crate::app::SteppedSetting;
     use crate::app::capture::DemoState;
     use crate::core::types::{AppTab, ConnectionState};
     use crate::devices::rigol::{self, demo, model::Field};
@@ -659,8 +666,13 @@ mod tests {
     fn a_disconnected_scope_shows_no_value_and_no_read_error() {
         let mut bench = Bench::scope([1440.0, 900.0], &[]);
         // The last snapshot is still there and reports CH3 as "channel disabled".
-        bench.app.rigol_connection = ConnectionState::Disconnected;
-        let scale = setting(&bench.app, SteppedSetting::ChannelScale(3), "V", true);
+        bench.scope_inst_mut().connection = ConnectionState::Disconnected;
+        let scale = setting(
+            bench.scope_inst(),
+            SteppedSetting::ChannelScale(3),
+            "V",
+            true,
+        );
         assert_eq!(
             (scale.value, scale.error, scale.text.as_str()),
             (None, None, "--")
@@ -671,20 +683,20 @@ mod tests {
     fn a_scope_shortcut_on_another_page_sends_nothing() {
         use eframe::egui::Key;
 
-        use crate::app::{WaveformCursorTarget, WaveformStatus};
         use crate::devices::rigol::runtime::RigolCommand;
+        use crate::ui::console::scope::instrument::{WaveformCursorTarget, WaveformStatus};
 
         const KEYS: [Key; 6] = [Key::Space, Key::S, Key::F, Key::R, Key::Num1, Key::Escape];
         let size = [1440.0, 900.0];
         let armed = Some(WaveformCursorTarget::TimeB);
         // On the scope's page the keys act.
         let mut bench = Bench::scope(size, &[]);
-        bench.app.set_rigol_waveform_cursor_target(armed);
+        bench.scope_inst_mut().set_waveform_cursor_target(armed);
         assert_eq!(bench.sent(), Vec::new());
         for key in KEYS {
             bench.key(key);
         }
-        assert_eq!(bench.app.rigol_waveform_cursor_target, None);
+        assert_eq!(bench.scope_inst().waveform_cursor_target, None);
         let refresh = RigolCommand::RefreshWaveforms {
             channels: vec![1, 2],
         };
@@ -695,7 +707,7 @@ mod tests {
             refresh,
         ];
         assert_eq!(bench.sent(), acted);
-        let visible = bench.app.rigol_waveform_visible_channels;
+        let visible = bench.scope_inst().waveform_visible_channels;
         assert_eq!(visible, [false, true, false, false]);
 
         for (page, mut bench) in [
@@ -703,19 +715,19 @@ mod tests {
             ("the HM310T's page", Bench::supply(HM, size, &[])),
         ] {
             assert_eq!(bench.sent(), Vec::new(), "{page}");
-            let visible = bench.app.rigol_waveform_visible_channels;
+            let visible = bench.scope_inst().waveform_visible_channels;
             assert_eq!(visible, [true, true, false, false], "{page}");
-            assert_eq!(bench.app.rigol_waveform_status, WaveformStatus::Ready);
-            bench.app.set_rigol_waveform_cursor_target(armed);
+            assert_eq!(bench.scope_inst().waveform_status, WaveformStatus::Ready);
+            bench.scope_inst_mut().set_waveform_cursor_target(armed);
             for key in KEYS {
                 bench.key(key);
                 bench.frame();
             }
             assert_eq!(bench.sent(), Vec::new(), "{page}");
-            let app = &bench.app;
-            assert_eq!(app.rigol_waveform_visible_channels, visible, "{page}");
-            assert_eq!(app.rigol_waveform_status, WaveformStatus::Ready, "{page}");
-            assert_eq!(app.rigol_waveform_cursor_target, armed, "{page}");
+            let inst = bench.scope_inst();
+            assert_eq!(inst.waveform_visible_channels, visible, "{page}");
+            assert_eq!(inst.waveform_status, WaveformStatus::Ready, "{page}");
+            assert_eq!(inst.waveform_cursor_target, armed, "{page}");
         }
     }
 

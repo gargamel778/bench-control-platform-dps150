@@ -10,13 +10,12 @@ use eframe::egui::{
 };
 use egui_material_icons::icons::{ICON_POWER_SETTINGS_NEW, ICON_RECEIPT_LONG};
 
-use super::scope;
 use super::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_MEDIUM, UI_SEMIBOLD, palette};
 use super::widgets::{self, Chip, ChipKind, Dot};
 use crate::app::BenchControlApp;
 use crate::app::instrument::READINGS_ONLY;
 use crate::core::types::{AppTab, ConnectionState};
-use crate::devices::{DeviceEntry, Kind, find};
+use crate::devices::DeviceEntry;
 use crate::kinds::supply::{Regulation, SupplyData, SupplyInfo};
 
 pub const TAB_BAR_HEIGHT: f32 = 52.0;
@@ -200,29 +199,11 @@ enum Click {
     Act(AppTab, TabAction),
 }
 
-/// The summary of the tab of `entry`: the scope's from the shell's fields, any other from its
-/// instrument; `None` for a device without one.
+/// The summary of the tab of `entry`, from its instrument; `None` for a device without one.
 fn entry_summary(app: &BenchControlApp, entry: &'static DeviceEntry) -> Option<TabSummary> {
-    if entry.kind.is_scope() {
-        let summary = scope::summary(entry, &app.rigol_connection, app.rigol_snapshot.as_ref());
-        return Some(summary);
-    }
     let mut instruments = app.instruments.iter();
     let instrument = instruments.find(|instrument| instrument.entry().id == entry.id)?;
     Some(instrument.summary())
-}
-
-/// The button of the tab of the device `id`: Connect, or the meter's Scan; any device but the
-/// scope's through its instrument.
-fn act(app: &mut BenchControlApp, id: &str, action: TabAction) {
-    let Some(entry) = find(id) else {
-        return;
-    };
-    match (&entry.kind, action) {
-        (Kind::Scope, TabAction::Connect) => app.connect_rigol(),
-        (Kind::Scope, TabAction::Scan) => {}
-        (Kind::Supply(_) | Kind::Meter, action) => app.tab_action(id, action),
-    }
 }
 
 pub fn show(app: &mut BenchControlApp, ctx: &Context) {
@@ -267,7 +248,7 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
 
     match click {
         Some(Click::Select(tab)) => app.select(tab),
-        Some(Click::Act(AppTab::Device(id), action)) => act(app, id, action),
+        Some(Click::Act(AppTab::Device(id), action)) => app.tab_action(id, action),
         Some(Click::Act(AppTab::Logs, _)) | None => {}
     }
 }
@@ -521,6 +502,7 @@ mod tests {
     use crate::devices::rigol::{self, demo};
     use crate::devices::{find, fnb58, fnirsi};
     use crate::ui::console::meter;
+    use crate::ui::console::scope;
     use crate::ui::console::testing::{HM, hm_read_with_trips, supply_entry};
     use eframe::egui::Pos2;
 

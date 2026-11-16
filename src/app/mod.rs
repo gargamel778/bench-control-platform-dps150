@@ -1,46 +1,33 @@
 //! Application orchestration layer.
 //!
-//! `BenchControlApp` owns the egui-facing state, persists user settings, forwards
-//! commands to device worker threads, and translates runtime events back into
-//! UI-ready state.
+//! `BenchControlApp` is the shell: it holds one instrument per active device, in tab order,
+//! drains and ticks them every frame, draws the pages, persists the user settings and steps a
+//! pending capture. The instruments forward the commands to their device worker threads and turn
+//! the workers' events into the state their pages draw.
 
-use std::collections::VecDeque;
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Context};
-use image::ImageReader;
-use time::{OffsetDateTime, macros::format_description};
+use eframe::egui::{self, Context, Vec2};
 
 use crate::core::logging::{LogEntry, LogLevel, LogStore};
 use crate::core::settings::{
     AppSettings, copy_settings_once, load_settings, old_settings_path, save_settings, settings_path,
 };
 use crate::core::types::{AppTab, ConnectionState, Wake};
-use crate::devices::rigol::model::{
-    AcquireType, BandwidthLimit, ChannelCoupling, MAX_SECONDS_PER_DIV, MAX_VOLTS_PER_DIV,
-    MIN_SECONDS_PER_DIV, MIN_VOLTS_PER_DIV, MeasurementSlotConfig, MemoryDepth, RigolConfig,
-    RigolSnapshot, RigolWaveform, TriggerSlope, TriggerSource, TriggerSweep, step_scale_125,
-    step_trigger_level,
-};
-use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
-use crate::devices::{self, DeviceEntry, Kind, rigol};
+use crate::devices::{self, DeviceEntry, Kind};
 use crate::ui;
 use crate::ui::console::meter::instrument::MeterInstrument;
+use crate::ui::console::scope::instrument::ScopeInstrument;
 use crate::ui::console::tab_bar::{MAX_ACTIVE_DEVICES, TabAction};
 use instrument::{Instrument, Shell};
 use supply::SupplyInstrument;
 
 pub(crate) mod capture;
-pub(crate) mod consoles;
 pub(crate) mod demo;
 pub(crate) mod instrument;
 pub(crate) mod supply;
 
 pub use capture::DevOptions;
-
-const MAX_CONSOLE_HISTORY: usize = 80;
 
 /// The value of `selected_tab` in the settings for the Logs page.
 const LOGS_TAB: &str = "Logs";
@@ -48,81 +35,12 @@ const LOGS_TAB: &str = "Logs";
 /// The Logs page in `BCP_TAB` and in the settings key `tab`.
 pub(crate) const LOGS_ID: &str = "logs";
 
-/// A stepped setting is sent once stepping pauses this long. Every scope
-/// write reconnects and reads the whole state back, so each wheel notch or
-/// click can't be its own command.
-const STEP_SEND_DELAY: Duration = Duration::from_millis(250);
-
-/// How long a sent value is shown before the readback must have replaced it.
-const STEP_READBACK_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// Scope settings stepped with buttons or the scroll wheel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SteppedSetting {
-    ChannelScale(u8),
-    ChannelOffset(u8),
-    TimebaseScale,
-    TimebaseOffset,
-    TriggerLevel,
-}
-
-/// A stepped value that the snapshot does not show yet.
-#[derive(Debug, Clone, Copy)]
-struct PendingStep {
-    setting: SteppedSetting,
-    value: f64,
-    changed_at: Instant,
-    sent: bool,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ConsoleEntry {
-    pub timestamp: String,
-    pub command: String,
-    pub response: Option<String>,
-    pub error: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScreenshotStatus {
-    Idle,
-    Fetching,
-    Ready,
-    Error,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WaveformStatus {
-    Idle,
-    Fetching,
-    Ready,
-    Error,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WaveformCursorTarget {
-    TimeA,
-    TimeB,
-    VoltageA,
-    VoltageB,
-}
-
-impl WaveformCursorTarget {
-    pub(crate) fn short_label(self) -> &'static str {
-        match self {
-            Self::TimeA => "T1",
-            Self::TimeB => "T2",
-            Self::VoltageA => "V1",
-            Self::VoltageB => "V2",
-        }
-    }
-}
-
-/// Central application state for the desktop UI.
+/// Central application state for the desktop UI: the shell.
 ///
-/// The struct intentionally keeps transport and protocol logic out of the UI
-/// layer. Blocking device work is delegated to runtime handles, while this type
-/// focuses on presentation state, cached snapshots, and user input buffers.
+/// It keeps transport and protocol logic out of the UI layer and holds no device state: each
+/// active device's instrument holds its own, and its worker does the blocking device work. The
+/// shell keeps the settings file, the log, the page shown, demo mode, the capture, the window's
+/// minimum size, the Tab pause of the keys and the save dialog it lends (`Shell`).
 pub struct BenchControlApp {
     pub(crate) settings: AppSettings,
     pub(crate) settings_dirty: bool,
@@ -137,48 +55,14 @@ pub struct BenchControlApp {
     /// Test builds only: what the next save dialog returns instead of asking; `Some(None)` is
     /// Cancel. Taken by that call (`Shell::pick_save_file`).
     #[cfg(test)]
-    pub(crate) save_file_answer: Option<Option<PathBuf>>,
+    pub(crate) save_file_answer: Option<Option<std::path::PathBuf>>,
     /// Smallest window size last sent to the window, in egui points, with
     /// the zoom it was sent at (the window turns it into pixels with that zoom).
     pub(crate) min_size_sent: Option<(egui::Vec2, f32)>,
     pub(crate) logs: LogStore,
-    // Rigol
-    pub(crate) rigol_runtime: RigolRuntimeHandle,
-    pub(crate) rigol_connection: ConnectionState,
-    pub(crate) rigol_snapshot: Option<RigolSnapshot>,
-    pub(crate) rigol_console_input: String,
-    pub(crate) rigol_console_history: VecDeque<ConsoleEntry>,
-    pub(crate) rigol_console_cmd_history: Vec<String>,
-    pub(crate) rigol_console_cmd_index: Option<usize>,
-    pub(crate) rigol_console_cmd_draft: String,
-    pub(crate) rigol_waveform_channel: u8,
-    pub(crate) rigol_waveform_visible_channels: [bool; 4],
-    pub(crate) rigol_waveform_live: bool,
-    pub(crate) rigol_waveforms: [Option<RigolWaveform>; 4],
-    pub(crate) rigol_waveform_status: WaveformStatus,
-    pub(crate) rigol_waveform_error: Option<String>,
-    pub(crate) rigol_waveform_last_fetch: Option<Instant>,
-    pub(crate) rigol_waveform_plot_hovered: bool,
-    pub(crate) rigol_waveform_time_cursors: [Option<f64>; 2],
-    pub(crate) rigol_waveform_voltage_cursors: [Option<f64>; 2],
-    pub(crate) rigol_waveform_cursor_target: Option<WaveformCursorTarget>,
-    /// At most one entry per setting.
-    rigol_pending_steps: Vec<PendingStep>,
-    /// Scroll over the plot not yet turned into steps (x: timebase, y: V/div).
-    pub(crate) rigol_plot_scroll: egui::Vec2,
-    /// Plot shows the scope screen (divisions of the focused channel and the
-    /// timebase) instead of fitting the data.
-    pub(crate) rigol_waveform_screen_view: bool,
-    // Screenshot preview
-    pub(crate) screenshot_texture: Option<egui::TextureHandle>,
-    pub(crate) screenshot_status: ScreenshotStatus,
-    pub(crate) screenshot_error: Option<String>,
-    pub(crate) screenshot_last_fetch: Option<Instant>,
-    pub(crate) screenshot_auto_refresh: bool,
-    pub(crate) screenshot_png_cache: Option<Vec<u8>>,
-    /// The instrument of every active supply and meter, in tab order.
+    /// The instrument of every active device, in tab order.
     pub(crate) instruments: Vec<Box<dyn Instrument>>,
-    // New interface
+    /// The Tab pause of the pages' keys.
     pub(crate) console: ui::console::ConsoleState,
 }
 
@@ -248,25 +132,19 @@ impl BenchControlApp {
         // unknown value: a build before the device list would drop the whole file.
         remember_tab(&mut settings, selected);
 
-        // Demo mode gets runtimes without a worker thread, so that nothing in
-        // it (Connect, Scan, an output control) can reach an instrument; so
-        // does a scope that is not active. A worker wakes the UI with each of
-        // its events.
+        // Demo mode gets handles without a worker thread, so that nothing in
+        // it (Connect, Scan, an output control) can reach an instrument. A
+        // worker wakes the UI with each of its events.
         let demo = dev.demo.is_some();
         let wake = (!demo).then(|| {
             let ctx = cc.egui_ctx.clone();
             let wake: Wake = Arc::new(move || ctx.request_repaint());
             wake
         });
-        let scope_active = active.iter().any(|entry| entry.kind.is_scope());
-        let rigol_runtime = match &wake {
-            Some(wake) if scope_active => RigolRuntimeHandle::spawn(Arc::clone(wake)),
-            _ => RigolRuntimeHandle::idle(),
-        };
-        // Every active supply and meter gets its instrument, with its values from the settings;
-        // in demo mode without a worker. The scope keeps the shell's own fields.
+        // Every active device gets its instrument, with its values from the settings; in demo
+        // mode without a worker. An inactive one has none.
         let mut instruments = Vec::new();
-        for &entry in active.iter().filter(|entry| !entry.kind.is_scope()) {
+        for &entry in &active {
             let mut instrument = instrument_for(entry, wake.clone());
             instrument.load_settings(&settings);
             instruments.push(instrument);
@@ -283,34 +161,6 @@ impl BenchControlApp {
             save_file_answer: None,
             min_size_sent: None,
             logs: LogStore::default(),
-            rigol_runtime,
-            rigol_connection: ConnectionState::Disconnected,
-            rigol_snapshot: None,
-            rigol_console_input: String::new(),
-            rigol_console_history: VecDeque::new(),
-            rigol_console_cmd_history: Vec::new(),
-            rigol_console_cmd_index: None,
-            rigol_console_cmd_draft: String::new(),
-            rigol_waveform_channel: 1,
-            rigol_waveform_visible_channels: [true, false, false, false],
-            rigol_waveform_live: false,
-            rigol_waveforms: std::array::from_fn(|_| None),
-            rigol_waveform_status: WaveformStatus::Idle,
-            rigol_waveform_error: None,
-            rigol_waveform_last_fetch: None,
-            rigol_waveform_plot_hovered: false,
-            rigol_waveform_time_cursors: [None, None],
-            rigol_waveform_voltage_cursors: [None, None],
-            rigol_waveform_cursor_target: None,
-            rigol_pending_steps: Vec::new(),
-            rigol_plot_scroll: egui::Vec2::ZERO,
-            rigol_waveform_screen_view: true,
-            screenshot_texture: None,
-            screenshot_status: ScreenshotStatus::Idle,
-            screenshot_error: None,
-            screenshot_last_fetch: None,
-            screenshot_auto_refresh: false,
-            screenshot_png_cache: None,
             instruments,
             console: Default::default(),
         };
@@ -327,11 +177,6 @@ impl BenchControlApp {
             }
             // The first commands of the active devices.
             None => {
-                if scope_active {
-                    app.rigol_runtime.send(RigolCommand::SetMeasurementSlots(
-                        app.settings.rigol_measurement_slots.clone(),
-                    ));
-                }
                 for instrument in &mut app.instruments {
                     instrument.start();
                 }
@@ -375,6 +220,17 @@ impl BenchControlApp {
         }
     }
 
+    /// The shortcuts of the page shown, for the status bar: its instrument's hints; none on the
+    /// Logs page.
+    pub(crate) fn selected_hints(&self) -> &'static [(&'static str, &'static str)] {
+        let AppTab::Device(id) = self.selected else {
+            return &[];
+        };
+        let mut instruments = self.instruments.iter();
+        let shown = instruments.find(|instrument| instrument.entry().id == id);
+        shown.map_or(&[], |instrument| instrument.hints())
+    }
+
     /// Advance a pending window capture; called at the end of every frame.
     fn step_capture(&mut self, ctx: &Context) {
         if let Some(capture) = &mut self.capture {
@@ -386,7 +242,7 @@ impl BenchControlApp {
     /// when the zoom changes.
     fn sync_min_size(&mut self, ctx: &Context) {
         let zoom = ctx.zoom_factor();
-        let size = consoles::min_window_size();
+        let size = min_window_size();
         if self.min_size_sent != Some((size, zoom)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(size));
             self.min_size_sent = Some((size, zoom));
@@ -524,604 +380,12 @@ impl BenchControlApp {
         self.record("app", level, message);
     }
 
-    pub(crate) fn rigol_waveform_rate_hz(&self) -> u8 {
-        sanitize_rigol_waveform_rate_hz(self.settings.rigol_waveform_rate_hz)
-    }
-
-    pub(crate) fn set_rigol_waveform_rate_hz(&mut self, rate_hz: u8) {
-        let sanitized = sanitize_rigol_waveform_rate_hz(rate_hz);
-        if self.settings.rigol_waveform_rate_hz != sanitized {
-            self.settings.rigol_waveform_rate_hz = sanitized;
-            self.mark_settings_dirty();
-        }
-    }
-
-    // --- Rigol ---
-
-    pub(crate) fn connect_rigol(&mut self) {
-        let config = RigolConfig {
-            host: self.settings.rigol_host.trim().to_string(),
-            port: self.settings.rigol_port,
-            timeout_ms: self.settings.rigol_timeout_ms,
-        };
-        if config.host.is_empty() {
-            self.record(
-                rigol::ENTRY.id,
-                LogLevel::Warn,
-                "Enter a Rigol host or IP address first.",
-            );
-            return;
-        }
-        self.rigol_runtime.send(RigolCommand::Connect(config));
-    }
-
-    pub(crate) fn disconnect_rigol(&mut self) {
-        self.rigol_runtime.send(RigolCommand::Disconnect);
-    }
-
-    pub(crate) fn refresh_rigol(&mut self) {
-        self.rigol_runtime.send(RigolCommand::RefreshStatus);
-    }
-
-    pub(crate) fn refresh_rigol_waveform(&mut self) {
-        // No worker would ever answer: the status would stay "Fetching".
-        if self.rigol_runtime.is_idle() {
-            return;
-        }
-        if self.rigol_waveform_status == WaveformStatus::Fetching {
-            return;
-        }
-        let channels = self.visible_enabled_rigol_waveform_channels();
-        if channels.is_empty() {
-            self.rigol_waveform_status = WaveformStatus::Idle;
-            self.rigol_waveform_error = None;
-            return;
-        }
-        self.rigol_waveform_status = WaveformStatus::Fetching;
-        self.rigol_waveform_error = None;
-        self.rigol_runtime
-            .send(RigolCommand::RefreshWaveforms { channels });
-    }
-
-    pub(crate) fn set_rigol_waveform_channel(&mut self, channel: u8) {
-        self.rigol_waveform_channel = channel;
-        if let Some(index) = rigol_channel_index(channel) {
-            self.rigol_waveform_visible_channels[index] = true;
-        }
-        if self.rigol_connection.is_connected() {
-            self.refresh_rigol_waveform();
-        }
-    }
-
-    pub(crate) fn set_rigol_waveform_channel_visible(&mut self, channel: u8, visible: bool) {
-        let Some(index) = rigol_channel_index(channel) else {
-            return;
-        };
-        self.rigol_waveform_visible_channels[index] = visible;
-        if !visible {
-            self.rigol_waveforms[index] = None;
-        } else if self.rigol_connection.is_connected() && self.is_rigol_channel_enabled(channel) {
-            self.refresh_rigol_waveform();
-        }
-    }
-
-    pub(crate) fn set_rigol_waveform_cursor_target(
-        &mut self,
-        target: Option<WaveformCursorTarget>,
-    ) {
-        self.rigol_waveform_cursor_target = match (self.rigol_waveform_cursor_target, target) {
-            (Some(current), Some(next)) if current == next => None,
-            (_, next) => next,
-        };
-    }
-
-    pub(crate) fn reset_rigol_waveform_cursors(&mut self) {
-        if let Some((time_cursors, voltage_cursors)) =
-            default_rigol_waveform_cursor_values(self.primary_rigol_waveform())
-        {
-            self.rigol_waveform_time_cursors = time_cursors.map(Some);
-            self.rigol_waveform_voltage_cursors = voltage_cursors.map(Some);
-        } else {
-            self.rigol_waveform_time_cursors = [None, None];
-            self.rigol_waveform_voltage_cursors = [None, None];
-        }
-    }
-
-    pub(crate) fn place_rigol_waveform_cursor(
-        &mut self,
-        target: WaveformCursorTarget,
-        x: f64,
-        y: f64,
-    ) {
-        match target {
-            WaveformCursorTarget::TimeA => self.rigol_waveform_time_cursors[0] = Some(x),
-            WaveformCursorTarget::TimeB => self.rigol_waveform_time_cursors[1] = Some(x),
-            WaveformCursorTarget::VoltageA => self.rigol_waveform_voltage_cursors[0] = Some(y),
-            WaveformCursorTarget::VoltageB => self.rigol_waveform_voltage_cursors[1] = Some(y),
-        }
-    }
-
-    pub(crate) fn rigol_run(&mut self) {
-        self.rigol_runtime.send(RigolCommand::Run);
-    }
-
-    pub(crate) fn rigol_stop(&mut self) {
-        self.rigol_runtime.send(RigolCommand::Stop);
-    }
-
-    pub(crate) fn rigol_single(&mut self) {
-        self.rigol_runtime.send(RigolCommand::Single);
-    }
-
-    pub(crate) fn rigol_force_trigger(&mut self) {
-        self.rigol_runtime.send(RigolCommand::ForceTrigger);
-    }
-
-    pub(crate) fn rigol_autoset(&mut self) {
-        self.rigol_runtime.send(RigolCommand::Autoset);
-    }
-
-    pub(crate) fn set_rigol_acquire_type(&mut self, acquire_type: AcquireType) {
-        self.rigol_runtime
-            .send(RigolCommand::SetAcquireType(acquire_type));
-    }
-
-    pub(crate) fn set_rigol_channel_enabled(&mut self, channel: u8, enabled: bool) {
-        self.rigol_runtime
-            .send(RigolCommand::SetChannelEnabled { channel, enabled });
-    }
-
-    pub(crate) fn set_rigol_channel_coupling(&mut self, channel: u8, coupling: ChannelCoupling) {
-        self.rigol_runtime
-            .send(RigolCommand::SetChannelCoupling { channel, coupling });
-    }
-
-    pub(crate) fn set_rigol_trigger_source(&mut self, source: TriggerSource) {
-        self.rigol_runtime
-            .send(RigolCommand::SetTriggerSource(source));
-    }
-
-    pub(crate) fn set_rigol_trigger_sweep(&mut self, sweep: TriggerSweep) {
-        self.rigol_runtime
-            .send(RigolCommand::SetTriggerSweep(sweep));
-    }
-
-    pub(crate) fn set_rigol_trigger_slope(&mut self, slope: TriggerSlope) {
-        self.rigol_runtime
-            .send(RigolCommand::SetTriggerSlope(slope));
-    }
-
-    pub(crate) fn set_rigol_channel_bandwidth_limit(&mut self, channel: u8, limit: BandwidthLimit) {
-        self.rigol_runtime
-            .send(RigolCommand::SetChannelBandwidthLimit { channel, limit });
-    }
-
-    pub(crate) fn set_rigol_channel_inverted(&mut self, channel: u8, inverted: bool) {
-        self.rigol_runtime
-            .send(RigolCommand::SetChannelInverted { channel, inverted });
-    }
-
-    pub(crate) fn set_rigol_memory_depth(&mut self, depth: MemoryDepth) {
-        self.rigol_runtime.send(RigolCommand::SetMemoryDepth(depth));
-    }
-
-    pub(crate) fn set_rigol_averages(&mut self, count: u32) {
-        self.rigol_runtime.send(RigolCommand::SetAverages(count));
-    }
-
-    pub(crate) fn update_rigol_measurement_slot(
-        &mut self,
-        slot_index: usize,
-        config: MeasurementSlotConfig,
-    ) {
-        if let Some(slot) = self.settings.rigol_measurement_slots.get_mut(slot_index) {
-            *slot = config;
-            self.mark_settings_dirty();
-            self.rigol_runtime.send(RigolCommand::SetMeasurementSlots(
-                self.settings.rigol_measurement_slots.clone(),
-            ));
-        }
-    }
-
-    pub(crate) fn send_rigol_query(&mut self) {
-        let command = self.rigol_console_input.trim().to_string();
-        if command.is_empty() {
-            return;
-        }
-        self.push_console_cmd(&command);
-        self.rigol_runtime
-            .send(RigolCommand::QueryScpi(command.clone()));
-        self.rigol_console_input.clear();
-    }
-
-    pub(crate) fn send_rigol_command(&mut self) {
-        let command = self.rigol_console_input.trim().to_string();
-        if command.is_empty() {
-            return;
-        }
-        self.push_console_cmd(&command);
-        self.rigol_runtime
-            .send(RigolCommand::SendScpi(command.clone()));
-        self.rigol_console_input.clear();
-    }
-
-    fn push_console_cmd(&mut self, cmd: &str) {
-        if self
-            .rigol_console_cmd_history
-            .last()
-            .is_none_or(|last| last != cmd)
-        {
-            self.rigol_console_cmd_history.push(cmd.to_string());
-        }
-        self.rigol_console_cmd_index = None;
-        self.rigol_console_cmd_draft.clear();
-    }
-
-    pub(crate) fn console_history_up(&mut self) {
-        let len = self.rigol_console_cmd_history.len();
-        if len == 0 {
-            return;
-        }
-        let new_index = match self.rigol_console_cmd_index {
-            None => {
-                self.rigol_console_cmd_draft = self.rigol_console_input.clone();
-                len - 1
-            }
-            Some(i) if i > 0 => i - 1,
-            Some(i) => i,
-        };
-        self.rigol_console_cmd_index = Some(new_index);
-        self.rigol_console_input = self.rigol_console_cmd_history[new_index].clone();
-    }
-
-    pub(crate) fn console_history_down(&mut self) {
-        let len = self.rigol_console_cmd_history.len();
-        match self.rigol_console_cmd_index {
-            None => {}
-            Some(i) if i + 1 < len => {
-                let new_index = i + 1;
-                self.rigol_console_cmd_index = Some(new_index);
-                self.rigol_console_input = self.rigol_console_cmd_history[new_index].clone();
-            }
-            Some(_) => {
-                self.rigol_console_cmd_index = None;
-                self.rigol_console_input = self.rigol_console_cmd_draft.clone();
-            }
-        }
-    }
-
-    pub(crate) fn fetch_screenshot(&mut self) {
-        // No worker would ever answer: the status would stay "Fetching".
-        if self.rigol_runtime.is_idle() {
-            return;
-        }
-        if self.screenshot_status == ScreenshotStatus::Fetching {
-            return;
-        }
-        self.screenshot_status = ScreenshotStatus::Fetching;
-        self.screenshot_error = None;
-        self.rigol_runtime.send(RigolCommand::FetchScreenshot);
-    }
-
-    pub(crate) fn save_screenshot_to_file(&mut self) {
-        let Some(png_data) = self.screenshot_png_cache.clone() else {
-            return;
-        };
-        let Some(path) = self.pick_save_file("rigol-screenshot.png") else {
-            return;
-        };
-        match std::fs::write(&path, &png_data) {
-            Ok(()) => {
-                self.record(
-                    rigol::ENTRY.id,
-                    LogLevel::Info,
-                    format!("Screenshot saved to {}", path.display()),
-                );
-            }
-            Err(error) => {
-                self.record(
-                    rigol::ENTRY.id,
-                    LogLevel::Error,
-                    format!("Failed to save screenshot: {error}"),
-                );
-            }
-        }
-    }
-
-    pub(crate) fn save_rigol_screenshot(&mut self) {
-        let Some(path) = self.pick_save_file("rigol-screenshot.png") else {
-            return;
-        };
-        self.rigol_runtime
-            .send(RigolCommand::CaptureScreenshot { path });
-    }
-
-    pub(crate) fn export_rigol_waveform(&mut self) {
-        let Some(path) = self.pick_save_file("rigol-waveform.csv") else {
-            return;
-        };
-        self.rigol_runtime.send(RigolCommand::ExportWaveform {
-            channel: self.rigol_waveform_channel,
-            path,
-        });
-    }
-
-    pub(crate) fn is_rigol_channel_enabled(&self, channel: u8) -> bool {
-        self.rigol_snapshot
-            .as_ref()
-            .map(|snapshot| self.snapshot_channel_enabled(snapshot, channel))
-            .unwrap_or(false)
-    }
-
-    fn snapshot_channel_enabled(&self, snapshot: &RigolSnapshot, channel: u8) -> bool {
-        snapshot
-            .channels
-            .iter()
-            .find(|entry| entry.channel == channel)
-            .and_then(|entry| entry.enabled.value)
-            .unwrap_or(false)
-    }
-
-    pub(crate) fn is_rigol_waveform_channel_visible(&self, channel: u8) -> bool {
-        rigol_channel_index(channel)
-            .map(|index| self.rigol_waveform_visible_channels[index])
-            .unwrap_or(false)
-    }
-
-    pub(crate) fn visible_enabled_rigol_waveform_channels(&self) -> Vec<u8> {
-        (1..=4)
-            .filter(|channel| {
-                self.is_rigol_waveform_channel_visible(*channel)
-                    && self.is_rigol_channel_enabled(*channel)
-            })
-            .collect()
-    }
-
-    pub(crate) fn cached_rigol_waveform(&self, channel: u8) -> Option<&RigolWaveform> {
-        let index = rigol_channel_index(channel)?;
-        self.rigol_waveforms[index].as_ref()
-    }
-
-    pub(crate) fn primary_rigol_waveform(&self) -> Option<&RigolWaveform> {
-        self.cached_rigol_waveform(self.rigol_waveform_channel)
-            .or_else(|| {
-                self.visible_enabled_rigol_waveform_channels()
-                    .into_iter()
-                    .find_map(|channel| self.cached_rigol_waveform(channel))
-            })
-    }
-
-    pub(crate) fn visible_rigol_waveforms(&self) -> Vec<&RigolWaveform> {
-        (1..=4)
-            .filter(|channel| self.is_rigol_waveform_channel_visible(*channel))
-            .filter_map(|channel| self.cached_rigol_waveform(channel))
-            .collect()
-    }
-
-    fn sync_rigol_waveform_cursors(&mut self) {
-        let Some((default_time, default_voltage)) =
-            default_rigol_waveform_cursor_values(self.primary_rigol_waveform())
-        else {
-            return;
-        };
-
-        let Some((time_range, voltage_range)) = self
-            .primary_rigol_waveform()
-            .map(|waveform| (waveform.time_range(), waveform.voltage_range()))
-        else {
-            return;
-        };
-
-        if let Some((start, end)) = time_range {
-            for (cursor, fallback) in self
-                .rigol_waveform_time_cursors
-                .iter_mut()
-                .zip(default_time.into_iter())
-            {
-                // Preserve an existing cursor when it still fits inside the
-                // latest waveform bounds, otherwise snap it back into range.
-                if cursor
-                    .map(|value| value < start || value > end)
-                    .unwrap_or(true)
-                {
-                    *cursor = Some(fallback);
-                }
-            }
-        }
-
-        if let Some((min, max)) = voltage_range {
-            for (cursor, fallback) in self
-                .rigol_waveform_voltage_cursors
-                .iter_mut()
-                .zip(default_voltage.into_iter())
-            {
-                if cursor
-                    .map(|value| value < min || value > max)
-                    .unwrap_or(true)
-                {
-                    *cursor = Some(fallback);
-                }
-            }
-        }
-    }
-
-    fn decode_screenshot_png(&mut self, ctx: &Context, data: Vec<u8>) {
-        let cursor = std::io::Cursor::new(&data);
-        match ImageReader::with_format(cursor, image::ImageFormat::Png).decode() {
-            Ok(img) => {
-                let rgba = img.to_rgba8();
-                let size = [rgba.width() as usize, rgba.height() as usize];
-                let pixels = rgba.as_flat_samples();
-                let color_image = egui::ColorImage::from_rgba_unmultiplied(size, pixels.as_slice());
-
-                // Reuse the existing texture when possible so repeated refreshes
-                // do not churn GPU resources.
-                if let Some(texture) = &mut self.screenshot_texture {
-                    texture.set(color_image, egui::TextureOptions::LINEAR);
-                } else {
-                    self.screenshot_texture = Some(ctx.load_texture(
-                        "rigol-screenshot",
-                        color_image,
-                        egui::TextureOptions::LINEAR,
-                    ));
-                }
-                self.screenshot_status = ScreenshotStatus::Ready;
-                self.screenshot_last_fetch = Some(Instant::now());
-                self.screenshot_png_cache = Some(data);
-                self.screenshot_error = None;
-            }
-            Err(error) => {
-                self.screenshot_status = ScreenshotStatus::Error;
-                self.screenshot_error = Some(format!("PNG decode failed: {error}"));
-                self.record(
-                    rigol::ENTRY.id,
-                    LogLevel::Error,
-                    format!("Screenshot decode failed: {error}"),
-                );
-            }
-        }
-    }
-
-    /// The scope's save dialog: the one the shell lends every instrument
-    /// (`Shell::pick_save_file`).
-    fn pick_save_file(&mut self, suggested_name: &str) -> Option<PathBuf> {
-        let (_, mut shell) = self.split();
-        shell.pick_save_file(suggested_name)
-    }
-
+    /// Every instrument takes the events its worker sent since the last frame, in tab order.
     fn drain_runtime_events(&mut self, ctx: &Context) {
-        // Drain all pending worker events each frame so the UI can fold multiple
-        // device updates into one paint without ever blocking on I/O.
-        while let Ok(event) = self.rigol_runtime.receiver().try_recv() {
-            match event {
-                RigolEvent::ConnectionStateChanged(state) => {
-                    match &state {
-                        ConnectionState::Error(message) => {
-                            self.record(rigol::ENTRY.id, LogLevel::Error, message);
-                            self.forget_moved_scope_view();
-                        }
-                        ConnectionState::Connected => {
-                            self.record(rigol::ENTRY.id, LogLevel::Info, "Connected");
-                        }
-                        ConnectionState::Disconnected => {
-                            self.record(rigol::ENTRY.id, LogLevel::Info, "Disconnected");
-                            self.forget_moved_scope_view();
-                            self.screenshot_status = ScreenshotStatus::Idle;
-                            self.rigol_waveform_status = WaveformStatus::Idle;
-                            self.rigol_waveforms.fill(None);
-                            self.rigol_waveform_error = None;
-                            self.rigol_waveform_last_fetch = None;
-                            self.rigol_waveform_time_cursors = [None, None];
-                            self.rigol_waveform_voltage_cursors = [None, None];
-                            self.rigol_waveform_cursor_target = None;
-                            self.rigol_snapshot = None;
-                        }
-                        ConnectionState::Connecting => {
-                            self.record(rigol::ENTRY.id, LogLevel::Info, "Connecting");
-                        }
-                    }
-                    self.rigol_connection = state;
-                }
-                RigolEvent::SnapshotUpdated(snapshot) => {
-                    // The readback after a sent step replaces it.
-                    self.rigol_pending_steps.retain(|pending| !pending.sent);
-                    for channel in 1..=4 {
-                        if !self.snapshot_channel_enabled(&snapshot, channel)
-                            && let Some(index) = rigol_channel_index(channel)
-                        {
-                            self.rigol_waveforms[index] = None;
-                        }
-                    }
-                    if self.visible_enabled_rigol_waveform_channels().is_empty() {
-                        self.rigol_waveform_status = WaveformStatus::Idle;
-                        self.rigol_waveform_error = None;
-                        self.rigol_waveform_cursor_target = None;
-                    }
-                    self.rigol_snapshot = Some(*snapshot);
-                }
-                RigolEvent::WaveformsUpdated(waveforms) => {
-                    for waveform in waveforms {
-                        if let Some(index) = rigol_channel_index(waveform.channel) {
-                            self.rigol_waveforms[index] = Some(waveform);
-                        }
-                    }
-                    self.sync_rigol_waveform_cursors();
-                    self.rigol_waveform_status = WaveformStatus::Ready;
-                    self.rigol_waveform_error = None;
-                    self.rigol_waveform_last_fetch = Some(Instant::now());
-                }
-                RigolEvent::WaveformError(message) => {
-                    self.rigol_waveform_status = WaveformStatus::Error;
-                    self.rigol_waveform_error = Some(message.clone());
-                    self.record(rigol::ENTRY.id, LogLevel::Error, message);
-                }
-                RigolEvent::ScreenshotFetched(data) => {
-                    self.record(
-                        rigol::ENTRY.id,
-                        LogLevel::Info,
-                        format!("Screenshot fetched ({} bytes)", data.len()),
-                    );
-                    self.decode_screenshot_png(ctx, data);
-                }
-                RigolEvent::ScreenshotError(message) => {
-                    self.screenshot_status = ScreenshotStatus::Error;
-                    self.screenshot_error = Some(message.clone());
-                    self.record(rigol::ENTRY.id, LogLevel::Error, message);
-                }
-                RigolEvent::ConsoleResult {
-                    command,
-                    response,
-                    error,
-                } => {
-                    self.push_console_entry(command.clone(), response.clone(), error.clone());
-                    if let Some(error) = error {
-                        self.record(
-                            rigol::ENTRY.id,
-                            LogLevel::Error,
-                            format!("{command}: {error}"),
-                        );
-                    } else if let Some(response) = response {
-                        self.record(
-                            rigol::ENTRY.id,
-                            LogLevel::Info,
-                            format!("{command} -> {response}"),
-                        );
-                    }
-                }
-                RigolEvent::FileSaved { kind, path } => {
-                    self.record(
-                        rigol::ENTRY.id,
-                        LogLevel::Info,
-                        format!("{kind} saved to {}", path.display()),
-                    );
-                }
-                RigolEvent::Notice(message) => {
-                    self.record(rigol::ENTRY.id, LogLevel::Info, message);
-                }
-            }
-        }
-
         let (instruments, mut shell) = self.split();
         for instrument in instruments {
             instrument.drain(&mut shell, ctx);
         }
-    }
-
-    fn push_console_entry(
-        &mut self,
-        command: String,
-        response: Option<String>,
-        error: Option<String>,
-    ) {
-        if self.rigol_console_history.len() >= MAX_CONSOLE_HISTORY {
-            self.rigol_console_history.pop_front();
-        }
-        self.rigol_console_history.push_back(ConsoleEntry {
-            timestamp: timestamp_string(),
-            command,
-            response,
-            error,
-        });
     }
 
     /// Every active instrument writes its values into the settings (a supply its table and its
@@ -1154,249 +418,15 @@ impl BenchControlApp {
             }
         }
     }
-
-    fn handle_auto_refresh(&mut self, ctx: &Context) {
-        if !self.screenshot_auto_refresh || !self.rigol_connection.is_connected() {
-            return;
-        }
-        if self.screenshot_status == ScreenshotStatus::Fetching {
-            return;
-        }
-        let should_refresh = match self.screenshot_last_fetch {
-            Some(last) => last.elapsed().as_secs() >= 2,
-            None => true,
-        };
-        if should_refresh {
-            // The UI schedules refresh cadence; the network fetch still happens
-            // entirely inside the Rigol runtime thread.
-            self.fetch_screenshot();
-            ctx.request_repaint_after(std::time::Duration::from_secs(2));
-        }
-    }
-
-    /// Current value of a stepped setting, including a step that the scope
-    /// does not report yet.
-    pub(crate) fn rigol_stepped_value(&self, setting: SteppedSetting) -> Option<f64> {
-        if let Some(pending) = self
-            .rigol_pending_steps
-            .iter()
-            .find(|pending| pending.setting == setting)
-        {
-            return Some(pending.value);
-        }
-        let snapshot = self.rigol_snapshot.as_ref()?;
-        match setting {
-            SteppedSetting::ChannelScale(channel) => {
-                snapshot
-                    .channels
-                    .iter()
-                    .find(|snapshot| snapshot.channel == channel)?
-                    .scale_volts
-                    .value
-            }
-            SteppedSetting::ChannelOffset(channel) => {
-                snapshot
-                    .channels
-                    .iter()
-                    .find(|snapshot| snapshot.channel == channel)?
-                    .offset_volts
-                    .value
-            }
-            SteppedSetting::TimebaseScale => snapshot.timebase.scale_seconds.value,
-            SteppedSetting::TimebaseOffset => snapshot.timebase.offset_seconds.value,
-            SteppedSetting::TriggerLevel => snapshot.trigger.level_volts.value,
-        }
-    }
-
-    pub(crate) fn rigol_channel_scale(&self, channel: u8) -> Option<f64> {
-        self.rigol_stepped_value(SteppedSetting::ChannelScale(channel))
-    }
-
-    /// Channel the edge trigger watches, if it is an analog channel.
-    pub(crate) fn rigol_trigger_channel(&self) -> Option<u8> {
-        match self.rigol_snapshot.as_ref()?.trigger.source.value {
-            Some(TriggerSource::Channel(channel)) => Some(channel),
-            _ => None,
-        }
-    }
-
-    fn rigol_channel_offset(&self, channel: u8) -> Option<f64> {
-        self.rigol_snapshot
-            .as_ref()?
-            .channels
-            .iter()
-            .find(|snapshot| snapshot.channel == channel)?
-            .offset_volts
-            .value
-    }
-
-    /// Step the V/div of `channel` through the 1-2-5 sequence.
-    pub(crate) fn step_rigol_channel_scale(&mut self, channel: u8, steps: i32) {
-        let setting = SteppedSetting::ChannelScale(channel);
-        let Some(current) = self.rigol_stepped_value(setting) else {
-            return;
-        };
-        let probe = self
-            .rigol_snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.channels.iter().find(|c| c.channel == channel))
-            .and_then(|snapshot| snapshot.probe_ratio.value)
-            .filter(|ratio| *ratio > 0.0)
-            .unwrap_or(1.0);
-        let next = step_scale_125(
-            current,
-            steps,
-            MIN_VOLTS_PER_DIV * probe,
-            MAX_VOLTS_PER_DIV * probe,
-        );
-        self.set_rigol_stepped_value(setting, current, next);
-    }
-
-    /// Step the timebase (s/div) through the 1-2-5 sequence.
-    pub(crate) fn step_rigol_timebase_scale(&mut self, steps: i32) {
-        let setting = SteppedSetting::TimebaseScale;
-        let Some(current) = self.rigol_stepped_value(setting) else {
-            return;
-        };
-        let next = step_scale_125(current, steps, MIN_SECONDS_PER_DIV, MAX_SECONDS_PER_DIV);
-        self.set_rigol_stepped_value(setting, current, next);
-    }
-
-    /// Step the trigger level in tenths of a division of the trigger channel.
-    pub(crate) fn step_rigol_trigger_level(&mut self, steps: i32) {
-        let setting = SteppedSetting::TriggerLevel;
-        let Some(channel) = self.rigol_trigger_channel() else {
-            return;
-        };
-        let (Some(current), Some(volts_per_div)) = (
-            self.rigol_stepped_value(setting),
-            self.rigol_channel_scale(channel),
-        ) else {
-            return;
-        };
-        let offset = self.rigol_channel_offset(channel).unwrap_or(0.0);
-        let next = step_trigger_level(current, steps, volts_per_div, offset);
-        self.set_rigol_stepped_value(setting, current, next);
-    }
-
-    /// Record a stepped value; it is sent once stepping pauses
-    /// (see `STEP_SEND_DELAY`).
-    fn set_rigol_stepped_value(&mut self, setting: SteppedSetting, current: f64, next: f64) {
-        if !self.rigol_connection.is_connected()
-            || (next - current).abs() <= current.abs().max(1e-12) * 1e-9
-        {
-            return;
-        }
-        let pending = PendingStep {
-            setting,
-            value: next,
-            changed_at: Instant::now(),
-            sent: false,
-        };
-        match self
-            .rigol_pending_steps
-            .iter_mut()
-            .find(|pending| pending.setting == setting)
-        {
-            Some(existing) => *existing = pending,
-            None => self.rigol_pending_steps.push(pending),
-        }
-    }
-
-    fn send_rigol_step(&mut self, setting: SteppedSetting, value: f64) {
-        let command = match setting {
-            SteppedSetting::ChannelScale(channel) => {
-                RigolCommand::SetChannelScale { channel, value }
-            }
-            SteppedSetting::ChannelOffset(channel) => {
-                RigolCommand::SetChannelOffset { channel, value }
-            }
-            SteppedSetting::TimebaseScale => RigolCommand::SetTimebaseScale(value),
-            SteppedSetting::TimebaseOffset => RigolCommand::SetTimebaseOffset(value),
-            SteppedSetting::TriggerLevel => RigolCommand::SetTriggerLevel(value),
-        };
-        self.rigol_runtime.send(command);
-    }
-
-    /// Send stepped values once stepping has paused; forget sent ones that no
-    /// readback replaced in time.
-    fn handle_pending_rigol_steps(&mut self, ctx: &Context) {
-        let mut repaint_in: Option<Duration> = None;
-        let mut wake = |after: Duration| {
-            repaint_in = Some(repaint_in.map_or(after, |current| current.min(after)));
-        };
-        let mut to_send = Vec::new();
-        self.rigol_pending_steps.retain_mut(|pending| {
-            let elapsed = pending.changed_at.elapsed();
-            if pending.sent {
-                if elapsed >= STEP_READBACK_TIMEOUT {
-                    return false;
-                }
-                wake(STEP_READBACK_TIMEOUT - elapsed);
-            } else if elapsed >= STEP_SEND_DELAY {
-                to_send.push((pending.setting, pending.value));
-                pending.sent = true;
-                pending.changed_at = Instant::now();
-                wake(STEP_READBACK_TIMEOUT);
-            } else {
-                wake(STEP_SEND_DELAY - elapsed);
-            }
-            true
-        });
-        for (setting, value) in to_send {
-            self.send_rigol_step(setting, value);
-        }
-        if let Some(after) = repaint_in {
-            ctx.request_repaint_after(after);
-        }
-    }
-
-    fn handle_waveform_auto_refresh(&mut self, ctx: &Context) {
-        let interval = rigol_waveform_poll_interval(self.rigol_waveform_rate_hz());
-
-        if !self
-            .selected_entry()
-            .is_some_and(|entry| entry.kind.is_scope())
-            || !self.rigol_waveform_live
-            || !self.rigol_connection.is_connected()
-        {
-            return;
-        }
-        if self.rigol_waveform_status == WaveformStatus::Fetching {
-            ctx.request_repaint_after(Duration::from_millis(50));
-            return;
-        }
-        if !self.is_rigol_channel_enabled(self.rigol_waveform_channel) {
-            if let Some(index) = rigol_channel_index(self.rigol_waveform_channel) {
-                self.rigol_waveforms[index] = None;
-            }
-            self.rigol_waveform_status = WaveformStatus::Idle;
-            self.rigol_waveform_error = None;
-            ctx.request_repaint_after(interval);
-            return;
-        }
-        let should_refresh = match self.rigol_waveform_last_fetch {
-            Some(last) => last.elapsed() >= interval,
-            None => true,
-        };
-        if should_refresh {
-            self.refresh_rigol_waveform();
-        }
-        ctx.request_repaint_after(interval);
-    }
 }
 
 impl eframe::App for BenchControlApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.drain_runtime_events(ctx);
-        self.handle_auto_refresh(ctx);
-        self.handle_waveform_auto_refresh(ctx);
-        self.handle_pending_rigol_steps(ctx);
         let (instruments, mut shell) = self.split();
         for instrument in instruments {
             instrument.tick(&mut shell, ctx);
         }
-        self.rigol_waveform_plot_hovered = false;
 
         self.sync_min_size(ctx);
         ui::console::show(self, ctx);
@@ -1406,13 +436,19 @@ impl eframe::App for BenchControlApp {
 }
 
 /// The instrument of the active device `entry`, by its kind; with `wake` its worker runs, without
-/// it (demo mode) it has an idle handle. Not for the scope, which the shell keeps itself.
+/// it (demo mode) it has an idle handle.
 fn instrument_for(entry: &'static DeviceEntry, wake: Option<Wake>) -> Box<dyn Instrument> {
     match entry.kind {
+        Kind::Scope => Box::new(ScopeInstrument::new(entry, wake)),
         Kind::Supply(_) => Box::new(SupplyInstrument::new(entry, wake)),
         Kind::Meter => Box::new(MeterInstrument::new(entry, wake)),
-        Kind::Scope => unreachable!("the shell keeps the scope on its own fields"),
     }
+}
+
+/// The smallest inner size of the window, in egui points: the fixed pages
+/// need 1200 x 740 points at any zoom.
+pub(crate) fn min_window_size() -> Vec2 {
+    Vec2::new(1200.0, 740.0)
 }
 
 /// The name `selected_tab` gets for `tab`: the first of the device's old names,
@@ -1567,62 +603,17 @@ fn skipped_text(skipped: &[(&str, &str)]) -> String {
     texts.join("; ")
 }
 
-fn timestamp_string() -> String {
-    OffsetDateTime::now_local()
-        .unwrap_or_else(|_| OffsetDateTime::now_utc())
-        .format(&format_description!("[hour]:[minute]:[second]"))
-        .unwrap_or_else(|_| "time".to_string())
-}
-
-fn rigol_channel_index(channel: u8) -> Option<usize> {
-    channel
-        .checked_sub(1)
-        .map(usize::from)
-        .filter(|index| *index < 4)
-}
-
-fn sanitize_rigol_waveform_rate_hz(rate_hz: u8) -> u8 {
-    match rate_hz {
-        2 | 4 | 8 | 12 | 20 => rate_hz,
-        _ => 4,
-    }
-}
-
-fn rigol_waveform_poll_interval(rate_hz: u8) -> Duration {
-    Duration::from_secs_f64(1.0 / sanitize_rigol_waveform_rate_hz(rate_hz) as f64)
-}
-
-/// Picks default cursor positions well inside the current waveform bounds.
-///
-/// The defaults intentionally avoid the exact plot edges so the initial deltas
-/// are immediately useful when the user enables cursor mode.
-fn default_rigol_waveform_cursor_values(
-    waveform: Option<&RigolWaveform>,
-) -> Option<([f64; 2], [f64; 2])> {
-    let waveform = waveform?;
-    let (time_start, time_end) = waveform.time_range()?;
-    let (voltage_min, voltage_max) = waveform.voltage_range()?;
-
-    let time_span = time_end - time_start;
-    let voltage_span = voltage_max - voltage_min;
-
-    Some((
-        [time_start + time_span * 0.30, time_start + time_span * 0.70],
-        [
-            voltage_min + voltage_span * 0.35,
-            voltage_min + voltage_span * 0.65,
-        ],
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::SystemTime;
 
-    use super::default_rigol_waveform_cursor_values;
     use crate::devices::rigol::model::RigolWaveform;
     use crate::ui::console::meter::instrument::MeterInstrument;
+    use crate::ui::console::scope::instrument::ScopeInstrument;
     use crate::ui::console::tab_bar::TabAction;
+
+    /// The device id of the oscilloscope.
+    const SCOPE: &str = "rigol-dho924s";
 
     #[test]
     fn only_a_connected_supply_with_output_on_counts_as_live() {
@@ -1655,8 +646,7 @@ mod tests {
         // it lives. A closed channel means there is no worker that a Connect,
         // a Scan or any other control could reach.
         let closed = Some(TryRecvError::Disconnected);
-        assert_eq!(app.rigol_runtime.receiver().try_recv().err(), closed);
-        assert_eq!(app.instruments.len(), 3);
+        assert_eq!(app.instruments.len(), 4);
         for instrument in &app.instruments {
             let id = instrument.entry().id;
             let any: &dyn std::any::Any = instrument.as_ref();
@@ -1664,9 +654,13 @@ mod tests {
                 assert!(!meter.has_worker(), "{id}");
                 continue;
             }
+            if let Some(scope) = any.downcast_ref::<ScopeInstrument>() {
+                assert!(!scope.has_worker(), "{id}");
+                continue;
+            }
             let supply = app
                 .supply(id)
-                .unwrap_or_else(|| panic!("{id} is neither a supply nor the meter"));
+                .unwrap_or_else(|| panic!("{id} is neither a supply, the meter nor the scope"));
             assert_eq!(supply.handle.receiver().try_recv().err(), closed, "{id}");
         }
     }
@@ -1680,17 +674,17 @@ mod tests {
     }
 
     #[test]
-    fn the_app_holds_one_instrument_per_active_supply_and_meter_in_tab_order() {
+    fn the_app_holds_one_instrument_per_active_device_in_tab_order() {
         use super::instrument::Instrument;
         use super::supply::SupplyInstrument;
         use crate::core::types::AppTab;
         use crate::ui::console::testing::{Bench, HM, IPS};
         const METER: &str = "fnirsi-fnb58";
 
-        // The starter devices: the two supplies and the meter; the scope keeps the shell's fields.
+        // The starter devices: the scope, the two supplies and the meter.
         let mut bench = Bench::scope([1440.0, 900.0], &[]);
         let ids = instrument_ids(&bench.app);
-        assert_eq!(ids, [HM, IPS, METER]);
+        assert_eq!(ids, [SCOPE, HM, IPS, METER]);
         for id in [HM, IPS] {
             assert_eq!(bench.app.supply(id).map(|supply| supply.entry.id), Some(id));
             let found = bench.app.instrument::<SupplyInstrument>(id);
@@ -1703,19 +697,28 @@ mod tests {
         let meter = bench.app.instrument::<MeterInstrument>(METER);
         assert_eq!(meter.map(|meter| meter.entry().id), Some(METER));
         assert_eq!(bench.meter_inst().entry().id, METER);
-        for id in ["rigol-dho924s", METER, "nope"] {
+        let scope = bench.app.instrument::<ScopeInstrument>(SCOPE);
+        assert_eq!(scope.map(|scope| scope.entry().id), Some(SCOPE));
+        assert_eq!(bench.scope_inst().entry().id, SCOPE);
+        for id in [SCOPE, METER, "nope"] {
             assert!(bench.app.supply(id).is_none(), "{id}");
             assert!(bench.app.supply_mut(id).is_none(), "{id}");
         }
-        for id in [HM, IPS, "rigol-dho924s", "nope"] {
+        for id in [HM, IPS, SCOPE, "nope"] {
             let meter = bench.app.instrument::<MeterInstrument>(id);
             assert!(meter.is_none(), "{id}");
         }
+        for id in [HM, IPS, METER, "nope"] {
+            let scope = bench.app.instrument::<ScopeInstrument>(id);
+            assert!(scope.is_none(), "{id}");
+        }
 
-        // `BCP_DEVICES=fnirsi-fnb58,hanmatek-hm310t`: the meter, then the HM310T.
-        let ids = [METER, HM];
-        let bench = Bench::with_devices(&ids, AppTab::Device(METER), [1440.0, 900.0], &[]);
-        assert_eq!(instrument_ids(&bench.app), ids);
+        // `BCP_DEVICES=fnirsi-fnb58,hanmatek-hm310t`: the meter, then the HM310T; with the
+        // scope after the meter, the scope second.
+        for ids in [[METER, HM], [METER, SCOPE]] {
+            let bench = Bench::with_devices(&ids, AppTab::Device(METER), [1440.0, 900.0], &[]);
+            assert_eq!(instrument_ids(&bench.app), ids);
+        }
     }
 
     #[test]
@@ -1728,7 +731,7 @@ mod tests {
         // As `BCP_DEMO=1 BCP_DEVICES=hanmatek-hm310t,rigol-dho924s` starts it.
         let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
         let mut app = BenchControlApp::new(&cc, demo_with("hanmatek-hm310t,rigol-dho924s"));
-        assert_eq!(instrument_ids(&app), [HM]);
+        assert_eq!(instrument_ids(&app), [HM, SCOPE]);
         assert!(app.instrument::<MeterInstrument>(METER).is_none());
         assert!(app.with_instrument(METER, |_, _| ()).is_none());
         let sources = app.logs.entries().iter().map(|entry| entry.source.as_str());
@@ -1741,7 +744,7 @@ mod tests {
         bench.app.tab_action(METER, TabAction::Scan);
         bench.app.tab_action(METER, TabAction::Connect);
         assert_eq!(bench.app.logs.entries().len(), logged);
-        assert_eq!(instrument_ids(&bench.app), [HM]);
+        assert_eq!(instrument_ids(&bench.app), [HM, SCOPE]);
     }
 
     #[test]
@@ -1875,7 +878,7 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_sync_writes_every_active_supply_and_nothing_else() {
+    fn the_settings_sync_writes_every_active_instrument_and_nothing_else() {
         use crate::ui::console::testing::{Bench, HM, IPS};
 
         // The step of a save before the file is written, here in demo mode, which saves nothing.
@@ -1885,9 +888,11 @@ mod tests {
         app.settings.devices.insert("some-psu".to_string(), unknown);
         let before = app.settings.clone();
 
-        // Every active supply writes its table and its flat keys: the values of its demo.
+        // Every active supply writes its table and its flat keys, the scope its flat keys: the
+        // values of their demo.
         app.sync_settings();
         let mut expected = before.clone();
+        expected.rigol_host = "192.168.1.50".to_string();
         let table = |port: &str, numbers: &str| -> toml::Table {
             format!("port = \"{port}\"\n{numbers}").parse().unwrap()
         };
@@ -1916,6 +921,40 @@ mod tests {
         hm.insert("port".to_string(), port);
         hm.insert("timeout_ms".to_string(), toml::Value::Integer(650));
         assert_eq!(app.settings, expected);
+    }
+
+    /// The minimum sizes the frames since the last call sent to the window.
+    fn min_sizes_sent(bench: &mut crate::ui::console::testing::Bench) -> Vec<eframe::egui::Vec2> {
+        use eframe::egui::ViewportCommand;
+        bench
+            .viewport_commands()
+            .into_iter()
+            .filter_map(|command| match command {
+                ViewportCommand::MinInnerSize(size) => Some(size),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_app_sends_the_minimum_when_zoom_changes() {
+        use eframe::egui::Vec2;
+
+        use crate::ui::console::testing::{Bench, Driver};
+
+        // The window gets the minimum in egui points at the zoom of the frame
+        // and turns it into pixels with that zoom: every zoom change needs
+        // the command again, even when the points stay the same.
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        let start = vec![Vec2::new(1200.0, 740.0)];
+        assert_eq!(min_sizes_sent(&mut bench), start);
+        bench.frames(2);
+        assert_eq!(min_sizes_sent(&mut bench), Vec::<Vec2>::new());
+        for zoom in [1.1, 1.5, 2.0, 1.0] {
+            bench.ctx().set_zoom_factor(zoom);
+            bench.frames(2);
+            assert_eq!(min_sizes_sent(&mut bench), start, "zoom {zoom}");
+        }
     }
 
     #[test]
@@ -2181,7 +1220,7 @@ port = "/dev/cu.usbserial-88"
             message.starts_with("Using default settings")
         };
         assert!(!lines.iter().any(defaults), "{lines:?}");
-        // The rest of the file loaded (the demo data set the scope's host); without
+        // The rest of the file loaded (the scope's demo data set its instrument's host); without
         // `active_devices` the starter list has the tabs.
         assert_eq!(app.settings.rigol_timeout_ms, 2800);
         assert_eq!(app.settings.hanmatek_slave, 7);
@@ -2203,23 +1242,26 @@ port = "/dev/cu.usbserial-88"
     }
 
     #[test]
-    fn an_inactive_scope_and_meter_have_no_tab_no_demo_data_and_idle_handles() {
+    fn an_inactive_scope_and_meter_have_no_instrument() {
         use super::BenchControlApp;
         use crate::core::types::AppTab;
         use crate::devices::devices;
         use crate::ui::console::tab_bar::TAB_BAR_HEIGHT;
         use crate::ui::console::testing::{Bench, HM};
+        const METER: &str = "fnirsi-fnb58";
 
         // As `BCP_DEMO=1 BCP_DEVICES=hanmatek-hm310t` starts it.
         let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
-        let app = BenchControlApp::new(&cc, demo_with(HM));
+        let mut app = BenchControlApp::new(&cc, demo_with(HM));
         assert_eq!(ids(&app.active), [HM]);
         assert_eq!(app.selected, AppTab::Device(HM));
-        assert!(app.rigol_runtime.is_idle());
-        // The meter has no instrument: no handle and no demo data.
+        // Neither has an instrument: no handle and no demo data.
         assert_eq!(instrument_ids(&app), [HM]);
-        assert!(app.rigol_snapshot.is_none());
-        assert!(app.rigol_waveforms.iter().all(Option::is_none));
+        assert!(app.instrument::<ScopeInstrument>(SCOPE).is_none());
+        assert!(app.instrument::<MeterInstrument>(METER).is_none());
+        for id in [SCOPE, METER] {
+            assert!(app.with_instrument(id, |_, _| ()).is_none(), "{id}");
+        }
         let sources: Vec<&str> = app
             .logs
             .entries()
@@ -2228,8 +1270,8 @@ port = "/dev/cu.usbserial-88"
             .collect();
         assert_eq!(sources, ["app", HM], "no line of the scope or the meter");
 
-        // One tab, the HM310T's.
-        let bench = Bench::with_devices(&[HM], AppTab::Device(HM), [1440.0, 900.0], &[]);
+        // One tab, the HM310T's, and no hints of the scope; their tab buttons reach nobody.
+        let mut bench = Bench::with_devices(&[HM], AppTab::Device(HM), [1440.0, 900.0], &[]);
         let names: Vec<&str> = devices().iter().map(|entry| entry.name).collect();
         let tabs: Vec<String> = bench
             .painted_rects()
@@ -2238,7 +1280,14 @@ port = "/dev/cu.usbserial-88"
             .map(|(text, _)| text)
             .collect();
         assert_eq!(tabs, ["HM310T"]);
-        assert!(bench.app.rigol_runtime.is_idle());
+        assert!(bench.app.selected_hints().is_empty());
+        let logged = bench.app.logs.entries().len();
+        for id in [SCOPE, METER] {
+            bench.app.tab_action(id, TabAction::Connect);
+            bench.app.tab_action(id, TabAction::Scan);
+        }
+        assert_eq!(bench.app.logs.entries().len(), logged);
+        assert_eq!(instrument_ids(&bench.app), [HM]);
     }
 
     #[test]
@@ -2511,13 +1560,12 @@ port = "/dev/cu.usbserial-88"
                     let sent = sent_without_output(&mut bench, &what);
                     assert!(reached(&sent), "{what} sent nothing");
                 }
-                // The tab bar acts on the devices of the list; the test profiles are none.
+                // The tab bar acts through the instruments, on a test profile too.
                 let connect = in_the_tab_bar(&bench, |text| text == "Connect");
                 bench.click_at(connect.center());
                 let what = format!("{id} {as_made}: the tab's Connect");
                 let sent = sent_without_output(&mut bench, &what);
-                let listed = crate::devices::find(id).is_some();
-                assert_eq!(reached(&sent), listed, "{what}");
+                assert!(reached(&sent), "{what} sent nothing");
 
                 // The switch: one write, to this supply, unless it is locked.
                 let mut bench = output_on(unlocked(open(id), id, unlock), id);
@@ -2669,7 +1717,6 @@ port = "/dev/cu.usbserial-88"
         use crate::devices::Status;
         use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, next_event};
         use crate::ui::console::testing::{settings_files, supply_ids};
-        use crossbeam_channel::TryRecvError;
         const SIM: &str = "sim-psu";
 
         // The one test that starts the app outside demo mode. First the list it starts, through
@@ -2689,15 +1736,14 @@ port = "/dev/cu.usbserial-88"
         assert!(old_settings_path().unwrap().starts_with(&temp));
         let _files = settings_files();
         let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
-        let app = BenchControlApp::new(&cc, dev);
+        let mut app = BenchControlApp::new(&cc, dev);
         assert!(!app.is_demo());
         assert_eq!(ids(&app.active), [SIM]);
 
-        // The scope: an idle handle, whose event channel nobody holds. The meter: no instrument
-        // (below: the Sim PSU's is the only one).
-        let closed = Some(TryRecvError::Disconnected);
-        assert!(app.rigol_runtime.is_idle());
-        assert_eq!(app.rigol_runtime.receiver().try_recv().err(), closed);
+        // The scope and the meter: no instrument, so no handle and no worker (below: the Sim
+        // PSU's is the only instrument).
+        assert!(app.instrument::<ScopeInstrument>(SCOPE).is_none());
+        assert!(app.instrument::<MeterInstrument>("fnirsi-fnb58").is_none());
         // Every other supply: no instrument, so no handle.
         for id in supply_ids().into_iter().filter(|id| *id != SIM) {
             assert!(app.supply(id).is_none(), "{id}");
@@ -2965,9 +2011,8 @@ parity = "none"
 
     #[test]
     fn demo_mode_starts_nothing_that_waits_for_an_answer() {
-        use super::{
-            BenchControlApp, DevOptions, ScreenshotStatus, WaveformStatus, capture::DemoVariant,
-        };
+        use super::{BenchControlApp, DevOptions, capture::DemoVariant};
+        use crate::ui::console::scope::instrument::{ScreenshotStatus, WaveformStatus};
 
         // As under BCP_DEMO: handles without a worker.
         let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
@@ -2976,17 +2021,18 @@ parity = "none"
             ..Default::default()
         };
         let mut app = BenchControlApp::new(&cc, dev);
-        assert!(app.rigol_runtime.is_idle());
+        let scope = scope_of(&mut app);
+        assert!(!scope.has_worker());
 
-        app.refresh_rigol_waveform();
-        assert_eq!(app.rigol_waveform_status, WaveformStatus::Ready);
-        app.fetch_screenshot();
-        assert_eq!(app.screenshot_status, ScreenshotStatus::Idle);
+        scope.refresh_waveform();
+        assert_eq!(scope.waveform_status, WaveformStatus::Ready);
+        scope.fetch_screenshot();
+        assert_eq!(scope.screenshot_status, ScreenshotStatus::Idle);
 
         // No file dialog either; one log line per attempt instead.
         let logged = app.logs.entries().len();
-        app.export_rigol_waveform();
-        app.save_rigol_screenshot();
+        with_scope(&mut app, |scope, shell| scope.export_waveform(shell));
+        with_scope(&mut app, |scope, shell| scope.save_screenshot(shell));
         start_recording(&mut app);
         assert_eq!(app.logs.entries().len(), logged + 3);
         assert!(
@@ -3050,6 +2096,24 @@ parity = "none"
         let mut app = BenchControlApp::new(&cc, dev);
         app.demo = None;
         start_recording(&mut app);
+    }
+
+    /// The scope's instrument of `app`. Panics if the scope is not active.
+    fn scope_of(app: &mut super::BenchControlApp) -> &mut ScopeInstrument {
+        app.instrument(SCOPE).expect("the scope is active")
+    }
+
+    /// Calls `f` with the scope's instrument of `app` and the shell, as a frame hands them to its
+    /// page. Panics if the scope is not active.
+    fn with_scope<R>(
+        app: &mut super::BenchControlApp,
+        f: impl FnOnce(&mut ScopeInstrument, &mut super::instrument::Shell<'_>) -> R,
+    ) -> R {
+        let done = app.with_instrument(SCOPE, |instrument, shell| {
+            let any: &mut dyn std::any::Any = instrument;
+            any.downcast_mut().map(|scope| f(scope, shell))
+        });
+        done.flatten().expect("the scope is active")
     }
 
     /// What Record does on the meter of `app`: `start_recording` with the shell. Panics if the
@@ -3164,14 +2228,15 @@ parity = "none"
         use std::path::PathBuf;
         use std::time::Instant;
 
-        use super::{
-            PendingStep, ScreenshotStatus, SteppedSetting, WaveformCursorTarget, WaveformStatus,
-        };
         use crate::core::logging::LogLevel::{self, Error, Info};
         use crate::core::types::{AppTab, ConnectionState};
         use crate::devices::rigol::demo;
         use crate::devices::rigol::model::Field;
         use crate::devices::rigol::runtime::RigolEvent;
+        use crate::ui::console::scope::instrument::{
+            ConsoleEntry, PendingStep, ScreenshotStatus, SteppedSetting, WaveformCursorTarget,
+            WaveformStatus,
+        };
         use crate::ui::console::scope::{Moved, screen::View};
         use crate::ui::console::testing::{Bench, Driver};
 
@@ -3193,8 +2258,8 @@ parity = "none"
         let away = || {
             let mut bench = Bench::scope(size, &[]);
             bench.app.select(AppTab::Logs);
-            bench.app.console.scope.moved = Some(moved);
-            bench.app.console.scope.drag_from = dragged;
+            bench.scope_inst_mut().ui.moved = Some(moved);
+            bench.scope_inst_mut().ui.drag_from = dragged;
             bench.frame();
             bench
         };
@@ -3205,66 +2270,66 @@ parity = "none"
             let mut bench = away();
             let logged = from_scope(&mut bench, state(reported.clone()));
             assert_eq!(logged_since(&bench, logged, SCOPE_LOG), [line]);
-            let app = &bench.app;
-            assert_eq!(app.rigol_connection, reported);
-            let scope = &app.console.scope;
+            let inst = bench.scope_inst();
+            assert_eq!(inst.connection, reported);
+            let scope = &inst.ui;
             assert_eq!((scope.moved, scope.drag_from), (Some(moved), dragged));
-            assert!(app.rigol_snapshot.is_some(), "{reported:?}");
-            assert!(app.rigol_waveforms[..2].iter().all(Option::is_some));
+            assert!(inst.snapshot.is_some(), "{reported:?}");
+            assert!(inst.waveforms[..2].iter().all(Option::is_some));
         }
 
         // An error forgets the moved view and leaves the rest as it was.
         let error = "Failed to connect to 192.168.1.50:5555: Connection refused (os error 61)";
         let mut bench = away();
-        let time_cursors = bench.app.rigol_waveform_time_cursors;
+        let time_cursors = bench.scope_inst().waveform_time_cursors;
         let logged = from_scope(&mut bench, state(ConnectionState::Error(error.into())));
         assert_eq!(logged_since(&bench, logged, SCOPE_LOG), [(Error, error)]);
-        let app = &bench.app;
-        assert_eq!(app.rigol_connection, ConnectionState::Error(error.into()));
-        let scope = &app.console.scope;
+        let inst = bench.scope_inst();
+        assert_eq!(inst.connection, ConnectionState::Error(error.into()));
+        let scope = &inst.ui;
         assert_eq!((scope.moved, scope.drag_from), (None, None));
-        assert!(app.rigol_snapshot.is_some());
-        assert!(app.rigol_waveforms[..2].iter().all(Option::is_some));
-        assert_eq!(app.rigol_waveform_status, WaveformStatus::Ready);
-        assert!(app.rigol_waveform_last_fetch.is_some());
-        assert_eq!(app.rigol_waveform_time_cursors, time_cursors);
+        assert!(inst.snapshot.is_some());
+        assert!(inst.waveforms[..2].iter().all(Option::is_some));
+        assert_eq!(inst.waveform_status, WaveformStatus::Ready);
+        assert!(inst.waveform_last_fetch.is_some());
+        assert_eq!(inst.waveform_time_cursors, time_cursors);
 
         // A disconnect forgets the moved view and clears waveforms, statuses, cursors and the
         // snapshot; the screenshot, its PNG and its error text stay.
         let mut bench = away();
         let png = png_2x2();
         from_scope(&mut bench, RigolEvent::ScreenshotFetched(png.clone()));
-        let app = &mut bench.app;
-        app.screenshot_status = ScreenshotStatus::Error;
-        app.screenshot_error = Some("Screenshot failed".to_string());
-        app.rigol_waveform_status = WaveformStatus::Error;
-        app.rigol_waveform_error = Some("Waveform refresh failed".to_string());
-        app.rigol_waveform_voltage_cursors = [Some(1.0), Some(2.0)];
-        app.set_rigol_waveform_cursor_target(Some(WaveformCursorTarget::TimeA));
-        assert!(app.rigol_waveform_last_fetch.is_some());
-        assert!(app.rigol_waveform_time_cursors.iter().all(Option::is_some));
+        let inst = bench.scope_inst_mut();
+        inst.screenshot_status = ScreenshotStatus::Error;
+        inst.screenshot_error = Some("Screenshot failed".to_string());
+        inst.waveform_status = WaveformStatus::Error;
+        inst.waveform_error = Some("Waveform refresh failed".to_string());
+        inst.waveform_voltage_cursors = [Some(1.0), Some(2.0)];
+        inst.set_waveform_cursor_target(Some(WaveformCursorTarget::TimeA));
+        assert!(inst.waveform_last_fetch.is_some());
+        assert!(inst.waveform_time_cursors.iter().all(Option::is_some));
         let logged = from_scope(&mut bench, state(ConnectionState::Disconnected));
         assert_eq!(
             logged_since(&bench, logged, SCOPE_LOG),
             [(Info, "Disconnected")]
         );
-        let app = &bench.app;
-        assert_eq!(app.rigol_connection, ConnectionState::Disconnected);
-        let scope = &app.console.scope;
+        let inst = bench.scope_inst();
+        assert_eq!(inst.connection, ConnectionState::Disconnected);
+        let scope = &inst.ui;
         assert_eq!((scope.moved, scope.drag_from), (None, None));
-        assert_eq!(app.screenshot_status, ScreenshotStatus::Idle);
-        assert_eq!(app.screenshot_error.as_deref(), Some("Screenshot failed"));
-        let texture = app.screenshot_texture.as_ref();
+        assert_eq!(inst.screenshot_status, ScreenshotStatus::Idle);
+        assert_eq!(inst.screenshot_error.as_deref(), Some("Screenshot failed"));
+        let texture = inst.screenshot_texture.as_ref();
         assert_eq!(texture.map(|texture| texture.size()), Some([2, 2]));
-        assert_eq!(app.screenshot_png_cache.as_ref(), Some(&png));
-        assert_eq!(app.rigol_waveform_status, WaveformStatus::Idle);
-        assert!(app.rigol_waveforms.iter().all(Option::is_none));
-        assert_eq!(app.rigol_waveform_error, None);
-        assert_eq!(app.rigol_waveform_last_fetch, None);
-        assert_eq!(app.rigol_waveform_time_cursors, [None, None]);
-        assert_eq!(app.rigol_waveform_voltage_cursors, [None, None]);
-        assert_eq!(app.rigol_waveform_cursor_target, None);
-        assert!(app.rigol_snapshot.is_none());
+        assert_eq!(inst.screenshot_png_cache.as_ref(), Some(&png));
+        assert_eq!(inst.waveform_status, WaveformStatus::Idle);
+        assert!(inst.waveforms.iter().all(Option::is_none));
+        assert_eq!(inst.waveform_error, None);
+        assert_eq!(inst.waveform_last_fetch, None);
+        assert_eq!(inst.waveform_time_cursors, [None, None]);
+        assert_eq!(inst.waveform_voltage_cursors, [None, None]);
+        assert_eq!(inst.waveform_cursor_target, None);
+        assert!(inst.snapshot.is_none());
 
         // A snapshot drops the sent steps, keeps the unsent ones and the waveform of every
         // channel it reports on.
@@ -3275,7 +2340,7 @@ parity = "none"
             changed_at: Instant::now(),
             sent,
         };
-        bench.app.rigol_pending_steps = vec![
+        *bench.scope_inst_mut().pending_steps_mut() = vec![
             step(SteppedSetting::TimebaseScale, true),
             step(SteppedSetting::TimebaseOffset, false),
         ];
@@ -3284,43 +2349,43 @@ parity = "none"
         let event = RigolEvent::SnapshotUpdated(Box::new(snapshot.clone()));
         let logged = from_scope(&mut bench, event);
         assert_eq!(logged_since(&bench, logged, SCOPE_LOG), no_line);
-        let app = &bench.app;
-        let pending: Vec<SteppedSetting> = app
-            .rigol_pending_steps
+        let inst = bench.scope_inst();
+        let pending: Vec<SteppedSetting> = inst
+            .pending_steps()
             .iter()
             .map(|pending| pending.setting)
             .collect();
         assert_eq!(pending, [SteppedSetting::TimebaseOffset]);
-        assert!(app.rigol_waveforms[0].is_some() && app.rigol_waveforms[1].is_none());
-        let stored = format!("{:?}", app.rigol_snapshot);
+        assert!(inst.waveforms[0].is_some() && inst.waveforms[1].is_none());
+        let stored = format!("{:?}", inst.snapshot);
         assert_eq!(stored, format!("{:?}", Some(&snapshot)));
-        assert_eq!(app.rigol_waveform_status, WaveformStatus::Ready);
+        assert_eq!(inst.waveform_status, WaveformStatus::Ready);
         // Every channel off: no waveform. The status, its error and the armed cursor go only
         // with a snapshot after one without a shown channel that is on: the check reads the
         // snapshot before the new one is stored.
-        let app = &mut bench.app;
-        app.rigol_waveform_status = WaveformStatus::Error;
-        app.rigol_waveform_error = Some("Waveform refresh failed".to_string());
-        app.set_rigol_waveform_cursor_target(Some(WaveformCursorTarget::VoltageB));
+        let inst = bench.scope_inst_mut();
+        inst.waveform_status = WaveformStatus::Error;
+        inst.waveform_error = Some("Waveform refresh failed".to_string());
+        inst.set_waveform_cursor_target(Some(WaveformCursorTarget::VoltageB));
         for channel in &mut snapshot.channels {
             channel.enabled = Field::ok(false);
         }
         let event = RigolEvent::SnapshotUpdated(Box::new(snapshot.clone()));
         let logged = from_scope(&mut bench, event);
         assert_eq!(logged_since(&bench, logged, SCOPE_LOG), no_line);
-        let app = &bench.app;
-        assert!(app.rigol_waveforms.iter().all(Option::is_none));
-        assert_eq!(app.rigol_waveform_status, WaveformStatus::Error);
-        let waveform_error = app.rigol_waveform_error.as_deref();
+        let inst = bench.scope_inst();
+        assert!(inst.waveforms.iter().all(Option::is_none));
+        assert_eq!(inst.waveform_status, WaveformStatus::Error);
+        let waveform_error = inst.waveform_error.as_deref();
         assert_eq!(waveform_error, Some("Waveform refresh failed"));
         let armed = Some(WaveformCursorTarget::VoltageB);
-        assert_eq!(app.rigol_waveform_cursor_target, armed);
+        assert_eq!(inst.waveform_cursor_target, armed);
         let logged = from_scope(&mut bench, RigolEvent::SnapshotUpdated(Box::new(snapshot)));
         assert_eq!(logged_since(&bench, logged, SCOPE_LOG), no_line);
-        let app = &bench.app;
-        assert_eq!(app.rigol_waveform_status, WaveformStatus::Idle);
-        assert_eq!(app.rigol_waveform_error, None);
-        assert_eq!(app.rigol_waveform_cursor_target, None);
+        let inst = bench.scope_inst();
+        assert_eq!(inst.waveform_status, WaveformStatus::Idle);
+        assert_eq!(inst.waveform_error, None);
+        assert_eq!(inst.waveform_cursor_target, None);
 
         // Waveforms: stored by channel (one of no channel 1 to 4 is dropped); a cursor inside
         // the focus channel's new waveform stays, the others go to 30 and 70 % of its time span
@@ -3339,28 +2404,28 @@ parity = "none"
         let ch1 = wave(1, vec![[0.0, 0.0], [5.0, 10.0], [10.0, 5.0]]);
         let ch2 = wave(2, vec![[0.0, -1.0], [10.0, 1.0]]);
         let ch5 = wave(5, vec![[0.0, 0.0]]);
-        let app = &mut bench.app;
-        app.rigol_waveform_status = WaveformStatus::Error;
-        app.rigol_waveform_error = Some("Waveform refresh failed".to_string());
-        app.rigol_waveform_last_fetch = None;
-        app.rigol_waveform_time_cursors = [Some(4.0), Some(12.0)];
-        app.rigol_waveform_voltage_cursors = [Some(2.0), None];
+        let inst = bench.scope_inst_mut();
+        inst.waveform_status = WaveformStatus::Error;
+        inst.waveform_error = Some("Waveform refresh failed".to_string());
+        inst.waveform_last_fetch = None;
+        inst.waveform_time_cursors = [Some(4.0), Some(12.0)];
+        inst.waveform_voltage_cursors = [Some(2.0), None];
         let event = RigolEvent::WaveformsUpdated(vec![ch1.clone(), ch2.clone(), ch5]);
         let logged = from_scope(&mut bench, event);
         assert_eq!(logged_since(&bench, logged, SCOPE_LOG), no_line);
-        let app = &bench.app;
+        let inst = bench.scope_inst();
         let stored = |index: usize| {
-            let waveform = app.rigol_waveforms[index].as_ref();
+            let waveform = inst.waveforms[index].as_ref();
             waveform.map(|waveform| (waveform.channel, waveform.points.clone()))
         };
         assert_eq!(stored(0), Some((1, ch1.points)));
         assert_eq!(stored(1), Some((2, ch2.points)));
         assert_eq!((stored(2), stored(3)), (None, None));
-        assert_eq!(app.rigol_waveform_status, WaveformStatus::Ready);
-        assert_eq!(app.rigol_waveform_error, None);
-        assert!(app.rigol_waveform_last_fetch.is_some());
-        assert_eq!(app.rigol_waveform_time_cursors, [Some(4.0), Some(7.0)]);
-        assert_eq!(app.rigol_waveform_voltage_cursors, [Some(2.0), Some(6.5)]);
+        assert_eq!(inst.waveform_status, WaveformStatus::Ready);
+        assert_eq!(inst.waveform_error, None);
+        assert!(inst.waveform_last_fetch.is_some());
+        assert_eq!(inst.waveform_time_cursors, [Some(4.0), Some(7.0)]);
+        assert_eq!(inst.waveform_voltage_cursors, [Some(2.0), Some(6.5)]);
 
         // A failed waveform fetch; the waveforms of before stay.
         let message =
@@ -3368,32 +2433,32 @@ parity = "none"
         let mut bench = Bench::scope(size, &[]);
         let logged = from_scope(&mut bench, RigolEvent::WaveformError(message.into()));
         assert_eq!(logged_since(&bench, logged, SCOPE_LOG), [(Error, message)]);
-        let app = &bench.app;
-        assert_eq!(app.rigol_waveform_status, WaveformStatus::Error);
-        assert_eq!(app.rigol_waveform_error.as_deref(), Some(message));
-        assert!(app.rigol_waveforms[..2].iter().all(Option::is_some));
+        let inst = bench.scope_inst();
+        assert_eq!(inst.waveform_status, WaveformStatus::Error);
+        assert_eq!(inst.waveform_error.as_deref(), Some(message));
+        assert!(inst.waveforms[..2].iter().all(Option::is_some));
 
         // A screenshot: decoded into a texture and kept as PNG.
         let png = png_2x2();
         let mut bench = Bench::scope(size, &[]);
-        assert_eq!(bench.app.screenshot_status, ScreenshotStatus::Idle);
-        assert!(bench.app.screenshot_texture.is_none());
+        assert_eq!(bench.scope_inst().screenshot_status, ScreenshotStatus::Idle);
+        assert!(bench.scope_inst().screenshot_texture.is_none());
         let logged = from_scope(&mut bench, RigolEvent::ScreenshotFetched(png.clone()));
         let fetched = format!("Screenshot fetched ({} bytes)", png.len());
         assert_eq!(
             logged_since(&bench, logged, SCOPE_LOG),
             [(Info, fetched.as_str())]
         );
-        let app = &bench.app;
-        let texture_size = |app: &super::BenchControlApp| {
-            let texture = app.screenshot_texture.as_ref();
+        let inst = bench.scope_inst();
+        let texture_size = |inst: &ScopeInstrument| {
+            let texture = inst.screenshot_texture.as_ref();
             texture.map(|texture| texture.size())
         };
-        assert_eq!(app.screenshot_status, ScreenshotStatus::Ready);
-        assert_eq!(texture_size(app), Some([2, 2]));
-        assert_eq!(app.screenshot_png_cache.as_ref(), Some(&png));
-        assert_eq!(app.screenshot_error, None);
-        assert!(app.screenshot_last_fetch.is_some());
+        assert_eq!(inst.screenshot_status, ScreenshotStatus::Ready);
+        assert_eq!(texture_size(inst), Some([2, 2]));
+        assert_eq!(inst.screenshot_png_cache.as_ref(), Some(&png));
+        assert_eq!(inst.screenshot_error, None);
+        assert!(inst.screenshot_last_fetch.is_some());
         // Bytes that are no PNG: an error; the screenshot of before stays.
         let logged = from_scope(
             &mut bench,
@@ -3408,25 +2473,31 @@ parity = "none"
             message.starts_with("Screenshot decode failed: "),
             "{message}"
         );
-        let app = &bench.app;
-        assert_eq!(app.screenshot_status, ScreenshotStatus::Error);
-        let error = app.screenshot_error.as_deref().unwrap_or_default();
+        let inst = bench.scope_inst();
+        assert_eq!(inst.screenshot_status, ScreenshotStatus::Error);
+        let error = inst.screenshot_error.as_deref().unwrap_or_default();
         assert!(error.starts_with("PNG decode failed: "), "{error}");
-        assert_eq!(texture_size(app), Some([2, 2]));
-        assert_eq!(app.screenshot_png_cache.as_ref(), Some(&png));
+        assert_eq!(texture_size(inst), Some([2, 2]));
+        assert_eq!(inst.screenshot_png_cache.as_ref(), Some(&png));
 
         // A failed screenshot.
         let message = "Screenshot failed: timed out";
         let mut bench = Bench::scope(size, &[]);
         let logged = from_scope(&mut bench, RigolEvent::ScreenshotError(message.into()));
         assert_eq!(logged_since(&bench, logged, SCOPE_LOG), [(Error, message)]);
-        assert_eq!(bench.app.screenshot_status, ScreenshotStatus::Error);
-        assert_eq!(bench.app.screenshot_error.as_deref(), Some(message));
+        assert_eq!(
+            bench.scope_inst().screenshot_status,
+            ScreenshotStatus::Error
+        );
+        assert_eq!(
+            bench.scope_inst().screenshot_error.as_deref(),
+            Some(message)
+        );
 
         // The console: an entry for each result; a log line with the error if there is one, else
         // with the response if there is one.
         let mut bench = Bench::scope(size, &[]);
-        let entries = bench.app.rigol_console_history.len();
+        let entries = bench.scope_inst().console_history.len();
         let idn = "RIGOL TECHNOLOGIES,DHO924S,DHO9S254400123,00.01.04";
         for (added, (command, response, error, line)) in [
             (
@@ -3463,7 +2534,7 @@ parity = "none"
                 .map(|(level, message)| (*level, message.as_str()))
                 .collect();
             assert_eq!(logged_since(&bench, logged, SCOPE_LOG), line, "{command}");
-            let history = &bench.app.rigol_console_history;
+            let history = &bench.scope_inst().console_history;
             assert_eq!(history.len(), entries + added + 1, "{command}");
             let entry = history.back().unwrap();
             let got = (
@@ -3474,9 +2545,8 @@ parity = "none"
             assert_eq!(got, (command, response, error));
         }
         // At most 80 entries; the oldest goes first.
-        let command =
-            |entry: Option<&super::ConsoleEntry>| entry.map(|entry| entry.command.clone());
-        let history = &bench.app.rigol_console_history;
+        let command = |entry: Option<&ConsoleEntry>| entry.map(|entry| entry.command.clone());
+        let history = &bench.scope_inst().console_history;
         let (first, second) = (command(history.front()), command(history.get(1)));
         let result = |n: usize| RigolEvent::ConsoleResult {
             command: format!(":MEAS {n}"),
@@ -3490,11 +2560,11 @@ parity = "none"
                 .expect("the scope is active");
         }
         bench.frame();
-        let history = &bench.app.rigol_console_history;
+        let history = &bench.scope_inst().console_history;
         assert_eq!(history.len(), 80);
         assert_eq!(command(history.front()), first);
         from_scope(&mut bench, result(80));
-        let history = &bench.app.rigol_console_history;
+        let history = &bench.scope_inst().console_history;
         assert_eq!(history.len(), 80);
         assert_eq!(command(history.front()), second);
         assert_eq!(command(history.back()), Some(":MEAS 80".to_string()));
@@ -3635,6 +2705,7 @@ parity = "none"
     #[test]
     fn the_scope_and_the_meter_log_under_their_device_ids() {
         use super::capture::DemoState;
+        use super::instrument::Instrument;
         use crate::core::logging::LogLevel::{Error, Info, Warn};
         use crate::ui::console::testing::{Bench, TempDir};
 
@@ -3652,17 +2723,17 @@ parity = "none"
 
         // The scope's lines that come from no event of its worker.
         let logged = bench.app.logs.entries().len();
-        bench.app.settings.rigol_host.clear();
-        bench.app.connect_rigol();
+        bench.scope_inst_mut().settings.host.clear();
+        bench.with_scope(|scope, shell| scope.connect(shell));
         let warning = "Enter a Rigol host or IP address first.";
         assert_eq!(logged_since(&bench, logged, SCOPE_LOG), [(Warn, warning)]);
 
         let dir = TempDir::new("scope-log");
-        bench.app.screenshot_png_cache = Some(png_2x2());
+        bench.scope_inst_mut().screenshot_png_cache = Some(png_2x2());
         let saved = dir.path().join("scope.png");
         let logged = bench.app.logs.entries().len();
         bench.app.save_file_answer = Some(Some(saved.clone()));
-        bench.app.save_screenshot_to_file();
+        bench.with_scope(|scope, shell| scope.save_screenshot_to_file(shell));
         let message = format!("Screenshot saved to {}", saved.display());
         let lines = logged_since(&bench, logged, SCOPE_LOG);
         assert_eq!(lines, [(Info, message.as_str())]);
@@ -3670,7 +2741,7 @@ parity = "none"
         let unwritable = dir.path().join("missing").join("scope.png");
         let logged = bench.app.logs.entries().len();
         bench.app.save_file_answer = Some(Some(unwritable));
-        bench.app.save_screenshot_to_file();
+        bench.with_scope(|scope, shell| scope.save_screenshot_to_file(shell));
         let lines = logged_since(&bench, logged, SCOPE_LOG);
         let failed = |message: &str| message.starts_with("Failed to save screenshot: ");
         assert!(
@@ -3685,11 +2756,11 @@ parity = "none"
 
         use eframe::egui::Event;
 
-        use super::{ScreenshotStatus, WaveformStatus};
         use crate::core::types::{AppTab, ConnectionState};
         use crate::devices::rigol::demo;
         use crate::devices::rigol::model::Field;
         use crate::devices::rigol::runtime::{RigolCommand, RigolEvent};
+        use crate::ui::console::scope::instrument::{ScreenshotStatus, WaveformStatus};
         use crate::ui::console::testing::{Bench, Driver, FRAME_DT, HM};
 
         const SCOPE: &str = "rigol-dho924s";
@@ -3703,24 +2774,30 @@ parity = "none"
         // 2 s back; none without a connection.
         let mut bench = Bench::scope(size, &[]);
         assert_eq!(bench.sent(), nothing);
-        bench.app.screenshot_auto_refresh = true;
+        bench.scope_inst_mut().screenshot_auto_refresh = true;
         bench.frame();
         assert_eq!(bench.sent(), [RigolCommand::FetchScreenshot]);
-        assert_eq!(bench.app.screenshot_status, ScreenshotStatus::Fetching);
+        assert_eq!(
+            bench.scope_inst().screenshot_status,
+            ScreenshotStatus::Fetching
+        );
         bench.frames(3);
         assert_eq!(bench.sent(), nothing, "while it fetches");
         from_scope(&mut bench, RigolEvent::ScreenshotFetched(png_2x2()));
-        assert_eq!(bench.app.screenshot_status, ScreenshotStatus::Ready);
+        assert_eq!(
+            bench.scope_inst().screenshot_status,
+            ScreenshotStatus::Ready
+        );
         assert_eq!(bench.sent(), nothing, "just fetched");
-        bench.app.screenshot_last_fetch = ago(1.0);
+        bench.scope_inst_mut().screenshot_last_fetch = ago(1.0);
         bench.frames(3);
         assert_eq!(bench.sent(), nothing, "1 s after the fetch");
-        bench.app.screenshot_last_fetch = ago(2.0);
+        bench.scope_inst_mut().screenshot_last_fetch = ago(2.0);
         bench.frame();
         assert_eq!(bench.sent(), [RigolCommand::FetchScreenshot]);
         let disconnected = ConnectionState::Disconnected;
         from_scope(&mut bench, RigolEvent::ConnectionStateChanged(disconnected));
-        bench.app.screenshot_last_fetch = ago(10.0);
+        bench.scope_inst_mut().screenshot_last_fetch = ago(10.0);
         bench.frames(3);
         assert_eq!(bench.sent(), nothing, "not connected");
 
@@ -3729,33 +2806,33 @@ parity = "none"
         let refresh = RigolCommand::RefreshWaveforms {
             channels: vec![1, 2],
         };
-        bench.app.rigol_waveform_live = true;
-        bench.app.rigol_waveform_last_fetch = Some(Instant::now());
+        bench.scope_inst_mut().waveform_live = true;
+        bench.scope_inst_mut().waveform_last_fetch = Some(Instant::now());
         bench.frame();
         assert_eq!(bench.sent(), nothing, "just fetched");
         // The default rate, 4 per second.
-        assert_eq!(bench.app.rigol_waveform_rate_hz(), 4);
-        bench.app.rigol_waveform_last_fetch = ago(0.25);
+        assert_eq!(bench.scope_inst().waveform_rate_hz(), 4);
+        bench.scope_inst_mut().waveform_last_fetch = ago(0.25);
         bench.frame();
         assert_eq!(bench.sent(), std::slice::from_ref(&refresh));
-        assert_eq!(bench.app.rigol_waveform_status, WaveformStatus::Fetching);
+        assert_eq!(bench.scope_inst().waveform_status, WaveformStatus::Fetching);
         bench.frames(3);
         assert_eq!(bench.sent(), nothing, "while it fetches");
         from_scope(&mut bench, RigolEvent::WaveformsUpdated(demo::waveforms()));
         assert_eq!(bench.sent(), nothing, "just fetched");
         // 2 per second: none 0.25 s after the last fetch, one 0.5 s after it.
-        bench.app.set_rigol_waveform_rate_hz(2);
-        bench.app.rigol_waveform_last_fetch = ago(0.25);
+        bench.with_scope(|scope, shell| scope.set_waveform_rate_hz(shell, 2));
+        bench.scope_inst_mut().waveform_last_fetch = ago(0.25);
         bench.frame();
         assert_eq!(bench.sent(), nothing, "0.25 s at 2 per second");
-        bench.app.rigol_waveform_last_fetch = ago(0.5);
+        bench.scope_inst_mut().waveform_last_fetch = ago(0.5);
         bench.frame();
         assert_eq!(bench.sent(), std::slice::from_ref(&refresh));
         from_scope(&mut bench, RigolEvent::WaveformsUpdated(demo::waveforms()));
         // None while another page is shown, one once the scope's page is back.
         for tab in [AppTab::Device(HM), AppTab::Device(METER), AppTab::Logs] {
             bench.app.select(tab);
-            bench.app.rigol_waveform_last_fetch = ago(10.0);
+            bench.scope_inst_mut().waveform_last_fetch = ago(10.0);
             bench.frames(3);
             assert_eq!(bench.sent(), nothing, "{tab:?}");
         }
@@ -3771,11 +2848,11 @@ parity = "none"
             ConnectionState::Connecting,
         ] {
             let mut bench = Bench::scope(size, &[]);
-            bench.app.rigol_waveform_live = true;
+            bench.scope_inst_mut().waveform_live = true;
             let event = RigolEvent::ConnectionStateChanged(reported.clone());
             from_scope(&mut bench, event);
-            assert!(bench.app.rigol_snapshot.is_some(), "{reported:?}");
-            bench.app.rigol_waveform_last_fetch = ago(10.0);
+            assert!(bench.scope_inst().snapshot.is_some(), "{reported:?}");
+            bench.scope_inst_mut().waveform_last_fetch = ago(10.0);
             bench.frames(3);
             assert_eq!(bench.sent(), nothing, "{reported:?}");
         }
@@ -3787,22 +2864,22 @@ parity = "none"
             let mut bench = Bench::scope(size, &[]);
             bench.app.select(page);
             bench.frame();
-            let app = &mut bench.app;
-            app.rigol_waveform_live = true;
-            app.rigol_snapshot.as_mut().unwrap().channels[0].enabled = Field::ok(false);
-            app.rigol_waveform_status = WaveformStatus::Error;
-            app.rigol_waveform_error = Some("Waveform refresh failed".to_string());
-            app.rigol_waveform_last_fetch = ago(10.0);
-            assert_eq!(app.rigol_waveform_channel, 1);
+            let inst = bench.scope_inst_mut();
+            inst.waveform_live = true;
+            inst.snapshot.as_mut().unwrap().channels[0].enabled = Field::ok(false);
+            inst.waveform_status = WaveformStatus::Error;
+            inst.waveform_error = Some("Waveform refresh failed".to_string());
+            inst.waveform_last_fetch = ago(10.0);
+            assert_eq!(inst.waveform_channel, 1);
             bench.frame();
             bench
         };
         let mut bench = focus_off(AppTab::Device(SCOPE));
         assert_eq!(bench.sent(), nothing, "the focus channel off");
-        let app = &bench.app;
-        assert!(app.rigol_waveforms[0].is_none() && app.rigol_waveforms[1].is_some());
-        assert_eq!(app.rigol_waveform_status, WaveformStatus::Idle);
-        assert_eq!(app.rigol_waveform_error, None);
+        let inst = bench.scope_inst();
+        assert!(inst.waveforms[0].is_none() && inst.waveforms[1].is_some());
+        assert_eq!(inst.waveform_status, WaveformStatus::Idle);
+        assert_eq!(inst.waveform_error, None);
         // Another page: untouched.
         let mut bench = focus_off(AppTab::Device(METER));
         assert_eq!(
@@ -3810,10 +2887,10 @@ parity = "none"
             nothing,
             "the focus channel off, the meter's page"
         );
-        let app = &bench.app;
-        assert!(app.rigol_waveforms[..2].iter().all(Option::is_some));
-        assert_eq!(app.rigol_waveform_status, WaveformStatus::Error);
-        let waveform_error = app.rigol_waveform_error.as_deref();
+        let inst = bench.scope_inst();
+        assert!(inst.waveforms[..2].iter().all(Option::is_some));
+        assert_eq!(inst.waveform_status, WaveformStatus::Error);
+        let waveform_error = inst.waveform_error.as_deref();
         assert_eq!(waveform_error, Some("Waveform refresh failed"));
 
         // The plot's hover: true while the pointer is over the plot, false after any other frame.
@@ -3821,46 +2898,24 @@ parity = "none"
         let plot = bench.rect("scope.plot").center();
         let toolbar = bench.rect("scope.region.toolbar").center();
         bench.step(vec![Event::PointerMoved(plot)], FRAME_DT);
-        assert!(bench.app.rigol_waveform_plot_hovered);
+        assert!(bench.scope_inst().waveform_plot_hovered);
         bench.step(vec![Event::PointerMoved(toolbar)], FRAME_DT);
-        assert!(!bench.app.rigol_waveform_plot_hovered);
-        bench.app.rigol_waveform_plot_hovered = true;
+        assert!(!bench.scope_inst().waveform_plot_hovered);
+        bench.scope_inst_mut().waveform_plot_hovered = true;
         bench.frame();
         assert!(
-            !bench.app.rigol_waveform_plot_hovered,
+            !bench.scope_inst().waveform_plot_hovered,
             "the pointer on the toolbar"
         );
         // Another page draws no plot: the frame alone puts it back.
         bench.app.select(AppTab::Device(METER));
         bench.frame();
-        bench.app.rigol_waveform_plot_hovered = true;
+        bench.scope_inst_mut().waveform_plot_hovered = true;
         bench.frame();
-        assert!(!bench.app.rigol_waveform_plot_hovered, "the meter's page");
+        assert!(
+            !bench.scope_inst().waveform_plot_hovered,
+            "the meter's page"
+        );
         assert_eq!(bench.sent(), nothing);
-    }
-
-    #[test]
-    fn default_waveform_cursor_values_land_inside_ranges() {
-        let waveform = RigolWaveform {
-            channel: 1,
-            points: vec![[-0.5, -2.0], [0.0, 0.0], [0.5, 4.0]],
-            sample_count: 3,
-            x_increment: 0.5,
-            y_increment: 2.0,
-            x_origin: -0.5,
-            y_origin: -2.0,
-            fetched_at: SystemTime::UNIX_EPOCH,
-        };
-
-        let Some((time_cursors, voltage_cursors)) =
-            default_rigol_waveform_cursor_values(Some(&waveform))
-        else {
-            panic!("expected default cursor values");
-        };
-
-        assert!(time_cursors[0] > -0.5 && time_cursors[0] < 0.5);
-        assert!(time_cursors[1] > time_cursors[0] && time_cursors[1] < 0.5);
-        assert!(voltage_cursors[0] > -2.0 && voltage_cursors[0] < 4.0);
-        assert!(voltage_cursors[1] > voltage_cursors[0] && voltage_cursors[1] < 4.0);
     }
 }

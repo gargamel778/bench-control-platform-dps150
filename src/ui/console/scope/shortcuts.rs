@@ -1,9 +1,9 @@
-//! Keyboard shortcuts of the oscilloscope page.
+//! Keyboard shortcuts of the oscilloscope page, and their hints in the status bar.
 
 use eframe::egui::{self, Context};
 
+use super::instrument::ScopeInstrument;
 use super::toolbar::toggle_run_stop;
-use crate::app::BenchControlApp;
 
 /// Keyboard shortcuts of the oscilloscope page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,7 +16,7 @@ enum Shortcut {
     DisarmCursor,
 }
 
-const SHORTCUTS: [(egui::Key, Shortcut); 9] = [
+const KEYS: [(egui::Key, Shortcut); 9] = [
     (egui::Key::Space, Shortcut::RunStop),
     (egui::Key::S, Shortcut::Single),
     (egui::Key::F, Shortcut::ForceTrigger),
@@ -47,7 +47,7 @@ fn pressed_shortcuts(ctx: &Context) -> Vec<Shortcut> {
                     repeat: false,
                     modifiers,
                     ..
-                } if modifiers.is_none() => SHORTCUTS
+                } if modifiers.is_none() => KEYS
                     .iter()
                     .find(|(shortcut_key, _)| shortcut_key == key)
                     .map(|(_, shortcut)| *shortcut),
@@ -57,21 +57,32 @@ fn pressed_shortcuts(ctx: &Context) -> Vec<Shortcut> {
     })
 }
 
+/// The shortcuts of the oscilloscope page in the status bar, as `handle_shortcuts` handles
+/// them: the key and what it does.
+pub(crate) const SHORTCUTS: [(&str, &str); 6] = [
+    ("Space", "Run/Stop"),
+    ("S", "Single"),
+    ("F", "Force"),
+    ("R", "Refresh"),
+    ("1-4", "Channels"),
+    ("Esc", "Disarm cursor"),
+];
+
 /// Run the scope page shortcuts. Scope commands only fire while connected,
 /// like their buttons.
-pub fn handle_shortcuts(app: &mut BenchControlApp, ctx: &Context) {
-    let connected = app.rigol_connection.is_connected();
+pub(crate) fn handle_shortcuts(inst: &mut ScopeInstrument, ctx: &Context) {
+    let connected = inst.connection.is_connected();
     for shortcut in pressed_shortcuts(ctx) {
         match shortcut {
-            Shortcut::RunStop if connected => toggle_run_stop(app),
-            Shortcut::Single if connected => app.rigol_single(),
-            Shortcut::ForceTrigger if connected => app.rigol_force_trigger(),
-            Shortcut::RefreshWaveform if connected => app.refresh_rigol_waveform(),
+            Shortcut::RunStop if connected => toggle_run_stop(inst),
+            Shortcut::Single if connected => inst.single(),
+            Shortcut::ForceTrigger if connected => inst.force_trigger(),
+            Shortcut::RefreshWaveform if connected => inst.refresh_waveform(),
             Shortcut::ToggleChannel(channel) => {
-                let visible = app.is_rigol_waveform_channel_visible(channel);
-                app.set_rigol_waveform_channel_visible(channel, !visible);
+                let visible = inst.is_waveform_channel_visible(channel);
+                inst.set_waveform_channel_visible(channel, !visible);
             }
-            Shortcut::DisarmCursor => app.set_rigol_waveform_cursor_target(None),
+            Shortcut::DisarmCursor => inst.set_waveform_cursor_target(None),
             _ => {}
         }
     }
@@ -125,11 +136,8 @@ mod tests {
     #[test]
     fn keys_map_to_shortcuts() {
         let none = egui::Modifiers::NONE;
-        let events = SHORTCUTS
-            .iter()
-            .map(|(key, _)| key_press(*key, none))
-            .collect();
-        let expected: Vec<_> = SHORTCUTS.iter().map(|(_, shortcut)| *shortcut).collect();
+        let events = KEYS.iter().map(|(key, _)| key_press(*key, none)).collect();
+        let expected: Vec<_> = KEYS.iter().map(|(_, shortcut)| *shortcut).collect();
         assert_eq!(shortcuts_for(vec![events], false), expected);
     }
 

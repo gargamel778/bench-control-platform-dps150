@@ -95,11 +95,11 @@ protocol. Either way, set the status of the copy to `experimental`
 driver's `ENTRY`): the HM310T's profile is `verified` and `sim-psu` is
 `simulated`, and only an `experimental` supply starts in readings only.
 
-To be honest about the rest: a new kind of instrument needs a page of its
-own and changes in several central files. Another oscilloscope or meter
-needs such changes too: for now the app's shell wires the oscilloscope
-itself, and the one meter instrument, next to its page, is the FNB58's.
-Moving them behind the device list is planned, and so is a guide for them.
+To be honest about the rest: a new kind of instrument needs more than a
+supply, and so does another oscilloscope or meter: a page of its own with
+its instrument next to it, a `Kind` in the device list, one line in the
+shell that builds its instrument, and its demo states. Making that as easy
+as a supply is planned, and so is a guide for it.
 
 ## Issues
 

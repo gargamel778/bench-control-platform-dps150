@@ -1,7 +1,7 @@
 //! The interface: fixed pages, one per instrument, with a tab bar that
-//! shows the live values of all instruments. The oscilloscope's page draws the
-//! `BenchControlApp` state and acts on it; every other page is drawn by its
-//! instrument (`Instrument::show`).
+//! shows the live values of all instruments. Every page is drawn by its
+//! instrument (`Instrument::show`) and takes its keys through it
+//! (`Instrument::keys`).
 
 pub mod arming;
 pub mod axis;
@@ -23,18 +23,17 @@ use eframe::egui::{self, Context};
 
 use crate::app::BenchControlApp;
 
-/// Frames after a Tab press in which the oscilloscope shortcuts are skipped,
+/// Frames after a Tab press in which the shortcuts of a page are skipped,
 /// besides the frame of the press. egui hands the focus to the next widget
 /// only while it draws that widget; out of a text field that is the last
 /// stop of the cycle, nothing has the focus in the frame after the Tab, and
 /// a shortcut key there reached the scope.
 pub(crate) const TAB_SETTLE_FRAMES: usize = 1;
 
-/// Session state of the pages that `BenchControlApp` does not keep itself.
+/// The Tab pause of the pages' keys; every other session state of a page is its instrument's.
 #[derive(Debug, Default)]
 pub struct ConsoleState {
-    pub scope: scope::ScopeUi,
-    /// Frames in which the oscilloscope shortcuts are still skipped after a
+    /// Frames in which the shortcuts of a page are still skipped after a
     /// Tab press.
     shortcut_pause: usize,
     /// In the frame of a Tab press and the frame after it: the keys of a page do nothing.
@@ -48,28 +47,21 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
     app.console.keys_paused = app.console.shortcut_pause > 0;
     if app.console.shortcut_pause > 0 {
         app.console.shortcut_pause -= 1;
-    } else if app
-        .selected_entry()
-        .is_some_and(|entry| entry.kind.is_scope())
-    {
-        scope::shortcuts::handle_shortcuts(app, ctx);
+    } else if let Some(entry) = app.selected_entry() {
+        // The keys of the selected device's page (the scope's shortcuts).
+        app.with_instrument(entry.id, |instrument, shell| instrument.keys(shell, ctx));
     }
 
     tab_bar::show(app, ctx);
     status_bar::show(app, ctx);
 
-    // The page of the selected device's kind; the Logs page without one.
+    // The selected device's page, drawn by its instrument (`scope::show`, `supply::show`,
+    // `meter::show`); the Logs page without one.
     let Some(entry) = app.selected_entry() else {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::palette().bg1))
             .show(ctx, |ui| logs::show(app, ui));
         return;
     };
-    if entry.kind.is_scope() {
-        scope::show(app, ctx);
-    } else {
-        // A device with an instrument draws its own page (a supply: `supply::show`, the meter:
-        // `meter::show`).
-        app.with_instrument(entry.id, |instrument, shell| instrument.show(shell, ctx));
-    }
+    app.with_instrument(entry.id, |instrument, shell| instrument.show(shell, ctx));
 }

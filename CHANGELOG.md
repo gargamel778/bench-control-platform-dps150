@@ -1,6 +1,18 @@
 # Changelog
 ## 2026-11-16
 
+### The scope as an instrument
+
+- The oscilloscope and the FNB58 are instruments of the app's shell, as
+  the supplies are: the scope's worker handle, its readings, waveforms,
+  screenshot, console, stepped values, settings and the state of its page
+  live in `ScopeInstrument`, next to its page, which draws from it; the
+  shell keeps no device state. What the app shows and what it sends to the
+  scope stay the same.
+- In demo mode the scope's "Waveform CH1, CH2 updated" now comes with the
+  scope's other lines: the Logs page lists each device's lines in tab
+  order, after the demo's own line.
+
 ### The meter as an instrument
 
 - The FNB58 is an instrument of the app's shell, as the supplies are: its

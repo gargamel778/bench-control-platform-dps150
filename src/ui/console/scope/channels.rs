@@ -3,8 +3,8 @@
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{Color32, CursorIcon, Painter, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
+use super::instrument::{ScopeInstrument, SteppedSetting};
 use super::{Setting, setting, slot, value_spec};
-use crate::app::{BenchControlApp, SteppedSetting};
 use crate::devices::rigol::model::{BandwidthLimit, ChannelCoupling, format_compact_number};
 use crate::ui::console::controls::{self, ChipLook, Seg, Stepped, stepper_parts, tip};
 use crate::ui::console::format::parse_value;
@@ -58,10 +58,10 @@ pub struct TileModel {
     pub probe: String,
 }
 
-pub fn tile(app: &BenchControlApp, channel: u8, compact: bool) -> TileModel {
-    let on = app.rigol_connection.is_connected() && app.is_rigol_channel_enabled(channel);
+pub(crate) fn tile(inst: &ScopeInstrument, channel: u8, compact: bool) -> TileModel {
+    let on = inst.connection.is_connected() && inst.is_channel_enabled(channel);
     // A channel that is off shows nothing of what the scope last said about it.
-    let reported = app.rigol_channel(channel).filter(|_| on);
+    let reported = inst.channel(channel).filter(|_| on);
     let blank_unless_on = |setting: Setting| {
         if on {
             setting
@@ -74,13 +74,13 @@ pub fn tile(app: &BenchControlApp, channel: u8, compact: bool) -> TileModel {
             }
         }
     };
-    let scale = setting(app, SteppedSetting::ChannelScale(channel), "V", !compact);
-    let offset = setting(app, SteppedSetting::ChannelOffset(channel), "V", false);
+    let scale = setting(inst, SteppedSetting::ChannelScale(channel), "V", !compact);
+    let offset = setting(inst, SteppedSetting::ChannelOffset(channel), "V", false);
     TileModel {
         channel,
         on,
-        shown: app.is_rigol_waveform_channel_visible(channel),
-        focus: app.rigol_waveform_channel == channel,
+        shown: inst.is_waveform_channel_visible(channel),
+        focus: inst.waveform_channel == channel,
         scale: blank_unless_on(scale),
         offset: blank_unless_on(offset),
         coupling: reported
@@ -104,25 +104,25 @@ pub fn tile(app: &BenchControlApp, channel: u8, compact: bool) -> TileModel {
 }
 
 /// The strip: four tiles of a quarter of its width each.
-pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
+pub(crate) fn show(inst: &mut ScopeInstrument, ui: &mut Ui) {
     let strip = ui.max_rect();
     let width = strip.width() / 4.0;
     let compact = width < COMPACT_BELOW;
     for channel in 1..=4u8 {
         let left = strip.left() + f32::from(channel - 1) * width;
         let rect = Rect::from_min_max(pos2(left, strip.top()), pos2(left + width, strip.bottom()));
-        let model = tile(app, channel, compact);
+        let model = tile(inst, channel, compact);
         let mut child = ui.new_child(
             UiBuilder::new()
                 .id_salt(("scope.ch", channel))
                 .max_rect(rect),
         );
-        draw_tile(app, &mut child, &model, compact);
+        draw_tile(inst, &mut child, &model, compact);
     }
 }
 
 /// One tile in `ui`, whose max rect is the tile.
-fn draw_tile(app: &mut BenchControlApp, ui: &mut Ui, model: &TileModel, compact: bool) {
+fn draw_tile(inst: &mut ScopeInstrument, ui: &mut Ui, model: &TileModel, compact: bool) {
     let p = palette();
     let rect = ui.max_rect();
     let channel = model.channel;
@@ -135,7 +135,7 @@ fn draw_tile(app: &mut BenchControlApp, ui: &mut Ui, model: &TileModel, compact:
     let response = ui.interact(rect, controls::id(&name), Sense::CLICK);
     if model.on {
         if response.clicked() {
-            app.set_rigol_waveform_channel(channel);
+            inst.set_waveform_channel(channel);
         }
         response.on_hover_cursor(CursorIcon::PointingHand);
     }
@@ -166,7 +166,7 @@ fn draw_tile(app: &mut BenchControlApp, ui: &mut Ui, model: &TileModel, compact:
         let center = rect.top() + ROW_TOPS[row] + ROW_HEIGHTS[row] / 2.0;
         Rect::from_min_size(pos2(x, center - height / 2.0), vec2(width, height))
     };
-    let connected = app.rigol_connection.is_connected();
+    let connected = inst.connection.is_connected();
 
     // Row 1: chip, switch, "FOCUS"; coupling.
     let chip = at(0, left, 31.0, 18.0);
@@ -181,13 +181,13 @@ fn draw_tile(app: &mut BenchControlApp, ui: &mut Ui, model: &TileModel, compact:
         let text = format!("CH{channel}");
         let color = channel_color(channel);
         if controls::channel_chip(ui, &part("chip"), &text, color, look).clicked() {
-            app.set_rigol_waveform_channel_visible(channel, !model.shown);
+            inst.set_waveform_channel_visible(channel, !model.shown);
         }
     });
     let switch = at(0, chip.right() + GAP, 28.0, 16.0);
     slot(ui, switch, "on", connected, |ui| {
         if controls::switch(ui, &part("on"), "", model.on).clicked() {
-            app.set_rigol_channel_enabled(channel, !model.on);
+            inst.set_channel_enabled(channel, !model.on);
         }
     });
     if model.focus {
@@ -207,7 +207,7 @@ fn draw_tile(app: &mut BenchControlApp, ui: &mut Ui, model: &TileModel, compact:
             .coupling
             .and_then(|coupling| COUPLINGS.iter().position(|each| *each == coupling));
         if let Some(index) = controls::segmented(ui, &part("coupling"), &segments, selected, true) {
-            app.set_rigol_channel_coupling(channel, COUPLINGS[index]);
+            inst.set_channel_coupling(channel, COUPLINGS[index]);
         }
     });
 
@@ -219,18 +219,9 @@ fn draw_tile(app: &mut BenchControlApp, ui: &mut Ui, model: &TileModel, compact:
         let name = part("scale");
         let volts = |text: &str| parse_value(text, "V").filter(|value| *value > 0.0);
         let spec = value_spec(&model.scale, &volts);
-        match controls::stepper(
-            ui,
-            &name,
-            spec,
-            value_slot,
-            true,
-            &mut app.console.scope.edit,
-        ) {
-            Stepped::Step(steps) => app.step_rigol_channel_scale(channel, steps),
-            Stepped::Value(value) => {
-                app.set_rigol_value(SteppedSetting::ChannelScale(channel), value)
-            }
+        match controls::stepper(ui, &name, spec, value_slot, true, &mut inst.ui.edit) {
+            Stepped::Step(steps) => inst.step_channel_scale(channel, steps),
+            Stepped::Value(value) => inst.set_value(SteppedSetting::ChannelScale(channel), value),
             Stepped::None => {}
         }
         tip(ui, &stepper_parts(&name), model.scale.error.as_deref());
@@ -245,9 +236,9 @@ fn draw_tile(app: &mut BenchControlApp, ui: &mut Ui, model: &TileModel, compact:
         let name = part("offset");
         let volts = |text: &str| parse_value(text, "V");
         let spec = value_spec(&model.offset, &volts);
-        let edit = &mut app.console.scope.edit;
+        let edit = &mut inst.ui.edit;
         if let Some(value) = controls::value_field(ui, &name, label, spec, width, false, edit) {
-            app.set_rigol_value(SteppedSetting::ChannelOffset(channel), value);
+            inst.set_value(SteppedSetting::ChannelOffset(channel), value);
         }
         let value = controls::id(&name).with("value");
         tip(ui, &[value], model.offset.error.as_deref());
@@ -263,14 +254,14 @@ fn draw_tile(app: &mut BenchControlApp, ui: &mut Ui, model: &TileModel, compact:
             } else {
                 BandwidthLimit::Mhz20
             };
-            app.set_rigol_channel_bandwidth_limit(channel, limit);
+            inst.set_channel_bandwidth_limit(channel, limit);
         }
     });
     let invert = at(2, bw.right() + GAP, 43.0, 18.0);
     slot(ui, invert, "invert", model.inverted.is_some(), |ui| {
         let inverted = model.inverted == Some(true);
         if controls::toggle(ui, &part("invert"), "Invert", 43.0, inverted).clicked() {
-            app.set_rigol_channel_inverted(channel, !inverted);
+            inst.set_channel_inverted(channel, !inverted);
         }
     });
     let probe = at(2, right - PROBE_SLOT, PROBE_SLOT, ROW_HEIGHTS[2]);
@@ -307,14 +298,14 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::{BenchControlApp, SteppedSetting};
     use crate::devices::rigol::model::{BandwidthLimit, ChannelCoupling, Field};
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::ui::console::controls;
+    use crate::ui::console::scope::instrument::SteppedSetting;
     use crate::ui::console::testing::{Bench, Driver, SCALES, assert_laid_out};
 
-    fn demo(states: &[DemoState]) -> BenchControlApp {
-        Bench::scope([1440.0, 900.0], states).app
+    fn demo(states: &[DemoState]) -> Bench {
+        Bench::scope([1440.0, 900.0], states)
     }
     fn names(channel: u8) -> Vec<String> {
         ["chip", "on", "coupling", "scale", "offset", "bw", "invert"]
@@ -325,8 +316,9 @@ mod tests {
 
     #[test]
     fn a_tile_shows_what_the_scope_reports_for_its_channel() {
-        let app = demo(&[]);
-        let ch1 = tile(&app, 1, false);
+        let bench = demo(&[]);
+        let inst = bench.scope_inst();
+        let ch1 = tile(inst, 1, false);
         assert!(ch1.on && ch1.shown && ch1.focus);
         assert_eq!(
             (
@@ -340,17 +332,17 @@ mod tests {
             (ch1.coupling, ch1.bw_limit, ch1.inverted),
             (Some(ChannelCoupling::Dc), Some(false), Some(false))
         );
-        let ch2 = tile(&app, 2, false);
+        let ch2 = tile(inst, 2, false);
         assert!(ch2.on && ch2.shown && !ch2.focus);
         assert_eq!(
             (ch2.offset.text.as_str(), ch2.bw_limit),
             ("-3.7 V", Some(true))
         );
         // A narrow tile leaves out "/div".
-        assert_eq!(tile(&app, 1, true).scale.text, "1 V");
+        assert_eq!(tile(inst, 1, true).scale.text, "1 V");
 
         // Off at the scope: the status poll reads nothing else, so there is nothing to show.
-        let ch3 = tile(&app, 3, false);
+        let ch3 = tile(inst, 3, false);
         assert!(!ch3.on && !ch3.focus);
         assert_eq!(
             (
@@ -366,7 +358,7 @@ mod tests {
         );
 
         let wide = demo(&[DemoState::Wide]);
-        let ch1 = tile(&wide, 1, false);
+        let ch1 = tile(wide.scope_inst(), 1, false);
         assert_eq!(
             (
                 ch1.scale.text.as_str(),
@@ -375,9 +367,9 @@ mod tests {
             ),
             ("123.5 mV/div", "-150.3 mV", "1000x")
         );
-        assert_eq!(tile(&wide, 1, true).scale.text, "123.5 mV");
+        assert_eq!(tile(wide.scope_inst(), 1, true).scale.text, "123.5 mV");
         // Not connected: no tile is on.
-        assert!(!tile(&demo(&[DemoState::ScopeOff]), 1, false).on);
+        assert!(!tile(demo(&[DemoState::ScopeOff]).scope_inst(), 1, false).on);
     }
 
     #[test]
@@ -459,10 +451,10 @@ mod tests {
 
         // The chip hides and shows the trace. Hiding sends nothing; showing fetches.
         bench.click("scope.ch2.chip");
-        assert!(!bench.app.is_rigol_waveform_channel_visible(2));
+        assert!(!bench.scope_inst().is_waveform_channel_visible(2));
         assert!(bench.sent().is_empty());
         bench.click("scope.ch2.chip");
-        assert!(bench.app.is_rigol_waveform_channel_visible(2));
+        assert!(bench.scope_inst().is_waveform_channel_visible(2));
         assert_eq!(
             bench.sent(),
             vec![RigolCommand::RefreshWaveforms {
@@ -474,38 +466,37 @@ mod tests {
         bench.click_part("scope.ch2.scale", "minus");
         assert_eq!(
             bench
-                .app
-                .rigol_stepped_value(SteppedSetting::ChannelScale(2)),
+                .scope_inst()
+                .stepped_value(SteppedSetting::ChannelScale(2)),
             Some(0.5)
         );
         bench.type_into("scope.ch2.scale", "250m");
         assert_eq!(
             bench
-                .app
-                .rigol_stepped_value(SteppedSetting::ChannelScale(2)),
+                .scope_inst()
+                .stepped_value(SteppedSetting::ChannelScale(2)),
             Some(0.25)
         );
         bench.type_into("scope.ch2.offset", "-1.5");
         assert_eq!(
             bench
-                .app
-                .rigol_stepped_value(SteppedSetting::ChannelOffset(2)),
+                .scope_inst()
+                .stepped_value(SteppedSetting::ChannelOffset(2)),
             Some(-1.5)
         );
         bench.type_into("scope.ch2.scale", "0"); // a scale must be above zero
         assert!(
             bench
-                .app
-                .console
-                .scope
+                .scope_inst()
+                .ui
                 .edit
                 .as_ref()
                 .is_some_and(|edit| edit.invalid)
         );
         assert_eq!(
             bench
-                .app
-                .rigol_stepped_value(SteppedSetting::ChannelScale(2)),
+                .scope_inst()
+                .stepped_value(SteppedSetting::ChannelScale(2)),
             Some(0.25)
         );
     }
@@ -519,12 +510,12 @@ mod tests {
         while y < tile.bottom() {
             let mut x = tile.left() + 4.0;
             while x < tile.right() {
-                bench.app.rigol_waveform_channel = 1;
-                bench.app.console.scope.edit = None;
+                bench.scope_inst_mut().waveform_channel = 1;
+                bench.scope_inst_mut().ui.edit = None;
                 controls::take_activated();
                 bench.click_at(pos2(x, y));
                 let hit = controls::take_activated();
-                let has_focus = bench.app.rigol_waveform_channel == 2;
+                let has_focus = bench.scope_inst().waveform_channel == 2;
                 // Exactly one of the two: the tile took the click, or one of its controls did.
                 assert!(
                     has_focus == hit.is_empty(),
@@ -557,8 +548,8 @@ mod tests {
             }
             y += 8.0;
         }
-        assert_eq!(bench.app.rigol_waveform_channel, 1);
-        assert!(bench.app.console.scope.edit.is_none());
+        assert_eq!(bench.scope_inst().waveform_channel, 1);
+        assert!(bench.scope_inst().ui.edit.is_none());
         let sent = bench.sent();
         let on = RigolCommand::SetChannelEnabled {
             channel: 3,
@@ -573,10 +564,12 @@ mod tests {
     #[test]
     fn switching_the_focus_channel_off_moves_the_focus() {
         let mut bench = Bench::scope([1440.0, 900.0], &[]);
-        assert!(tile(&bench.app, 1, false).focus);
-        bench.app.rigol_snapshot.as_mut().unwrap().channels[0].enabled = Field::ok(false);
+        assert!(tile(bench.scope_inst(), 1, false).focus);
+        bench.scope_inst_mut().snapshot.as_mut().unwrap().channels[0].enabled = Field::ok(false);
         bench.frame();
-        assert_eq!(bench.app.rigol_waveform_channel, 2);
-        assert!(tile(&bench.app, 2, false).focus && !tile(&bench.app, 1, false).focus);
+        assert_eq!(bench.scope_inst().waveform_channel, 2);
+        assert!(
+            tile(bench.scope_inst(), 2, false).focus && !tile(bench.scope_inst(), 1, false).focus
+        );
     }
 }

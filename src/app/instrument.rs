@@ -1,7 +1,6 @@
 //! What the shell (`BenchControlApp`) asks of an instrument, and the `Shell` it lends for the
-//! call. Every active device of a kind that has an instrument gets one, in tab order: the
-//! supplies (`SupplyInstrument`) and the meter (`MeterInstrument`, next to its page). The scope
-//! stays on the shell's own fields.
+//! call. Every active device gets one, in tab order: the scope (`ScopeInstrument`) and the meter
+//! (`MeterInstrument`), each next to its page, and the supplies (`SupplyInstrument`).
 
 use std::any::Any;
 use std::path::PathBuf;
@@ -50,10 +49,6 @@ impl Shell<'_> {
     }
 
     /// Whether the page of the device `id` is shown.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the scope asks it once it is an instrument")
-    )]
     pub fn shown(&self, id: &str) -> bool {
         matches!(self.selected, AppTab::Device(shown) if shown == id)
     }
@@ -103,7 +98,7 @@ pub(crate) trait Instrument: Any {
     /// The instrument's device in the list.
     fn entry(&self) -> &'static DeviceEntry;
     /// The first commands of a normal run (`RefreshPorts` for a supply with a port,
-    /// `RefreshDevices` for the meter).
+    /// `RefreshDevices` for the meter, `SetMeasurementSlots` for the scope).
     fn start(&mut self);
     /// Takes every event its worker sent since the last frame.
     fn drain(&mut self, shell: &mut Shell<'_>, ctx: &Context);
@@ -125,6 +120,13 @@ pub(crate) trait Instrument: Any {
     fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) -> bool;
     /// Draws its page.
     fn show(&mut self, shell: &mut Shell<'_>, ctx: &Context);
+    /// The keys of its page, in every frame its page is shown and the keys are not paused, before
+    /// the page is drawn.
+    fn keys(&mut self, _shell: &mut Shell<'_>, _ctx: &Context) {}
+    /// The shortcuts of its page, key and what it does, for the status bar.
+    fn hints(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
     /// Its output is on while it is connected: "All outputs off" switches it off, or skips it and
     /// names it while it is in readings only.
     fn output_live(&self) -> bool {

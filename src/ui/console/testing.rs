@@ -36,6 +36,7 @@ use crate::kinds::supply::{
 };
 use crate::ui::console::controls::{self, id};
 use crate::ui::console::meter::instrument::MeterInstrument;
+use crate::ui::console::scope::instrument::ScopeInstrument;
 use crate::ui::console::supply::values::{StepSize, same, stepped};
 use crate::ui::console::theme;
 
@@ -770,9 +771,8 @@ impl Bench {
 
     /// Exactly the devices `ids`, in that order (`BCP_DEVICES`), all connected, on the page
     /// `tab`, at scale 1, each supply locked or not as the app made it. Only the active devices
-    /// get a probe: an inactive scope keeps its idle handle, an inactive meter or supply has no
-    /// instrument. Panics "unknown device <id>" for an id that neither the list nor the test
-    /// profiles have.
+    /// get a probe: an inactive device has no instrument. Panics "unknown device <id>" for an id
+    /// that neither the list nor the test profiles have.
     pub fn with_devices(ids: &[&str], tab: AppTab, size: [f32; 2], states: &[DemoState]) -> Self {
         let devices = ids.iter().map(|id| match bench_device(id) {
             Some(entry) => entry,
@@ -872,7 +872,10 @@ impl Bench {
             match entry.kind {
                 Kind::Scope => {
                     let (handle, commands, events) = RigolRuntimeHandle::probe();
-                    app.rigol_runtime = handle;
+                    let Some(scope) = app.instrument::<ScopeInstrument>(entry.id) else {
+                        panic!("{} has no instrument", entry.id);
+                    };
+                    scope.set_handle(handle);
                     scope_events = events;
                     probes.push((entry.id, Probe::Rigol { commands }));
                 }
@@ -994,6 +997,35 @@ impl Bench {
     ) -> R {
         let done = self.app.with_supply(id, f);
         done.unwrap_or_else(|| panic!("unknown supply {id}"))
+    }
+
+    /// The scope's instrument; panics "the bench has no scope" while the scope is not active.
+    pub fn scope_inst(&self) -> &ScopeInstrument {
+        let mut instruments = self.app.instruments.iter();
+        let found = instruments.find(|instrument| instrument.entry().id == SCOPE);
+        let any = found.map(|instrument| -> &dyn std::any::Any { instrument.as_ref() });
+        let scope = any.and_then(|any| any.downcast_ref());
+        scope.unwrap_or_else(|| panic!("the bench has no scope"))
+    }
+
+    /// `scope_inst` to change.
+    pub fn scope_inst_mut(&mut self) -> &mut ScopeInstrument {
+        let scope = self.app.instrument(SCOPE);
+        scope.unwrap_or_else(|| panic!("the bench has no scope"))
+    }
+
+    /// Calls `f` with the scope's instrument and the shell, as a frame hands them to its page;
+    /// panics "the bench has no scope" while the scope is not active.
+    pub fn with_scope<R>(
+        &mut self,
+        f: impl FnOnce(&mut ScopeInstrument, &mut Shell<'_>) -> R,
+    ) -> R {
+        let done = self.app.with_instrument(SCOPE, |instrument, shell| {
+            let any: &mut dyn std::any::Any = instrument;
+            any.downcast_mut().map(|scope| f(scope, shell))
+        });
+        done.flatten()
+            .unwrap_or_else(|| panic!("the bench has no scope"))
     }
 
     /// The meter's instrument; panics "the bench has no meter" while the meter is not active.
@@ -1438,7 +1470,6 @@ mod tests {
         find, fitting, id, meter_benches, others, settings_files, supply_benches, supply_entry,
         supply_ids, supply_tab, test_profiles, toward_room,
     };
-    use crate::app::WaveformStatus;
     use crate::app::capture::DemoState;
     use crate::core::types::{AppTab, ConnectionState};
     use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
@@ -1447,6 +1478,7 @@ mod tests {
     use crate::kinds::supply::SupplyField;
     use crate::kinds::supply::profile::Profile;
     use crate::kinds::supply::profile::tests::acme_at_the_bounds;
+    use crate::ui::console::scope::instrument::WaveformStatus;
 
     #[test]
     fn the_bench_names_supplies_by_id_and_keeps_them_apart() {
@@ -1982,7 +2014,7 @@ mod tests {
                 channels: vec![1, 2]
             }]
         );
-        assert_eq!(bench.app.rigol_waveform_status, WaveformStatus::Fetching);
+        assert_eq!(bench.scope_inst().waveform_status, WaveformStatus::Fetching);
     }
 
     #[test]
@@ -2000,7 +2032,8 @@ mod tests {
         };
         let before = stamp();
         let mut bench = Bench::scope([1440.0, 900.0], &[]);
-        bench.app.set_rigol_waveform_rate_hz(20); // marks the settings as changed
+        // Marks the settings as changed.
+        bench.with_scope(|scope, shell| scope.set_waveform_rate_hz(shell, 20));
         bench.frame();
         assert_eq!(stamp(), before);
     }
