@@ -3,6 +3,20 @@
 
 ### Guides for adding your own instrument
 
+- A recipe for adding a device, `docs/contributing/adding-a-device.md`,
+  holds the steps of each way, each with its file, what to copy and reuse
+  and the check that proves it: which way a device takes; its page in
+  `docs/devices/`, written before the code, with the skeleton of its head
+  table and its eight sections; a supply profile from the register table
+  to the checks; a supply driver from a copy of the simulated supply, with
+  its entry in the device list, its port, its `INFO`, its tests over a
+  fake port (the test through the worker keeps its fixed name) and its
+  demo; and an instrument of a new kind, planned with a maintainer, with
+  every place it touches. `src/devices/AGENTS.md` holds the local rules
+  of the device code, each with a link to its home. The profile guide, the
+  simulated supply's page and its module comment link the recipe in place
+  of their own steps, and the simulated supply's page says that a start
+  without demo mode loads and saves your settings.
 - UI rules, `docs/contributing/ui-rules.md`, say how a page looks and
   behaves, each rule with the place in the code that holds it: fixed
   regions and breakpoints in each page's `layout.rs`, one job for each

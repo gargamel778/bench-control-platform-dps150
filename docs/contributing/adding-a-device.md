@@ -1,0 +1,549 @@
+# Adding a device
+
+The steps for adding your own instrument, from the choice of the way to
+the checks before a merge request. Each step names its file, what to copy,
+what to reuse and the check that proves it. Every command here is one an
+agent may run: the app starts in demo mode only (`BCP_DEMO=`), and no
+hardware test runs.
+
+Rules that live elsewhere, each linked where a step needs it:
+
+- which files each way adds or changes:
+  [AGENTS.md](../../AGENTS.md#you-want-to-add-a-supply);
+- the hard rules (threads, layers, demo mode, outputs, tests):
+  [AGENTS.md](../../AGENTS.md#hard-rules);
+- the profile format, what the engine reads and writes, the debug log:
+  [docs/profiles.md](../profiles.md);
+- a device's status, its `revision`, the captured bytes, the credits and
+  the `CHANGELOG.md` line: [CONTRIBUTING.md](../../CONTRIBUTING.md#devices);
+- the fakes, the test bench, the demo states, the captures and the tests a
+  new device runs through for free: [testing.md](testing.md);
+- what to reuse before you write: [the reuse catalog](reuse-catalog.md);
+- a device's files, names, errors, log lines and comments:
+  [the code style](code-style.md);
+- how a page looks and behaves: [the UI rules](ui-rules.md).
+
+## Choose the way
+
+1. A power supply that speaks Modbus RTU over a serial port and keeps what
+   the supply page shows in plain holding registers, read with `0x03` and
+   written with `0x06`
+   ([what a profile can say](../profiles.md#what-a-profile-can-say-and-what-it-cannot)),
+   is a profile: [way 1](#way-1-a-profile). It needs no code.
+2. A power supply with a protocol of its own (text commands, binary
+   frames), or with timing a profile cannot say (a write at connect, a
+   wait, a sequence of steps, a poll of its own), is a driver:
+   [way 2](#way-2-a-driver). It runs behind the supply contract, on the one
+   supply worker and the one supply page.
+3. Every other instrument is an instrument of its own:
+   [way 3](#way-3-an-instrument-of-its-own). That is a new kind, such as a
+   multimeter or an electronic load, and also a second oscilloscope or USB
+   power meter: the scope's page and the meter's page each serve one
+   device. It brings its own worker and page, and it starts with a
+   maintainer.
+
+What the supply contract or the profile format cannot carry faithfully is
+left out and named on the device's page, under "Not supported or not
+confirmed":
+
+- presets that cannot be read back: no `[presets]` in a profile,
+  `slots: 0` in a driver's `INFO`;
+- a status bit whose meaning the sources disagree on, or no bit for a
+  trip: no `[protection]` in a profile, `has_trips: false` in a driver;
+- a protection level the supply has no register or command for: no `ovp`,
+  `ocp` or `opp` in `[set]`, or the field in `missing`;
+- CV and CC, energy and charge, a buzzer the supply does not report or
+  switch: left out the same way (`has_regulation`, `has_totals`,
+  `has_buzzer`; a profile has no CV and CC and no totals at all).
+
+A supply that the contract cannot carry at all is a new kind: way 3.
+
+## Before code: the device page
+
+1. **Pick the id.** The maker and the model in lower case, in kebab case,
+   such as `acme-ps2405`. It never changes once used
+   ([Names](code-style.md#names)). A profile's file and a driver's folder
+   are named by it.
+2. **Write `docs/devices/<id>.md` from the skeleton below**, before the
+   profile or the driver, and fill it as you learn. Examples: the
+   [HM310T's page](../devices/hanmatek-hm310t.md) for a profile, the
+   [IPS3608's page](../devices/fnirsi-ips3608.md) for a driver. Until the
+   device is in the list (P5, D2, K4), `cargo test --locked` fails with
+   `no device of the list has the id <id>`.
+3. **The head table** under the README link holds the device as the
+   profile or the `ENTRY` has it: Maker is `maker`, Model is `name`, Kind
+   is the kind's text of `Kind::label` in `src/devices/mod.rs`
+   (`power supply`, `oscilloscope`, `USB power meter`; a new kind adds its
+   own), Status is the status in backticks, Transport is `transport`.
+   Check: `every_device_has_its_doc_page_with_a_head_that_agrees`.
+4. **The eight sections**, in the order of the skeleton, each with what
+   its line says. Other sections may stand between them. Check:
+   `every_device_page_has_the_outline` (`OUTLINE` in `src/guards.rs`).
+5. **A device written without the instrument** is `experimental`. Its
+   "What was tested" says "Not tried on the instrument." and names the
+   tests that check it against its protocol document; its "Sources and
+   licenses" credits every source with its license as read, or "not
+   stated". The rules: [CONTRIBUTING.md](../../CONTRIBUTING.md#devices);
+   what an agent cannot confirm:
+   [AGENTS.md](../../AGENTS.md#what-an-agent-cannot-do).
+
+The skeleton, with `<...>` to replace and each section's line to replace
+by its content:
+
+```markdown
+# <Maker> <Model>
+
+[README](../../README.md)
+
+| Maker | Model | Kind | Status | Transport |
+|---|---|---|---|---|
+| <Maker> | <Model> | power supply | `experimental` | <transport> |
+
+<What it is, over which link and protocol, which code runs it (the driver
+type and its file, or the profile and the profile engine), and where the
+manual describes its page.>
+
+## Status
+
+`experimental`: <who wrote it from what, and that nobody has confirmed it
+on the instrument; a supply starts in readings only until unlocked>.
+
+## What was tested
+
+<A table of the hardware revision, the firmware, the operating system and
+the hardware tests; or "Not tried on the instrument." and the tests that
+check it against the bytes of its protocol document.>
+
+## Transport parameters
+
+| Parameter | Value | In the code |
+|---|---|---|
+| <Link, line, baud rate, timeout, connect, polling, writes> | <value> | <the constant or key that holds it> |
+
+## Protocol
+
+<The commands, frames or registers the code uses, their encoding, and
+what each reply means.>
+
+## Quirks and timing
+
+<What the instrument does that a reader would not expect: waits, writes
+without a reply, replies without a line ending, frames sent unasked.>
+
+## Limits
+
+| Limit | Value | In the code |
+|---|---|---|
+| <Voltage, current, power, presets> | <value> | <the constant or key> |
+
+<What happens to a value above a limit.>
+
+## Not supported or not confirmed
+
+<Each thing the code leaves out and why, and each point the sources
+disagree on or do not confirm.>
+
+## Sources and licenses
+
+- <Source> (<link>): <what was taken from it>. License: <as the source
+  states it, or not stated> (read <date>).
+```
+
+## Way 1: a profile
+
+A profile is one TOML file that the build checks and the profile engine
+runs. Every key, the reads and the writes are in
+[docs/profiles.md](../profiles.md).
+
+- **P1. Copy the HM310T's profile.** Copy `profiles/hanmatek-hm310t.toml`
+  to `profiles/<id>.toml` and set `id` to `<id>`, the file name without
+  `.toml`. Rewrite every comment of the copy for your supply: the first
+  lines name the supply, its link and the source of its register map with
+  that source's license, as the HM310T's name theirs. Check: P5.
+- **P2. Set the status.** `status = "experimental"`: the copy says
+  `verified`, which lets the app write from the first click; an
+  `experimental` supply starts in readings only
+  ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices)). Check: P5.
+- **P3. Write every value from the register table**, table by table, with
+  the keys, ranges and checks of
+  [the format](../profiles.md#the-format-version-1): `name`, `maker`,
+  `transport` (the Transport cell of the page's head table) and `note`;
+  `[serial]`, the defaults of the connection; `[limits]`, the constants of
+  the supply; `[output]`; `[measured]`; `[set]`; `[protection]`;
+  `[presets]`; `[buzzer]`; `[[info]]`, with `expect` only where the
+  sources state the value every unit reports
+  ([Connect](../profiles.md#connect)); and `[demo]`, values the supply can
+  show ([Demo values](../profiles.md#demo-values)). Leave out each
+  optional key the supply lacks or the sources disagree on, as
+  [Choose the way](#choose-the-way) lists, and name it on the page. A key
+  whose registers the sources give stays, also where they do not confirm
+  that a write to them works; the page names what is not confirmed. The
+  engine writes with `0x06` only
+  ([How it writes](../profiles.md#how-it-writes)): where the sources do
+  not say that the supply takes it, name that on the page; where they say
+  it does not, the supply needs what
+  [format 1 does not have](../profiles.md#what-format-1-does-not-have).
+  Check: P5.
+- **P4. Fill the page** `docs/devices/<id>.md`: the head table from the
+  file, the transport parameters and the registers as on the
+  [HM310T's page](../devices/hanmatek-hm310t.md), the limits of
+  `[limits]`, each key left out under "Not supported or not confirmed",
+  and the source of the register map under "Sources and licenses". Check:
+  P5.
+- **P5. Build and test.** `cargo build --locked` checks the file and lists
+  every problem at once, one line each with the file and the key path;
+  fix them until it builds. Then the profile is in the list, and
+  `cargo test --locked every_profile_runs_through_the_worker` runs it
+  through the supply worker against a fake that holds its demo registers;
+  `cargo test --locked every_device` checks its page's head and outline
+  and its tab in demo mode. What else it runs through:
+  [What a new device gets for free](testing.md#what-a-new-device-gets-for-free).
+- **P6. Capture its page and look.** The four captures of
+  [Demo states and captures](testing.md#demo-states-and-captures), with
+  your id for `<id>`. Check the pixel size with
+  `file target/captures/<id>.png` before you judge one, then look at each
+  PNG: the readings, units and decimals, the rows the profile has, "not
+  available" where it lacks one. An `experimental` supply shows in
+  readings only, with Unlock right of Connect, as it starts. To look
+  without a capture:
+
+  ```bash
+  BCP_DEMO=1 BCP_DEVICES=<id> cargo run
+  ```
+
+- **P7. The four checks** of [The four checks](testing.md#the-four-checks):
+  each has to pass.
+
+The files a profile touches are exactly `profiles/<id>.toml` and
+`docs/devices/<id>.md`; `git status --short` shows these two. What a
+profile does not do:
+
+- no line in `src/devices/mod.rs`: `build.rs` finds every file in
+  `profiles/`, and `devices()` takes an entry for each;
+- no row in the README: its table has only the devices of `STARTER`
+  (`every_starter_device_has_its_readme_row`);
+- no `CHANGELOG.md` line: the maintainer adds it when merging
+  ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices));
+- no test of its own: `every_profile_runs_through_the_worker` runs every
+  profile;
+- no change to the format or the engine: what format 1 lacks goes into an
+  issue ([docs/profiles.md](../profiles.md#what-format-1-does-not-have)).
+
+## Way 2: a driver
+
+A supply driver is a folder in `src/devices/` that starts as a copy of the
+simulated supply `src/devices/sim_psu/`. Its folder, the files in it and
+their names: [A device's files](code-style.md#a-devices-files) and
+[Names](code-style.md#names). Below, `<folder>` is the id with `_` for
+`-` and `<Type>` the maker and the model in CamelCase: the id `acme-ps2405`
+has the folder `acme_ps2405` and the driver type `AcmePs2405`.
+
+- **D1. Copy the simulated supply.** Copy `src/devices/sim_psu/` to
+  `src/devices/<folder>/`. In the copy, replace `sim_psu` by `<folder>` in
+  every path and in the name of the test in `mod.rs`, which becomes
+  `<folder>_runs_end_to_end_through_the_worker`, and rewrite the `//!` of
+  each file and the doc comment of `ENTRY` for your supply
+  ([Comments and doc comments](code-style.md#comments-and-doc-comments)).
+  Check: `rg -n sim_psu src/devices/<folder>/` finds nothing.
+- **D2. Put it in the list.** In `src/devices/<folder>/mod.rs` the `ENTRY`
+  takes your device, its id as a literal on a line of its own:
+
+  ```rust
+  pub const ENTRY: DeviceEntry = DeviceEntry {
+      id: "<id>",
+      name: "<Model>",
+      maker: "<Maker>",
+      kind: Kind::Supply(SupplyEntry {
+          info: &INFO,
+          source: Source::Driver {
+              connect,
+              demo: demo::demo,
+              revision: 1,
+          },
+      }),
+      transport: "<the Transport cell of its page's head table>",
+      status: Status::Experimental,
+      legacy: None,
+  };
+  ```
+
+  `revision` starts at 1 and rises with each change to the driver's writes
+  ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices)). Then two lines in
+  `src/devices/mod.rs`: `pub mod <folder>;` beside the other `mod` lines,
+  where `cargo fmt` moves it into the order of the module names, and
+  `<folder>::ENTRY,` in `DRIVERS`, one line, in the order of the ids.
+  From here on the folder is built and the device runs through every test
+  of [What a new device gets for free](testing.md#what-a-new-device-gets-for-free).
+  Check: `cargo fmt`, then `cargo test --locked devices::<folder>` (the
+  copy's tests under the new name),
+  `cargo test --locked the_drivers_are_listed_in_id_order_and_named_by_id`
+  and `cargo test --locked every_device` (the page's head and outline, its
+  tab in demo mode).
+- **D3. The port and the protocol** (`driver.rs`, `model.rs`). Choose the
+  port in [Transports](reuse-catalog.md#transports): `SerialTransport`
+  where every command gets a reply; the raw port of `open_port` where set
+  commands get no reply or the instrument sends frames unasked, as the
+  IPS3608; `ModbusClient` for Modbus registers a profile cannot say
+  ([Protocol clients](reuse-catalog.md#protocol-clients)). In `driver.rs`
+  the driver type holds the port as a type parameter, as
+  `FnirsiIps3608<P: Read + Write>` in `src/devices/fnirsi/driver.rs`
+  (`<Type><T: Transport>` over a `Transport`): `new(port, timeout)`, one
+  method per command that writes its bytes and parses its reply, and a
+  `connect` on the real port that opens it, as `FnirsiIps3608::connect`
+  opens its port with `open_port`. In that file:
+  - a query reads until its reply's length or its deadline, as
+    `read_register`; a set command without a reply is written and not
+    read (`write`), and the worker's read after it shows what the supply
+    kept;
+  - the baud rate and each wait the protocol needs are named constants
+    (`BAUD`, `WRITE_GAP`, `SESSION_SETTLE`), each frame sent is traced at
+    debug, and the driver's error type turns into `SupplyError` with
+    `From` ([Errors and log lines](code-style.md#errors-and-log-lines)).
+
+  `model.rs` holds the values a reply gives and their decoding, no I/O.
+  The contract code replaces the Sim PSU's in `driver.rs`, next to the
+  protocol, and moves to a `supply.rs` only when the protocol code is
+  large, as in the IPS3608's folder ([A device's files](code-style.md#a-devices-files)):
+  - `connect(values)` reads the connection values (`values.port`,
+    `values.number("timeout_ms")`) and calls the driver's `connect`, as
+    `connect` in `src/devices/fnirsi/supply.rs`;
+  - `impl<P: Read + Write + Send> SupplyDriver for <Type><P>`, as there:
+    `read` answers both depths with one read unless a full read costs more
+    requests (then `Depth::Fast` reads what the poll needs); `write` takes
+    every `Write` and returns `Written::Value` with the value it wrote
+    after clamping to the limit, `Written::Done` or `Written::Preset`; a
+    recall sets voltage and current only and never the output
+    ([AGENTS.md](../../AGENTS.md#hard-rules)); what the supply lacks is
+    refused with a `SupplyError` that says so, as the Sim PSU's
+    `"The Sim PSU has no buzzer"`;
+  - `supply_data`, the one conversion of a reading into `SupplyData`.
+
+  What each item of the contract is: [The supply kind](reuse-catalog.md#the-supply-kind).
+  Check: `cargo build --locked`, and the tests of D5.
+- **D4. `INFO` from what the supply has** (`driver.rs`, as `INFO` in
+  `src/devices/fnirsi/supply.rs`; the fields are documented on
+  `SupplyInfo` in `src/kinds/supply/model.rs`):
+  - `limits`, the most the driver writes, and `limits_reported` only for a
+    supply that reports its own limits in a read;
+  - `fields`, the resolution, step and decimals of the set voltage,
+    current, OVP, OCP and OPP, and `readout_decimals` of the readings;
+  - what it lacks, as [Choose the way](#choose-the-way) lists: `missing`,
+    `slots`, `has_regulation`, `has_totals`, `has_buzzer`, `has_trips`;
+  - `protection_rows` and `device_rows`, with as many values in
+    `supply_data`, in the same order;
+  - `connection`: `port` first (`ParamKind::Port`), then the numbers the
+    page offers, such as `timeout_ms`, each with its default and range;
+  - `usb_ids` only where the document gives the vendor and product id
+    (then a port scan marks the port as detected), else `None`;
+    `connection_hint` and `note` or `None`.
+
+  Check: `cargo test --locked every_supply_entry_passes_the_contract_checks`
+  and the copy's `the_data_fits_the_info` in `driver.rs`, rewritten for
+  your supply: its `INFO` against a decoded reply, its demo data and its
+  wide data.
+- **D5. The tests.** Over a fake port, never the instrument. Which fake
+  goes with which port: [Fakes](testing.md#fakes). For the raw port it is
+  a `FakePort` of your own in the folder's `fake` module, a
+  `#[cfg(test)] pub(crate) mod fake` in `mod.rs` after the one in
+  `src/devices/fnirsi/mod.rs`, and it must be `Send`; replies the tests
+  share, such as a status reply, are built there too (`device_frame`
+  there). For a `Transport` it is `FakeTransport`.
+  - In `driver.rs`: for each command, the bytes the driver writes and what
+    it makes of the reply, with the bytes of the protocol document. A set
+    command without a reply gets no queued reply. Each name ends in
+    `_as_<source>_documents`, such as `_as_the_manual_documents`; bytes
+    read from the instrument end it in `_captured_from_<model>` instead
+    ([Names](code-style.md#names); which a status needs:
+    [CONTRIBUTING.md](../../CONTRIBUTING.md#devices)). The copy's
+    `writes_are_clamped_and_reported`, and for a supply with presets
+    `a_recall_sets_voltage_and_current_only`, become such tests over the
+    fake port, and `model.rs`'s tests become tests of the decoding.
+  - In `mod.rs`: the end-to-end test through the one supply worker, named
+    exactly `<folder>_runs_end_to_end_through_the_worker`, with no bytes
+    suffix, whatever bytes its fake serves: its name says what it runs,
+    and the tests in `driver.rs` say where the bytes come from. Its
+    `Connector` hands the worker a driver on the fake port, as in
+    `the_ips3608_sends_the_pinned_frames_through_the_worker`
+    (`src/devices/fnirsi/supply.rs`); then Connect, each write the supply
+    takes once with its notice and the data read back, each write it
+    lacks refused with its notice, and Disconnect
+    ([A supply driver through the worker](testing.md#a-supply-driver-through-the-worker)).
+
+  Check: `cargo test --locked devices::<folder>`; the worker test also 20
+  times in a row and 3 times beside the whole suite
+  ([Worker tests must not flake](testing.md#worker-tests-must-not-flake)).
+- **D6. The demo** (`demo.rs`, data only, no I/O): `demo()` gives the
+  `SupplyDemo` of `src/kinds/supply/demo.rs`, as the copy does. `data`
+  holds values the supply can show, built through `supply_data`; `wide`
+  every value at its limit; `port` a port name as the system shows it and
+  `wide_port` as long as one gets; `trip` empty for a supply without
+  trips; `mixed` `None` (disconnected) or the error text a failed connect
+  gives; `history` from `history(curve)`. Nothing of the Sim PSU is left
+  now. Check:
+  `cargo test --locked every_supply_entry_passes_the_contract_checks`,
+  `cargo test --locked the_whole_page_fits_in_every_state_at_every_size`,
+  and `rg -n -i 'sim.psu|simsupply' src/devices/<folder>/` finds nothing.
+- **D7. Fill the page** `docs/devices/<id>.md` from the code: each
+  "In the code" cell names the constant or the item that holds the value
+  (`BAUD`, `WRITE_GAP`, `INFO`), the limits are those of `INFO`, and
+  "What was tested" names the tests of D5. Check:
+  `cargo test --locked every_device` and
+  `cargo test --locked every_path_a_doc_names_exists`.
+- **D8. Capture its page and look**, as in P6: the four captures of
+  [Demo states and captures](testing.md#demo-states-and-captures), each
+  PNG's size checked with `file` first.
+- **D9. The four checks**, as in P7.
+
+The files a driver touches are its folder, its page and the two lines in
+`src/devices/mod.rs`; `git status --short` shows the folder, the page and
+`src/devices/mod.rs`, and `git diff src/devices/mod.rs` shows two added
+lines. What a driver does not do:
+
+- no `runtime.rs`: the one supply worker (`src/kinds/supply/worker.rs`)
+  runs every supply through its contract;
+- no change to the supply contract, the worker or the supply page: what
+  they cannot carry is left out and named on the page;
+- no file in `src/protocol/`: a protocol only this device speaks stays in
+  its folder ([A device's files](code-style.md#a-devices-files));
+- no other device's fake, no row in the README, no `CHANGELOG.md` line
+  ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices)).
+
+## Way 3: an instrument of its own
+
+A new kind of instrument, or a second oscilloscope or USB power meter,
+gets a `Kind` of its own, a worker and a page of its own, with the
+instrument next to the page. It is planned with a maintainer before any
+code. The model to follow is the FNB58: its device folder
+`src/devices/fnb58/` and its page folder `src/ui/console/meter/`. Below,
+`<kind>` is the kind's name in snake case and `<Kind>` in CamelCase.
+
+- **K1. An issue and the page design, before any code.** Open an issue
+  with the template `.gitlab/issue_templates/Instrument-request.md` and
+  write the page's design in it, as
+  [A page for a new kind](ui-rules.md#a-page-for-a-new-kind) lists. Ask
+  the maintainer there:
+  - the page design: regions, controls, readings, the states, which
+    values are amber until confirmed and how they go out;
+  - the kind's name, its `label` (the Kind cell of the head table) and
+    its `role` (the word in its tab);
+  - its demo states and their `BCP_STATE` tokens, one with every value at
+    its widest;
+  - what it keeps in the settings, if anything;
+  - whether it has an output, and whether "All outputs off" reaches it;
+  - a transport or a client that the catalog lists as
+    [missing](reuse-catalog.md#missing-welcome-as-a-contribution-of-its-own):
+    that comes first, as a merge request of its own.
+
+  Check: the maintainer's answer in the issue.
+- **K2. The device page** `docs/devices/<id>.md`, from the skeleton, with
+  the kind's `label` in the head table.
+- **K3. The device folder** `src/devices/<folder>/`, the folder named as
+  in way 2, after `src/devices/fnb58/` (after `src/devices/rigol/` for an
+  instrument that speaks SCPI over TCP):
+  - `mod.rs`: the module lines, the `ENTRY` with `kind: Kind::<Kind>`, the
+    id line, `Status::Experimental` and `legacy: None`, and the fake of
+    its tests in a `#[cfg(test)] pub(crate) mod fake`;
+  - `model.rs`: the values and snapshots and their decoding, no I/O;
+  - `driver.rs`: the protocol over its port or client, chosen in
+    [Transports](reuse-catalog.md#transports) and
+    [Protocol clients](reuse-catalog.md#protocol-clients), with its tests
+    named as in D5;
+  - `runtime.rs`: its worker on `WorkerHandle` (`src/core/worker.rs`): a
+    command enum with a `Shutdown` command (`impl Shutdown`), an event
+    enum with `ConnectionStateChanged(ConnectionState)` and a typed error
+    event for a failure the user has to see
+    ([Errors and log lines](code-style.md#errors-and-log-lines)), the
+    alias `pub type <Kind>Handle = WorkerHandle<..>` with its
+    `spawn(wake)`, as `Fnb58RuntimeHandle` in
+    `src/devices/fnb58/runtime.rs`
+    ([Workers and the shell](reuse-catalog.md#workers-and-the-shell));
+    its tests against a fake wait for events, never for a time
+    ([Worker tests must not flake](testing.md#worker-tests-must-not-flake));
+  - `demo.rs`: its demo data, for each demo state, data only.
+- **K4. The kind and the list** (`src/devices/mod.rs`): the variant
+  `Kind::<Kind>`; its texts in `Kind::label` and `Kind::role`; a method
+  `is_<kind>` as `is_meter`, which the demo states and the guards call;
+  the variant in the arm of `Kind::supply` that gives `None`; and the two
+  lines of D2, `pub mod <folder>;` and `<folder>::ENTRY,`. Check:
+  `cargo build --locked` names each `match` on `Kind` that lacks the
+  variant; `instrument_for` (K6) and the test bench (K8) are among them,
+  so it builds once those are done.
+- **K5. The page folder and its instrument** `src/ui/console/<kind>/`,
+  after `src/ui/console/meter/`:
+  - `mod.rs`: `show`, which draws the regions, and `summary`, what the
+    tab shows ([Workers and the shell](reuse-catalog.md#workers-and-the-shell));
+  - `layout.rs`: the regions and breakpoints, pure, with their tests
+    ([Fixed pages](ui-rules.md#fixed-pages));
+  - a file per region, from the [page pieces](reuse-catalog.md#page-pieces);
+  - `instrument.rs`: `<Kind>Instrument`, which implements `Instrument`
+    (`src/app/instrument.rs`) as `MeterInstrument` in
+    `src/ui/console/meter/instrument.rs` does: `new(entry, wake)` spawns
+    the worker with a `Wake` and holds `WorkerHandle::idle()` without one
+    (demo mode); the handle is a private field that `set_handle` replaces
+    in test builds; `drain` records the worker's events through
+    `Shell::record` with the device's id as the source; `apply_demo` takes
+    both `DemoVariant`s and `apply_state` its own states;
+    `load_settings` and `store_settings` keep its values in its table
+    `[devices.<id>]` (`AppSettings::devices` in `src/core/settings.rs`)
+    as the scope's instrument does, or nothing, as the meter's;
+  - the line `pub mod <kind>;` in `src/ui/console/mod.rs`.
+
+  The page imports its device's `model`, its instrument also its
+  `runtime` and `demo`, and nothing of another device
+  ([src/ui/console/AGENTS.md](../../src/ui/console/AGENTS.md)). Check:
+  its own fit test over `SIZES` and `SCALES`, after the meter's
+  `the_whole_meter_page_fits_in_every_state_at_every_size`
+  ([Every page fits](ui-rules.md#every-page-fits)).
+- **K6. One arm in `instrument_for`** (`src/app/mod.rs`):
+  `Kind::<Kind> => Box::new(<Kind>Instrument::new(entry, wake)),`. No other
+  line of the shell names the kind's device.
+- **K7. Its demo states** (`src/app/capture.rs`): a `DemoState` variant
+  for each, its token in `DemoState::ALL` (the array's length raised), and
+  an arm of `is_for` with `kind.is_<kind>()`; and the tokens in the
+  `BCP_STATE` row of the manual's table
+  ([Demo mode](../manual/README.md#demo-mode)). Check:
+  `cargo test --locked parses_state_tokens`.
+- **K8. Its probe in the test bench** (`src/ui/console/testing.rs`), as
+  the meter's: a `Probe` variant for its commands, its arm in the `match`
+  of `Bench::open_with`, a sender for its events,
+  `Bench::<kind>(size, states)`, an accessor of its instrument and one of
+  the commands sent, as `Bench::meter`, `meter_inst`, `meter_sent` and
+  `meter_events`
+  ([The test bench](testing.md#the-test-bench)).
+- **K9. Its rows in the guards' lists of page folders** (`src/guards.rs`):
+  `pages` in `a_device_page_imports_only_its_own_device` gets
+  `("src/ui/console/<kind>", Some(own(Kind::is_<kind>, "<kind>")))`, and
+  `OWN` in `the_shared_interface_imports_no_device` gets
+  `"src/ui/console/<kind>"`, with the array's length raised by one.
+  Without its row in `OWN`, its page's import of its device's `model`
+  fails as shared interface; without its row in `pages`, no guard checks
+  that the page imports only its own device. Check:
+  `cargo test --locked guards`.
+- **K10. The guards it must pass**:
+  `every_device_has_an_instrument_with_its_tab_and_demo_data` (alone in
+  demo mode it has one instrument, and its tab shows its name, a green dot
+  and values), `a_device_page_imports_only_its_own_device`,
+  `no_worker_names_egui` (no line of its device folder above the test
+  module names egui), and the rest of
+  [What a new device gets for free](testing.md#what-a-new-device-gets-for-free).
+  Check: `cargo test --locked`.
+- **K11. The manual**: a page for the kind in `docs/manual/`, as
+  `docs/manual/meter.md`, and its line in the list of pages under "Every
+  page" in `docs/manual/README.md`.
+- **K12. Capture each of its demo states and look**, as in P6, with its
+  `BCP_STATE` tokens, then the four checks, as in P7.
+
+## From experimental to verified
+
+- The person with the instrument makes a device `verified`, in its merge
+  request, with everything the template
+  `.gitlab/merge_request_templates/Device.md` asks for
+  ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices)). An agent cannot:
+  [AGENTS.md](../../AGENTS.md#what-an-agent-cannot-do).
+- A driver's captured bytes are a test built from bytes read from the
+  instrument, named `_captured_from_<model>`
+  ([Names](code-style.md#names)).
+- A profile's captured bytes are the app's debug log of one session with
+  the supply: [docs/profiles.md](../profiles.md#from-experimental-to-verified).
+- When a merge request for an instrument makes sense:
+  [CONTRIBUTING.md](../../CONTRIBUTING.md#your-instrument).

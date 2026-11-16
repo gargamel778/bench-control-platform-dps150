@@ -182,9 +182,11 @@ A supply driver's tests in `driver.rs` call its methods, on a fake port
 where the driver has a port. One more test runs the whole supply through
 the one supply worker, as the app does:
 `sim_psu_runs_end_to_end_through_the_worker` in
-`src/devices/sim_psu/mod.rs`. A new driver's copy takes its folder's name:
-`<folder>_runs_end_to_end_through_the_worker`. Where it sits and how tests
-are named: [A device's files](code-style.md#a-devices-files) and
+`src/devices/sim_psu/mod.rs`. A new driver's copy takes its folder's name,
+`<folder>_runs_end_to_end_through_the_worker`, and no suffix for its
+bytes, as [step D5 of the recipe](adding-a-device.md#way-2-a-driver)
+decides. Where it sits and how tests are named:
+[A device's files](code-style.md#a-devices-files) and
 [Names](code-style.md#names). The worker and its test helpers are in
 `src/kinds/supply/worker.rs` (the helpers in test builds only):
 

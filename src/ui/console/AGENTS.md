@@ -38,10 +38,8 @@ The guards are in `src/guards.rs`; which of them stop at a file's test module:
   with its instrument name no device, by id, name, maker or folder: `the_shell_names_no_device`,
   `the_supply_page_and_the_supply_code_name_no_device`
   ([what a new device gets](../../../docs/contributing/testing.md#what-a-new-device-gets-for-free)).
-- The page folder of a new kind joins both lists of page folders in `src/guards.rs`: `pages` in
-  `a_device_page_imports_only_its_own_device` and `OWN` in `the_shared_interface_imports_no_device`.
-  Without its row in `OWN` its import of its device's `model` fails as shared interface; without
-  its row in `pages` no guard checks that it imports only its own device.
+- The page folder of a new kind joins the two lists of page folders in `src/guards.rs`:
+  [way 3 of the recipe](../../../docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own).
 
 ## Tests and pieces
 

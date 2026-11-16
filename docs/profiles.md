@@ -37,50 +37,18 @@ does not have yet is [at the end](#what-format-1-does-not-have).
 
 ## Add a supply with a profile
 
-1. Copy `profiles/hanmatek-hm310t.toml` to `profiles/<id>.toml`. The id is
-   the maker and the model in lower case, in kebab case, for example
-   `acme-ps3005`, and it is the file name without `.toml`. It never
-   changes once used: the settings keep the supply's values under it.
-2. Set `status = "experimental"` (the copy says `verified`, which would
-   let the app write from the first click) and change every value to your
-   supply's: its registers, scales and limits, the defaults of the
-   connection and the demo values. Leave out what your supply does not
-   have: OVP, OCP and OPP, `[protection]`, `[presets]`, `[buzzer]`,
-   `[[info]]` and `[demo]` are optional (see
-   [the format](#the-format-version-1)).
-3. Write its page `docs/devices/<id>.md`: the head table under its README
-   link, as on [the HM310T's page](devices/hanmatek-hm310t.md), then what
-   you know of its protocol, its limits and the sources of its register
-   map. A test compares the head with the file.
-4. `cargo build` checks the file. It lists every problem at once, one line
-   each, with the file and the key path, for example
-   `profiles/<id>.toml: serial.slave: 0 is not in 1 to 247`.
-5. `BCP_DEMO=1 BCP_DEVICES=<id> cargo run` shows its page with its demo
-   values. Demo mode reaches no instrument.
-
-That is all: no line in `src/devices/mod.rs`, no README row (only the
-devices the app starts with have one), and the maintainer adds the
-`CHANGELOG.md` line when merging. `BCP_DEVICES` or `active_devices` in the
-settings give the supply a tab.
-
-The tests a profile gets without writing one, in `cargo test`:
-
-- `every_profile_runs_through_the_worker` (`src/kinds/supply/profile/mod.rs`)
-  runs the profile through the supply worker over a fake that holds its
-  demo registers: Connect, a read that shows the demo, each write the
-  profile allows once (the output on and off, each set value, a store and
-  a recall of M1, the buzzer off and on) with its notice and its read-back,
-  and no other write.
-- For every supply of the list: the supply page fits at every window size
-  and display scale and keeps its regions; the generic code names no
-  device; the contract checks; and the output safety test, which allows an
-  output write only from the output switch and "All outputs off".
-- The head of its page in `docs/devices/` against the file.
+Copy `profiles/hanmatek-hm310t.toml` to `profiles/<id>.toml`. Every step
+from there, from the register table to the device's page, its capture and
+the checks, is in
+[the recipe for adding a device](contributing/adding-a-device.md#way-1-a-profile),
+with the two files a profile's merge request has and the tests it runs
+through without one of its own.
 
 ### Readings only
 
-A supply whose status is `experimental` starts in readings only. The app
-connects, reads and shows it as any other supply, and sends it no write:
+A supply whose status is `experimental` starts in readings only
+([CONTRIBUTING.md](../CONTRIBUTING.md#devices)). The app connects, reads
+and shows it as any other supply, and sends it no write:
 the output switch, the setpoints, the protection values, the memory tiles
 and the buzzer are disabled, and "All outputs off" skips it and names it.
 Unlock, right of Connect on its page, unlocks control with two clicks
@@ -94,12 +62,10 @@ changed starts in readings only again, until the next unlock.
 ### From experimental to verified
 
 A profile is `verified` when its merge request has everything the `Device`
-template asks for, as [CONTRIBUTING.md](../CONTRIBUTING.md#devices) says:
-what was tried on the hardware, a capture of its page with the real
-supply, the source of the register map and the captured bytes. A profile
-has no test of its own, so its captured bytes are the app's debug log of
-one session with the supply. With the supply on its port, start the app
-with a tab for the profile (`BCP_DEVICES` gives it one, as
+template asks for, as [CONTRIBUTING.md](../CONTRIBUTING.md#devices) says.
+A profile has no test of its own, so its captured bytes are the app's
+debug log of one session with the supply. With the supply on its port,
+start the app with a tab for the profile (`BCP_DEVICES` gives it one, as
 `active_devices` in the settings does):
 
 ```bash
@@ -431,6 +397,5 @@ If your supply needs one of them, ask for it in an issue with the
 `Instrument-request` template (see
 [CONTRIBUTING.md](../CONTRIBUTING.md#issues)): the supply, what it needs
 and where its register map comes from. A supply that a profile cannot
-describe, such as one with a protocol of its own, needs a driver: a folder
-like `src/devices/sim_psu/`, as
-[AGENTS.md](../AGENTS.md#you-want-to-add-a-supply) lists.
+describe, such as one with a protocol of its own, needs a driver:
+[way 2 of the recipe](contributing/adding-a-device.md#way-2-a-driver).
