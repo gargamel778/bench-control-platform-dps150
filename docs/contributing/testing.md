@@ -375,6 +375,9 @@ BCP_DEMO=mixed BCP_DEVICES=<id> BCP_TAB=<id> BCP_WINDOW=1440x900 BCP_CAPTURE=tar
   right. The fit tests find a control outside its region, two controls
   over each other and a cut text; they do not find a wrong value, a wrong
   unit or a page that looks wrong.
+- A capture shows the demo values of when it was taken. After a later
+  change to the demo values, such as a profile's `[demo]` or a driver's
+  `demo.rs`, take the captures again and look at them again.
 - `scripts/screenshots.sh` remakes the README's four images in
   `docs/images/`, which show the starter devices; run it only when one of
   them changes. It needs an active display with scale 1 and at least
