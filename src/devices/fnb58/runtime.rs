@@ -397,7 +397,7 @@ fn connect<P: ReportPort>(
 mod tests {
     use std::cell::RefCell;
     use std::io::{self, BufWriter, Write};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::rc::Rc;
     use std::sync::{Arc, Mutex};
     use std::thread::{self, JoinHandle};
@@ -595,6 +595,9 @@ mod tests {
     /// Every write attempt to any meter, with the time it was made.
     type WriteLog = Arc<Mutex<Vec<(Instant, u8)>>>;
 
+    /// Every report written to a meter, in full.
+    type ReportLog = Arc<Mutex<Vec<Vec<u8>>>>;
+
     /// Commands a port queues for the worker once, when something happens.
     type Hook = Option<(Sender<Fnb58Command>, Vec<Fnb58Command>)>;
 
@@ -611,6 +614,8 @@ mod tests {
     /// timeout, or an error once `fail_reads_after` writes have been seen.
     /// Silence makes the keepalive go out at the end of a read window, so
     /// the worker turns at once to the commands `on_keepalive` queues then.
+    /// With `paced`, the read after each data report is silent for its
+    /// timeout, so that each read window of the worker gets one report.
     struct ScriptedPort {
         data: usize,
         fail_reads_after: usize,
@@ -619,11 +624,16 @@ mod tests {
         on_read_error: Hook,
         writes: usize,
         log: WriteLog,
+        reports: ReportLog,
+        paced: bool,
+        /// A data report went out and, with `paced`, the next read is silent.
+        silence_due: bool,
     }
 
     impl ReportPort for ScriptedPort {
         fn write_report(&mut self, report: &[u8]) -> io::Result<()> {
             self.log.lock().unwrap().push((Instant::now(), report[1]));
+            self.reports.lock().unwrap().push(report.to_vec());
             self.writes += 1;
             if report[1] == CMD_KEEPALIVE {
                 fire(&mut self.on_keepalive);
@@ -635,8 +645,9 @@ mod tests {
         }
 
         fn read_report(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
-            if self.writes > 0 && self.data > 0 {
+            if self.writes > 0 && self.data > 0 && !self.silence_due {
                 self.data -= 1;
+                self.silence_due = self.paced;
                 let report = data_report(&[(500_000, 10_000, 600, 0, 250); 4]);
                 buf[..report.len()].copy_from_slice(&report);
                 return Ok(report.len());
@@ -645,6 +656,7 @@ mod tests {
                 fire(&mut self.on_read_error);
                 return Err(io::Error::other("meter gone"));
             }
+            self.silence_due = false;
             thread::sleep(timeout);
             Ok(0)
         }
@@ -660,6 +672,9 @@ mod tests {
             on_read_error: None,
             writes: 0,
             log: Arc::clone(log),
+            reports: ReportLog::default(),
+            paced: false,
+            silence_due: false,
         }
     }
 
@@ -843,6 +858,139 @@ mod tests {
             ]
         );
         assert_eq!(spaced_writes(&log), [CMD_START, CMD_KEEPALIVE, CMD_START]);
+    }
+
+    /// Every report the worker writes in `the_meter_worker_writes_the_pinned_reports`, in
+    /// full and in order: the start request at the Connect, the keepalive a second later.
+    const METER_REPORTS: &[&[u8]] = &[
+        &[
+            0xAA, 0x82, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x96,
+        ],
+        &[
+            0xAA, 0x83, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x9E,
+        ],
+    ];
+
+    /// The events of the same test, each as `line` writes it; `<folder>` is its test folder.
+    const METER_EVENTS: &[&str] = &[
+        "Connecting",
+        "Connected",
+        "Reading t=0.04 V=5.00000 A=0.10000 W=0.500000 Wh=5.555556e-6 Ah=1.111111e-6",
+        "Reading t=0.08 V=5.00000 A=0.10000 W=0.500000 Wh=1.111111e-5 Ah=2.222222e-6",
+        "Reading t=0.12 V=5.00000 A=0.10000 W=0.500000 Wh=1.666667e-5 Ah=3.333333e-6",
+        "Energy and capacity totals reset",
+        "Recording to <folder>/meter.csv",
+        "Recording <folder>/meter.csv 0",
+        "Recording ended",
+        "Recorded 0 samples to <folder>/meter.csv",
+        "Disconnected",
+    ];
+
+    /// The lines of the file the same test records to: the recording starts and stops
+    /// between two reads, so it holds the header only.
+    const METER_CSV: &[&str] = &["t_s,voltage_V,current_A,power_W,dp_V,dn_V,temp_C"];
+
+    /// A folder `<system temp>/bcp-test-<process id>-<name>`, created empty, removed with its
+    /// content on drop, also when the test fails.
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("bcp-test-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The event as one line of text, `folder` written as `<folder>`.
+    fn line(event: &Fnb58Event, folder: &Path) -> String {
+        let text = match event {
+            Fnb58Event::ConnectionStateChanged(state) => format!("{state:?}"),
+            Fnb58Event::DevicesUpdated(devices) => format!("Devices {}", devices.len()),
+            Fnb58Event::Reading(reading) => format!(
+                "Reading t={:.2} V={:.5} A={:.5} W={:.6} Wh={:.6e} Ah={:.6e}",
+                reading.t,
+                reading.voltage,
+                reading.current,
+                reading.power,
+                reading.totals.energy_wh,
+                reading.totals.capacity_ah
+            ),
+            Fnb58Event::Recording(Some(status)) => {
+                format!("Recording {} {}", status.path.display(), status.rows)
+            }
+            Fnb58Event::Recording(None) => "Recording ended".to_string(),
+            Fnb58Event::Notice(message) => message.clone(),
+        };
+        text.replace(&folder.display().to_string(), "<folder>")
+    }
+
+    #[test]
+    fn the_meter_worker_writes_the_pinned_reports() {
+        use Fnb58Command::{
+            Connect, Disconnect, ResetTotals, Shutdown, StartRecording, StopRecording,
+        };
+
+        let folder = TestDir::new("meter-worker");
+        let path = folder.0.join("meter.csv");
+        let log = WriteLog::default();
+        let reports = ReportLog::default();
+        let (commands, queue) = unbounded();
+        // Three batches of one data report each, then silence until the keepalive, which
+        // queues the rest: the worker reads nothing between them.
+        let port = ScriptedPort {
+            data: 3,
+            paced: true,
+            on_keepalive: Some((
+                commands.clone(),
+                vec![
+                    ResetTotals,
+                    StartRecording { path: path.clone() },
+                    StopRecording,
+                    Disconnect,
+                    Shutdown,
+                ],
+            )),
+            reports: Arc::clone(&reports),
+            ..meter(&log)
+        };
+        commands.send(Connect).unwrap();
+        let (events, join) = spawn_worker(vec![port], queue);
+        let events = events_to_end(&events);
+        join.join().unwrap();
+        let csv = std::fs::read_to_string(&path).unwrap();
+
+        assert_eq!(*reports.lock().unwrap(), METER_REPORTS);
+        assert_eq!(
+            spaced_writes(&log),
+            METER_REPORTS
+                .iter()
+                .map(|report| report[1])
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| line(event, &folder.0))
+                .collect::<Vec<_>>(),
+            METER_EVENTS
+        );
+        assert_eq!(csv.lines().collect::<Vec<_>>(), METER_CSV);
     }
 
     /// Readings and connection states over `duration`.
