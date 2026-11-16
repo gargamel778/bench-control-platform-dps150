@@ -1,4 +1,12 @@
 # Changelog
+## 2026-11-16
+
+### The scope and the meter in the log
+
+- The Logs page and the status bar name the oscilloscope and the FNB58 by
+  their device ids, `rigol-dho924s` and `fnirsi-fnb58`, were `rigol` and
+  `fnb58`; every device's lines now carry its id, as the supplies' did.
+
 ## 2026-11-15
 
 ### Version 0.8.0

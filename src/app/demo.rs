@@ -12,7 +12,6 @@ use super::capture::{DemoState, DemoVariant};
 use super::{BenchControlApp, ScreenshotStatus, WaveformCursorTarget, WaveformStatus};
 use crate::core::logging::LogLevel;
 use crate::core::types::ConnectionState;
-use crate::devices::Kind;
 use crate::devices::fnb58::model::{Fnb58Reading, Totals};
 use crate::devices::fnb58::recorder::RecordingStatus;
 use crate::devices::rigol::model::{
@@ -21,6 +20,7 @@ use crate::devices::rigol::model::{
     RigolSnapshot, RigolWaveform, RunState, TimebaseSnapshot, TriggerSlope, TriggerSnapshot,
     TriggerSource, TriggerSweep, default_measurement_slots,
 };
+use crate::devices::{Kind, fnb58, rigol};
 use crate::transport::hid::HidDeviceSummary;
 use crate::ui::console::scope::InspectorTab;
 
@@ -378,7 +378,7 @@ pub(crate) fn apply(app: &mut BenchControlApp, variant: DemoVariant) {
         }
     }
     if scope {
-        app.record("rigol", LogLevel::Info, "Waveform CH1, CH2 updated");
+        app.record(rigol::ENTRY.id, LogLevel::Info, "Waveform CH1, CH2 updated");
     }
 }
 
@@ -404,7 +404,7 @@ fn apply_scope(app: &mut BenchControlApp, variant: DemoVariant) {
 /// The meter connected and recording; with `Mixed` not found.
 fn apply_meter(app: &mut BenchControlApp, variant: DemoVariant) {
     if variant != DemoVariant::Connected {
-        app.record("fnb58", LogLevel::Warn, "No FNB58 found");
+        app.record(fnb58::ENTRY.id, LogLevel::Warn, "No FNB58 found");
         return;
     }
     let readings = fnb58_readings();
@@ -417,7 +417,7 @@ fn apply_meter(app: &mut BenchControlApp, variant: DemoVariant) {
     app.fnb58_recording = Some(fnb58_recording());
     app.fnb58_connection = ConnectionState::Connected;
     app.record(
-        "fnb58",
+        fnb58::ENTRY.id,
         LogLevel::Info,
         format!("Recording to {RECORDING_FILE}"),
     );
@@ -444,11 +444,11 @@ fn apply_shell_state(app: &mut BenchControlApp, state: DemoState) {
     match state {
         DemoState::ScopeOff => {
             disconnect_scope(app, ConnectionState::Disconnected);
-            app.record("rigol", LogLevel::Info, "Disconnected");
+            app.record(rigol::ENTRY.id, LogLevel::Info, "Disconnected");
         }
         DemoState::ScopeFailed => {
             disconnect_scope(app, ConnectionState::Error(RIGOL_CONNECT_ERROR.to_string()));
-            app.record("rigol", LogLevel::Error, RIGOL_CONNECT_ERROR);
+            app.record(rigol::ENTRY.id, LogLevel::Error, RIGOL_CONNECT_ERROR);
         }
         DemoState::NoChannel => {
             app.rigol_waveform_visible_channels = [false; 4];
@@ -465,7 +465,7 @@ fn apply_shell_state(app: &mut BenchControlApp, state: DemoState) {
         DemoState::WaveError => {
             app.rigol_waveform_status = WaveformStatus::Error;
             app.rigol_waveform_error = Some(RIGOL_WAVEFORM_ERROR.to_string());
-            app.record("rigol", LogLevel::Error, RIGOL_WAVEFORM_ERROR);
+            app.record(rigol::ENTRY.id, LogLevel::Error, RIGOL_WAVEFORM_ERROR);
         }
         DemoState::Wide => apply_wide(app),
         DemoState::Drawer => {
@@ -501,14 +501,14 @@ fn apply_shell_state(app: &mut BenchControlApp, state: DemoState) {
             // What the worker reports after Disconnect: the state, then the end of the
             // recording and its notice.
             app.fnb58_connection = ConnectionState::Disconnected;
-            app.record("fnb58", LogLevel::Info, "Disconnected");
+            app.record(fnb58::ENTRY.id, LogLevel::Info, "Disconnected");
             if let Some(status) = app.fnb58_recording.take() {
                 let message = format!(
                     "Recorded {} samples to {}",
                     status.rows,
                     status.path.display()
                 );
-                app.record("fnb58", LogLevel::Info, message);
+                app.record(fnb58::ENTRY.id, LogLevel::Info, message);
                 app.fnb58_last_recording = Some(status);
             }
         }
@@ -693,8 +693,12 @@ mod tests {
                 ("app", Info, "Demo mode: sample data, no instruments"),
                 (HM, Info, "Connected"),
                 (IPS, Info, "Connected"),
-                ("fnb58", Info, "Recording to fnb58-20261111-193855.csv"),
-                ("rigol", Info, "Waveform CH1, CH2 updated"),
+                (
+                    "fnirsi-fnb58",
+                    Info,
+                    "Recording to fnb58-20261111-193855.csv"
+                ),
+                ("rigol-dho924s", Info, "Waveform CH1, CH2 updated"),
             ]
         );
 
@@ -707,8 +711,8 @@ mod tests {
                 ("app", Info, "Demo mode: sample data, no instruments"),
                 (HM, Info, "Disconnected"),
                 (IPS, Error, error),
-                ("fnb58", Warn, "No FNB58 found"),
-                ("rigol", Info, "Waveform CH1, CH2 updated"),
+                ("fnirsi-fnb58", Warn, "No FNB58 found"),
+                ("rigol-dho924s", Info, "Waveform CH1, CH2 updated"),
             ]
         );
 

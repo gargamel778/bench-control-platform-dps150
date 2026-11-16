@@ -9,10 +9,10 @@ instrument that is not connected, and has "All outputs off" for the
 supplies; it skips a supply in readings only (see
 [Settings](#settings-and-local-state)) and names it in its hover text and
 its log line. The status bar shows the latest log entry, and there is a Logs
-page: each entry with its time, level, source and message. A supply's
-entries have its device id as the source (`hanmatek-hm310t`,
-`fnirsi-ips3608`), the oscilloscope's `rigol`, the FNB58's `fnb58` and the
-app's own `app`. Each instrument has its own page.
+page: each entry with its time, level, source and message. A device's
+entries have its device id as the source (`rigol-dho924s`,
+`hanmatek-hm310t`, `fnirsi-ips3608`, `fnirsi-fnb58`), the app's own
+entries `app`. Each instrument has its own page.
 
 - [Oscilloscope page](oscilloscope.md): Rigol DHO924S
 - [Supply pages](supplies.md): Hanmatek HM310T, FNIRSI IPS3608 and every

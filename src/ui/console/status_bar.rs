@@ -188,16 +188,16 @@ mod tests {
     fn status_line_is_the_newest_entry() {
         let mut logs = LogStore::default();
         assert!(status_line(&logs).is_none());
-        logs.push(LogEntry::new("rigol", LogLevel::Info, "Connected"));
+        logs.push(LogEntry::new("rigol-dho924s", LogLevel::Info, "Connected"));
         logs.push(LogEntry::new(
-            "fnirsi",
+            "fnirsi-ips3608",
             LogLevel::Warn,
             "Regulation changed to CC",
         ));
         let line = status_line(&logs).unwrap();
         assert_eq!(
             (line.level, line.source.as_str(), line.message.as_str()),
-            (LogLevel::Warn, "fnirsi", "Regulation changed to CC")
+            (LogLevel::Warn, "fnirsi-ips3608", "Regulation changed to CC")
         );
     }
 

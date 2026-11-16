@@ -29,7 +29,7 @@ use crate::devices::rigol::model::{
     step_trigger_level,
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
-use crate::devices::{self, DeviceEntry};
+use crate::devices::{self, DeviceEntry, fnb58, rigol};
 use crate::kinds::supply::worker::Wake;
 use crate::transport::hid::HidDeviceSummary;
 use crate::ui;
@@ -580,7 +580,7 @@ impl BenchControlApp {
         };
         if config.host.is_empty() {
             self.record(
-                "rigol",
+                rigol::ENTRY.id,
                 LogLevel::Warn,
                 "Enter a Rigol host or IP address first.",
             );
@@ -847,14 +847,14 @@ impl BenchControlApp {
         match std::fs::write(&path, &png_data) {
             Ok(()) => {
                 self.record(
-                    "rigol",
+                    rigol::ENTRY.id,
                     LogLevel::Info,
                     format!("Screenshot saved to {}", path.display()),
                 );
             }
             Err(error) => {
                 self.record(
-                    "rigol",
+                    rigol::ENTRY.id,
                     LogLevel::Error,
                     format!("Failed to save screenshot: {error}"),
                 );
@@ -1008,7 +1008,7 @@ impl BenchControlApp {
                 self.screenshot_status = ScreenshotStatus::Error;
                 self.screenshot_error = Some(format!("PNG decode failed: {error}"));
                 self.record(
-                    "rigol",
+                    rigol::ENTRY.id,
                     LogLevel::Error,
                     format!("Screenshot decode failed: {error}"),
                 );
@@ -1090,14 +1090,14 @@ impl BenchControlApp {
                 RigolEvent::ConnectionStateChanged(state) => {
                     match &state {
                         ConnectionState::Error(message) => {
-                            self.record("rigol", LogLevel::Error, message);
+                            self.record(rigol::ENTRY.id, LogLevel::Error, message);
                             self.forget_moved_scope_view();
                         }
                         ConnectionState::Connected => {
-                            self.record("rigol", LogLevel::Info, "Connected");
+                            self.record(rigol::ENTRY.id, LogLevel::Info, "Connected");
                         }
                         ConnectionState::Disconnected => {
-                            self.record("rigol", LogLevel::Info, "Disconnected");
+                            self.record(rigol::ENTRY.id, LogLevel::Info, "Disconnected");
                             self.forget_moved_scope_view();
                             self.screenshot_status = ScreenshotStatus::Idle;
                             self.rigol_waveform_status = WaveformStatus::Idle;
@@ -1110,7 +1110,7 @@ impl BenchControlApp {
                             self.rigol_snapshot = None;
                         }
                         ConnectionState::Connecting => {
-                            self.record("rigol", LogLevel::Info, "Connecting");
+                            self.record(rigol::ENTRY.id, LogLevel::Info, "Connecting");
                         }
                     }
                     self.rigol_connection = state;
@@ -1146,11 +1146,11 @@ impl BenchControlApp {
                 RigolEvent::WaveformError(message) => {
                     self.rigol_waveform_status = WaveformStatus::Error;
                     self.rigol_waveform_error = Some(message.clone());
-                    self.record("rigol", LogLevel::Error, message);
+                    self.record(rigol::ENTRY.id, LogLevel::Error, message);
                 }
                 RigolEvent::ScreenshotFetched(data) => {
                     self.record(
-                        "rigol",
+                        rigol::ENTRY.id,
                         LogLevel::Info,
                         format!("Screenshot fetched ({} bytes)", data.len()),
                     );
@@ -1159,7 +1159,7 @@ impl BenchControlApp {
                 RigolEvent::ScreenshotError(message) => {
                     self.screenshot_status = ScreenshotStatus::Error;
                     self.screenshot_error = Some(message.clone());
-                    self.record("rigol", LogLevel::Error, message);
+                    self.record(rigol::ENTRY.id, LogLevel::Error, message);
                 }
                 RigolEvent::ConsoleResult {
                     command,
@@ -1168,20 +1168,28 @@ impl BenchControlApp {
                 } => {
                     self.push_console_entry(command.clone(), response.clone(), error.clone());
                     if let Some(error) = error {
-                        self.record("rigol", LogLevel::Error, format!("{command}: {error}"));
+                        self.record(
+                            rigol::ENTRY.id,
+                            LogLevel::Error,
+                            format!("{command}: {error}"),
+                        );
                     } else if let Some(response) = response {
-                        self.record("rigol", LogLevel::Info, format!("{command} -> {response}"));
+                        self.record(
+                            rigol::ENTRY.id,
+                            LogLevel::Info,
+                            format!("{command} -> {response}"),
+                        );
                     }
                 }
                 RigolEvent::FileSaved { kind, path } => {
                     self.record(
-                        "rigol",
+                        rigol::ENTRY.id,
                         LogLevel::Info,
                         format!("{kind} saved to {}", path.display()),
                     );
                 }
                 RigolEvent::Notice(message) => {
-                    self.record("rigol", LogLevel::Info, message);
+                    self.record(rigol::ENTRY.id, LogLevel::Info, message);
                 }
             }
         }
@@ -1196,18 +1204,18 @@ impl BenchControlApp {
                 Fnb58Event::ConnectionStateChanged(state) => {
                     match &state {
                         ConnectionState::Error(message) => {
-                            self.record("fnb58", LogLevel::Error, message);
+                            self.record(fnb58::ENTRY.id, LogLevel::Error, message);
                         }
                         ConnectionState::Connected => {
                             // Reading times restart at zero for every session.
                             self.fnb58_history.clear();
-                            self.record("fnb58", LogLevel::Info, "Connected");
+                            self.record(fnb58::ENTRY.id, LogLevel::Info, "Connected");
                         }
                         ConnectionState::Disconnected => {
-                            self.record("fnb58", LogLevel::Info, "Disconnected");
+                            self.record(fnb58::ENTRY.id, LogLevel::Info, "Disconnected");
                         }
                         ConnectionState::Connecting => {
-                            self.record("fnb58", LogLevel::Info, "Connecting");
+                            self.record(fnb58::ENTRY.id, LogLevel::Info, "Connecting");
                         }
                     }
                     self.fnb58_connection = state;
@@ -1216,7 +1224,7 @@ impl BenchControlApp {
                     if self.fnb58_devices.is_empty() {
                         for device in &devices {
                             let message = format!("Detected FNB58 (serial {})", device.serial);
-                            self.record("fnb58", LogLevel::Info, message);
+                            self.record(fnb58::ENTRY.id, LogLevel::Info, message);
                         }
                     }
                     self.fnb58_devices = devices;
@@ -1236,7 +1244,7 @@ impl BenchControlApp {
                     self.fnb58_recording = status;
                 }
                 Fnb58Event::Notice(message) => {
-                    self.record("fnb58", LogLevel::Info, message);
+                    self.record(fnb58::ENTRY.id, LogLevel::Info, message);
                 }
             }
         }
@@ -3184,9 +3192,9 @@ parity = "none"
     }
 
     /// The source of the oscilloscope's log lines.
-    const SCOPE_LOG: &str = "rigol";
+    const SCOPE_LOG: &str = "rigol-dho924s";
     /// The source of the FNB58's log lines.
-    const METER_LOG: &str = "fnb58";
+    const METER_LOG: &str = "fnirsi-fnb58";
 
     /// The log lines of `bench` from the `logged`-th on: level and message. Panics if one of
     /// them has another source than `source`.
@@ -3712,6 +3720,53 @@ parity = "none"
         let notice = "Recording stopped: disk full";
         let logged = from_meter(&mut bench, Fnb58Event::Notice(notice.into()));
         assert_eq!(logged_since(&bench, logged, METER_LOG), [(Info, notice)]);
+    }
+
+    #[test]
+    fn the_scope_and_the_meter_log_under_their_device_ids() {
+        use super::capture::DemoState;
+        use crate::core::logging::LogLevel::{Error, Info, Warn};
+        use crate::ui::console::testing::{Bench, TempDir};
+
+        // The demo's lines and those of every demo state, with the starter devices.
+        let states = DemoState::ALL.map(|(_, state)| state);
+        let mut bench = Bench::scope([1440.0, 900.0], &states);
+        let entries = bench.app.logs.entries().iter();
+        let sources: Vec<&str> = entries.map(|entry| entry.source.as_str()).collect();
+        for id in ["rigol-dho924s", "fnirsi-fnb58"] {
+            assert!(sources.contains(&id), "{id}: {sources:?}");
+        }
+        for old in ["rigol", "fnb58"] {
+            assert!(!sources.contains(&old), "{old}: {sources:?}");
+        }
+
+        // The scope's lines that come from no event of its worker.
+        let logged = bench.app.logs.entries().len();
+        bench.app.settings.rigol_host.clear();
+        bench.app.connect_rigol();
+        let warning = "Enter a Rigol host or IP address first.";
+        assert_eq!(logged_since(&bench, logged, SCOPE_LOG), [(Warn, warning)]);
+
+        let dir = TempDir::new("scope-log");
+        bench.app.screenshot_png_cache = Some(png_2x2());
+        let saved = dir.path().join("scope.png");
+        let logged = bench.app.logs.entries().len();
+        bench.app.save_file_answer = Some(Some(saved.clone()));
+        bench.app.save_screenshot_to_file();
+        let message = format!("Screenshot saved to {}", saved.display());
+        let lines = logged_since(&bench, logged, SCOPE_LOG);
+        assert_eq!(lines, [(Info, message.as_str())]);
+
+        let unwritable = dir.path().join("missing").join("scope.png");
+        let logged = bench.app.logs.entries().len();
+        bench.app.save_file_answer = Some(Some(unwritable));
+        bench.app.save_screenshot_to_file();
+        let lines = logged_since(&bench, logged, SCOPE_LOG);
+        let failed = |message: &str| message.starts_with("Failed to save screenshot: ");
+        assert!(
+            matches!(lines[..], [(Error, message)] if failed(message)),
+            "{lines:?}"
+        );
     }
 
     #[test]
