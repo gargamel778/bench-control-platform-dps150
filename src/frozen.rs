@@ -214,6 +214,32 @@ slave = 7
 timeout_ms = 650
 "#;
 
+/// The scope's table that a save of this build adds to [`FILE_OF_0_8_0`], with the scope's values
+/// of that file: after its last line, as `rigol-dho924s` comes after the supplies' ids.
+pub(crate) const SCOPE_TABLE_OF_0_8_0: &str = r#"
+[devices.rigol-dho924s]
+host = "192.0.2.10"
+port = 5025
+timeout_ms = 2800
+waveform_rate_hz = 8
+
+[[devices.rigol-dho924s.measurement_slots]]
+channel = 2
+kind = "Frequency"
+
+[[devices.rigol-dho924s.measurement_slots]]
+channel = 3
+kind = "Vpp"
+
+[[devices.rigol-dho924s.measurement_slots]]
+channel = 4
+kind = "DutyCycle"
+
+[[devices.rigol-dho924s.measurement_slots]]
+channel = 1
+kind = "RiseTime"
+"#;
+
 /// The scope's measurement slots of [`FILE_OF_0_8_0`], none at its default.
 pub(crate) fn slots_of_0_8_0() -> Vec<MeasurementSlotConfig> {
     let slot = |channel, kind| MeasurementSlotConfig { channel, kind };
@@ -301,10 +327,10 @@ fn the_frozen_copy_reads_selected_tab_as_a_build_of_20a0397() {
     }
 }
 
-#[test]
-fn a_file_the_new_build_writes_loads_in_a_build_of_0_8_0() {
-    // A save of this build: the file of 0.8.0 loaded, every active instrument with its values
-    // from it, the scope's changed on its page, then each stores its values.
+/// A save of this build: the file of 0.8.0 loaded, every active instrument with its values from
+/// it, the scope's changed on its page, then each stores its values. The settings it holds and
+/// the text it writes.
+fn a_save_of_this_build() -> (AppSettings, String) {
     let (mut settings, warnings) = read_settings(FILE_OF_0_8_0).unwrap();
     assert_eq!(warnings, Vec::<String>::new());
     let mut scope = ScopeInstrument::new(&rigol::ENTRY, None);
@@ -322,6 +348,12 @@ fn a_file_the_new_build_writes_loads_in_a_build_of_0_8_0() {
     }
     let text = serialize_settings(&settings).unwrap();
     assert!(text.contains("\n[devices.rigol-dho924s]\n"), "{text}");
+    (settings, text)
+}
+
+#[test]
+fn a_file_the_new_build_writes_loads_in_a_build_of_0_8_0() {
+    let (settings, text) = a_save_of_this_build();
 
     // A build of 0.8.0 loads it with the value of every field this build holds, the tables
     // included; each field named, so that a new one fails to build here.
@@ -387,6 +419,20 @@ fn a_file_the_new_build_writes_loads_in_a_build_of_0_8_0() {
     assert_eq!(old.devices[IPS], of_0_8_0.devices[IPS]);
     assert_eq!(old.hanmatek_port, of_0_8_0.hanmatek_port);
     assert_eq!(old.fnirsi_timeout_ms, of_0_8_0.fnirsi_timeout_ms);
+}
+
+#[test]
+fn a_build_of_0_8_0_writes_back_the_file_of_this_build_as_it_is() {
+    // A build of 0.8.0 loads the file this build writes and saves it unchanged: the scope's
+    // table included, as the manual says.
+    let (settings, text) = a_save_of_this_build();
+    let old: SettingsAt080 = toml::from_str(&text).unwrap();
+    let written = toml::to_string_pretty(&old).unwrap();
+    assert_eq!(written, text);
+    // This build reads it back as the settings it saved, without a warning.
+    let (again, warnings) = read_settings(&written).unwrap();
+    assert_eq!(warnings, Vec::<String>::new());
+    assert_eq!(again, settings);
 }
 
 /// The slot list of [`FLAT`].

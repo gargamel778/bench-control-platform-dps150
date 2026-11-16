@@ -403,11 +403,20 @@ fn device_modules() -> Vec<String> {
         name.strip_suffix(';').map(str::to_string)
     });
     let mut modules: Vec<String> = declared.collect();
-    let folders = device_folders().into_iter();
-    modules.extend(folders.map(|(folder, _)| folder));
+    let folders = device_folders();
+    assert!(!folders.is_empty(), "src/devices has no device folder");
+    modules.extend(folders.into_iter().map(|(folder, _)| folder));
     modules.sort();
     modules.dedup();
     modules
+}
+
+/// Whether the part of a path after `crate::devices::` is a device's own code: a module of
+/// `device_modules` or `*`, a way to all of them. Anything else there is the list's own items;
+/// `crate::devices` itself each scan judges on its own.
+fn device_code() -> impl Fn(&str) -> bool {
+    let modules = device_modules();
+    move |next| next == "*" || modules.iter().any(|module| module == next)
 }
 
 /// The paths of the use tree at the start of `text` and the bytes it takes: `a::b::{c, d::e}`
@@ -608,8 +617,9 @@ fn no_device_folder_imports_another() {
     assert!(!folders.is_empty(), "src/devices has no device folder");
     let mut wrong = Vec::new();
 
-    // A device folder takes its own modules and the types of the list, no other device, and no
-    // way to all of them (`crate::devices` itself or `*` of it).
+    // A device folder takes its own modules and the types of the list, no other device's code
+    // (`device_code`), and no way to all of them (`crate::devices` itself or `*` of it).
+    let device = device_code();
     let mut into_the_list = 0;
     for folder in &folders {
         for (file, line, path) in paths_under(&format!("src/devices/{folder}")) {
@@ -617,10 +627,9 @@ fn no_device_folder_imports_another() {
             if parts.get(1) != Some(&"devices") {
                 continue;
             }
-            let device = |name: &str| folders.iter().any(|other| other == name);
             match parts.get(2).copied() {
                 Some(next) if next == folder.as_str() => {}
-                Some(next) if next != "*" && !device(next) => into_the_list += 1,
+                Some(next) if !device(next) => into_the_list += 1,
                 _ => wrong.push(format!("{file}:{line}: {path}")),
             }
         }
@@ -652,11 +661,9 @@ fn no_device_folder_imports_another() {
 
     // The shell, above its test modules, takes the list's own items and no device, no way to all
     // of them (`*` of the list), no transport and no protocol. Its tests may name a device.
-    let modules = device_modules();
     let mut shell_into_the_list = 0;
     for (file, line, path) in production_paths_under("src/app") {
         let parts: Vec<&str> = path.split("::").collect();
-        let device = |name: &str| name == "*" || modules.iter().any(|module| module == name);
         match (parts.get(1).copied(), parts.get(2).copied()) {
             (Some("transport" | "protocol"), _) => wrong.push(format!("{file}:{line}: {path}")),
             (Some("devices"), Some(next)) if device(next) => {
@@ -679,14 +686,51 @@ fn no_device_folder_imports_another() {
     );
 }
 
+/// The one device of `entries`, the list's devices of the kind `what`. The page of the kind
+/// serves one device: another one needs a page of its own.
+fn the_one<'a>(entries: &[&'a DeviceEntry], what: &str) -> &'a DeviceEntry {
+    match entries {
+        [entry] => entry,
+        [] => panic!("the list has no {what}"),
+        _ => panic!(
+            "the list has {} {what}s, but the {what} page serves one device: another {what} \
+             needs a page of its own and its row in `pages` of \
+             `a_device_page_imports_only_its_own_device`",
+            entries.len()
+        ),
+    }
+}
+
+#[test]
+fn a_second_scope_or_meter_asks_for_a_page_of_its_own() {
+    for (is, what) in [
+        (Kind::is_scope as fn(&Kind) -> bool, "scope"),
+        (Kind::is_meter, "meter"),
+    ] {
+        let entry = devices().iter().find(|entry| is(&entry.kind));
+        let entry = entry.unwrap_or_else(|| panic!("the list has no {what}"));
+        let caught = std::panic::catch_unwind(|| the_one(&[entry, entry], what));
+        let payload = caught.expect_err(what);
+        let message = payload
+            .downcast_ref::<String>()
+            .cloned()
+            .unwrap_or_default();
+        let expected = format!(
+            "the list has 2 {what}s, but the {what} page serves one device: another {what} needs \
+             a page of its own and its row in `pages` of \
+             `a_device_page_imports_only_its_own_device`"
+        );
+        assert!(message.contains(&expected), "{message}");
+    }
+}
+
 #[test]
 fn a_device_page_imports_only_its_own_device() {
     // The folder of the one device of a kind, by its entry's id.
     let folders = device_folders();
     let own = |is: fn(&Kind) -> bool, what: &str| -> String {
         let entries: Vec<&DeviceEntry> = devices().iter().filter(|e| is(&e.kind)).collect();
-        assert_eq!(entries.len(), 1, "the list has {} {what}s", entries.len());
-        let id = entries[0].id;
+        let id = the_one(&entries, what).id;
         let folder = folders.iter().find(|(_, of)| of == id);
         let (folder, _) = folder.unwrap_or_else(|| panic!("{id} has no device folder"));
         folder.clone()
@@ -699,7 +743,7 @@ fn a_device_page_imports_only_its_own_device() {
         ("src/ui/console/meter", Some(own(Kind::is_meter, "meter"))),
         ("src/ui/console/supply", None),
     ];
-    let modules = device_modules();
+    let device = device_code();
     let mut wrong = Vec::new();
     for (page, own) in pages {
         let (mut listed, mut models, mut workers) = (0, 0, 0);
@@ -715,7 +759,6 @@ fn a_device_page_imports_only_its_own_device() {
             } else {
                 &["model"]
             };
-            let device = |name: &str| name == "*" || modules.iter().any(|module| module == name);
             match (parts.get(2).copied(), parts.get(3).copied()) {
                 (Some(next), _) if !device(next) => listed += 1,
                 (Some(next), Some(module))
@@ -795,18 +838,14 @@ fn ui_imports_neither_protocol_nor_transport() {
 #[test]
 fn the_shared_interface_imports_no_device() {
     // The pages of the scope and the meter draw their own device, and the bench of the tests may
-    // name any; every other file of the interface takes only the list's own items, no device and
-    // no way to all of them (`crate::devices` itself or `*` of it).
+    // name any; every other file of the interface takes only the list's own items, no device's
+    // code (`device_code`) and no way to all of them (`crate::devices` itself or `*` of it).
     const OWN: [&str; 3] = [
         "src/ui/console/scope",
         "src/ui/console/meter",
         "src/ui/console/testing.rs",
     ];
-    let folders: Vec<String> = device_folders()
-        .into_iter()
-        .map(|(folder, _)| folder)
-        .collect();
-    assert!(!folders.is_empty(), "src/devices has no device folder");
+    let device = device_code();
     let mut shared = 0;
     let mut into_the_list = 0;
     let mut wrong = Vec::new();
@@ -821,9 +860,8 @@ fn the_shared_interface_imports_no_device() {
             if parts.get(1) != Some(&"devices") {
                 continue;
             }
-            let device = |name: &str| folders.iter().any(|folder| folder == name);
             match parts.get(2).copied() {
-                Some(next) if next != "*" && !device(next) => into_the_list += 1,
+                Some(next) if !device(next) => into_the_list += 1,
                 _ => wrong.push(format!("{shown}:{line}: {path}")),
             }
         }

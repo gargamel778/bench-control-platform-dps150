@@ -778,7 +778,10 @@ mod tests {
     };
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::devices::rigol::{self, demo};
-    use crate::frozen::{FILE_OF_0_8_0, changed_scope_settings, settings_of_0_8_0, slots_of_0_8_0};
+    use crate::frozen::{
+        FILE_OF_0_8_0, SCOPE_TABLE_OF_0_8_0, changed_scope_settings, settings_of_0_8_0,
+        slots_of_0_8_0,
+    };
     use crate::ui::console::tab_bar::TabAction;
     use crate::ui::console::testing::{Bench, HM, IPS};
 
@@ -1143,30 +1146,7 @@ measurement_slots = [
         let written = serialize_settings(&settings).unwrap();
         // The old text, then the scope's table: its last table, as `rigol-dho924s` comes after
         // the supplies' ids.
-        let table = r#"
-[devices.rigol-dho924s]
-host = "192.0.2.10"
-port = 5025
-timeout_ms = 2800
-waveform_rate_hz = 8
-
-[[devices.rigol-dho924s.measurement_slots]]
-channel = 2
-kind = "Frequency"
-
-[[devices.rigol-dho924s.measurement_slots]]
-channel = 3
-kind = "Vpp"
-
-[[devices.rigol-dho924s.measurement_slots]]
-channel = 4
-kind = "DutyCycle"
-
-[[devices.rigol-dho924s.measurement_slots]]
-channel = 1
-kind = "RiseTime"
-"#;
-        assert_eq!(written, format!("{FILE_OF_0_8_0}{table}"));
+        assert_eq!(written, format!("{FILE_OF_0_8_0}{SCOPE_TABLE_OF_0_8_0}"));
     }
 
     #[test]

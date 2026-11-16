@@ -1960,6 +1960,48 @@ probe = "10x"
     }
 
     #[test]
+    fn a_save_through_the_shell_adds_the_table_to_a_file_of_today_and_changes_nothing_else() {
+        use super::capture::DemoVariant;
+        use super::{BenchControlApp, DevOptions};
+        use crate::core::settings::{read_settings, serialize_settings};
+        use crate::devices::rigol::demo;
+        use crate::frozen::{FILE_OF_0_8_0, SCOPE_TABLE_OF_0_8_0};
+        use crate::ui::console::testing::{HM, IPS};
+
+        // The app as a start builds it on the file a build of 0.8.0 writes, but in demo mode: no
+        // worker. The file's `active_devices` give the tabs.
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let dev = DevOptions {
+            demo: Some(DemoVariant::Connected),
+            ..Default::default()
+        };
+        let loaded = read_settings(FILE_OF_0_8_0);
+        let warnings = loaded.as_ref().map(|(_, warnings)| warnings.len());
+        assert_eq!(warnings, Ok(0));
+        let mut app = BenchControlApp::with_settings(&cc, dev, loaded, Vec::new());
+        assert_eq!(ids(&app.active), [SCOPE, HM, IPS]);
+        for id in [HM, IPS] {
+            assert!(app.supply(id).unwrap().handle.is_idle(), "{id}");
+        }
+        let scope = app.instrument::<ScopeInstrument>(SCOPE).unwrap();
+        assert!(!scope.has_worker());
+
+        // The demo data put its host into the scope and its ports into the supplies. A start
+        // outside demo mode holds what each instrument loaded from the file, so each loads it
+        // again, as `with_settings` did before the demo data.
+        assert_eq!(scope.settings.host, demo::HOST);
+        for instrument in &mut app.instruments {
+            instrument.load_settings(&app.settings);
+        }
+
+        // A save: every active instrument writes its values, and the file gets the text of the
+        // settings (`save_settings`): the file of 0.8.0 as it was, then the scope's table.
+        app.sync_settings();
+        let written = serialize_settings(&app.settings).unwrap();
+        assert_eq!(written, format!("{FILE_OF_0_8_0}{SCOPE_TABLE_OF_0_8_0}"));
+    }
+
+    #[test]
     fn the_tab_key_wins_and_selected_tab_keeps_an_old_name() {
         use super::tab_from_settings;
         use crate::core::settings::{AppSettings, serialize_settings};

@@ -706,6 +706,40 @@ mod tests {
     }
 
     #[test]
+    fn the_meter_tabs_scan_sends_the_meter_a_scan_and_nothing_else() {
+        use crate::devices::fnb58::runtime::Fnb58Command;
+        use crate::devices::rigol::runtime::RigolCommand;
+        use crate::ui::console::testing::{Bench, Driver};
+
+        // No meter found: the meter's tab says so, with Scan. The page's own Scan is below the
+        // bar. Every instrument of the bench has a probe in place of its worker.
+        let mut bench = Bench::meter_mixed([1440.0, 900.0]);
+        let scans: Vec<Rect> = bench
+            .painted_rects()
+            .into_iter()
+            .filter(|(text, rect)| text == "Scan" && rect.max.y <= TAB_BAR_HEIGHT)
+            .map(|(_, rect)| rect)
+            .collect();
+        assert_eq!(scans.len(), 1, "{scans:?}");
+        assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
+        let logged = bench.app.logs.entries().len();
+
+        bench.click_at(scans[0].center());
+        // The meter's probe gets the scan alone, no other instrument gets anything, and the
+        // click logs nothing.
+        assert_eq!(bench.meter_sent(), [Fnb58Command::RefreshDevices]);
+        assert_eq!(bench.sent(), Vec::<RigolCommand>::new());
+        let active = bench.app.active.clone();
+        let supplies = active.iter().filter(|entry| entry.kind.supply().is_some());
+        let supplies: Vec<&str> = supplies.map(|entry| entry.id).collect();
+        assert!(!supplies.is_empty(), "the bench has no supply");
+        for id in supplies {
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
+        }
+        assert_eq!(bench.app.logs.entries().len(), logged);
+    }
+
+    #[test]
     fn five_tabs_fit_the_bar_at_1200() {
         use crate::app::capture::DemoState;
         use crate::ui::console::testing::{Bench, Driver, TEST_PSU};
