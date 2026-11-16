@@ -26,7 +26,7 @@ Rules that live elsewhere:
 | Need | Item | File | Example |
 |---|---|---|---|
 | A serial port that the driver reads and writes itself, 8N1 without flow control, each `read` bounded by the timeout: for a protocol whose set commands get no reply, or whose instrument sends frames unasked | `open_port`, `SerialConfig` | `src/transport/serial.rs` | `FnirsiIps3608::connect` in `src/devices/fnirsi/driver.rs` |
-| One request and its reply over serial: it clears the port's buffers, writes the request and reads until `minimum_response_len` bytes or the timeout. Bytes and then the timeout end the reply, so a reply without a line ending fits. It expects a reply: without a byte before the timeout it returns `SerialError::Timeout`, so a command that gets no reply fails there after its timeout | `SerialTransport`, `Transport::send_and_receive` | `src/transport/serial.rs` | `Profile::open` in `src/kinds/supply/profile/mod.rs`, for the Modbus client |
+| One request and its reply over serial: it clears the port's buffers, writes the request and reads until `minimum_response_len` bytes or the timeout. Bytes and then the timeout end the reply, so a reply without a line ending fits. It expects a reply: without a byte before the timeout it returns `SerialError::Timeout`, so a command that gets no reply fails there after its timeout. A protocol whose set commands get no reply takes `open_port` above | `SerialTransport`, `Transport::send_and_receive` | `src/transport/serial.rs` | `Profile::open` in `src/kinds/supply/profile/mod.rs`, for the Modbus client |
 | Bytes as hex for a trace or a log line: `01 03 AF` | `format_bytes` | `src/transport/serial.rs` | `FnirsiIps3608::send` in `src/devices/fnirsi/driver.rs` |
 | A TCP connection with one timeout for connect, read and write: `send` adds a missing `\n`, `receive_line` reads one line without it, `receive_bytes` a count of bytes | `TcpConnection` | `src/transport/tcp.rs` | `connect_scope` in `src/devices/rigol/runtime.rs` |
 | USB HID reports: a device opened by its vendor and product id, one report written, one read with a timeout. A driver over `ReportPort` runs on a fake in its tests | `ReportPort`, `HidPort` | `src/transport/hid.rs` | `Fnb58` in `src/devices/fnb58/driver.rs` |
@@ -89,9 +89,8 @@ and one page: the supply kind in `src/kinds/supply/` and the supply page in
 
 ## Workers and the shell
 
-A scope, a meter or another kind of instrument has its own worker thread
-(`runtime.rs` in its device folder) and an instrument that holds the
-worker's handle and draws its page.
+Which files a new kind of instrument adds, its worker and its instrument
+among them: [AGENTS.md](../../AGENTS.md#you-want-to-add-a-supply).
 
 | Need | Item | File | Example |
 |---|---|---|---|
@@ -100,16 +99,18 @@ worker's handle and draws its page.
 | A command sent; the events drained every frame with `try_recv` | `send`, `receiver` | `src/core/worker.rs` | `drain` in `src/ui/console/meter/instrument.rs` |
 | The UI woken with each event | `Wake` | `src/core/types.rs` | `RigolRuntimeHandle::spawn` in `src/devices/rigol/runtime.rs` |
 | The connection state a worker reports and a page shows | `ConnectionState` | `src/core/types.rs` | `Fnb58Event` in `src/devices/fnb58/runtime.rs` |
-| What an instrument does for the shell: start its worker, drain its events, draw its page, keep its settings, show its demo, give its tab's summary | `Instrument` | `src/app/instrument.rs` | `MeterInstrument` in `src/ui/console/meter/instrument.rs` |
+| What an instrument does for the shell: send its worker's first commands in a normal run, drain its events, draw its page, keep its settings, show its demo, give its tab's summary. Its `new` starts the worker when it gets a `Wake` and holds `WorkerHandle::idle` without one, as in demo mode | `Instrument` | `src/app/instrument.rs` | `MeterInstrument` in `src/ui/console/meter/instrument.rs` |
 | A line on the Logs page | `Shell::record` | `src/app/instrument.rs` | `drain` in `src/ui/console/meter/instrument.rs` |
 | A file to save, named in the native save dialog, which tests answer | `Shell::pick_save_file` | `src/app/instrument.rs` | `MeterInstrument::start_recording` in `src/ui/console/meter/instrument.rs` |
 | The settings saved after a change | `Shell::mark_settings_changed` | `src/app/instrument.rs` | `ScopeInstrument::set_waveform_rate_hz` in `src/ui/console/scope/instrument/commands.rs` |
-| What a tab shows: the name, a dot, chips | `TabSummary` | `src/ui/console/tab_bar.rs` | `summary` in `src/ui/console/meter/mod.rs` |
+| What a tab shows: the name, a dot, chips, a line | `TabSummary` | `src/ui/console/tab_bar.rs` | `summary` in `src/ui/console/meter/mod.rs` |
+| A tab's summary from the connection state: when connected the dot, the chips and the values an instrument gives, before that its note and action (Connect or Scan), or the error | `summary` | `src/ui/console/tab_bar.rs` | `summary` in `src/ui/console/meter/mod.rs` |
 
 ## Page pieces
 
-For the page of a new kind of instrument. Each control has a fixed size and
-a name; the page keeps its regions and breakpoints in its own `layout.rs`.
+For the page of a new kind of instrument. Where its controls, colours,
+fonts and regions come from is a hard rule of
+[AGENTS.md](../../AGENTS.md#hard-rules).
 
 | Need | Item | File | Example |
 |---|---|---|---|
@@ -118,6 +119,8 @@ a name; the page keeps its regions and breakpoints in its own `layout.rs`.
 | One of a list, one of a few side by side, a popup list, tabs | `dropdown`, `segmented`, `menu`, `tabs` | `src/ui/console/controls.rs` | `draw` in `src/ui/console/scope/toolbar.rs` |
 | The name by which a test finds, measures and clicks a control | `id` | `src/ui/console/controls.rs` | `session_totals` in `src/ui/console/meter/side.rs` |
 | A text in a fixed width: `fitted` records a cut in tests, `cut` is for free text such as an error | `fitted`, `cut` | `src/ui/console/controls.rs` | `stat_row` in `src/ui/console/meter/side.rs` |
+| A hover text on controls, also while they are off: the whole text that `cut` shortened, or why a control does nothing | `tip` | `src/ui/console/controls.rs` | `cut_row` in `src/ui/console/widgets.rs` |
+| A large reading and its unit: the digits right-aligned in their slot and drawn smaller when they have more characters than the slot is made for (`digit_size` in `src/ui/console/format.rs`), the unit after the slot on the same baseline; `digit_line` gives that baseline in a number row | `digits_and_unit`, `DigitSlot`, `digit_line` | `src/ui/console/controls.rs` | `show` in `src/ui/console/meter/readouts.rs` |
 | A region of a page with its background and lines, named for the region checks | `region` | `src/ui/console/widgets.rs` | `show` in `src/ui/console/meter/mod.rs` |
 | A status chip and a status dot | `chip`, `dot` | `src/ui/console/widgets.rs` | `tab` in `src/ui/console/tab_bar.rs` |
 | The connection box of a page header | `connection_box` | `src/ui/console/widgets.rs` | `show` in `src/ui/console/meter/header.rs` |
@@ -125,6 +128,7 @@ a name; the page keeps its regions and breakpoints in its own `layout.rs`.
 | A value with fixed decimals, a value with an SI prefix, a typed value in its unit | `reading`, `si`, `parse_value` | `src/ui/console/format.rs` | `totals` in `src/ui/console/meter/side.rs` |
 | A trend axis from zero, or around the data | `Axis`, `axis_from_zero`, `axis_around` | `src/ui/console/axis.rs` | `axis` in `src/ui/console/meter/trend.rs` |
 | A trend plot: its box, its grid, a line, the value and time labels | `plot_box`, `grid`, `line`, `left_labels`, `time_labels` | `src/ui/console/plotting.rs` | `paint` in `src/ui/console/meter/trend.rs` |
+| The painter that `line` takes: clipped to the plot, 1 px wider for the line's width | `line_painter` | `src/ui/console/plotting.rs` | `paint` in `src/ui/console/meter/trend.rs` |
 | The hold after a click on a button that changes its meaning; the two-click arming of an action that cannot be undone | `too_soon`, `arm_click`, `still_armed` | `src/ui/console/arming.rs` | `connect_click` in `src/ui/console/meter/mod.rs` |
 | A value shown amber while it is stepped and not sent, or sent and not yet reported back, until 3 s after the send. It works on the supply's `FieldSpec`; a page of another kind follows its pattern | `Pending`, `check`, `CONFIRM_TIMEOUT` | `src/ui/console/supply/pending.rs` | `tick` in `src/ui/console/supply/instrument.rs` |
 | Colours, fonts, the scope's channel colours | `palette`, `font`, `channel_color` | `src/ui/console/theme.rs` | `stat_row` in `src/ui/console/meter/side.rs` |

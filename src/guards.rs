@@ -2022,13 +2022,18 @@ fn word_offsets<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = usize>
 
 /// Whether the Rust `text` defines `name`: after `fn`, `struct`, `enum`, `trait`, `type`,
 /// `const`, `static` or `mod` and a blank, or as a field after `pub` or `pub(crate)` and a blank,
-/// with a `:` right after it (`pub usb_ids:`).
+/// with a `:` right after it (`pub usb_ids:`). Never in a comment: a `//` before the name on its
+/// line (`//`, `///`, `//!` or after code) makes it none.
 fn defines(text: &str, name: &str) -> bool {
     const KEYWORDS: [&str; 8] = [
         "fn", "struct", "enum", "trait", "type", "const", "static", "mod",
     ];
     word_offsets(text, name).any(|at| {
         let before = &text[..at];
+        let line = &before[before.rfind('\n').map_or(0, |end| end + 1)..];
+        if line.contains("//") {
+            return false;
+        }
         let blank = before.ends_with([' ', '\t']);
         let before = before.trim_end_matches([' ', '\t']);
         let joined = |c: char| c.is_alphanumeric() || c == '_';
@@ -2180,7 +2185,8 @@ fn the_catalog_check_finds_what_a_row_names_wrongly() {
     let source = |path: &str| {
         let text = match path {
             "src/port.rs" => {
-                "pub fn open_port() {}\npub struct Port {\n    pub usb_ids: u8,\n}\n\
+                "//! One struct per port.\npub fn open_port() {} // enum Gone\n\
+                 /// A port, fn Old before.\npub struct Port {\n    pub usb_ids: u8,\n}\n\
                  impl Port {\n    pub(crate) fn send(&self) {}\n}\n"
             }
             "src/user.rs" => "fn user() {\n    open_port();\n    let usb_ids = 1;\n}\n",
@@ -2211,6 +2217,7 @@ fn the_catalog_check_finds_what_a_row_names_wrongly() {
         "| an example without it | `Port` | `src/port.rs` | `src/user.rs` |",
         "| two files | `open_port` | `src/port.rs`, `src/user.rs` | `src/user.rs` |",
         "| a cell short | `open_port` | `src/port.rs` |",
+        "| words in comments | `per`, `Gone`, `Old` | `src/port.rs` | `src/port.rs` |",
     ]);
     let expected = [
         "c.md:5: `src/port.rs` defines no `close_port`",
@@ -2222,9 +2229,12 @@ fn the_catalog_check_finds_what_a_row_names_wrongly() {
         "c.md:11: the example `src/user.rs` names none of `Port`",
         "c.md:12: 2 files in backticks in File, not one",
         "c.md:13: 3 cells, the header has 4",
+        "c.md:14: `src/port.rs` defines no `per`",
+        "c.md:14: `src/port.rs` defines no `Gone`",
+        "c.md:14: `src/port.rs` defines no `Old`",
     ];
     let expected: Vec<String> = expected.map(String::from).to_vec();
-    assert_eq!(catalog_problems("c.md", &bad, source), (9, expected));
+    assert_eq!(catalog_problems("c.md", &bad, source), (10, expected));
 
     let other =
         "| Need | Piece | Where |\n|---|---|---|\n| a port | `open_port` | `src/port.rs` |\n";

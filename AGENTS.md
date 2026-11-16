@@ -93,8 +93,8 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   `settings.toml`, saves it when a setting changes, and starts the workers of the active devices.
 
 ## Reuse before you write
-Before you write a transport, a protocol client, a fake, a worker or a piece of a page, find the
-one the tree has in [the reuse catalog](docs/contributing/reuse-catalog.md).
+Before you write a transport, a protocol client, a fake, a worker or a piece of a page, look it up
+in [the reuse catalog](docs/contributing/reuse-catalog.md): what the tree has and what it lacks.
 
 ## You want to add a supply
 

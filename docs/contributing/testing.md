@@ -165,18 +165,16 @@ instrument:
   `TcpListener` in `src/devices/rigol/driver.rs`; `FakeScope` serves the
   scope worker's tests.
 
-A protocol whose set commands get no reply cannot send them through
-`send_and_receive`: `SerialTransport` (`src/transport/serial.rs`) returns
-`SerialError::Timeout` when no byte comes before the timeout, while
-`FakeTransport` returns an empty reply. A driver that sends such a command
-through `send_and_receive` passes its test through `FakeTransport` and
-fails at the instrument. The IPS3608's writes get no reply:
-`FnirsiIps3608::connect` opens its port with `open_port`, the driver writes
-over `Read + Write` without waiting for an answer (`write` in
-`src/devices/fnirsi/driver.rs`) and reads the state back afterwards, and
-its tests queue no reply for a write. A missing reply in a test through
-`FakeTransport` is a queued `Err(SerialError::Timeout { .. })`, as in
-`propagates_transport_timeout` (`src/protocol/modbus.rs`).
+Once its queued replies run out, `FakeTransport` returns an empty reply,
+where `SerialTransport` (`src/transport/serial.rs`) returns
+`SerialError::Timeout` because no byte came before the timeout. So a
+driver that sends a command without a reply through `send_and_receive`
+passes its test through `FakeTransport` and fails at the instrument. Which
+port such a driver builds on: [the reuse catalog](reuse-catalog.md#transports).
+A missing reply in a test through `FakeTransport` is a queued
+`Err(SerialError::Timeout { .. })`, as in `propagates_transport_timeout`
+(`src/protocol/modbus.rs`). The IPS3608's tests queue no reply for a write
+on its `FakePort`.
 
 ## A supply driver through the worker
 
