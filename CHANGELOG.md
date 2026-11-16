@@ -3,6 +3,18 @@
 
 ### Guides for adding your own instrument
 
+- UI rules, `docs/contributing/ui-rules.md`, say how a page looks and
+  behaves, each rule with the place in the code that holds it: fixed
+  regions and breakpoints in each page's `layout.rs`, one job for each
+  colour, the font families, numbers that do not jump, values in amber
+  until the instrument reports them, named controls of a fixed size, the
+  wheel that changes values only over the scope's plot, text that fits or
+  is cut with the whole text on hover, the click hold and the two-click
+  arming, the fit at every size and scale, and the design of a new kind's
+  page, which goes to a maintainer before its code.
+  `src/ui/console/AGENTS.md` holds the local rules of the page code, each
+  with a link to its home: the instrument next to its page and alone in
+  sending to its worker, what a page folder imports, the test bench.
 - A reuse catalog, `docs/contributing/reuse-catalog.md`, leads from a need
   to the piece of the tree that serves it, the file that defines it and one
   place where it is used: the transports and which port a new serial driver
