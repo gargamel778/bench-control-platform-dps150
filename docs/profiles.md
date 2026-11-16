@@ -54,7 +54,7 @@ does not have yet is [at the end](#what-format-1-does-not-have).
    map. A test compares the head with the file.
 4. `cargo build` checks the file. It lists every problem at once, one line
    each, with the file and the key path, for example
-   `profiles/acme-ps3005.toml: serial.slave: 0 is not in 1 to 247`.
+   `profiles/<id>.toml: serial.slave: 0 is not in 1 to 247`.
 5. `BCP_DEMO=1 BCP_DEVICES=<id> cargo run` shows its page with its demo
    values. Demo mode reaches no instrument.
 

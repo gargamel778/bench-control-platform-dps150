@@ -3,6 +3,17 @@
 
 ### Guides for adding your own instrument
 
+- New tests check the docs and the device list: every link of the guides,
+  the manual, the device pages and the templates leads to a file of the
+  repository, and an anchor to a heading as GitLab names it; every path they
+  name in backticks exists, in the same case; the page of each device that is
+  not simulated has the sections Status, What was tested, Transport
+  parameters, Protocol, Quirks and timing, Limits, Not supported or not
+  confirmed and Sources and licenses, in this order; and `DRIVERS` in
+  `src/devices/mod.rs` has one line per driver folder, in the order of the
+  ids, and a new driver's folder is its id with `_` for `-`. The profile
+  guide's example of a build error names `profiles/<id>.toml` instead of a
+  file that does not exist.
 - Comments in the code and in the HM310T profile say their reasons in words
   instead of citing the numbers of planning documents that are not part of
   the repository, and point at no design file a clone does not have. A new

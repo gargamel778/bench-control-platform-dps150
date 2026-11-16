@@ -1,14 +1,15 @@
 //! Test only: the guard rails of the device list. What a contributor must not get wrong when
-//! adding a device fails here instead of waiting for a review: the ids, the doc pages and their
-//! heads, the README rows, the profile reference, the names the shell may not mention, the
-//! imports between the layers and of each device page, egui below the interface, the contract
-//! checks of every supply and the lines that cite an internal plan. Each scan asserts that what it
+//! adding a device fails here instead of waiting for a review: the ids, the drivers' order and
+//! folder names, the doc pages with their heads and their outline, the README rows, the profile
+//! reference, the names the shell may not mention, the imports between the layers and of each
+//! device page, egui below the interface, the contract checks of every supply, the lines that
+//! cite an internal plan and the links and paths the docs name. Each scan asserts that what it
 //! looks for is not empty, so that a broken source of names or paths cannot let it pass.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
 
-use crate::devices::{DeviceEntry, Kind, STARTER, Source, SupplyEntry, devices, find};
+use crate::devices::{DeviceEntry, Kind, STARTER, Source, Status, SupplyEntry, devices, find};
 use crate::kinds::supply::profile::tests::ACME_PS6010;
 use crate::kinds::supply::{MAX_SLOTS, ParamKind, SupplyField, SupplyInfo};
 use crate::ui::console::testing::{TEST_BARE, supply_entry, supply_ids};
@@ -1188,6 +1189,817 @@ fn no_tracked_text_cites_an_internal_plan() {
         wrong.is_empty(),
         "{} lines cite an internal plan by its numbers; say the reason in words:\n{}",
         wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn the_tracked_markdown_is_the_docs_and_the_guides() {
+    let files = tracked_markdown();
+    for file in [
+        "README.md",
+        "AGENTS.md",
+        "CONTRIBUTING.md",
+        "docs/architecture.md",
+        "docs/profiles.md",
+        "docs/manual/README.md",
+        "docs/devices/sim-psu.md",
+        ".gitlab/merge_request_templates/Device.md",
+    ] {
+        assert!(files.contains(&PathBuf::from(file)), "{file}: {files:?}");
+    }
+    // History, the owner's planning folders and the fonts' notes are not scanned.
+    for file in &files {
+        assert!(has_extension(file, "md"), "{}", file.display());
+        assert!(!file.ends_with("CHANGELOG.md"), "{}", file.display());
+        for outside in ["docs/superpowers", "docs/research", "assets", "target"] {
+            assert!(!file.starts_with(outside), "{}", file.display());
+        }
+    }
+    let mut sorted = files.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(files, sorted, "sorted, each once");
+}
+
+/// The lines of the Markdown `text` outside its fenced code blocks, each with its number (from
+/// 1). A fence is a line of at least three backticks or tildes, also indented (in a list item);
+/// it ends at a line of at least as many of the same character and nothing else.
+fn prose_lines(text: &str) -> Vec<(usize, &str)> {
+    let mut lines = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    for (index, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        let run = |mark: char| trimmed.chars().take_while(|&c| c == mark).count();
+        match fence {
+            Some((mark, length)) => {
+                if run(mark) >= length && trimmed.chars().all(|c| c == mark) {
+                    fence = None;
+                }
+            }
+            None => {
+                // Backticks with another backtick after them on the line are code, no fence.
+                let opens = |mark: char| {
+                    let length = run(mark);
+                    length >= 3 && !(mark == '`' && trimmed[length..].contains('`'))
+                };
+                match ['`', '~'].into_iter().find(|&mark| opens(mark)) {
+                    Some(mark) => fence = Some((mark, run(mark))),
+                    None => lines.push((index + 1, line)),
+                }
+            }
+        }
+    }
+    lines
+}
+
+/// The paragraphs of the Markdown `text` outside its fenced code blocks: runs of lines without a
+/// blank line or a fence between them, each with the number of its first line and its lines
+/// joined by `\n`.
+fn paragraphs(text: &str) -> Vec<(usize, String)> {
+    let mut paragraphs: Vec<(usize, String)> = Vec::new();
+    let mut last = 0;
+    for (number, line) in prose_lines(text) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match paragraphs.last_mut() {
+            Some((_, paragraph)) if number == last + 1 => {
+                paragraph.push('\n');
+                paragraph.push_str(line);
+            }
+            _ => paragraphs.push((number, line.to_string())),
+        }
+        last = number;
+    }
+    paragraphs
+}
+
+/// The code spans of `paragraph`: the bytes of each, its backticks included, and its text. A run
+/// of backticks opens a span that the next run of as many closes; a run without such a run after
+/// it is text. A line break in a span is a blank, and the blanks around its text go.
+fn code_spans(paragraph: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    let bytes = paragraph.as_bytes();
+    let run_at = |at: usize| bytes[at..].iter().take_while(|&&byte| byte == b'`').count();
+    let mut spans = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] != b'`' {
+            at += 1;
+            continue;
+        }
+        let opening = run_at(at);
+        let start = at + opening;
+        let mut search = start;
+        let mut close = None;
+        while search < bytes.len() {
+            if bytes[search] != b'`' {
+                search += 1;
+                continue;
+            }
+            let length = run_at(search);
+            if length == opening {
+                close = Some(search);
+                break;
+            }
+            search += length;
+        }
+        let Some(end) = close else {
+            at = start;
+            continue;
+        };
+        let text = paragraph[start..end].replace('\n', " ");
+        spans.push((at..end + opening, text.trim().to_string()));
+        at = end + opening;
+    }
+    spans
+}
+
+/// The target at the start of `rest`, the text after `](` or `]:`: up to a blank or the bracket
+/// that closes the link (a title after it is not part of it); `<target>` without its angle
+/// brackets.
+fn link_target(rest: &str) -> String {
+    if let Some(inner) = rest.strip_prefix('<') {
+        return inner.split('>').next().unwrap_or_default().to_string();
+    }
+    let mut depth = 0usize;
+    let end = rest.char_indices().find(|&(_, c)| match c {
+        '(' => {
+            depth += 1;
+            false
+        }
+        ')' if depth == 0 => true,
+        ')' => {
+            depth -= 1;
+            false
+        }
+        c => c.is_whitespace(),
+    });
+    rest[..end.map_or(rest.len(), |(at, _)| at)].to_string()
+}
+
+/// The link targets of the Markdown `text`, each with the number of its line: of `[text](target)`
+/// and `![alt](target)`, also with the text over several lines, and of a reference
+/// `[label]: target`. A link in a code span or a fenced block is none.
+fn markdown_links(text: &str) -> Vec<(usize, String)> {
+    let mut links = Vec::new();
+    for (first, paragraph) in paragraphs(text) {
+        // The paragraph with its code spans blanked out; the lines and offsets stay.
+        let mut plain = paragraph.clone().into_bytes();
+        for (span, _) in code_spans(&paragraph) {
+            for byte in &mut plain[span] {
+                if *byte != b'\n' {
+                    *byte = b' ';
+                }
+            }
+        }
+        let plain = String::from_utf8(plain).expect("spans end at backticks");
+        let line_of = |at: usize| first + plain[..at].matches('\n').count();
+        let mut from = 0;
+        while let Some(found) = plain[from..].find("](") {
+            let start = from + found + 2;
+            from = start;
+            if plain[..start].contains('[') {
+                links.push((line_of(start), link_target(&plain[start..])));
+            }
+        }
+        for (index, line) in plain.lines().enumerate() {
+            let Some(rest) = line.trim_start().strip_prefix('[') else {
+                continue;
+            };
+            if let Some((label, target)) = rest.split_once("]:")
+                && !label.is_empty()
+                && !label.contains(']')
+            {
+                links.push((first + index, link_target(target.trim_start())));
+            }
+        }
+    }
+    links.sort();
+    links
+}
+
+/// The folders a path a doc names starts with (`backticked_paths`).
+const PATH_STARTS: [&str; 5] = ["src/", "docs/", "profiles/", "scripts/", ".gitlab/"];
+
+/// Whether `word`, without a `/`, is the name of a file of the root: a name that starts with a
+/// capital and ends in `.md`, `.toml` or `.lock` (`README.md`, `Cargo.toml`), a license file, or
+/// one of the root's files in lower case.
+fn is_root_file(word: &str) -> bool {
+    const LOWER: [&str; 4] = ["build.rs", "deny.toml", ".gitlab-ci.yml", ".gitignore"];
+    let name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    let capital = word.starts_with(|c: char| c.is_ascii_uppercase())
+        && word.chars().all(name)
+        && [".md", ".toml", ".lock"]
+            .iter()
+            .any(|end| word.ends_with(end));
+    capital || word.starts_with("LICENSE-") || LOWER.contains(&word)
+}
+
+/// The words of `text`: its parts between blanks, a blank inside `{...}` kept.
+fn words(text: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let (mut depth, mut start) = (0usize, None);
+    for (at, c) in text.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if c.is_whitespace() && depth == 0 {
+            words.extend(start.take().map(|from| &text[from..at]));
+        } else if start.is_none() {
+            start = Some(at);
+        }
+    }
+    words.extend(start.map(|from| &text[from..]));
+    words
+}
+
+/// `text` with each `{a,b}` group expanded: `src/app/{mod,demo}.rs` is `src/app/mod.rs` and
+/// `src/app/demo.rs`.
+fn expand_braces(text: &str) -> Vec<String> {
+    let group = text
+        .find('{')
+        .and_then(|open| Some((open, open + text[open..].find('}')?)));
+    let Some((open, close)) = group else {
+        return vec![text.to_string()];
+    };
+    let (head, tail) = (&text[..open], &text[close + 1..]);
+    let items = text[open + 1..close].split(',');
+    items
+        .flat_map(|item| expand_braces(&format!("{head}{}{tail}", item.trim())))
+        .collect()
+}
+
+/// `word` without a line after it: `src/main.rs:9` and `src/main.rs:9-12` are `src/main.rs`, and
+/// a `:` at its end goes too.
+fn without_line(word: &str) -> &str {
+    let word = word.strip_suffix(':').unwrap_or(word);
+    let number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    match word.rsplit_once(':') {
+        Some((path, lines)) if lines.split('-').all(number) => path,
+        _ => word,
+    }
+}
+
+/// The paths the Markdown `text` names in backticks, each with the number of its line: every word
+/// of a code span that starts with a folder of `PATH_STARTS` or is the name of a file of the root
+/// (`is_root_file`), a group `{a,b}` expanded and a line after it (`:9`) left out. A span with
+/// `<`, `*` or `...` is a pattern, no path; a fenced block is no span.
+fn backticked_paths(text: &str) -> Vec<(usize, String)> {
+    let mut paths = Vec::new();
+    for (first, paragraph) in paragraphs(text) {
+        for (span, code) in code_spans(&paragraph) {
+            if ["<", "*", "..."].iter().any(|mark| code.contains(mark)) {
+                continue;
+            }
+            let line = first + paragraph[..span.start].matches('\n').count();
+            for word in words(&code).into_iter().map(without_line) {
+                let rooted = !word.contains('/') && is_root_file(word);
+                if rooted || PATH_STARTS.iter().any(|start| word.starts_with(start)) {
+                    paths.extend(expand_braces(word).into_iter().map(|path| (line, path)));
+                }
+            }
+        }
+    }
+    paths
+}
+
+/// The level and the text of the heading `line` (`## Limits` is 2 and `Limits`), without the
+/// `#`s that may close it; `None` for any other line.
+fn heading(line: &str) -> Option<(usize, &str)> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    let rest = &line[indent..];
+    let level = rest.bytes().take_while(|&byte| byte == b'#').count();
+    let after = &rest[level..];
+    let blank = after.is_empty() || after.starts_with([' ', '\t']);
+    if indent > 3 || !(1..=6).contains(&level) || !blank {
+        return None;
+    }
+    let content = after.trim();
+    let open = content.trim_end_matches('#');
+    let content = match open {
+        "" => "",
+        open if open.ends_with([' ', '\t']) => open.trim_end(),
+        _ => content,
+    };
+    Some((level, content))
+}
+
+/// The text GitLab shows for the heading text `raw`: a code span's text as it is; outside code
+/// spans a link's target left out and no `_` at the edge of a word (emphasis).
+fn shown_text(raw: &str) -> String {
+    let outside = |part: &str| {
+        let mut part = part.to_string();
+        while let Some(at) = part.find("](") {
+            let end = part[at..]
+                .find(')')
+                .map_or(part.len(), |close| at + close + 1);
+            part.replace_range(at..end, "");
+        }
+        let chars: Vec<char> = part.chars().collect();
+        let word = |at: Option<&char>| at.is_some_and(|c| c.is_alphanumeric());
+        let kept = chars.iter().enumerate().filter(|&(at, c)| {
+            let before = at.checked_sub(1).and_then(|before| chars.get(before));
+            *c != '_' || (word(before) && word(chars.get(at + 1)))
+        });
+        kept.map(|(_, c)| *c).collect::<String>()
+    };
+    let mut shown = String::new();
+    let mut at = 0;
+    for (span, code) in code_spans(raw) {
+        shown.push_str(&outside(&raw[at..span.start]));
+        shown.push_str(&code);
+        at = span.end;
+    }
+    shown.push_str(&outside(&raw[at..]));
+    shown
+}
+
+/// The anchors GitLab gives the headings of the Markdown `text` (outside its fenced blocks): the
+/// text shown (`shown_text`) in lower case, every character but letters, digits, blanks, `-` and
+/// `_` removed, each blank a `-`; a heading whose anchor came before gets `-1`, `-2` and so on.
+fn anchors(text: &str) -> BTreeSet<String> {
+    let mut anchors = BTreeSet::new();
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    for (_, line) in prose_lines(text) {
+        let Some((_, raw)) = heading(line) else {
+            continue;
+        };
+        let lower = shown_text(raw).trim().to_lowercase();
+        let kept = lower
+            .chars()
+            .filter(|&c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '));
+        let anchor: String = kept.map(|c| if c == ' ' { '-' } else { c }).collect();
+        let count = seen.entry(anchor.clone()).or_default();
+        anchors.insert(match *count {
+            0 => anchor,
+            count => format!("{anchor}-{count}"),
+        });
+        *count += 1;
+    }
+    anchors
+}
+
+#[test]
+fn anchors_take_gitlabs_form() {
+    let of = |text: &str| anchors(text).into_iter().collect::<Vec<_>>();
+    assert_eq!(
+        of("## Settings and Local State\n"),
+        ["settings-and-local-state"]
+    );
+    assert_eq!(
+        of("## How a supply reaches the screen: the IPS3608\n"),
+        ["how-a-supply-reaches-the-screen-the-ips3608"]
+    );
+    // GitLab's own examples: punctuation goes, blanks and dashes stay one by one, a repeated
+    // heading gets a number.
+    let text = "# This heading has spaces in it\n\
+                ## This heading has 3.5 in it (and parentheses)\n\
+                ## This heading has  multiple spaces and --- hyphens_and_underscores\n\
+                ## This heading has spaces in it\n\
+                ### This heading has spaces in it\n";
+    let expected = [
+        "this-heading-has--multiple-spaces-and-----hyphens_and_underscores",
+        "this-heading-has-35-in-it-and-parentheses",
+        "this-heading-has-spaces-in-it",
+        "this-heading-has-spaces-in-it-1",
+        "this-heading-has-spaces-in-it-2",
+    ];
+    assert_eq!(of(text), expected);
+    // The text shown: a code span's text, a link's text, no emphasis, no closing `#`s.
+    let text = "## The `snake_case` id ##\n\
+                ### See [the manual](docs/manual/README.md)\n\
+                #### An _important_ note\n";
+    let expected = ["an-important-note", "see-the-manual", "the-snake_case-id"];
+    assert_eq!(of(text), expected);
+    // No heading: in a fence, without a blank after the `#`s, indented as code.
+    let text = "```text\n# not a heading\n```\n#hashtag\n    # indented\n";
+    assert!(of(text).is_empty(), "{:?}", of(text));
+}
+
+#[test]
+fn backticked_paths_expand_groups_and_skip_patterns() {
+    let text = "See `src/app/{mod,demo}.rs` and `profiles/<id>.toml`.\n";
+    let expected = [(1, "src/app/mod.rs"), (1, "src/app/demo.rs")];
+    let paths = backticked_paths(text);
+    let paths: Vec<(usize, &str)> = paths.iter().map(|(n, p)| (*n, p.as_str())).collect();
+    assert_eq!(paths, expected);
+
+    let text = "`Cargo.toml`, `settings.toml`, `mod.rs`, `cargo test`\n\
+                `src/**/AGENTS.md` and `docs/...`\n\
+                \n\
+                `src/devices/rigol/runtime.rs:9` and `build.rs`\n\
+                ```bash\n\
+                `src/fenced.rs`\n\
+                ```\n\
+                `scripts/screenshots.sh --verify docs/images`, `src/ui/{a, b}.rs`\n\
+                a span over `two\n\
+                docs/lines.md` lines\n";
+    let expected = [
+        (1, "Cargo.toml"),
+        (4, "src/devices/rigol/runtime.rs"),
+        (4, "build.rs"),
+        (8, "scripts/screenshots.sh"),
+        (8, "docs/images"),
+        (8, "src/ui/a.rs"),
+        (8, "src/ui/b.rs"),
+        (9, "docs/lines.md"),
+    ];
+    let paths = backticked_paths(text);
+    let paths: Vec<(usize, &str)> = paths.iter().map(|(n, p)| (*n, p.as_str())).collect();
+    assert_eq!(paths, expected);
+}
+
+#[test]
+fn markdown_links_are_the_links_outside_code() {
+    let text = "A [link](a.md#b) and ![an image](images/x.png \"title\").\n\
+                `[no](code.md)` and [text over\n\
+                two lines](../b.md) and [angle](<c d.md>)\n\
+                \n\
+                ```\n\
+                [no](fenced.md)\n\
+                ```\n\
+                [label]: https://example.com\n\
+                [x]: docs/x.md\n";
+    let expected = [
+        (1, "a.md#b"),
+        (1, "images/x.png"),
+        (3, "../b.md"),
+        (3, "c d.md"),
+        (8, "https://example.com"),
+        (9, "docs/x.md"),
+    ];
+    let links = markdown_links(text);
+    let links: Vec<(usize, &str)> = links.iter().map(|(n, t)| (*n, t.as_str())).collect();
+    assert_eq!(links, expected);
+}
+
+/// The paths `.gitignore` keeps out of git (its lines `/name` and `/name/`): the owner's checkout
+/// has them, a clone and CI do not.
+fn ignored_paths() -> Vec<PathBuf> {
+    let text = read(".gitignore");
+    let lines = text.lines().map(str::trim);
+    let anchored = lines.filter_map(|line| line.strip_prefix('/'));
+    let plain = anchored.filter(|line| !line.contains(['*', '?', '[', '!']));
+    let paths: Vec<PathBuf> = plain
+        .map(|line| PathBuf::from(line.trim_end_matches('/')))
+        .collect();
+    assert!(!paths.is_empty(), ".gitignore names no path");
+    paths
+}
+
+/// `path` without `.` and with each `..` taking the part before it; `None` if it climbs above
+/// its start or starts at a root.
+fn normalized(path: &Path) -> Option<PathBuf> {
+    let mut parts = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            Component::Normal(name) => parts.push(name),
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    Some(parts.iter().collect())
+}
+
+/// Why the file or folder `relative` (from the checkout) is not there for a clone: it is ignored
+/// by git, or no entry of its folder has its name, in the same case (a file system of the Mac
+/// finds `Readme.md` for `README.md`, the pipeline does not); `None` if it is there.
+fn not_there(relative: &Path, ignored: &[PathBuf]) -> Option<&'static str> {
+    if ignored.iter().any(|path| relative.starts_with(path)) {
+        return Some("is ignored by git, so a clone does not have it");
+    }
+    let mut folder = root().to_path_buf();
+    for part in relative.components() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            return Some("does not exist");
+        };
+        let named = |entry: std::fs::DirEntry| entry.file_name() == part.as_os_str();
+        if !entries.flatten().any(named) {
+            return Some("does not exist");
+        }
+        folder.push(part);
+    }
+    None
+}
+
+#[test]
+fn every_doc_link_resolves() {
+    let files = tracked_markdown();
+    assert!(!files.is_empty(), "no tracked Markdown was found");
+    let ignored = ignored_paths();
+    let mut links = 0;
+    let mut wrong = Vec::new();
+    for file in &files {
+        let text = read(file);
+        let folder = file.parent().unwrap_or(Path::new(""));
+        for (line, target) in markdown_links(&text) {
+            let web = ["http://", "https://", "mailto:"];
+            if web.iter().any(|scheme| target.starts_with(scheme)) {
+                continue;
+            }
+            links += 1;
+            let at = format!("{}:{line}: ({target})", file.display());
+            let (path, anchor) = match target.split_once('#') {
+                Some((path, anchor)) => (path, Some(anchor)),
+                None => (target.as_str(), None),
+            };
+            let resolved = match path {
+                "" => Some(file.clone()),
+                path => normalized(&folder.join(path)),
+            };
+            let Some(resolved) = resolved else {
+                wrong.push(format!("{at} leads out of the checkout"));
+                continue;
+            };
+            let shown = resolved.display();
+            if let Some(why) = not_there(&resolved, &ignored) {
+                wrong.push(format!("{at} {shown} {why}"));
+                continue;
+            }
+            let Some(anchor) = anchor else {
+                continue;
+            };
+            if !has_extension(&resolved, "md") {
+                wrong.push(format!(
+                    "{at} an anchor into {shown}, which is no Markdown file"
+                ));
+            } else if !anchors(&read(&resolved)).contains(anchor) {
+                wrong.push(format!(
+                    "{at} no heading of {shown} has the anchor #{anchor}"
+                ));
+            }
+        }
+    }
+    assert!(
+        links > 0,
+        "the tracked Markdown links no file of the checkout"
+    );
+    assert!(
+        wrong.is_empty(),
+        "{} links of the docs lead nowhere; fix the doc:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn every_path_a_doc_names_exists() {
+    let files = tracked_markdown();
+    assert!(!files.is_empty(), "no tracked Markdown was found");
+    let ignored = ignored_paths();
+    let mut paths = 0;
+    let mut wrong = Vec::new();
+    for file in &files {
+        for (line, path) in backticked_paths(&read(file)) {
+            paths += 1;
+            let why = match normalized(Path::new(&path)) {
+                Some(relative) => not_there(&relative, &ignored),
+                None => Some("leads out of the checkout"),
+            };
+            if let Some(why) = why {
+                wrong.push(format!("{}:{line}: `{path}` {why}", file.display()));
+            }
+        }
+    }
+    assert!(paths > 0, "the tracked Markdown names no path in backticks");
+    assert!(
+        wrong.is_empty(),
+        "{} paths the docs name are not in the checkout; fix the doc:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// The `##` sections of the page of a device that is not simulated, in this order; other sections
+/// may stand between them.
+const OUTLINE: [&str; 8] = [
+    "Status",
+    "What was tested",
+    "Transport parameters",
+    "Protocol",
+    "Quirks and timing",
+    "Limits",
+    "Not supported or not confirmed",
+    "Sources and licenses",
+];
+
+/// What is wrong with the outline of the device page `page`, of the text `text`, one line each
+/// with the page and a line: a section of `OUTLINE` that is missing or out of order.
+fn outline_problems(page: &str, text: &str) -> Vec<String> {
+    let sections: Vec<(usize, &str)> = prose_lines(text)
+        .into_iter()
+        .filter_map(|(number, line)| match heading(line) {
+            Some((2, name)) => Some((number, name)),
+            _ => None,
+        })
+        .collect();
+    let mut wrong = Vec::new();
+    let mut next = 0;
+    let mut previous: Option<(usize, &str)> = None;
+    for name in OUTLINE {
+        if let Some(at) = sections[next..].iter().position(|(_, of)| *of == name) {
+            previous = Some(sections[next + at]);
+            next += at + 1;
+            continue;
+        }
+        let (line, after) = match previous {
+            Some((line, before)) => (line, format!("`## {before}` (line {line})")),
+            None => (1, "the start".to_string()),
+        };
+        match sections.iter().find(|(_, of)| *of == name) {
+            Some((found, _)) => wrong.push(format!(
+                "{page}:{found}: `## {name}` stands before {after}, not after it"
+            )),
+            None => wrong.push(format!("{page}:{line}: no `## {name}` after {after}")),
+        }
+    }
+    wrong
+}
+
+#[test]
+fn the_outline_check_finds_a_missing_or_moved_section() {
+    let page = |sections: &[&str]| -> String {
+        sections
+            .iter()
+            .map(|name| format!("## {name}\n\ntext\n\n"))
+            .collect()
+    };
+    assert_eq!(
+        outline_problems("p.md", &page(&OUTLINE)),
+        Vec::<String>::new()
+    );
+    let mut more = OUTLINE.to_vec();
+    more.insert(3, "Commands");
+    assert_eq!(outline_problems("p.md", &page(&more)), Vec::<String>::new());
+
+    let mut without = OUTLINE.to_vec();
+    without.retain(|name| *name != "Limits");
+    let expected = ["p.md:17: no `## Limits` after `## Quirks and timing` (line 17)"];
+    assert_eq!(outline_problems("p.md", &page(&without)), expected);
+
+    let mut swapped = OUTLINE.to_vec();
+    swapped.swap(4, 5);
+    let expected =
+        ["p.md:17: `## Limits` stands before `## Quirks and timing` (line 21), not after it"];
+    assert_eq!(outline_problems("p.md", &page(&swapped)), expected);
+}
+
+#[test]
+fn every_device_page_has_the_outline() {
+    let mut pages = files_in("docs/devices", false, |path| has_extension(path, "md"));
+    pages.sort();
+    let mut checked = 0;
+    let mut wrong = Vec::new();
+    for page in pages {
+        let id = page.file_stem().unwrap_or_default().to_string_lossy();
+        // A page without a device fails `every_device_has_its_doc_page_with_a_head_that_agrees`;
+        // a simulated device has no protocol to write down.
+        let Some(entry) = find(&id) else {
+            continue;
+        };
+        if entry.status == Status::Simulated {
+            continue;
+        }
+        checked += 1;
+        wrong.extend(outline_problems(&page.display().to_string(), &read(&page)));
+    }
+    assert!(
+        checked > 0,
+        "no page of a device that is not simulated was found"
+    );
+    assert!(
+        wrong.is_empty(),
+        "device pages without the sections {OUTLINE:?}, in this order:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// The device folders named before a driver's folder had to be its id, with their ids.
+const OLD_FOLDERS: [(&str, &str); 3] = [
+    ("fnb58", "fnirsi-fnb58"),
+    ("fnirsi", "fnirsi-ips3608"),
+    ("rigol", "rigol-dho924s"),
+];
+
+/// The lines of `DRIVERS` in the text of `src/devices/mod.rs`, each with its number: those between
+/// the line that starts `static DRIVERS` and the next `];`, blank and comment lines left out; with
+/// the number of the line `static DRIVERS`.
+fn driver_lines(text: &str) -> (usize, Vec<(usize, &str)>) {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with("static DRIVERS"));
+    let start = start.expect("src/devices/mod.rs has no `static DRIVERS`");
+    let mut drivers = Vec::new();
+    for (index, line) in lines.iter().enumerate().skip(start + 1) {
+        let line = line.trim();
+        if line == "];" {
+            return (start + 1, drivers);
+        }
+        if !line.is_empty() && !line.starts_with("//") {
+            drivers.push((index + 1, line));
+        }
+    }
+    panic!("src/devices/mod.rs: `static DRIVERS` has no `];`");
+}
+
+/// What is wrong with `DRIVERS` in the text `text` of `src/devices/mod.rs`, against the device
+/// folders `folders` (`device_folders`), one line each with the line: a line that is no
+/// `<folder>::ENTRY,` of a folder, a line out of the order of the ids, a folder without its line.
+fn driver_problems(text: &str, folders: &[(String, String)]) -> Vec<String> {
+    const FILE: &str = "src/devices/mod.rs";
+    let (start, lines) = driver_lines(text);
+    assert!(!lines.is_empty(), "{FILE}: `DRIVERS` has no line");
+    let mut wrong = Vec::new();
+    let mut listed: Vec<(usize, &str, &str)> = Vec::new();
+    for (number, line) in lines {
+        let Some(folder) = line.strip_suffix("::ENTRY,") else {
+            wrong.push(format!(
+                "{FILE}:{number}: `{line}` is no line `<folder>::ENTRY,`"
+            ));
+            continue;
+        };
+        let Some((_, id)) = folders.iter().find(|(of, _)| of == folder) else {
+            wrong.push(format!(
+                "{FILE}:{number}: {folder} is no folder of src/devices/"
+            ));
+            continue;
+        };
+        if let Some(&(before, other, of)) = listed.last()
+            && of >= id.as_str()
+        {
+            wrong.push(format!(
+                "{FILE}:{number}: {folder}::ENTRY ({id}) after {other}::ENTRY ({of}, line \
+                 {before}): `DRIVERS` goes in the order of the ids"
+            ));
+        }
+        listed.push((number, folder, id));
+    }
+    for (folder, id) in folders {
+        if !listed.iter().any(|(_, of, _)| of == folder) {
+            wrong.push(format!(
+                "{FILE}:{start}: `DRIVERS` has no line {folder}::ENTRY, for src/devices/{folder}/ \
+                 ({id})"
+            ));
+        }
+    }
+    wrong
+}
+
+#[test]
+fn the_driver_check_finds_a_line_out_of_order() {
+    let folders = [("b_one", "b-one"), ("a", "z-last"), ("c", "c-two")];
+    let folders: Vec<(String, String)> = folders
+        .iter()
+        .map(|(folder, id)| (folder.to_string(), id.to_string()))
+        .collect();
+    let text = "x\nstatic DRIVERS: &[DeviceEntry] = &[\n    b_one::ENTRY,\n    \
+                c::ENTRY,\n    a::ENTRY,\n];\n";
+    assert_eq!(driver_problems(text, &folders), Vec::<String>::new());
+
+    let text = "static DRIVERS: &[DeviceEntry] = &[\n    c::ENTRY,\n    b_one::ENTRY,\n    \
+                nope::ENTRY,\n    a::ENTRY\n];\n";
+    let expected = [
+        "src/devices/mod.rs:3: b_one::ENTRY (b-one) after c::ENTRY (c-two, line 2): `DRIVERS` \
+         goes in the order of the ids",
+        "src/devices/mod.rs:4: nope is no folder of src/devices/",
+        "src/devices/mod.rs:5: `a::ENTRY` is no line `<folder>::ENTRY,`",
+        "src/devices/mod.rs:1: `DRIVERS` has no line a::ENTRY, for src/devices/a/ (z-last)",
+    ];
+    assert_eq!(driver_problems(text, &folders), expected);
+}
+
+#[test]
+fn the_drivers_are_listed_in_id_order_and_named_by_id() {
+    // `devices()` sorts itself, so only the file's lines show the order a merge request adds.
+    let folders = device_folders();
+    assert!(!folders.is_empty(), "src/devices has no device folder");
+    let mut wrong = driver_problems(&read("src/devices/mod.rs"), &folders);
+    // A driver's folder is its id with `_` for `-`, so that a contributor has no name to choose
+    // and the folder says which device it holds.
+    for (folder, id) in &folders {
+        let named = id.replace('-', "_");
+        if *folder == named || OLD_FOLDERS.contains(&(folder.as_str(), id.as_str())) {
+            continue;
+        }
+        let file = format!("src/devices/{folder}/mod.rs");
+        let line = format!("id: \"{id}\",");
+        let number = read(&file).lines().position(|of| of.trim() == line);
+        wrong.push(format!(
+            "{file}:{}: the folder {folder} has the id {id}: a driver's folder is its id with `_` \
+             for `-`, src/devices/{named}/",
+            number.map_or(1, |index| index + 1)
+        ));
+    }
+    assert!(
+        wrong.is_empty(),
+        "the drivers' lines and folders:\n{}",
         wrong.join("\n")
     );
 }
