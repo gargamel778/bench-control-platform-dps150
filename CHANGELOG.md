@@ -1,6 +1,10 @@
 # Changelog
 ## 2026-11-16
 
+### Version 0.9.0
+
+- The version is 0.9.0, was 0.8.0.
+
 ### Guard rails for the shell and the device pages
 
 - New tests keep the instruments where they belong: the shell (`src/app/`,
