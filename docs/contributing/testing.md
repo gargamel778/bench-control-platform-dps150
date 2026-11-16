@@ -61,7 +61,10 @@ The guards of `src/guards.rs`:
   `docs/devices/<id>.md` exists, and the table under its README link has
   the entry's maker, model, kind, status and transport.
 - `every_device_page_has_the_outline`: the page of a device that is not
-  `simulated` has the eight sections, in their order.
+  `simulated` has the eight sections of `OUTLINE` (`src/guards.rs`), in
+  this order: Status, What was tested, Transport parameters, Protocol,
+  Quirks and timing, Limits, Not supported or not confirmed, Sources and
+  licenses.
 - `every_starter_device_has_its_readme_row`: each device of `STARTER`
   (`src/devices/mod.rs`) has its row in the README's table; a new device is
   not in `STARTER` and gets no row.
@@ -76,10 +79,13 @@ The guards of `src/guards.rs`:
   in the list fails `a_device_page_imports_only_its_own_device` with a
   message that asks for a page of its own.
 - `every_supply_entry_passes_the_contract_checks`: a supply's `SupplyInfo`
-  and its demo fit the page: at most `MAX_SLOTS` slots, only OVP, OCP and
-  OPP missing, each connection key once, `port` the key of the port alone,
-  and as many presets, protection values and device values in the demo as
-  the info has slots and rows.
+  and its demo fit the page (`contract_problems`): at most `MAX_SLOTS`
+  slots; only OVP, OCP and OPP missing, each once; each connection key
+  once, `port` the key of the port and of nothing else, a parameter
+  `beside` only after one that is neither the port nor itself beside; no
+  demo trip for a supply without trips; and in the demo's data and its wide
+  data as many presets, protection values and device values as the info
+  has slots and rows.
 - `the_drivers_are_listed_in_id_order_and_named_by_id`: `DRIVERS` in
   `src/devices/mod.rs` has one line per driver folder, in the order of the
   ids, and a new folder is the id with `_` for `-`.
@@ -88,21 +94,24 @@ The guards of `src/guards.rs`:
   paths in backticks lead to what exists, and no line cites a planning
   document.
 
+With the names of every device of the list and every device folder
+(`device_names` in `src/guards.rs`), a new one included,
+`the_supply_page_and_the_supply_code_name_no_device`
+(`src/ui/console/supply/mod.rs`) checks that the supply page, `src/kinds/`
+and `src/app/instrument.rs` name no device.
+
 Every supply of the list, with the three test profiles, runs through the
 tests that loop over `supply_ids()` (`src/ui/console/testing.rs`), among
 them:
 
 - `the_whole_page_fits_in_every_state_at_every_size`
   (`src/ui/console/supply/mod.rs`): the page at every size of `SIZES` and
-  every scale of `SCALES` (`supply_benches`), in ten sets of supply states
-  and in the mixed demo: each region where the layout puts it, each control
-  inside its region and over no other, no text cut. The region files of
-  `src/ui/console/supply/` run fit tests of their own over the same
-  benches.
+  every scale of `SCALES` (`supply_benches`) in ten sets of supply states,
+  and in the mixed demo at every size at scale 1: each region where the
+  layout puts it, each control inside its region and over no other, no
+  text cut. The region files of `src/ui/console/supply/` run fit tests of
+  their own over the same benches.
 - `the_page_draws_its_regions_where_the_layout_puts_them` (the same file).
-- `the_supply_page_and_the_supply_code_name_no_device` (the same file): the
-  supply page, `src/kinds/` and `src/app/instrument.rs` name no device of
-  the list, a new one included.
 - `only_the_switch_and_all_outputs_off_send_an_output_write`
   (`src/app/mod.rs`): no demo variant or state, no event of its worker and
   no other action or click sends `Write::Output`; the switch sends one
@@ -127,7 +136,7 @@ and the values of its demo data.
 What stands in for an instrument, a port or a worker in the tests. All are
 built in test builds only.
 
-| Fake | File | Stands in for | Serves |
+| Fake | File | Stands in for | Used today by |
 |---|---|---|---|
 | `FakeTransport` | `src/protocol/modbus.rs` | any `Transport` (`src/transport/serial.rs`), not only Modbus: each `send_and_receive` gets the next reply queued with `with_responses`, an empty reply once they run out; the requests are kept in `requests` | the Modbus client's tests in its file |
 | `FakeModbusDevice` | `src/protocol/modbus.rs` | a Modbus RTU slave over a register map, as a `Transport`: it answers reads of holding registers and single-register writes to its address, keeps what is written, reads a register it does not hold as 0, answers a read of a register of `refusing` with exception 0x02 and logs every request in `log`; any other request times out | the profile engine's tests (`src/kinds/supply/profile/engine.rs`), `every_profile_runs_through_the_worker`, the HM310T's pins (`src/devices/hm310t_profile.rs`) |
@@ -137,15 +146,26 @@ built in test builds only.
 | `FakeScope` | `src/devices/rigol/fake.rs` | a DHO924S on a local TCP port: it takes every connection, logs each line and answers with a function (`demo_answer`: the values of the demo snapshot) | the scope worker's tests in `src/devices/rigol/runtime.rs` |
 | `WorkerHandle::probe()` | `src/core/worker.rs` | a worker: no thread; the test reads the commands sent through the handle and delivers events as the worker would | `Bench`, for every active device |
 
-The fakes of a device folder serve that folder's tests alone: the guard
-scans read the tests too
-([A device's files](code-style.md#a-devices-files)). A new driver writes a
-fake of its own port in its own folder, as `fake` in
-`src/devices/fnirsi/mod.rs`. The scope's driver `Dho900` is tested against
-an inline `TcpListener` in `src/devices/rigol/driver.rs`; `FakeScope`
-serves the scope worker's tests.
+Which fake a driver's tests take follows how the driver reaches its
+instrument:
 
-A command the instrument does not answer cannot go through
+- A driver that opens a raw serial port with `open_port`
+  (`src/transport/serial.rs`), as `FnirsiIps3608::connect` does, takes its
+  port as a type parameter (`FnirsiIps3608<P: Read + Write>` in
+  `src/devices/fnirsi/driver.rs`) and is tested over a fake port in its
+  own folder, as `fnirsi::fake::FakePort`. The fakes of a device folder
+  serve that folder's tests alone: the guard scans read the tests too
+  ([A device's files](code-style.md#a-devices-files)).
+- A driver over a `Transport` (`src/transport/serial.rs`) is tested with
+  `FakeTransport`, or with `FakeModbusDevice` where it reads and writes
+  Modbus registers, as the profile engine's `ProfileSupply` is.
+- A driver over USB HID takes a `ReportPort` (`Fnb58<P: ReportPort>` in
+  `src/devices/fnb58/driver.rs`), and its tests use a fake one. The scope's
+  driver `Dho900` speaks SCPI over TCP and is tested against an inline
+  `TcpListener` in `src/devices/rigol/driver.rs`; `FakeScope` serves the
+  scope worker's tests.
+
+A protocol whose set commands get no reply cannot send them through
 `send_and_receive`: `SerialTransport` (`src/transport/serial.rs`) returns
 `SerialError::Timeout` when no byte comes before the timeout, while
 `FakeTransport` returns an empty reply. A driver that sends such a command
@@ -161,10 +181,13 @@ its tests queue no reply for a write. A missing reply in a test through
 ## A supply driver through the worker
 
 A supply driver's tests in `driver.rs` call its methods, on a fake port
-where the driver has a port. One more test runs the whole supply through the one supply worker, as the app
-does: `sim_psu_runs_end_to_end_through_the_worker` in
-`src/devices/sim_psu/mod.rs`, which a new driver copies into its own
-`mod.rs`. The worker and its test helpers are in
+where the driver has a port. One more test runs the whole supply through
+the one supply worker, as the app does:
+`sim_psu_runs_end_to_end_through_the_worker` in
+`src/devices/sim_psu/mod.rs`. A new driver's copy takes its folder's name:
+`<folder>_runs_end_to_end_through_the_worker`. Where it sits and how tests
+are named: [A device's files](code-style.md#a-devices-files) and
+[Names](code-style.md#names). The worker and its test helpers are in
 `src/kinds/supply/worker.rs` (the helpers in test builds only):
 
 - `SupplyHandle::spawn(name, info, connect, wake)` starts the worker; a
@@ -183,8 +206,17 @@ let Some(supply) = entry.kind.supply() else {
 };
 let info = supply.info;
 let handle = SupplyHandle::spawn(entry.name, info, supply.connector(), Arc::new(|| {}));
+let state = SupplyEvent::ConnectionStateChanged;
+
 handle.send(SupplyCommand::Connect(info.defaults()));
-let connected = until_data(&handle); // Connecting, Connected, DataUpdated
+let connected = until_data(&handle);
+assert_eq!(
+    connected[..2],
+    [
+        state(ConnectionState::Connecting),
+        state(ConnectionState::Connected)
+    ]
+);
 handle.send(SupplyCommand::Write(Write::Set(SupplyField::Voltage, 12.0)));
 let (notice, data) = written(&handle);
 assert_eq!(notice, "Voltage setpoint applied: 12.00 V");
@@ -202,23 +234,19 @@ driver on its fake port instead, once: the `Connector` of
 after `drop(handle)` the test compares the bytes written with its pinned
 frames.
 
+That fake port must be `Send`: the driver runs on the worker's thread,
+`SupplyDriver` is `Send` (`src/kinds/supply/mod.rs`) and a `Connector` is
+`+ Send` (`src/kinds/supply/worker.rs`). The IPS3608's `FakePort` keeps
+the bytes written in `Written`, an `Arc<Mutex<Vec<u8>>>`. A fake that
+keeps them in an `Rc<RefCell<_>>`, as the FNB58 driver's `FakePort` does,
+is not `Send`, and a driver on it does not compile there.
+
 ## Bytes from a document or from the instrument
 
 A driver's tests pin its bytes: what it sends for each command and what it
-makes of each reply. The bytes come from one of two places, and the end of
-the test's name says which ([Names](code-style.md#names)):
-
-- `_captured_from_<model>`: bytes read from the instrument, as in
-  `accepts_info_report_captured_from_fnb58` (`src/protocol/fnb58.rs`) and
-  `decodes_dump_captured_from_ips3608` (`src/devices/fnirsi/model.rs`).
-- `_as_<source>_documents`: bytes written from a protocol document, which
-  `<source>` names (`the_manual`, for example); no test in the tree has
-  this form yet.
-
-A driver written without the instrument has tests of the second kind only,
-and its status is `experimental`. A `verified` driver has a test of the
-first kind, from bytes its owner captured. Which a status needs, and what
-else: [CONTRIBUTING.md](../../CONTRIBUTING.md#devices).
+makes of each reply. The end of the test's name says where its bytes come
+from ([Names](code-style.md#names)); which bytes a status needs:
+[CONTRIBUTING.md](../../CONTRIBUTING.md#devices).
 
 ## The test bench
 
@@ -292,30 +320,38 @@ instrument; the variables and the states each takes are in
 state goes to every active device of its kind: `supply-wide` to every
 supply. A new kind of instrument adds its states there.
 
-A new supply needs no state of its own: the states show what its `demo.rs`
-gives (`SupplyDemo` in `src/kinds/supply/demo.rs`). No state shows its
-`data` and `history`, `supply-wide` its `wide` (every value at its limit),
+A new supply needs no state of its own: the states show its demo
+(`SupplyDemo` in `src/kinds/supply/demo.rs`), which `SupplyEntry::demo`
+(`src/devices/mod.rs`) takes from a driver's `demo.rs` and from a
+profile's `[demo]` values or the format's defaults
+([docs/profiles.md](../profiles.md#demo-values)). No state shows its `data`
+and `history`, `supply-wide` its `wide` (every value at its limit),
 `supply-trip` its `trip`, and `BCP_DEMO=mixed` its `mixed`. Capture its
-page in these four, the wide one at the smallest window:
+page in these four, the wide one at the smallest window, with the new
+device's id for `<id>`:
 
 ```bash
 mkdir -p target/captures
-BCP_DEMO=1 BCP_DEVICES=sim-psu BCP_TAB=sim-psu BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/sim-psu.png cargo run
-BCP_DEMO=1 BCP_DEVICES=sim-psu BCP_TAB=sim-psu BCP_STATE=supply-wide BCP_WINDOW=1200x740 BCP_CAPTURE=target/captures/sim-psu-wide.png cargo run
-BCP_DEMO=1 BCP_DEVICES=sim-psu BCP_TAB=sim-psu BCP_STATE=supply-trip BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/sim-psu-trip.png cargo run
-BCP_DEMO=mixed BCP_DEVICES=sim-psu BCP_TAB=sim-psu BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/sim-psu-mixed.png cargo run
+BCP_DEMO=1 BCP_DEVICES=<id> BCP_TAB=<id> BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/<id>.png cargo run
+BCP_DEMO=1 BCP_DEVICES=<id> BCP_TAB=<id> BCP_STATE=supply-wide BCP_WINDOW=1200x740 BCP_CAPTURE=target/captures/<id>-wide.png cargo run
+BCP_DEMO=1 BCP_DEVICES=<id> BCP_TAB=<id> BCP_STATE=supply-trip BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/<id>-trip.png cargo run
+BCP_DEMO=mixed BCP_DEVICES=<id> BCP_TAB=<id> BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/<id>-mixed.png cargo run
 ```
 
 - The capture cannot create its folder: without the `mkdir` the app prints
   `BCP_CAPTURE: cannot write ...` and exits with 1. It saves the window
   1.5 s after the start (`CAPTURE_AFTER_SECS` in `src/app/capture.rs`) and
   quits.
-- The PNG has the pixels of the display the window opens on:
-  `BCP_WINDOW=1440x900` gives 1440 x 900 pixels at scale 1 and 2880 x 1800
-  at scale 2. Check with `file target/captures/sim-psu.png` before
-  comparing two captures. Any size other than `BCP_WINDOW` times the
-  display's scale means the window did not open as asked: make the capture
-  again.
+- The window opens on the active display. The app asks once for
+  `BCP_WINDOW` in points (`with_inner_size` in `src/main.rs`), sets no
+  size after that but the minimum of 1200 x 740 (`min_window_size` in
+  `src/app/mod.rs`), and the capture saves the window as it is. On a
+  display that holds `BCP_WINDOW` in points, `BCP_WINDOW=1440x900` gives a
+  PNG of 1440 x 900 pixels at scale 1 and 2880 x 1800 at scale 2. Check
+  with `file target/captures/<id>.png`. A capture of another size is never
+  judged or compared: make a display that holds `BCP_WINDOW` in points, at
+  the scale wanted, the active one, or choose a smaller `BCP_WINDOW`, not
+  below 1200x740; then capture again.
 - Look at each PNG (an agent reads it as an image) before saying a page is
   right. The fit tests find a control outside its region, two controls
   over each other and a cut text; they do not find a wrong value, a wrong

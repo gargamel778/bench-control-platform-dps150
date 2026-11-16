@@ -53,9 +53,11 @@ starts at [AGENTS.md](AGENTS.md).
   driver's `revision` change.
 - The author of a change to the writes of a supply's driver raises the
   `revision` in its `ENTRY`, which starts at 1.
-- Every driver of a real instrument has at least one test built from bytes
-  captured from it. The example is `accepts_info_report_captured_from_fnb58`
-  in `src/protocol/fnb58.rs`.
+- Every `verified` driver has at least one test built from bytes captured
+  from its instrument. The example is `accepts_info_report_captured_from_fnb58`
+  in `src/protocol/fnb58.rs`. An `experimental` driver written without the
+  instrument tests the bytes its protocol document gives and says so in its
+  tests' names ([Names](docs/contributing/code-style.md#names)).
 - A profile has no test of its own: `every_profile_runs_through_the_worker`
   runs every profile through the supply worker against a fake. Its
   captured bytes are the app's debug log of one session with the

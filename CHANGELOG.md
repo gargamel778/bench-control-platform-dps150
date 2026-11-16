@@ -9,7 +9,11 @@
   and what each stands in for, a supply driver's test through the worker,
   where a test's bytes come from, the test bench, the demo states and
   captures a new supply needs, the hardware tests, and how a test that runs
-  a worker is kept from failing at random.
+  a worker is kept from failing at random. `CONTRIBUTING.md` asks a test
+  built from captured bytes of every `verified` driver, no longer of every
+  driver of a real instrument; an `experimental` driver written without the
+  instrument tests the bytes of its protocol document and says so in its
+  tests' names.
 - A code style guide, `docs/contributing/code-style.md`, holds what
   `cargo fmt` and clippy do not check, each rule with its example in the
   code: the files of a device's folder and what goes in each, names (ids,
