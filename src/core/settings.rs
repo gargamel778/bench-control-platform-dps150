@@ -729,8 +729,9 @@ name = "Profile 1"
 
     #[test]
     fn a_file_written_now_has_every_key_an_older_build_needs() {
-        // A build made after the rename but before the device tables reads the same folder, and
-        // falls back to its defaults where a key it needs is missing.
+        // A build made after the rename but before the device tables reads the same folder. It
+        // drops the whole file for its defaults if one of these keys is missing, and a build from
+        // before the device list also if `selected_tab` holds a name it does not know.
         let text = serialize_settings(&AppSettings::default()).unwrap();
         let table: toml::Table = text.parse().unwrap();
         for key in [
