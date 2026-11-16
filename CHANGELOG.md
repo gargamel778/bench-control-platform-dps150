@@ -3,6 +3,27 @@
 
 ### Guides for adding your own instrument
 
+- `CONTRIBUTING.md`, the merge request templates and the README point at
+  the guides. `CONTRIBUTING.md` leads with adding your own instrument,
+  lists the four checks with `--locked` as the pipeline runs them, keeps
+  the rules on a device's status, its `revision`, its captured bytes, its
+  page and its credits, and links the recipe for the steps and `AGENTS.md`
+  for the files each way touches in place of its own lists; it says that
+  the recipe's third way covers a new kind, which is still more work than
+  a supply and starts with a maintainer. The `Device` template asks for
+  the checks with `--locked`, the status `experimental` until review, the
+  device page's eight sections and its credits, unlocking control of an
+  `experimental` supply, the files of a profile, a supply driver (with its
+  `revision`) and an instrument of its own, and the name of the test built
+  from captured bytes; its hardware list is a supply's, and a scope or a
+  meter lists its own operations. The `Device` template and
+  `CONTRIBUTING.md` say that the start for a profile's debug log loads and
+  saves your settings and talks to the instrument. The `Default` template
+  asks for the checks with `--locked` and names `docs/profiles.md` among
+  the docs to keep true. The README leads each way with its step in the
+  recipe, says that a new kind has its guide and still needs a maintainer,
+  dates the Linux run (0.6.0), names the worker handle in `src/core/` and
+  says that the workers run outside demo mode.
 - `AGENTS.md` is the short start for agents, at most 150 lines: what the
   project is, led by adding your own instrument; the commands; a map of
   one line per folder; the hard rules, one bullet each, the one on colours,

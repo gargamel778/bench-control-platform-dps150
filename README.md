@@ -32,45 +32,40 @@ to build on:
 - Demo mode, to look at a page without the instrument, and a test bench
   that runs the whole app on a page without a window.
 
-A power supply that speaks Modbus RTU with plain registers is a profile:
-one file in `profiles/` that names its registers, scales and limits, and
-its page in `docs/devices/`. No code changes; the build checks the file.
-The HM310T runs from its profile `profiles/hanmatek-hm310t.toml`, the one
-to copy. [docs/profiles.md](docs/profiles.md) explains every key, what the
-app reads and writes, and how to add one.
+There are three ways to add an instrument, and for each the first step is
+[the recipe for adding a device](docs/contributing/adding-a-device.md#choose-the-way):
+it says which way an instrument takes and leads, step by step, from its
+page to the checks.
 
-A supply with a protocol of its own needs a driver. The one to copy is
-`src/devices/sim_psu/`, the simulated supply `sim-psu`, which runs in memory
-without hardware: `mod.rs` holds its entry in the device list, `model.rs`
-the supply in memory, `driver.rs` its `INFO`, its `connect` and its
-implementation of the supply contract `SupplyDriver`, and `demo.rs` its demo
-data. The IPS3608 keeps that contract code in `supply.rs`, next to a
-`driver.rs` that speaks its protocol. Besides its folder, such a supply
-needs its page in `docs/devices/`, like
-[the one of sim-psu](docs/devices/sim-psu.md), and two lines in
-`src/devices/mod.rs`, its module and its entry in the device list. To see
-the simulated one: `BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run`.
+- A power supply that speaks Modbus RTU with plain registers is a profile,
+  [way 1](docs/contributing/adding-a-device.md#way-1-a-profile): one file
+  in `profiles/` that names its registers, scales and limits, and its page
+  in `docs/devices/`. No code changes; the build checks the file. The
+  HM310T runs from its profile `profiles/hanmatek-hm310t.toml`, the one to
+  copy. [docs/profiles.md](docs/profiles.md) explains every key and what
+  the app reads and writes.
+- A supply with a protocol of its own needs a driver,
+  [way 2](docs/contributing/adding-a-device.md#way-2-a-driver): a folder in
+  `src/devices/` that starts as a copy of the simulated supply
+  `src/devices/sim_psu/`, which runs in memory without hardware
+  ([its page](docs/devices/sim-psu.md)). To see it:
+  `BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run`.
+- Every other instrument is an instrument of its own,
+  [way 3](docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own):
+  a new kind, such as a multimeter or an electronic load, and also a second
+  oscilloscope or USB power meter, since the scope's page and the meter's
+  page each serve one device. The recipe has its steps too, but it is more
+  work than a supply: it needs a worker and a page of its own, and it
+  starts with a maintainer, in an issue, where you agree on its page's
+  design before any code.
 
-Either way, a new supply's status is `experimental`: set it in the copy,
-`status = "experimental"` in a profile or `Status::Experimental` in a
-driver's `ENTRY`, since the HM310T is `verified` and `sim-psu` is
-`simulated`. The app starts an `experimental` supply in readings only: it
-sends it no write until you unlock control on its page. `BCP_DEVICES` or
-`active_devices` in the settings give the new supply a tab, and the tests
-that run for every supply of the list run for it too.
-
-To be honest about the rest: a new kind of instrument needs more than a
-supply, and so does another oscilloscope or USB meter: a page of its own
-with its instrument next to it, a `Kind` in the device list, one line in
-the shell that builds its instrument, and its demo states. Making that as
-easy as a supply is planned, and so is a guide for it. Until then:
-
-- [CONTRIBUTING.md](CONTRIBUTING.md#devices) says what a device needs.
-- [docs/architecture.md](docs/architecture.md#how-a-supply-reaches-the-screen-the-ips3608)
-  follows one supply through the files that name it.
-- [AGENTS.md](AGENTS.md#you-want-to-add-a-device) lists the files each way
-  adds or changes, another kind's among them, and links the steps, the
-  tests a new device gets for free and what to reuse before you write.
+A new device starts as `experimental`, and the app starts an
+`experimental` supply in readings only: it sends it no write until you
+unlock control on its page. When a device counts as `verified`:
+[CONTRIBUTING.md](CONTRIBUTING.md#devices). The files each way adds or
+changes, and no others: [AGENTS.md](AGENTS.md#you-want-to-add-a-device).
+How one supply reaches the screen, through the files that name it:
+[docs/architecture.md](docs/architecture.md#how-a-supply-reaches-the-screen-the-ips3608).
 
 The project is on its way to 1.0; the steps are on its
 [roadmap](https://benchcontrolplatform.com/roadmap/). Until then the code an
@@ -93,12 +88,12 @@ Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
 
 These four are the examples: each shows one transport and protocol at work.
 All four are `verified`: the project's owner runs each of them with the app.
-In general a device is `verified` when its merge request has everything the
-`Device` template asks for, as [CONTRIBUTING.md](CONTRIBUTING.md#devices)
-says. Each device page lists the protocol, the timing, the limits and what
-is not supported or not confirmed. The table lists only the four the app
-starts with; every other device, such as the simulated supply `sim-psu`, has
-just its page in [docs/devices/](docs/devices/).
+When a device counts as `verified` is a rule of
+[CONTRIBUTING.md](CONTRIBUTING.md#devices). Each device page lists the
+protocol, the timing, the limits and what is not supported or not
+confirmed. The table lists only the four the app starts with; every other
+device, such as the simulated supply `sim-psu`, has just its page in
+[docs/devices/](docs/devices/).
 
 ## What it does
 
@@ -152,7 +147,8 @@ the instruments that have a tab.
 - macOS: where the app is used and tested with the instruments.
 - Linux: `sudo apt-get install pkg-config libudev-dev` (Debian names), and
   a C compiler such as `build-essential`, since `hidapi` compiles C code.
-  Tried: the build and the tests in the `rust:1.94.1` container (aarch64).
+  Tried on 2026-11-14 at version 0.6.0: the build and the tests in the
+  `rust:1.94.1` container (aarch64).
   Not tried: a system without a C compiler, starting the app on a Linux
   desktop, and the instruments, which need permissions for serial ports
   (the group `dialout`) and the FNB58 (a udev rule). Details:
@@ -191,12 +187,13 @@ Rust 2024 with eframe and egui 0.31, drawn with wgpu. Seven layers:
   file, demo mode).
 - `src/ui/console/`: the pages, each instrument next to its page, the tab
   bar, the status bar, the theme.
-- `src/core/`: the settings file, the log and shared types.
+- `src/core/`: the settings file, the log, the worker handle and shared
+  types.
 
-Each instrument has a worker thread that does the blocking I/O. The UI sends
-it commands over a channel and drains its events every frame, so the UI
-thread never talks to an instrument. More in
-[docs/architecture.md](docs/architecture.md).
+Outside demo mode each active instrument has a worker thread that does the
+blocking I/O. The UI sends the worker commands over a channel and drains
+its events every frame, so the UI thread never talks to an instrument.
+More in [docs/architecture.md](docs/architecture.md).
 
 ## License
 

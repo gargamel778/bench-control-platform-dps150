@@ -1,7 +1,9 @@
 # Contributing to benchControlPlatform
 
-benchControlPlatform is a desktop app that controls bench instruments: an
-oscilloscope, power supplies and a USB meter.
+benchControlPlatform is a desktop app that controls bench instruments, an
+oscilloscope, power supplies and a USB meter today, and an open source base
+for adding your own. The owner's four instruments are examples; most of
+what follows is about adding yours.
 
 ## Your instrument
 
@@ -26,13 +28,16 @@ these four pass:
 
 ```bash
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 cargo deny check licenses
 ```
 
 `cargo deny` is a tool of its own (`cargo install cargo-deny --locked`).
-The pipeline runs the same four, and each of them has to pass.
+The pipeline runs the same four, in this form, and each of them has to
+pass; [testing.md](docs/contributing/testing.md#the-four-checks) says what
+they cover. How a commit message and a merge request look:
+[the code style](docs/contributing/code-style.md#commits-and-merge-requests).
 
 Contributions made with an AI agent are welcome. The rule is the same for
 everybody: a new device needs somebody who ran it on the hardware. An agent
@@ -40,10 +45,17 @@ starts at [AGENTS.md](AGENTS.md).
 
 ## Devices
 
-- A device is `verified` when its merge request has everything the `Device`
-  merge request template asks for, otherwise it is `experimental`. The
-  status is set in review. A device without an instrument, such as
-  `sim-psu`, is `simulated`.
+The steps of adding a device, way by way, are in
+[the recipe](docs/contributing/adding-a-device.md#choose-the-way): a
+profile for a power supply that speaks Modbus RTU with plain registers, a
+driver for a supply with a protocol of its own, and an instrument of its
+own for everything else. The files each way adds or changes, and no
+others: [AGENTS.md](AGENTS.md#you-want-to-add-a-device).
+
+- A device is `verified` when its merge request has everything the
+  template `.gitlab/merge_request_templates/Device.md` asks for, otherwise
+  it is `experimental`. The status is set in review. A device without an
+  instrument, such as `sim-psu`, is `simulated`.
 - A change to the registers or the writes of a `verified` device needs that
   evidence again, with the `Device` template, or sets its status back to
   `experimental`: no test can tell whether the instrument still agrees.
@@ -58,50 +70,33 @@ starts at [AGENTS.md](AGENTS.md).
   in `src/protocol/fnb58.rs`. An `experimental` driver written without the
   instrument tests the bytes its protocol document gives and says so in its
   tests' names ([Names](docs/contributing/code-style.md#names)).
-- A profile has no test of its own: `every_profile_runs_through_the_worker`
-  runs every profile through the supply worker against a fake. Its
-  captured bytes are the app's debug log of one session with the
-  instrument
-  (`RUST_LOG=bench_control_platform::protocol::modbus=debug BCP_DEVICES=<id> cargo run`),
-  in the merge request, as
-  [docs/profiles.md](docs/profiles.md#from-experimental-to-verified) says.
-- A new device brings its page `docs/devices/<id>.md`. Under the README link
-  at its top comes a table of one row: maker, model, kind, status and
-  transport, as the device's entry in the list has them; a test compares
-  the two. The README's table of
+- A profile has no test of its own, so its captured bytes are the app's
+  debug log of one session with the instrument, in the merge request, as
+  [docs/profiles.md](docs/profiles.md#from-experimental-to-verified) says:
+  `RUST_LOG=bench_control_platform::protocol::modbus=debug BCP_DEVICES=<id> cargo run`
+  with the supply on its port. That is a normal start, not demo mode: it
+  loads your settings, saves them when a setting changes, and talks to the
+  instrument.
+- A new device brings its page `docs/devices/<id>.md`, with the head table
+  and the eight sections of the skeleton in
+  [the recipe](docs/contributing/adding-a-device.md#before-code-the-device-page);
+  a test compares the head with the device's entry in the list, another
+  checks the sections. The README's table of
   [supported instruments](README.md#supported-instruments) lists only the
   four the app starts with, so a new device adds no row there.
-- A profile's merge request has two files, `profiles/<id>.toml` and its
-  page, and changes nothing else.
-- A driver's merge request adds its folder in `src/devices/`, its page and
-  two lines in `src/devices/mod.rs`, its `pub mod` and its `ENTRY` in the
-  device list, which is kept in the order of the ids, and changes no other
-  central file.
 - The maintainer adds a new device's line to `CHANGELOG.md` when merging,
   so that two open merge requests do not conflict.
 - Protocol knowledge taken from another project is credited in the device's
   page, in its section "Sources and licenses". Code is ported only from a
   source whose license allows its use under this project's license.
 
-A power supply that speaks Modbus RTU with plain registers is a profile:
-copy `profiles/hanmatek-hm310t.toml`, the HM310T's, as
-[docs/profiles.md](docs/profiles.md) says. A supply with a protocol of its
-own is a driver: copy the simulated supply in `src/devices/sim_psu/`, as
-[AGENTS.md](AGENTS.md#you-want-to-add-a-device) says. Its `mod.rs` holds
-its entry in the device list, `model.rs` the supply in memory, `driver.rs`
-its `INFO`, its `connect` and its implementation of the supply contract
-`SupplyDriver`, and `demo.rs` its demo data. The IPS3608 keeps that
-contract code in `supply.rs`, next to a `driver.rs` that speaks its
-protocol. Either way, set the status of the copy to `experimental`
-(`status = "experimental"` in a profile, `Status::Experimental` in a
-driver's `ENTRY`): the HM310T's profile is `verified` and `sim-psu` is
-`simulated`, and only an `experimental` supply starts in readings only.
-
-To be honest about the rest: a new kind of instrument needs more than a
-supply, and so does another oscilloscope or meter: a page of its own with
-its instrument next to it, a `Kind` in the device list, one line in the
-shell that builds its instrument, and its demo states. Making that as easy
-as a supply is planned, and so is a guide for it.
+To be honest about the rest: a new kind of instrument, and also a second
+oscilloscope or USB power meter, is more work than a supply. Its guide is
+[way 3 of the recipe](docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own),
+with every place in the code and the docs it touches, but such an
+instrument needs a worker and a page of its own, and it starts with a
+maintainer: in an issue, before any code, you agree on its page's design
+and its names.
 
 ## Issues
 
