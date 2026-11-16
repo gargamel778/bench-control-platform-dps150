@@ -1,6 +1,10 @@
 # Changelog
 ## 2026-11-16
 
+### Version 0.10.0
+
+- The version is 0.10.0, was 0.9.0.
+
 ### Guides for adding your own instrument
 
 - A recipe, `docs/contributing/adding-a-device.md`, takes each of the three
