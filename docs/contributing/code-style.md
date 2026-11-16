@@ -1,0 +1,211 @@
+# Code style
+
+What `cargo fmt` and clippy do not check. Each rule names its example in
+the tree: follow the example. Where older code breaks a rule, the rule says
+so; new code follows the rule, not the older code.
+
+Rules that live elsewhere:
+
+- the hard rules (threads, layers, pages, demo mode, outputs, tests):
+  [AGENTS.md](../../AGENTS.md#hard-rules);
+- what each layer may import:
+  [docs/architecture.md](../architecture.md#what-each-layer-imports);
+- which files a profile or a driver adds or changes:
+  [AGENTS.md](../../AGENTS.md#you-want-to-add-a-supply);
+- a device's status, its `revision`, the captured bytes and the credits it
+  needs: [CONTRIBUTING.md](../../CONTRIBUTING.md#devices).
+
+## A device's files
+
+A device's folder in `src/devices/` holds its files from this list, each
+with one job. `src/devices/sim_psu/` has four of them: `mod.rs`,
+`model.rs`, `driver.rs` and `demo.rs`.
+
+- `mod.rs`: the module list (`pub mod model;` and so on), the `ENTRY` of the
+  device list, and what the list takes from the folder
+  (`pub use driver::{INFO, connect};` in `src/devices/sim_psu/mod.rs`). The
+  `ENTRY` writes its id as a literal on a line of its own, `id: "<id>",`:
+  `device_folders()` in `src/guards.rs` finds the id by that line, and a
+  constant in its place fails `cargo test`.
+- `model.rs`: the instrument's values and snapshots, and the decoding of a
+  reply into them; no I/O. `SimSupply` in `src/devices/sim_psu/model.rs` is
+  the supply in memory; `FnirsiSnapshot::from_dump` in
+  `src/devices/fnirsi/model.rs` decodes the IPS3608's state dump.
+- `driver.rs`: the instrument's operations over a port type parameter, as
+  `FnirsiIps3608<P: Read + Write>` in `src/devices/fnirsi/driver.rs`. Its
+  tests put a fake port in the parameter's place; `FnirsiIps3608::connect`
+  opens the real one with `open_port` (`src/transport/serial.rs`). The
+  FNB58's driver takes its port the same way (`Fnb58<P: ReportPort>` in
+  `src/devices/fnb58/driver.rs`).
+- The supply contract code: `INFO`, `connect`, the `SupplyDriver` impl and
+  the one conversion into `SupplyData`. It stands in `driver.rs` when the
+  driver holds nothing else (`src/devices/sim_psu/driver.rs`), or in
+  `supply.rs` next to a `driver.rs` that speaks the protocol
+  (`src/devices/fnirsi/supply.rs`).
+- `demo.rs`: what the device shows in demo mode, data only: no I/O, no
+  thread. `demo()` in `src/devices/sim_psu/demo.rs` gives the Sim PSU's
+  `SupplyDemo`.
+- `runtime.rs`: the worker thread of a scope or a meter
+  (`src/devices/rigol/runtime.rs`, `src/devices/fnb58/runtime.rs`). A supply
+  has none: the one supply worker, `src/kinds/supply/worker.rs`, runs every
+  supply through its contract.
+- A fake of the port for the folder's tests, in test builds only: a
+  `#[cfg(test)] pub(crate) mod fake` in `mod.rs` (`FakePort` in
+  `src/devices/fnirsi/mod.rs`), or a file `fake.rs` that `mod.rs` declares
+  with `#[cfg(test)] pub(crate) mod fake;` (`FakeScope` in
+  `src/devices/rigol/fake.rs`).
+- A file for a job of its own is named by the job: the FNB58's CSV
+  recording is `src/devices/fnb58/recorder.rs`.
+
+Tests stand in a `#[cfg(test)] mod tests {` at the end of the file they
+test. The guards' scans of names and imports read each file above that line
+(`production_part` in `src/guards.rs`), so test code anywhere else counts as
+production code. `sim_psu` keeps its test of the whole supply through the
+worker in `mod.rs` (`sim_psu_runs_end_to_end_through_the_worker` in
+`src/devices/sim_psu/mod.rs`); the IPS3608 keeps its own in
+`src/devices/fnirsi/supply.rs`.
+
+A new folder is the device's id with `_` for `-`: the id `sim-psu` has the
+folder `src/devices/sim_psu/`. The test
+`the_drivers_are_listed_in_id_order_and_named_by_id` in `src/guards.rs`
+checks it; only the three older folders `fnb58`, `fnirsi` and `rigol` keep
+their names (`OLD_FOLDERS` there).
+
+A new driver keeps its frames and commands in its own folder, in
+`driver.rs`. `src/protocol/` holds the four formats that are there
+(`scpi.rs`, `modbus.rs`, `fnirsi.rs`, `fnb58.rs`) and, later, a format that
+more than one device speaks. A new file there needs a line in
+`src/protocol/mod.rs`, a central file, and a driver's merge request changes
+no central file but its two lines in `src/devices/mod.rs`.
+
+## Names
+
+- **Ids.** A device's id is its maker and its model in lower case, in kebab
+  case: `fnirsi-ips3608`, `rigol-dho924s`, `hanmatek-hm310t` (the simulated
+  supply is `sim-psu`). A profile's id is also its file name without
+  `.toml` (`profiles/hanmatek-hm310t.toml`; the key `id` in
+  [the profile format](../profiles.md#the-format-version-1)). An id never
+  changes once used: the settings keep a device's values under it, in its
+  table `[devices.<id>]`, and `active_devices`, `tab` and `BCP_DEVICES` name
+  devices by it. The doc comment of `DeviceEntry::id` in
+  `src/devices/mod.rs` says so; `ids_are_unique_kebab_case_and_sorted` in
+  `src/guards.rs` checks the form.
+- **No device prefix inside a device's folders.** The folder already names
+  the device, in `src/devices/` and in a page folder of `src/ui/console/`:
+  `sim_psu::INFO`, `fnirsi::connect`. 0.9.0 dropped the `rigol_` prefixes
+  of the scope's functions when they moved from the shell into the scope's
+  instrument: `set_rigol_value` became `set_value` in
+  `src/ui/console/scope/instrument/view.rs`. The driver's type is the one
+  name that names the instrument (`FnirsiIps3608`, `Fnb58`, `Dho900`).
+  Older types still carry a prefix (`RigolSnapshot` and `RigolCommand` in
+  `src/devices/rigol/`, `FnirsiSnapshot` in `src/devices/fnirsi/model.rs`);
+  a new folder does not copy that.
+- **Units in names.** A number with a unit ends in the unit: `timeout_ms`
+  (`RigolConfig` in `src/devices/rigol/model.rs`, and a supply's connection
+  value in `src/devices/fnirsi/supply.rs`), `trend_window_s`
+  (`src/ui/console/meter/instrument.rs`), `waveform_rate_hz`
+  (`src/ui/console/scope/instrument/view.rs`), `LOAD_OHMS`
+  (`src/devices/sim_psu/model.rs`). A `Duration` carries its unit and needs
+  none: `POLL_INTERVAL` in `src/kinds/supply/worker.rs`.
+- **Tests as sentences.** A test's name says what holds, as a sentence in
+  snake case: `sim_psu_runs_end_to_end_through_the_worker`
+  (`src/devices/sim_psu/mod.rs`), `a_recall_sets_voltage_and_current_only`
+  (`src/devices/sim_psu/driver.rs`).
+- **Where a test's bytes come from.** A test built from an instrument's
+  bytes says where they come from at the end of its name.
+  `_captured_from_<model>`: bytes read from the instrument, as in
+  `accepts_info_report_captured_from_fnb58` (`src/protocol/fnb58.rs`) and
+  `decodes_dump_captured_from_ips3608` (`src/devices/fnirsi/model.rs`).
+  `_as_<source>_documents`: bytes written from a protocol document, where
+  `<source>` names it, for example `the_manual`; no test in the tree has
+  this form yet. Which of the two a status needs is a rule of
+  [CONTRIBUTING.md](../../CONTRIBUTING.md#devices).
+
+## Errors and log lines
+
+- A supply driver's error is `SupplyError(pub String)`
+  (`src/kinds/supply/mod.rs`), and its text is what the user reads: a failed
+  write's text becomes the device's line on the Logs page, a failed
+  connect's or poll's text its connection state, which is logged as an
+  error (`src/kinds/supply/worker.rs`). Write it for the person at the bench:
+  what failed, with the value or the part. Examples in
+  `src/devices/sim_psu/driver.rs`: `"The Sim PSU has no buzzer"` and
+  `"invalid {what} value {value}: expected a finite, non-negative number"`.
+- A driver with an error type of its own turns it into that text with
+  `From`: `DeviceError` in `src/devices/fnirsi/driver.rs` (its texts through
+  `thiserror`) and `impl From<DeviceError> for SupplyError` in
+  `src/devices/fnirsi/supply.rs`, so that `?` works in the contract code.
+- A line of the Logs page goes through
+  `Shell::record(source, level, message)` (`src/app/instrument.rs`), with
+  the device's id as the source: `let source = self.entry.id;` in `drain` of
+  `src/ui/console/supply/instrument.rs`. The shell's own lines have the
+  source `"app"` (`src/app/mod.rs`). A worker records no line of the Logs
+  page itself: it sends an event, and its instrument records it in `drain`.
+- `LogLevel::Error` is for a failed connection, `LogLevel::Warn` for what
+  the user has to act on (`"Choose a serial port for the {} first."`),
+  `LogLevel::Info` for the rest; all three in
+  `src/ui/console/supply/instrument.rs`.
+- The terminal's log is `tracing`, filtered by `RUST_LOG`. A driver traces
+  each frame it sends at `debug`:
+  `tracing::debug!(frame = %format_bytes(frame), "FNIRSI TX")` in
+  `src/devices/fnirsi/driver.rs`; the Modbus client traces each request
+  with its reply in `src/protocol/modbus.rs`.
+
+## Comments and doc comments
+
+- A file starts with a `//!` that says what it holds, as every file of
+  `src/devices/sim_psu/` does. A few older files have none yet, among them
+  the `mod.rs` of the three older device folders and `src/core/types.rs`.
+- A `///` on an item says what it is or what it promises:
+  `/// A failed read or write: the driver's error text.` on `SupplyError`
+  in `src/kinds/supply/mod.rs`.
+- A comment says why, in words:
+  `// No port and no number: Connect needs nothing.` in
+  `src/devices/sim_psu/driver.rs`.
+- A comment cites no planning document: no number of a milestone, a task, a
+  ruling or a deviation, and no file the repository does not have. The test
+  `no_tracked_text_cites_an_internal_plan` in `src/guards.rs` fails on such
+  a number in the code, `build.rs`, the profiles, the docs and
+  `CHANGELOG.md`.
+- Code without a production caller gets
+  `#[cfg_attr(not(test), expect(dead_code, reason = "..."))]` with its
+  reason in words, as `Status::label`, `Kind::label` and
+  `DeviceEntry::transport` in `src/devices/mod.rs`. Once the code gets a
+  caller, the expectation is unfulfilled and clippy (`-D warnings`) fails,
+  so the attribute cannot outlive its reason. Older code has a bare
+  `#[allow(dead_code)]` (`src/devices/rigol/model.rs`,
+  `src/ui/console/theme.rs`); do not copy it.
+- `#[rustfmt::skip]` only where a list keeps one entry per line, with a
+  comment that says so: `DRIVERS` in `src/devices/mod.rs`, where a new
+  driver adds one line and the guards read the lines, and the tables of
+  cases in the tests of `src/kinds/supply/profile/mod.rs`.
+
+## Text
+
+For code, comments, docs, log lines, error texts and commit messages:
+
+- English.
+- ASCII punctuation: `-` and `->`, straight quotes `"` and `'`. Units and
+  ranges in letters: `format!("{LOAD_OHMS:.0} ohm")` in
+  `src/devices/sim_psu/driver.rs`, "M1 to M6" in
+  `profiles/hanmatek-hm310t.toml`.
+- The degree sign only where the app shows it: the meter's temperature,
+  `"\u{00B0}C"` in `src/ui/console/meter/readouts.rs`.
+- A few older comments still have other marks
+  (`src/devices/rigol/runtime.rs`); do not copy them.
+- No number of a planning document (see
+  [Comments and doc comments](#comments-and-doc-comments)).
+
+## Commits and merge requests
+
+- A commit message is one plain English sentence in the imperative: no
+  prefix such as `feat:`, no full stop, no body, no trailer (no co-author
+  line). An example from `git log --oneline`: "Add the simulated supply
+  sim-psu".
+- A merge request for a new or changed device takes the template
+  `.gitlab/merge_request_templates/Device.md`, every other merge request
+  `.gitlab/merge_request_templates/Default.md`. What the `Device` template
+  asks for, and when a device counts as `verified`:
+  [CONTRIBUTING.md](../../CONTRIBUTING.md#devices).
+- The four checks pass before it:
+  [AGENTS.md](../../AGENTS.md#definition-of-done).

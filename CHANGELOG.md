@@ -3,6 +3,12 @@
 
 ### Guides for adding your own instrument
 
+- A code style guide, `docs/contributing/code-style.md`, holds what
+  `cargo fmt` and clippy do not check, each rule with its example in the
+  code: the files of a device's folder and what goes in each, names (ids,
+  no device prefix inside a device's folders, units, tests as sentences that
+  say where their bytes come from), error texts and log lines, comments, the
+  text rules, and the form of a commit and a merge request.
 - New tests check the docs and the device list: every link of the guides,
   the manual, the device pages and the templates leads to a file of the
   repository, and an anchor to a heading as GitLab names it; every path they
