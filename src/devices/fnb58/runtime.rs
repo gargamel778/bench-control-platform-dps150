@@ -411,6 +411,7 @@ mod tests {
     };
     use crate::core::types::ConnectionState;
     use crate::devices::fnb58::driver::WRITE_GAP;
+    use crate::devices::fnb58::model::{Fnb58Reading, Totals};
     use crate::devices::fnb58::recorder::{CSV_HEADER, Recorder};
     use crate::protocol::fnb58::{CMD_KEEPALIVE, CMD_START, Sample, data_report};
     use crate::transport::hid::ReportPort;
@@ -614,20 +615,20 @@ mod tests {
     /// timeout, or an error once `fail_reads_after` writes have been seen.
     /// Silence makes the keepalive go out at the end of a read window, so
     /// the worker turns at once to the commands `on_keepalive` queues then.
-    /// With `paced`, the read after each data report is silent for its
-    /// timeout, so that each read window of the worker gets one report.
+    /// With `paced`, a data report comes at the end of the read's timeout,
+    /// which ends the read window: each batch of the worker gets one report.
+    /// `on_last_data` fires when the last data report goes out.
     struct ScriptedPort {
         data: usize,
         fail_reads_after: usize,
         refuse_writes: bool,
         on_keepalive: Hook,
         on_read_error: Hook,
+        on_last_data: Hook,
         writes: usize,
         log: WriteLog,
         reports: ReportLog,
         paced: bool,
-        /// A data report went out and, with `paced`, the next read is silent.
-        silence_due: bool,
     }
 
     impl ReportPort for ScriptedPort {
@@ -645,9 +646,14 @@ mod tests {
         }
 
         fn read_report(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
-            if self.writes > 0 && self.data > 0 && !self.silence_due {
+            if self.writes > 0 && self.data > 0 {
+                if self.paced {
+                    thread::sleep(timeout);
+                }
                 self.data -= 1;
-                self.silence_due = self.paced;
+                if self.data == 0 {
+                    fire(&mut self.on_last_data);
+                }
                 let report = data_report(&[(500_000, 10_000, 600, 0, 250); 4]);
                 buf[..report.len()].copy_from_slice(&report);
                 return Ok(report.len());
@@ -656,7 +662,6 @@ mod tests {
                 fire(&mut self.on_read_error);
                 return Err(io::Error::other("meter gone"));
             }
-            self.silence_due = false;
             thread::sleep(timeout);
             Ok(0)
         }
@@ -670,11 +675,11 @@ mod tests {
             refuse_writes: false,
             on_keepalive: None,
             on_read_error: None,
+            on_last_data: None,
             writes: 0,
             log: Arc::clone(log),
             reports: ReportLog::default(),
             paced: false,
-            silence_due: false,
         }
     }
 
@@ -883,20 +888,32 @@ mod tests {
     const METER_EVENTS: &[&str] = &[
         "Connecting",
         "Connected",
-        "Reading t=0.04 V=5.00000 A=0.10000 W=0.500000 Wh=5.555556e-6 Ah=1.111111e-6",
-        "Reading t=0.08 V=5.00000 A=0.10000 W=0.500000 Wh=1.111111e-5 Ah=2.222222e-6",
-        "Reading t=0.12 V=5.00000 A=0.10000 W=0.500000 Wh=1.666667e-5 Ah=3.333333e-6",
+        "Reading t=0.04 V=5.00000 A=0.10000 W=0.500000 dp=0.600 dn=0.000 temp=25.0 Wh=5.555556e-6 Ah=1.111111e-6 elapsed=0.04 peakA=0.10000 peakW=0.500000",
         "Energy and capacity totals reset",
         "Recording to <folder>/meter.csv",
         "Recording <folder>/meter.csv 0",
+        "Recording <folder>/meter.csv 4",
+        "Reading t=0.08 V=5.00000 A=0.10000 W=0.500000 dp=0.600 dn=0.000 temp=25.0 Wh=5.555556e-6 Ah=1.111111e-6 elapsed=0.04 peakA=0.10000 peakW=0.500000",
+        "Recording <folder>/meter.csv 8",
+        "Reading t=0.12 V=5.00000 A=0.10000 W=0.500000 dp=0.600 dn=0.000 temp=25.0 Wh=1.111111e-5 Ah=2.222222e-6 elapsed=0.08 peakA=0.10000 peakW=0.500000",
         "Recording ended",
-        "Recorded 0 samples to <folder>/meter.csv",
+        "Recorded 8 samples to <folder>/meter.csv",
         "Disconnected",
     ];
 
-    /// The lines of the file the same test records to: the recording starts and stops
-    /// between two reads, so it holds the header only.
-    const METER_CSV: &[&str] = &["t_s,voltage_V,current_A,power_W,dp_V,dn_V,temp_C"];
+    /// The lines of the file the same test records to: the header and the samples of the two
+    /// batches after the start, the time counted from the start of the recording.
+    const METER_CSV: &[&str] = &[
+        "t_s,voltage_V,current_A,power_W,dp_V,dn_V,temp_C",
+        "0.00,5.00000,0.10000,0.500000,0.600,0.000,25.0",
+        "0.01,5.00000,0.10000,0.500000,0.600,0.000,25.0",
+        "0.02,5.00000,0.10000,0.500000,0.600,0.000,25.0",
+        "0.03,5.00000,0.10000,0.500000,0.600,0.000,25.0",
+        "0.04,5.00000,0.10000,0.500000,0.600,0.000,25.0",
+        "0.05,5.00000,0.10000,0.500000,0.600,0.000,25.0",
+        "0.06,5.00000,0.10000,0.500000,0.600,0.000,25.0",
+        "0.07,5.00000,0.10000,0.500000,0.600,0.000,25.0",
+    ];
 
     /// A folder `<system temp>/bcp-test-<process id>-<name>`, created empty, removed with its
     /// content on drop, also when the test fails.
@@ -917,19 +934,32 @@ mod tests {
         }
     }
 
-    /// The event as one line of text, `folder` written as `<folder>`.
+    /// The event as one line of text, `folder` written as `<folder>`. A reading names every
+    /// field of `Fnb58Reading` and its `Totals`.
     fn line(event: &Fnb58Event, folder: &Path) -> String {
         let text = match event {
             Fnb58Event::ConnectionStateChanged(state) => format!("{state:?}"),
             Fnb58Event::DevicesUpdated(devices) => format!("Devices {}", devices.len()),
-            Fnb58Event::Reading(reading) => format!(
-                "Reading t={:.2} V={:.5} A={:.5} W={:.6} Wh={:.6e} Ah={:.6e}",
-                reading.t,
-                reading.voltage,
-                reading.current,
-                reading.power,
-                reading.totals.energy_wh,
-                reading.totals.capacity_ah
+            Fnb58Event::Reading(Fnb58Reading {
+                t,
+                voltage,
+                current,
+                power,
+                dp,
+                dn,
+                temperature,
+                totals:
+                    Totals {
+                        energy_wh,
+                        capacity_ah,
+                        elapsed_s,
+                        peak_current,
+                        peak_power,
+                    },
+            }) => format!(
+                "Reading t={t:.2} V={voltage:.5} A={current:.5} W={power:.6} dp={dp:.3} \
+                 dn={dn:.3} temp={temperature:.1} Wh={energy_wh:.6e} Ah={capacity_ah:.6e} \
+                 elapsed={elapsed_s:.2} peakA={peak_current:.5} peakW={peak_power:.6}"
             ),
             Fnb58Event::Recording(Some(status)) => {
                 format!("Recording {} {}", status.path.display(), status.rows)
@@ -951,25 +981,21 @@ mod tests {
         let log = WriteLog::default();
         let reports = ReportLog::default();
         let (commands, queue) = unbounded();
-        // Three batches of one data report each, then silence until the keepalive, which
-        // queues the rest: the worker reads nothing between them.
+        // Three batches of one data report each: the Connect's, then two that are recorded;
+        // the last report queues the stop, so the worker handles it right after its batch.
+        // Then silence until the keepalive, a second after the start, which ends the session.
         let port = ScriptedPort {
             data: 3,
             paced: true,
-            on_keepalive: Some((
-                commands.clone(),
-                vec![
-                    ResetTotals,
-                    StartRecording { path: path.clone() },
-                    StopRecording,
-                    Disconnect,
-                    Shutdown,
-                ],
-            )),
+            on_last_data: Some((commands.clone(), vec![StopRecording])),
+            on_keepalive: Some((commands.clone(), vec![Disconnect, Shutdown])),
             reports: Arc::clone(&reports),
             ..meter(&log)
         };
-        commands.send(Connect).unwrap();
+        // The reset and the start are handled after the Connect, before the next read.
+        for command in [Connect, ResetTotals, StartRecording { path: path.clone() }] {
+            commands.send(command).unwrap();
+        }
         let (events, join) = spawn_worker(vec![port], queue);
         let events = events_to_end(&events);
         join.join().unwrap();
