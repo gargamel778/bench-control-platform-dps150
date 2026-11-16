@@ -3,8 +3,9 @@
 //! folder names, the doc pages with their heads and their outline, the README rows, the profile
 //! reference, the names the shell may not mention, the imports between the layers and of each
 //! device page, egui below the interface, the contract checks of every supply, the lines that
-//! cite an internal plan and the links and paths the docs name. Each scan asserts that what it
-//! looks for is not empty, so that a broken source of names or paths cannot let it pass.
+//! cite an internal plan, the links and paths the docs name and the pieces the reuse catalog
+//! names. Each scan asserts that what it looks for is not empty, so that a broken source of names
+//! or paths cannot let it pass.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -2000,6 +2001,255 @@ fn the_drivers_are_listed_in_id_order_and_named_by_id() {
     assert!(
         wrong.is_empty(),
         "the drivers' lines and folders:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// The reuse catalog: from a need to the piece of the tree that serves it.
+const CATALOG: &str = "docs/contributing/reuse-catalog.md";
+
+/// The byte offsets of `name` in `text` as a whole word: no letter, digit or `_` right before or
+/// after it.
+fn word_offsets<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let joined = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    text.match_indices(name)
+        .map(|(at, _)| at)
+        .filter(move |&at| {
+            !joined(text[..at].chars().next_back())
+                && !joined(text[at + name.len()..].chars().next())
+        })
+}
+
+/// Whether the Rust `text` defines `name`: after `fn`, `struct`, `enum`, `trait`, `type`,
+/// `const`, `static` or `mod` and a blank, or as a field after `pub` or `pub(crate)` and a blank,
+/// with a `:` right after it (`pub usb_ids:`).
+fn defines(text: &str, name: &str) -> bool {
+    const KEYWORDS: [&str; 8] = [
+        "fn", "struct", "enum", "trait", "type", "const", "static", "mod",
+    ];
+    word_offsets(text, name).any(|at| {
+        let before = &text[..at];
+        let blank = before.ends_with([' ', '\t']);
+        let before = before.trim_end_matches([' ', '\t']);
+        let joined = |c: char| c.is_alphanumeric() || c == '_';
+        let last = before
+            .rsplit(|c: char| !joined(c))
+            .next()
+            .unwrap_or_default();
+        let after = &text[at + name.len()..];
+        let public = last == "pub" || before.ends_with("pub(crate)");
+        let field = public && after.starts_with(':') && !after.starts_with("::");
+        blank && (KEYWORDS.contains(&last) || field)
+    })
+}
+
+/// Whether `part` is the name of a Rust item: letters, digits and `_`, not starting with a digit.
+fn is_item_name(part: &str) -> bool {
+    let joined = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    part.chars().all(joined) && part.starts_with(|c: char| !c.is_ascii_digit())
+}
+
+/// What is wrong with the tables of the reuse catalog `page`, of the text `text`, one line each
+/// with its line, and how many rows were checked. A table has the columns `Item` and `File` and
+/// may have `Example`; only a table whose first column is `Missing` names what the tree lacks
+/// and is not checked. Each row names its items in backticks in `Item` (`Type::method`: each
+/// part) and one file in backticks in `File`, which defines each of them (`defines`); `Example`
+/// names one file in backticks that names one of the items. `source` gives the text of a file of
+/// the checkout, `None` if it is not there.
+fn catalog_problems(
+    page: &str,
+    text: &str,
+    source: impl Fn(&str) -> Option<String>,
+) -> (usize, Vec<String>) {
+    let lines = prose_lines(text);
+    let row = |line: &str| line.trim_start().starts_with('|');
+    let separator = |line: &str| {
+        let dashes = |cell: &&str| !cell.is_empty() && cell.chars().all(|c| matches!(c, '-' | ':'));
+        row(line) && cells(line).iter().all(dashes)
+    };
+    let (mut rows, mut wrong) = (0, Vec::new());
+    let mut index = 0;
+    while index < lines.len() {
+        let (number, line) = lines[index];
+        index += 1;
+        let Some(&(under, next)) = lines.get(index) else {
+            break;
+        };
+        if !row(line) || under != number + 1 || !separator(next) {
+            continue;
+        }
+        let header = cells(line);
+        let mut body = Vec::new();
+        index += 1;
+        while let Some(&(at, line)) = lines.get(index)
+            && row(line)
+            && at == number + 2 + body.len()
+        {
+            body.push((at, line));
+            index += 1;
+        }
+        if header.first() == Some(&"Missing") {
+            continue;
+        }
+        let column = |name: &str| header.iter().position(|cell| *cell == name);
+        let (Some(item), Some(file)) = (column("Item"), column("File")) else {
+            wrong.push(format!(
+                "{page}:{number}: a table without the columns Item and File"
+            ));
+            continue;
+        };
+        for (at, line) in body {
+            rows += 1;
+            let cells = cells(line);
+            if cells.len() != header.len() {
+                let (count, columns) = (cells.len(), header.len());
+                wrong.push(format!(
+                    "{page}:{at}: {count} cells, the header has {columns}"
+                ));
+                continue;
+            }
+            let items: Vec<String> = code_spans(cells[item])
+                .into_iter()
+                .map(|(_, code)| code)
+                .collect();
+            if items.is_empty() {
+                wrong.push(format!("{page}:{at}: no item in backticks"));
+                continue;
+            }
+            let one_file = |column: &str, cell: &str| -> Result<(String, String), String> {
+                let paths = backticked_paths(cell);
+                let [(_, path)] = paths.as_slice() else {
+                    let count = paths.len();
+                    return Err(format!(
+                        "{page}:{at}: {count} files in backticks in {column}, not one"
+                    ));
+                };
+                let missing = || format!("{page}:{at}: `{path}` does not exist");
+                Ok((path.clone(), source(path).ok_or_else(missing)?))
+            };
+            let (path, code) = match one_file("File", cells[file]) {
+                Ok(found) => found,
+                Err(problem) => {
+                    wrong.push(problem);
+                    continue;
+                }
+            };
+            let before = wrong.len();
+            let mut names = Vec::new();
+            for item in &items {
+                let parts: Vec<&str> = item.trim_end_matches("()").split("::").collect();
+                for part in &parts {
+                    let of = match parts.len() {
+                        1 => String::new(),
+                        _ => format!(" of `{item}`"),
+                    };
+                    if !is_item_name(part) {
+                        wrong.push(format!("{page}:{at}: `{item}` is no name of an item"));
+                    } else if !defines(&code, part) {
+                        wrong.push(format!("{page}:{at}: `{path}` defines no `{part}`{of}"));
+                    }
+                }
+                names.extend(parts.last().copied());
+            }
+            // An example is checked for items that are where the row says.
+            let Some(example) = column("Example").filter(|_| wrong.len() == before) else {
+                continue;
+            };
+            let items = items.iter().map(|item| format!("`{item}`"));
+            let items = items.collect::<Vec<_>>().join(", ");
+            match one_file("Example", cells[example]) {
+                Err(problem) => wrong.push(problem),
+                Ok((shown, code)) => {
+                    if !names
+                        .iter()
+                        .any(|name| word_offsets(&code, name).next().is_some())
+                    {
+                        wrong.push(format!(
+                            "{page}:{at}: the example `{shown}` names none of {items}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    (rows, wrong)
+}
+
+#[test]
+fn the_catalog_check_finds_what_a_row_names_wrongly() {
+    let source = |path: &str| {
+        let text = match path {
+            "src/port.rs" => {
+                "pub fn open_port() {}\npub struct Port {\n    pub usb_ids: u8,\n}\n\
+                 impl Port {\n    pub(crate) fn send(&self) {}\n}\n"
+            }
+            "src/user.rs" => "fn user() {\n    open_port();\n    let usb_ids = 1;\n}\n",
+            _ => return None,
+        };
+        Some(text.to_string())
+    };
+    let page = |rows: &[&str]| {
+        format!(
+            "# Catalog\n\n| Need | Item | File | Example |\n|---|---|---|---|\n{}\n\n\
+             | Missing | What there is |\n|---|---|\n| USBTMC | `Nothing` |\n",
+            rows.join("\n")
+        )
+    };
+    let good = page(&[
+        "| a port | `open_port`, `Port::send()` | `src/port.rs` | `user` in `src/user.rs` |",
+        "| its ids | `usb_ids` | `src/port.rs` | `src/port.rs` |",
+    ]);
+    assert_eq!(catalog_problems("c.md", &good, source), (2, Vec::new()));
+
+    let bad = page(&[
+        "| a missing item | `close_port` | `src/port.rs` | `src/user.rs` |",
+        "| a missing file | `open_port` | `src/gone.rs` | `src/user.rs` |",
+        "| used there, defined elsewhere | `open_port` | `src/user.rs` | `src/user.rs` |",
+        "| a local, no field | `usb_ids` | `src/user.rs` | `src/user.rs` |",
+        "| no backticks | open_port | `src/port.rs` | `src/user.rs` |",
+        "| a method of none | `Port::recv` | `src/port.rs` | `src/port.rs` |",
+        "| an example without it | `Port` | `src/port.rs` | `src/user.rs` |",
+        "| two files | `open_port` | `src/port.rs`, `src/user.rs` | `src/user.rs` |",
+        "| a cell short | `open_port` | `src/port.rs` |",
+    ]);
+    let expected = [
+        "c.md:5: `src/port.rs` defines no `close_port`",
+        "c.md:6: `src/gone.rs` does not exist",
+        "c.md:7: `src/user.rs` defines no `open_port`",
+        "c.md:8: `src/user.rs` defines no `usb_ids`",
+        "c.md:9: no item in backticks",
+        "c.md:10: `src/port.rs` defines no `recv` of `Port::recv`",
+        "c.md:11: the example `src/user.rs` names none of `Port`",
+        "c.md:12: 2 files in backticks in File, not one",
+        "c.md:13: 3 cells, the header has 4",
+    ];
+    let expected: Vec<String> = expected.map(String::from).to_vec();
+    assert_eq!(catalog_problems("c.md", &bad, source), (9, expected));
+
+    let other =
+        "| Need | Piece | Where |\n|---|---|---|\n| a port | `open_port` | `src/port.rs` |\n";
+    let expected = vec!["c.md:1: a table without the columns Item and File".to_string()];
+    assert_eq!(catalog_problems("c.md", other, source), (0, expected));
+}
+
+#[test]
+fn the_reuse_catalog_names_what_exists() {
+    // An agent that the catalog does not lead to a piece writes a second one: each piece a row
+    // names must be defined in the file the row gives, and its example must still use it.
+    let ignored = ignored_paths();
+    let source = |path: &str| {
+        let relative = normalized(Path::new(path))?;
+        if not_there(&relative, &ignored).is_some() {
+            return None;
+        }
+        std::fs::read_to_string(root().join(relative)).ok()
+    };
+    let (rows, wrong) = catalog_problems(CATALOG, &read(CATALOG), source);
+    assert!(rows > 0, "{CATALOG} has no row of a table to check");
+    assert!(
+        wrong.is_empty(),
+        "{} problems in the rows of the reuse catalog; fix the row:\n{}",
+        wrong.len(),
         wrong.join("\n")
     );
 }

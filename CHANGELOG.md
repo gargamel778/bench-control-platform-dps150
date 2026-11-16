@@ -3,6 +3,15 @@
 
 ### Guides for adding your own instrument
 
+- A reuse catalog, `docs/contributing/reuse-catalog.md`, leads from a need
+  to the piece of the tree that serves it, the file that defines it and one
+  place where it is used: the transports and which port a new serial driver
+  builds on, the protocol clients, the fakes, the supply kind, the workers
+  and the shell, the pieces of a page, and what the tree lacks (SCPI over
+  serial, USBTMC, VISA, Bluetooth LE, a line-based text client over
+  serial). A new test checks that each file defines the items its row names
+  and that each example still names one of them. `AGENTS.md` links the
+  catalog in place of its own list.
 - A testing guide, `docs/contributing/testing.md`, says how the app is
   tested without an instrument: the four checks and how to run one test,
   the tests a new device runs through without a line of its own, the fakes

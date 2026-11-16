@@ -93,24 +93,8 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
   `settings.toml`, saves it when a setting changes, and starts the workers of the active devices.
 
 ## Reuse before you write
-- Transports: `Transport` (`src/transport/serial.rs`) with `FakeTransport` and the register map
-  `FakeModbusDevice` (`src/protocol/modbus.rs`, test builds); `open_port` for a raw serial port;
-  `ReportPort` (`src/transport/hid.rs`); `TcpConnection` (`src/transport/tcp.rs`). The IPS3608 tests
-  share `FakePort` (`devices::fnirsi::fake`), the FNB58 driver tests have their own; the scope
-  worker's tests talk to `FakeScope` (`devices::rigol::fake`), a scope on a local TCP port.
-- Protocol clients: `ScpiClient` (`src/protocol/scpi.rs`), `ModbusClient` (`src/protocol/modbus.rs`).
-- Workers: `WorkerHandle` (`src/core/worker.rs`; `probe()` in tests), `Wake` (`src/core/types.rs`).
-- Controls (`src/ui/console/controls.rs`): `button`, `switch`, `toggle`, `stepper`, `value_field`,
-  `dropdown`, `segmented`, `tabs`, `menu` and more. Widgets (`src/ui/console/widgets.rs`): `chip`,
-  `dot`, `region`, `kv_row`, `connection_box` and more.
-- In `src/ui/console/`: `format.rs` (number formats, `parse_value` for typed values), `axis.rs`
-  (trend axes), `plotting.rs` (trend plots), `arming.rs` (click hold, two-click arming).
-- The supply page: `supply::show(inst, shell, ctx)` serves every supply from `SupplyInfo` and
-  `SupplyData`. `supply::instrument::SupplyInstrument` holds the state, draws the page and sends a
-  command per `SupplyAction` (`Instrument::show`, `act`); its `SupplyDriver` runs on `SupplyHandle`.
-- `src/ui/console/testing.rs`: `Bench` runs the whole app on a page without a window; a test clicks
-  a control by its name and reads what went to a worker. `Bench::with_extra(&TEST_PSU, ..)` adds a
-  made-up supply without a port; `Bench::with_devices(ids, ..)` activates exactly `ids`.
+Before you write a transport, a protocol client, a fake, a worker or a piece of a page, find the
+one the tree has in [the reuse catalog](docs/contributing/reuse-catalog.md).
 
 ## You want to add a supply
 
