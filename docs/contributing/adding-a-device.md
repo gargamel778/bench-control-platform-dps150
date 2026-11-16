@@ -159,7 +159,8 @@ command without a reply, both in D3.
    [AGENTS.md](../../AGENTS.md#what-an-agent-cannot-do).
 
 The skeleton, with `<...>` to replace and each section's line to replace
-by its content:
+by its content. A device page names no person: its sources are projects
+and documents.
 
 ```markdown
 # <Maker> <Model>
@@ -176,8 +177,9 @@ manual describes its page.>
 
 ## Status
 
-`experimental`: <who wrote it from what, and that nobody has confirmed it
-on the instrument; a supply starts in readings only until unlocked>.
+`experimental`: <the sources it was written from, and that nobody has
+confirmed it on the instrument; a supply starts in readings only until
+unlocked>.
 
 ## What was tested
 
