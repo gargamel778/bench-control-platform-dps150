@@ -1,6 +1,20 @@
 # Changelog
 ## 2026-11-16
 
+### Guard rails for the shell and the device pages
+
+- New tests keep the instruments where they belong: the shell (`src/app/`,
+  the console's own files and `src/core/` but the settings) names no device,
+  in any case; each device page takes only its own device's modules (the
+  scope's and the meter's their model, their instrument also its worker and
+  demo data; the supply page none); `src/app/` takes no device, transport or
+  protocol; and no file of `src/devices/`, `src/kinds/` or `src/core/` names
+  egui. Every device of the list, started alone in demo mode, gets its
+  instrument and a tab with its name, a green dot and its values; a start
+  outside demo mode starts exactly the workers of the active devices, and the
+  scope's opens no connection before Connect. An instrument's `apply_state`
+  returns nothing any more. What the app shows and sends stays the same.
+
 ### The scope's settings in a table of its own
 
 - The oscilloscope keeps its settings in the table `[devices.rigol-dho924s]`

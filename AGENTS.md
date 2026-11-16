@@ -134,8 +134,8 @@ data), a `Kind` in `src/devices/mod.rs`, one arm in `instrument_for` (`src/app/m
 `DemoState`s (`src/app/capture.rs`) and its probe in `testing.rs`. [Rules](CONTRIBUTING.md#devices).
 
 ## Definition of done
-- The four checks pass, among them the guard rails of `src/guards.rs`: ids, the doc heads, the
-  README rows, the profile reference, the name and import scans and the supply contract checks.
+- The four checks pass, among them the guard rails: ids, doc heads, README rows, profile reference,
+  supply contracts, the shell naming no device, pages importing only their own, no egui in workers.
 - A capture of every page the change touches, in the demo states it changes, looked at.
 - `README.md`, `docs/manual/`, `docs/devices/`, `docs/profiles.md` and `CHANGELOG.md` are true for
   the change (a new device gets no README row; its `CHANGELOG.md` line is the maintainer's).

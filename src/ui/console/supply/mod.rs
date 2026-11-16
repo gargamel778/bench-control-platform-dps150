@@ -396,7 +396,7 @@ mod tests {
     use crate::core::logging::LogLevel;
     use crate::core::types::{AppTab, ConnectionState};
     use crate::devices::{fnb58, rigol};
-    use crate::guards::{production_part, rust_files};
+    use crate::guards::{device_names, lines_naming, production_part_of, production_parts_under};
     use crate::kinds::supply::{ParamKind, SupplyField, SupplyInfo};
     use crate::ui::console::controls;
     use crate::ui::console::supply::instrument::Control;
@@ -408,43 +408,18 @@ mod tests {
 
     #[test]
     fn the_supply_page_and_the_supply_code_name_no_device() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut files = Vec::new();
-        rust_files(&root.join("src/ui/console/supply"), &mut files);
-        rust_files(&root.join("src/kinds"), &mut files);
-        files.push(root.join("src/app/instrument.rs"));
-        files.sort();
+        let mut files = production_parts_under("src/ui/console/supply");
+        files.extend(production_parts_under("src/kinds"));
+        files.push(production_part_of("src/app/instrument.rs"));
         // The supply's instrument lives in the page's folder, so the scan reads it.
-        let instrument = root.join("src/ui/console/supply/instrument.rs");
-        assert!(files.contains(&instrument), "{instrument:?} is not scanned");
+        let instrument = std::path::Path::new("src/ui/console/supply/instrument.rs");
+        let scanned = files.iter().any(|(file, _)| file == instrument);
+        assert!(scanned, "{instrument:?} is not scanned");
 
         // Every id, name and maker of the list, and every folder of a device.
-        let entries = crate::devices::devices().iter();
-        let mut names: Vec<String> = entries
-            .flat_map(|entry| [entry.id, entry.name, entry.maker])
-            .map(str::to_lowercase)
-            .collect();
-        for entry in std::fs::read_dir(root.join("src/devices")).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                let folder = path.file_name().unwrap().to_string_lossy();
-                names.push(folder.to_lowercase());
-            }
-        }
-        names.sort();
-        names.dedup();
-
-        let mut found = Vec::new();
-        for file in &files {
-            let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{file:?}: {e}"));
-            let shown = file.strip_prefix(root).unwrap_or(file).display();
-            for (index, line) in production_part(&text).lines().enumerate() {
-                let lower = line.to_lowercase();
-                for name in names.iter().filter(|name| lower.contains(name.as_str())) {
-                    found.push(format!("{shown}:{}: {name}: {}", index + 1, line.trim()));
-                }
-            }
-        }
+        let names = device_names();
+        assert!(!names.is_empty(), "the list names no device");
+        let found = lines_naming(&files, &names);
         assert!(found.is_empty(), "names of devices:\n{}", found.join("\n"));
     }
 

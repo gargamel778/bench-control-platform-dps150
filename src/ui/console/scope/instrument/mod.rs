@@ -675,7 +675,7 @@ impl Instrument for ScopeInstrument {
         shell.record(self.entry.id, LogLevel::Info, "Waveform CH1, CH2 updated");
     }
 
-    fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) -> bool {
+    fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) {
         let source = self.entry.id;
         match state {
             DemoState::ScopeOff => {
@@ -718,9 +718,8 @@ impl Instrument for ScopeInstrument {
                 self.reset_waveform_cursors();
                 self.waveform_cursor_target = Some(WaveformCursorTarget::TimeB);
             }
-            _ => return false,
+            _ => {}
         }
-        true
     }
 
     /// The scope page, drawn from this instrument after the focus rule.

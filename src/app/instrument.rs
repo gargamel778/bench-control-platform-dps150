@@ -116,8 +116,8 @@ pub(crate) trait Instrument: Any {
     fn store_settings(&self, settings: &mut AppSettings);
     /// Puts in the demo data of `variant`; sends nothing.
     fn apply_demo(&mut self, shell: &mut Shell<'_>, variant: DemoVariant);
-    /// Puts in the demo state `state`; `false` if it is not a state of its kind.
-    fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) -> bool;
+    /// Puts in the demo state `state`; a state of another kind leaves it as it is.
+    fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState);
     /// Draws its page.
     fn show(&mut self, shell: &mut Shell<'_>, ctx: &Context);
     /// The keys of its page, in every frame its page is shown and the keys are not paused, before

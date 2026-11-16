@@ -476,7 +476,7 @@ impl Instrument for SupplyInstrument {
         }
     }
 
-    fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) -> bool {
+    fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) {
         match state {
             // Everything at its limit; a trip stays.
             DemoState::SupplyWide => {
@@ -511,9 +511,8 @@ impl Instrument for SupplyInstrument {
             }
             // Readings only, whatever its status.
             DemoState::SupplyLocked => self.control = Control::Locked,
-            _ => return false,
+            _ => {}
         }
-        true
     }
 
     /// The supply page, drawn from this instrument and its contract.

@@ -221,7 +221,7 @@ impl Instrument for MeterInstrument {
         shell.record(source, LogLevel::Info, message);
     }
 
-    fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) -> bool {
+    fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) {
         let source = self.entry.id;
         match state {
             DemoState::MeterOff => {
@@ -246,9 +246,8 @@ impl Instrument for MeterInstrument {
             DemoState::MeterWide => self.apply_wide(),
             DemoState::MeterCleared => self.history.clear(),
             DemoState::MeterArmed => self.ui.reset_armed = Some(0.0),
-            _ => return false,
+            _ => {}
         }
-        true
     }
 
     /// The meter page, drawn from this instrument.

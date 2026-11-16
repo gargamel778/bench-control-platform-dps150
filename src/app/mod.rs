@@ -1724,58 +1724,113 @@ port = "/dev/cu.usbserial-88"
     }
 
     #[test]
-    fn an_inactive_device_starts_no_worker() {
+    fn exactly_the_active_devices_start_a_worker() {
+        use std::io::ErrorKind;
+        use std::net::TcpListener;
+
         use super::{BenchControlApp, DevOptions};
-        use crate::core::settings::{old_settings_path, settings_path};
+        use crate::core::settings::{
+            AppSettings, old_settings_path, serialize_settings, settings_path,
+        };
         use crate::devices::Status;
         use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, next_event};
         use crate::ui::console::testing::{settings_files, supply_ids};
         const SIM: &str = "sim-psu";
 
-        // The one test that starts the app outside demo mode. First the list it starts, through
-        // the parser of `BCP_DEVICES`: the simulated supply alone, which reaches no instrument.
-        let get = |key: &str| (key == "BCP_DEVICES").then(|| SIM.to_string());
-        let dev = DevOptions::parse(get).unwrap();
-        assert!(dev.demo.is_none());
-        let parsed = dev.devices.as_deref().unwrap_or_default();
-        assert_eq!(ids(parsed), [SIM]);
-        assert_eq!(parsed[0].status, Status::Simulated);
+        // The one test that starts the app outside demo mode. First the list of each start,
+        // through the parser of `BCP_DEVICES`: one device, the simulated supply, which reaches no
+        // instrument, or the scope, which gets no Connect. Never the meter, whose first command
+        // scans USB, and never a real supply.
+        let parsed = |id: &str| {
+            let get = |key: &str| (key == "BCP_DEVICES").then(|| id.to_string());
+            let dev = DevOptions::parse(get).unwrap();
+            assert!(dev.demo.is_none(), "{id}");
+            assert_eq!(ids(dev.devices.as_deref().unwrap_or_default()), [id]);
+            dev
+        };
+        let sim = parsed(SIM);
+        assert_eq!(sim.devices.as_ref().unwrap()[0].status, Status::Simulated);
+        assert!(parsed(SCOPE).devices.unwrap()[0].kind.is_scope());
 
         // Test builds keep both settings files under the temporary directory. A start outside
-        // demo mode copies the old one to the new one; the lock keeps it from the one test that
-        // writes an old one.
+        // demo mode copies the old one to the new one; the lock keeps them from the tests that
+        // write either.
+        let path = settings_path().unwrap();
         let temp = std::env::temp_dir();
-        assert!(settings_path().unwrap().starts_with(&temp));
+        assert!(path.starts_with(&temp));
         assert!(old_settings_path().unwrap().starts_with(&temp));
         let _files = settings_files();
         let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
-        let mut app = BenchControlApp::new(&cc, dev);
-        assert!(!app.is_demo());
-        assert_eq!(ids(&app.active), [SIM]);
+        // The app holds the instrument of `id` alone, and its handle reaches a worker.
+        let only = |app: &BenchControlApp, id: &str| {
+            assert!(!app.is_demo(), "{id}");
+            assert_eq!(ids(&app.active), [id]);
+            let instruments = app.instruments.iter();
+            let started: Vec<&str> = instruments
+                .map(|instrument| instrument.entry().id)
+                .collect();
+            assert_eq!(started, [id]);
+        };
 
-        // The scope and the meter: no instrument, so no handle and no worker (below: the Sim
-        // PSU's is the only instrument).
+        // The simulated supply: no other device has an instrument, so no handle; its worker
+        // answers.
+        let mut app = BenchControlApp::new(&cc, sim);
+        only(&app, SIM);
         assert!(app.instrument::<ScopeInstrument>(SCOPE).is_none());
         assert!(app.instrument::<MeterInstrument>("fnirsi-fnb58").is_none());
-        // Every other supply: no instrument, so no handle.
         for id in supply_ids().into_iter().filter(|id| *id != SIM) {
             assert!(app.supply(id).is_none(), "{id}");
         }
-        let instruments: Vec<&str> = app
-            .instruments
-            .iter()
-            .map(|instrument| instrument.entry().id)
-            .collect();
-        assert_eq!(instruments, [SIM]);
-
-        // The Sim PSU's worker answers.
         let sim = app.supply(SIM).unwrap();
+        assert!(
+            !sim.handle.is_idle(),
+            "the simulated supply's handle is idle"
+        );
         sim.handle.send(SupplyCommand::Refresh);
         let answer = next_event(&sim.handle);
         let expected = SupplyEvent::Notice("Sim PSU is not connected".to_string());
         assert_eq!(answer, expected);
         // Dropping the app sends `Shutdown` and joins the worker.
         drop(app);
+
+        // The scope, its table in the settings on a local port. Its worker starts; the start
+        // sends it only `SetMeasurementSlots` and this test nothing (no frame, no click, no
+        // Connect): without `Connect` the worker has no host and opens no connection.
+        let start_scope = |port: u16| -> BenchControlApp {
+            let table = format!("host = \"127.0.0.1\"\nport = {port}\ntimeout_ms = 500\n");
+            let mut settings = AppSettings::default();
+            let table = table.parse().unwrap();
+            settings.devices.insert(SCOPE.to_string(), table);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, serialize_settings(&settings).unwrap()).unwrap();
+            let mut app = BenchControlApp::new(&cc, parsed(SCOPE));
+            // Read and removed before any assert, so that no other test finds the file.
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_dir(path.parent().unwrap());
+            only(&app, SCOPE);
+            let scope = app.instrument::<ScopeInstrument>(SCOPE).unwrap();
+            assert!(scope.has_worker(), "the scope's handle is idle");
+            let settings = &scope.settings;
+            assert_eq!((settings.host.as_str(), settings.port), ("127.0.0.1", port));
+            app
+        };
+        // Nothing listens on the port, a listener's dropped before the start: the app starts,
+        // holds the scope with its worker and drops it.
+        let gone = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = gone.local_addr().unwrap().port();
+        drop(gone);
+        drop(start_scope(port));
+
+        // A listener of this test on the port: once the drop has joined the worker, which handled
+        // every command sent before its `Shutdown`, no connection has arrived.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        drop(start_scope(listener.local_addr().unwrap().port()));
+        let accepted = listener.accept().map(|(_, from)| from);
+        assert!(
+            matches!(&accepted, Err(error) if error.kind() == ErrorKind::WouldBlock),
+            "the scope's worker connected: {accepted:?}"
+        );
     }
 
     #[test]

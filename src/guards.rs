@@ -1,13 +1,14 @@
 //! Test only: the guard rails of the device list. What a contributor must not get wrong when
 //! adding a device fails here instead of waiting for a review: the ids, the doc pages and their
 //! heads, the README rows, the profile reference, the names the shell may not mention, the
-//! imports between the layers and the contract checks of every supply. Each scan asserts that
-//! what it looks for is not empty, so that a broken source of names or paths cannot let it pass.
+//! imports between the layers and of each device page, egui below the interface and the contract
+//! checks of every supply. Each scan asserts that what it looks for is not empty, so that a broken
+//! source of names or paths cannot let it pass.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use crate::devices::{DeviceEntry, STARTER, Source, SupplyEntry, devices, find};
+use crate::devices::{DeviceEntry, Kind, STARTER, Source, SupplyEntry, devices, find};
 use crate::kinds::supply::profile::tests::ACME_PS6010;
 use crate::kinds::supply::{MAX_SLOTS, ParamKind, SupplyField, SupplyInfo};
 use crate::ui::console::testing::{TEST_BARE, supply_entry, supply_ids};
@@ -301,50 +302,59 @@ fn the_profile_reference_names_every_key_of_the_full_test_profile() {
     );
 }
 
-#[test]
-fn the_shell_names_no_supply_device() {
-    // Not `src/core/settings.rs`: its flat keys of the supplies stay for the builds of before the
-    // device list.
-    const FILES: [&str; 7] = [
-        "src/app/mod.rs",
-        "src/app/demo.rs",
-        "src/app/capture.rs",
-        "src/ui/console/mod.rs",
-        "src/ui/console/tab_bar.rs",
-        "src/ui/console/status_bar.rs",
-        "src/core/types.rs",
-    ];
-    let folders = device_folders();
-    let supplies = devices()
-        .iter()
-        .filter_map(|entry| Some((entry, entry.kind.supply()?)));
-    let mut names = Vec::new();
-    for (entry, supply) in supplies {
-        names.extend([entry.id, entry.name, entry.maker].map(str::to_lowercase));
-        // A driver's folder too; a profile has none.
-        if let Source::Driver { .. } = supply.source {
-            let folder = folders.iter().find(|(_, id)| id == entry.id);
-            let (folder, _) = folder.unwrap_or_else(|| panic!("{} has no folder", entry.id));
-            names.push(folder.to_lowercase());
-        }
-    }
-    assert!(!names.is_empty(), "the list has no supply");
+/// Every id, name and maker of the list and every device folder, in lower case, each once.
+pub(crate) fn device_names() -> Vec<String> {
+    let entries = devices().iter();
+    let mut names: Vec<String> = entries
+        .flat_map(|entry| [entry.id, entry.name, entry.maker])
+        .map(str::to_lowercase)
+        .collect();
+    let folders = device_folders().into_iter();
+    names.extend(folders.map(|(folder, _)| folder.to_lowercase()));
     names.sort();
     names.dedup();
+    names
+}
 
+/// Each line of the texts `files` that names one of `names` (lower case), case-insensitively, as
+/// `file:line: name: text`.
+pub(crate) fn lines_naming(files: &[(PathBuf, String)], names: &[String]) -> Vec<String> {
     let mut found = Vec::new();
-    for file in FILES {
-        let text = read(file);
-        for (index, line) in production_part(&text).lines().enumerate() {
+    for (file, text) in files {
+        for (index, line) in text.lines().enumerate() {
             let lower = line.to_lowercase();
             for name in names.iter().filter(|name| lower.contains(name.as_str())) {
-                found.push(format!("{file}:{}: {name}: {}", index + 1, line.trim()));
+                let (shown, number) = (file.display(), index + 1);
+                found.push(format!("{shown}:{number}: {name}: {}", line.trim()));
             }
         }
     }
+    found
+}
+
+#[test]
+fn the_shell_names_no_device() {
+    // The shell: every file of `src/app`, the console's own files and every file of `src/core`
+    // but `src/core/settings.rs`, whose flat keys stay for the builds of before the device list.
+    // Each above its test module.
+    const CONSOLE: [&str; 4] = [
+        "src/ui/console/mod.rs",
+        "src/ui/console/tab_bar.rs",
+        "src/ui/console/status_bar.rs",
+        "src/ui/console/logs.rs",
+    ];
+    const SETTINGS: &str = "src/core/settings.rs";
+    let mut files = production_parts_under("src/app");
+    let core = production_parts_under("src/core").into_iter();
+    files.extend(core.filter(|(file, _)| file != Path::new(SETTINGS)));
+    files.extend(CONSOLE.map(production_part_of));
+
+    let names = device_names();
+    assert!(!names.is_empty(), "the list names no device");
+    let found = lines_naming(&files, &names);
     assert!(
         found.is_empty(),
-        "names of supplies in the shell:\n{}",
+        "names of devices in the shell:\n{}",
         found.join("\n")
     );
 }
@@ -367,14 +377,37 @@ fn module_of(relative: &Path) -> Vec<String> {
     module
 }
 
-/// The name of the module the line `mod name {` opens, also with `pub` or `pub(crate)`.
-fn opened_module(line: &str) -> Option<&str> {
+/// The line `line` trimmed and without a leading `pub`, `pub(crate)` or `pub(super)`.
+fn without_visibility(line: &str) -> &str {
     let line = line.trim();
-    let line = ["pub(crate) ", "pub(super) ", "pub "]
+    ["pub(crate) ", "pub(super) ", "pub "]
         .iter()
         .find_map(|visibility| line.strip_prefix(visibility))
-        .unwrap_or(line);
-    line.strip_prefix("mod ")?.strip_suffix(" {")
+        .unwrap_or(line)
+}
+
+/// The name of the module the line `mod name {` opens, also with `pub` or `pub(crate)`.
+fn opened_module(line: &str) -> Option<&str> {
+    without_visibility(line)
+        .strip_prefix("mod ")?
+        .strip_suffix(" {")
+}
+
+/// The modules `src/devices/mod.rs` declares (`mod name;`, also with `pub`) and every device
+/// folder: the devices' own code. Everything else of `crate::devices` is the list's own items
+/// (`DeviceEntry`, `Status`, `find` and the like).
+fn device_modules() -> Vec<String> {
+    let text = read("src/devices/mod.rs");
+    let declared = text.lines().filter_map(|line| {
+        let name = without_visibility(line).strip_prefix("mod ")?;
+        name.strip_suffix(';').map(str::to_string)
+    });
+    let mut modules: Vec<String> = declared.collect();
+    let folders = device_folders().into_iter();
+    modules.extend(folders.map(|(folder, _)| folder));
+    modules.sort();
+    modules.dedup();
+    modules
 }
 
 /// The paths of the use tree at the start of `text` and the bytes it takes: `a::b::{c, d::e}`
@@ -509,23 +542,61 @@ fn crate_paths(text: &str, module: &[String]) -> Vec<(usize, String)> {
     found
 }
 
-/// Every path the Rust files under `dir` (from the checkout) name from the crate, as
-/// `(file, line, path)`; see `crate_paths`.
-fn paths_under(dir: &str) -> Vec<(String, usize, String)> {
+/// The text of every Rust file under `dir` (from the checkout), with its path from the checkout,
+/// in the order of the paths; panics if `dir` has none.
+fn files_under(dir: &str) -> Vec<(PathBuf, String)> {
     let mut files = Vec::new();
     rust_files(&root().join(dir), &mut files);
     assert!(!files.is_empty(), "{dir} has no Rust file");
     files.sort();
+    let relative = files
+        .iter()
+        .map(|file| file.strip_prefix(root()).unwrap_or(file));
+    relative
+        .map(|file| (file.to_path_buf(), read(file)))
+        .collect()
+}
+
+/// The file `relative` (from the checkout) above its test module (`production_part`), with its
+/// path.
+pub(crate) fn production_part_of(relative: &str) -> (PathBuf, String) {
+    let part = production_part(&read(relative)).to_string();
+    (PathBuf::from(relative), part)
+}
+
+/// `files_under`, each file's text above its test module (`production_part`): what the build
+/// ships.
+pub(crate) fn production_parts_under(dir: &str) -> Vec<(PathBuf, String)> {
+    let files = files_under(dir).into_iter();
+    let parts = files.map(|(file, text)| {
+        let part = production_part(&text).to_string();
+        (file, part)
+    });
+    parts.collect()
+}
+
+/// Every path the Rust texts `files` name from the crate, as `(file, line, path)`; see
+/// `crate_paths`.
+fn paths_in(files: Vec<(PathBuf, String)>) -> Vec<(String, usize, String)> {
     let mut paths = Vec::new();
-    for file in files {
-        let relative = file.strip_prefix(root()).unwrap_or(&file);
-        let text = read(relative);
-        let shown = relative.display().to_string();
-        for (line, path) in crate_paths(&text, &module_of(relative)) {
+    for (file, text) in files {
+        let shown = file.display().to_string();
+        for (line, path) in crate_paths(&text, &module_of(&file)) {
             paths.push((shown.clone(), line, path));
         }
     }
     paths
+}
+
+/// Every path the Rust files under `dir` (from the checkout) name from the crate, as
+/// `(file, line, path)`; see `crate_paths`.
+fn paths_under(dir: &str) -> Vec<(String, usize, String)> {
+    paths_in(files_under(dir))
+}
+
+/// `paths_under` above the test modules (`production_parts_under`).
+fn production_paths_under(dir: &str) -> Vec<(String, usize, String)> {
+    paths_in(production_parts_under(dir))
 }
 
 #[test]
@@ -578,9 +649,129 @@ fn no_device_folder_imports_another() {
             }
         }
     }
+
+    // The shell, above its test modules, takes the list's own items and no device, no way to all
+    // of them (`*` of the list), no transport and no protocol. Its tests may name a device.
+    let modules = device_modules();
+    let mut shell_into_the_list = 0;
+    for (file, line, path) in production_paths_under("src/app") {
+        let parts: Vec<&str> = path.split("::").collect();
+        let device = |name: &str| name == "*" || modules.iter().any(|module| module == name);
+        match (parts.get(1).copied(), parts.get(2).copied()) {
+            (Some("transport" | "protocol"), _) => wrong.push(format!("{file}:{line}: {path}")),
+            (Some("devices"), Some(next)) if device(next) => {
+                wrong.push(format!("{file}:{line}: {path}"));
+            }
+            (Some("devices"), _) => shell_into_the_list += 1,
+            _ => {}
+        }
+    }
+    // The shell takes `DeviceEntry` and `Kind` from the list: a scan that finds none of them could
+    // not find a device either.
+    assert!(
+        shell_into_the_list > 0,
+        "no path of src/app into the device list was found"
+    );
     assert!(
         wrong.is_empty(),
         "imports across the layers:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn a_device_page_imports_only_its_own_device() {
+    // The folder of the one device of a kind, by its entry's id.
+    let folders = device_folders();
+    let own = |is: fn(&Kind) -> bool, what: &str| -> String {
+        let entries: Vec<&DeviceEntry> = devices().iter().filter(|e| is(&e.kind)).collect();
+        assert_eq!(entries.len(), 1, "the list has {} {what}s", entries.len());
+        let id = entries[0].id;
+        let folder = folders.iter().find(|(_, of)| of == id);
+        let (folder, _) = folder.unwrap_or_else(|| panic!("{id} has no device folder"));
+        folder.clone()
+    };
+    // The pages of the scope and the meter take the list's own items and their device's model;
+    // their instrument (`instrument.rs` or `instrument/`) also its worker and its demo data. The
+    // supply page serves every supply: the list's own items only. Above the test modules.
+    let pages = [
+        ("src/ui/console/scope", Some(own(Kind::is_scope, "scope"))),
+        ("src/ui/console/meter", Some(own(Kind::is_meter, "meter"))),
+        ("src/ui/console/supply", None),
+    ];
+    let modules = device_modules();
+    let mut wrong = Vec::new();
+    for (page, own) in pages {
+        let (mut listed, mut models, mut workers) = (0, 0, 0);
+        for (file, line, path) in production_paths_under(page) {
+            let parts: Vec<&str> = path.split("::").collect();
+            if parts.get(1) != Some(&"devices") {
+                continue;
+            }
+            let rest = Path::new(&file).strip_prefix(page).unwrap_or(Path::new(""));
+            let instrument = rest.starts_with("instrument") || rest == Path::new("instrument.rs");
+            let allowed: &[&str] = if instrument {
+                &["model", "runtime", "demo"]
+            } else {
+                &["model"]
+            };
+            let device = |name: &str| name == "*" || modules.iter().any(|module| module == name);
+            match (parts.get(2).copied(), parts.get(3).copied()) {
+                (Some(next), _) if !device(next) => listed += 1,
+                (Some(next), Some(module))
+                    if own.as_deref() == Some(next) && allowed.contains(&module) =>
+                {
+                    match module {
+                        "model" => models += 1,
+                        "runtime" => workers += 1,
+                        _ => {}
+                    }
+                }
+                _ => wrong.push(format!("{file}:{line}: {path}")),
+            }
+        }
+        // Each page takes `DeviceEntry` from the list, the scope's and the meter's their model and
+        // their instrument their worker: a scan that finds none of them could not find another.
+        assert!(listed > 0, "{page}: no path into the device list was found");
+        if own.is_some() {
+            assert!(
+                models > 0,
+                "{page}: no path into its device's model was found"
+            );
+            assert!(
+                workers > 0,
+                "{page}: no path of its instrument to its worker was found"
+            );
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "a device page imports what is not its own:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn no_worker_names_egui() {
+    // The devices, the kinds and the core run on the workers or below them: no line above their
+    // test modules names egui, a comment neither. The import scans see `crate::` paths only.
+    let mut lines = 0;
+    let mut wrong = Vec::new();
+    for dir in ["src/devices", "src/kinds", "src/core"] {
+        for (file, text) in production_parts_under(dir) {
+            for (index, line) in text.lines().enumerate() {
+                lines += 1;
+                if line.to_lowercase().contains("egui") {
+                    let (shown, number) = (file.display(), index + 1);
+                    wrong.push(format!("{shown}:{number}: {}", line.trim()));
+                }
+            }
+        }
+    }
+    assert!(lines > 0, "no line of the workers' layers was read");
+    assert!(
+        wrong.is_empty(),
+        "egui named below the interface:\n{}",
         wrong.join("\n")
     );
 }
@@ -616,21 +807,16 @@ fn the_shared_interface_imports_no_device() {
         .map(|(folder, _)| folder)
         .collect();
     assert!(!folders.is_empty(), "src/devices has no device folder");
-    let mut files = Vec::new();
-    rust_files(&root().join("src/ui"), &mut files);
-    files.sort();
     let mut shared = 0;
     let mut into_the_list = 0;
     let mut wrong = Vec::new();
-    for file in &files {
-        let relative = file.strip_prefix(root()).unwrap_or(file);
-        if OWN.iter().any(|own| relative.starts_with(own)) {
+    for (file, text) in production_parts_under("src/ui") {
+        if OWN.iter().any(|own| file.starts_with(own)) {
             continue;
         }
         shared += 1;
-        let text = read(relative);
-        let shown = relative.display();
-        for (line, path) in crate_paths(production_part(&text), &module_of(relative)) {
+        let shown = file.display();
+        for (line, path) in crate_paths(&text, &module_of(&file)) {
             let parts: Vec<&str> = path.split("::").collect();
             if parts.get(1) != Some(&"devices") {
                 continue;

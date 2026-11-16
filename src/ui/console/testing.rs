@@ -12,7 +12,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use crossbeam_channel::{Receiver, Sender};
 use eframe::App as _;
 use eframe::egui::{
-    self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Vec2,
+    self, Color32, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Vec2,
 };
 
 use crate::app::capture::{DemoState, DemoVariant};
@@ -729,6 +729,8 @@ pub(crate) struct Bench {
     clock: f64,
     /// The texts painted in the last frame, each with the rect of its galley.
     painted: Vec<(String, Rect)>,
+    /// The circles painted in the last frame, each with its center and its fill.
+    circles: Vec<(Pos2, Color32)>,
     /// The commands the frames sent to the root viewport since the last
     /// `viewport_commands`.
     viewport_commands: Vec<egui::ViewportCommand>,
@@ -914,6 +916,7 @@ impl Bench {
             modifiers: Modifiers::NONE,
             clock: 0.0,
             painted: Vec::new(),
+            circles: Vec::new(),
             viewport_commands: Vec::new(),
         };
         bench.frames(2);
@@ -1118,6 +1121,11 @@ impl Bench {
         self.painted.clone()
     }
 
+    /// The circles painted in the last frame, each with its center and its fill.
+    pub fn painted_circles(&self) -> Vec<(Pos2, Color32)> {
+        self.circles.clone()
+    }
+
     /// The texts the hover over `pos` adds: those painted after the pointer came to `pos` and
     /// rested there for 2 s, less those painted with the pointer outside the window (each as
     /// often as it was painted there), so a hover text among them. The pointer is away for 0.2 s
@@ -1178,6 +1186,10 @@ impl Driver for Bench {
             .shapes
             .iter()
             .flat_map(|clipped| texts_of(&clipped.shape))
+            .collect();
+        let shapes = output.shapes.iter();
+        self.circles = shapes
+            .flat_map(|clipped| circles_of(&clipped.shape))
             .collect();
         if let Some(root) = output.viewport_output.get(&egui::ViewportId::ROOT) {
             self.viewport_commands.extend(root.commands.iter().cloned());
@@ -1311,6 +1323,15 @@ fn texts_of(shape: &egui::Shape) -> Vec<(String, Rect)> {
             vec![(text.galley.text().to_owned(), rect)]
         }
         egui::Shape::Vec(shapes) => shapes.iter().flat_map(texts_of).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The circles a shape paints, each with its center and its fill.
+fn circles_of(shape: &egui::Shape) -> Vec<(Pos2, Color32)> {
+    match shape {
+        egui::Shape::Circle(circle) => vec![(circle.center, circle.fill)],
+        egui::Shape::Vec(shapes) => shapes.iter().flat_map(circles_of).collect(),
         _ => Vec::new(),
     }
 }
@@ -1902,6 +1923,58 @@ mod tests {
         let bench = Bench::with_devices(&ids, AppTab::Device(METER), [1200.0, 740.0], &[]);
         assert_eq!(active(&bench), ids);
         assert_eq!(bench.app.selected, AppTab::Device(METER));
+    }
+
+    #[test]
+    fn every_device_has_an_instrument_with_its_tab_and_demo_data() {
+        use crate::ui::console::tab_bar::{TAB_BAR_HEIGHT, TabLine};
+        use crate::ui::console::theme::palette;
+        use crate::ui::console::widgets::Dot;
+
+        // Each device of the list alone, as `BCP_DEMO=1 BCP_DEVICES=<id>` starts it.
+        assert!(!devices().is_empty(), "the device list is empty");
+        for entry in devices() {
+            let id = entry.id;
+            let bench = Bench::with_devices(&[id], AppTab::Device(id), [1440.0, 900.0], &[]);
+            let instruments = bench.app.instruments.iter();
+            let ids: Vec<&str> = instruments
+                .map(|instrument| instrument.entry().id)
+                .collect();
+            assert_eq!(ids, [id], "{id}: one instrument, its own");
+
+            // Its tab: its name, a green dot and the values of its demo data.
+            let summary = bench.app.instruments[0].summary();
+            assert_eq!((summary.name, summary.dot), (entry.name, Dot::Ok), "{id}");
+            let TabLine::Values(values) = &summary.line else {
+                panic!("{id}: the tab shows {:?}, no values", summary.line);
+            };
+            assert!(!values.is_empty(), "{id}: the tab has no value");
+
+            // As drawn in the tab bar: the name, the green dot before it, each value (a reading's
+            // number and unit apart).
+            let painted = bench.painted_rects().into_iter();
+            let bar: Vec<(String, Rect)> = painted
+                .filter(|(_, rect)| rect.max.y <= TAB_BAR_HEIGHT)
+                .collect();
+            let drawn = |text: &str| bar.iter().find(|(shown, _)| shown == text);
+            let Some((_, name)) = drawn(entry.name) else {
+                panic!("{id}: its name is not drawn in the tab bar");
+            };
+            let green = palette().ok;
+            let dot = bench.painted_circles().into_iter().any(|(center, fill)| {
+                let beside = (center.y - name.center().y).abs() < name.height();
+                fill == green && center.x < name.min.x && beside
+            });
+            assert!(dot, "{id}: no green dot before its name");
+            for value in values {
+                let number = value.rsplit_once(' ').map(|(number, _)| number);
+                let shown = number.filter(|_| summary.units).unwrap_or(value);
+                assert!(
+                    drawn(shown).is_some(),
+                    "{id}: {shown} is not drawn in the tab"
+                );
+            }
+        }
     }
 
     #[test]
