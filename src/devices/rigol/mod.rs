@@ -1,4 +1,6 @@
 pub mod driver;
+#[cfg(test)]
+pub(crate) mod fake;
 pub mod model;
 pub mod runtime;
 
