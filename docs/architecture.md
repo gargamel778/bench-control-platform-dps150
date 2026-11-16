@@ -1,8 +1,7 @@
 # Architecture
 
 How the code is built today. `src/main.rs` reads the developer options (`DevOptions::from_env`),
-opens the window (wgpu, at least 1200 x 740 points) and creates `BenchControlApp`. The rest lives
-in seven folders; the guards, tests of the device list, the layers and the docs, in `src/guards.rs`.
+opens the window (wgpu) and creates `BenchControlApp`; the rest lives in the folders below.
 
 ## Layers
 
@@ -73,40 +72,30 @@ it; any other instrument takes way 3:
 - The UI thread never talks to an instrument and does only the file work and the save dialog
   (`Shell::pick_save_file`, `rfd`) of [the hard rules](../AGENTS.md#hard-rules). The workers write
   the screenshot for "Save screenshot to file", the waveform CSV and the FNB58 recording.
-- How the workers wait:
+- How the workers wait (the connections and sessions of each device: its page in `docs/devices/`):
   - Rigol: for the next command, while connected at most 1 s, then it reads a status snapshot.
-    Every status query opens its own TCP connection, 5 ms apart, because the firmware times out on
-    back-to-back queries on one connection; a waveform transfer shares one connection.
-  - HM310T and IPS3608: the supply worker (`src/kinds/supply/worker.rs`) keeps the port open,
-    polls after 500 ms without a command, drops the driver on a failed poll and reads back every
-    write. The HM310T's profile engine caches what a full read got; dropping the IPS3608 driver
-    ends its PC session.
+  - HM310T and IPS3608: the supply worker (`src/kinds/supply/worker.rs`) keeps the port open, polls
+    after 500 ms without a command, drops the driver on a failed poll and reads back every write;
+    what the profile engine keeps: [profiles.md](profiles.md#what-the-engine-reads-and-when).
   - FNB58: while connected, it checks for commands without blocking and reads the stream in 100 ms
     batches, one reading each; 2 s without data ends the session with an error.
 
 ## Demo mode
 
-- `BCP_DEMO` turns it on (`1` or `connected`, `mixed`; the variables are in
-  [the manual](manual/README.md#demo-mode)). `BenchControlApp::new` gives every instrument an idle
-  handle (`<Device>RuntimeHandle::idle`, `SupplyHandle::idle`): no worker thread, commands go
-  nowhere, no event comes; what demo mode never does is a [hard rule](../AGENTS.md#hard-rules).
-- `demo::apply` logs its line, then each active instrument applies its demo in tab order
-  (`apply_demo`: the scope's from `src/devices/rigol/demo.rs`, the meter's from
-  `src/devices/fnb58/demo.rs`, a supply's `SupplyDemo`) and logs its lines; `demo::apply_states`
-  gives the `BCP_STATE` states in order to every instrument, those of its kind take it
-  (`supply-locked`: every supply in readings only); tokens in `DemoState::ALL` (`capture.rs`).
+- `BCP_DEMO` turns it on ([the variables](manual/README.md#demo-mode)). Every instrument holds an
+  idle handle ([a hard rule](../AGENTS.md#hard-rules)): commands go nowhere, no event comes.
+- `demo::apply` logs its line, then each instrument applies its demo (`apply_demo`) and logs its
+  lines: the scope's from `src/devices/rigol/demo.rs`, the meter's from `src/devices/fnb58/demo.rs`,
+  a supply's `SupplyDemo`. `demo::apply_states` gives the `BCP_STATE` states in order to every
+  instrument, and those of its kind take it (`supply-locked`: every supply in readings only).
 
 ## Settings
 
-One TOML file, `settings.toml`, in `dirs::config_dir()` plus `benchControlPlatform`; test builds
-use a folder of their own under the temporary directory. Outside demo mode every start that finds
-no file there copies the file of the old folder `homeControlPlatform`, if it has one (see the
-[manual](manual/README.md#settings-and-local-state)), then loads it. No file gives the defaults; a
-file that does not load gives the defaults and the warning `Using default settings: ...` on the Logs
-page. `read_settings` leaves out an `active_devices` that is not a list of strings, a `devices` that
-is not a table and each entry of it that is not one, with a warning line each; a mistyped value
-under another top-level key but `rigol_measurement_slots`, such as `rigol_port = "5025"`, fails the
-file. A changed setting is saved at the end of the frame, through `settings.toml.tmp` and a rename.
+One TOML file, `settings.toml`, in `dirs::config_dir()` plus `benchControlPlatform`; test builds use
+a folder of their own under the temporary directory. `read_settings` reads it, and no file gives the
+defaults. What a start copies from the old folder `homeControlPlatform`, and what a file that does
+not load or a value of a wrong type gives: [the manual](manual/README.md#settings-and-local-state).
+A changed setting is saved at the end of the frame, through `settings.toml.tmp` and a rename.
 
 | Keys | Defaults | When the file lacks one |
 |---|---|---|
@@ -118,12 +107,11 @@ file. A changed setting is saved at the end of the frame, through `settings.toml
 | `tab`: the page's id or `logs`, written with `selected_tab` (`remember_tab`, also by `new` for the page that opens, which marks nothing as changed), one of a device that is not active falls back to `selected_tab`; `active_devices`: ids in tab order, kept as read if it is a list of strings, else left out with a warning | none, none | `selected_tab`, `STARTER` |
 | `[devices.<id>]`, a table per device with settings: a supply's `port` and its numbers (`baud`, `slave`, `timeout_ms`), and for an experimental supply `unlocked`, the `mark()` its unlock vouched for, written while it is unlocked (another mark loads as locked and stays until the next unlock); the scope's, `[devices.rigol-dho924s]`, `host`, `port`, `timeout_ms`, `measurement_slots` (filled up to four valid slots) and `waveform_rate_hz` (a value but 2, 4, 8, 12 or 20 kept and used as 4); the tables of other ids, a device that is not active included, are kept as read, and so are its flat keys; 0.7.0 and 0.8.0 (one settings type) keep the scope's table as read and save its changes in its flat keys only, which the next save of this build overwrites with the table's values while the scope is active, and 0.6.0 drops every table (`src/frozen.rs` pins what each loads) | none | the flat key, then the default; a supply locked |
 
-The scope's and each supply's instrument read each value from their table, a missing or mistyped
-one from the flat key of the entry's `Legacy::keys` (`flat_value`), else the default. Before a
-save, `sync_settings` has each active instrument write its table, keeping other keys, and mirror
-each value its flat field can hold (`set_flat_value`; `slave = 300` stays in the table only), so
-0.6.0 (`20a0397`), 0.7.0 and 0.8.0 load the file with the same values. Other unknown keys are
-ignored and dropped at the next save.
+The scope's and each supply's instrument read each value from their table, a missing or mistyped one
+from the flat key of the entry's `Legacy::keys` (`flat_value`), else the default. Before a save,
+`sync_settings` has each active instrument write its table, keeping other keys, and mirror each
+value its flat field can hold (`set_flat_value`), so 0.6.0 (`20a0397`), 0.7.0 and 0.8.0 load the
+file with the same values. Other unknown keys are ignored and dropped at the next save.
 
 ## How a supply reaches the screen: the IPS3608
 

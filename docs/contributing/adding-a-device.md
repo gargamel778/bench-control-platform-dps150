@@ -656,7 +656,9 @@ code. The model to follow is the FNB58: its device folder
     the meter's worker and page; "Kinds" (the variants of `Kind`, the
     pages that serve one device); "Threads" (the instruments that start a
     worker, how each worker waits); "Demo mode" (where each instrument's
-    demo comes from);
+    demo comes from). The file is held to 150 lines by
+    `the_agent_guides_stay_short_and_link_every_guide` (`src/guards.rs`):
+    keep these additions short, or make room;
   - `AGENTS.md`: the Map's rows `src/devices/` and `src/ui/console/`, and
     the hard rules that list the typed commands and the scope's and the
     meter's private handles;
