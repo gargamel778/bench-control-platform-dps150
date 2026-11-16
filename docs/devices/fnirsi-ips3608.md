@@ -40,7 +40,7 @@ later.
 | USB ID | `2E3C:5740`, the Artery AT32 CDC bridge in the IPS3608 (shared with the DPS-150); a port scan detects the supply by it and prefers the `/dev/cu.*` port that macOS lists next to `/dev/tty.*` | `INFO` in `src/devices/fnirsi/supply.rs`, `scan` in `src/kinds/supply/worker.rs` |
 | Line | 9600 baud, 8N1; CDC ignores the rate, 9600 matches the vendor software | `BAUD` in `src/devices/fnirsi/driver.rs`, `open_port` in `src/transport/serial.rs` |
 | Reads | in slices of at most 20 ms | `READ_SLICE` in `src/devices/fnirsi/driver.rs` |
-| Reply timeout | 1000 ms by default (200 to 5000 ms on the page) | `src/core/settings.rs`, `src/ui/console/supply/side.rs` |
+| Reply timeout | 1000 ms by default (200 to 5000 ms on the page) | `INFO.connection` in `src/devices/fnirsi/supply.rs` |
 | Session | opened on connect, then 100 ms pause and a read of the model name | `open_session` in `src/devices/fnirsi/driver.rs` |
 | Polling | the state dump of register `0xFF` after 500 ms without a command while connected, by the shared supply worker | `src/kinds/supply/worker.rs` |
 | Writes | 50 ms pause after each write | `WRITE_GAP` in `src/devices/fnirsi/driver.rs` |
