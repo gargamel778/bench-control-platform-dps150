@@ -155,7 +155,10 @@ command without a reply, both in D3.
    "What was tested" says "Not tried on the instrument." and names the
    tests that check it against its protocol document; its "Sources and
    licenses" credits every source with its license as read, or "not
-   stated". The rules: [CONTRIBUTING.md](../../CONTRIBUTING.md#devices);
+   stated". A source that another source only cites, and that nobody
+   read, is named in the entry of the source that cites it as "not read",
+   with no license claim. The rules:
+   [CONTRIBUTING.md](../../CONTRIBUTING.md#devices);
    what an agent cannot confirm:
    [AGENTS.md](../../AGENTS.md#what-an-agent-cannot-do).
 
