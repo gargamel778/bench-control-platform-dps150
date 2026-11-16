@@ -2330,6 +2330,60 @@ fn the_agent_guides_stay_short_and_link_every_guide() {
     );
 }
 
+/// The folders inside the checkout that the pipeline file `pipeline` (`.gitlab-ci.yml`) makes its
+/// cargo home, as paths from the checkout: each `CARGO_HOME:` whose value, with a comment after a
+/// blank cut off and its quotes stripped, starts with `$CI_PROJECT_DIR/` or `${CI_PROJECT_DIR}/`.
+fn cargo_homes_in_the_checkout(pipeline: &str) -> Vec<PathBuf> {
+    const PROJECT: [&str; 2] = ["$CI_PROJECT_DIR/", "${CI_PROJECT_DIR}/"];
+    let mut homes = Vec::new();
+    for line in pipeline.lines() {
+        let Some(value) = line.trim().strip_prefix("CARGO_HOME:") else {
+            continue;
+        };
+        let comment = value
+            .char_indices()
+            .find(|&(at, c)| c == '#' && value[..at].ends_with([' ', '\t']));
+        let value = value[..comment.map_or(value.len(), |(at, _)| at)].trim();
+        let value = ['"', '\''].iter().fold(value, |value, quote| {
+            let inner = value
+                .strip_prefix(*quote)
+                .and_then(|v| v.strip_suffix(*quote));
+            inner.unwrap_or(value)
+        });
+        if let Some(home) = PROJECT
+            .iter()
+            .find_map(|project| value.strip_prefix(project))
+        {
+            homes.push(PathBuf::from(home.trim_end_matches('/')));
+        }
+    }
+    homes
+}
+
+#[test]
+fn the_pipeline_cargo_home_is_read_in_every_form() {
+    for form in [
+        "  CARGO_HOME: $CI_PROJECT_DIR/.cargo-home",
+        "  CARGO_HOME: $CI_PROJECT_DIR/.cargo-home/   # cached between jobs",
+        "  CARGO_HOME: \"$CI_PROJECT_DIR/.cargo-home\"",
+        "  CARGO_HOME: '${CI_PROJECT_DIR}/.cargo-home'\t# cached",
+        "  CARGO_HOME: ${CI_PROJECT_DIR}/.cargo-home",
+    ] {
+        let text = format!("variables:\n{form}\n");
+        let homes = cargo_homes_in_the_checkout(&text);
+        assert_eq!(homes, [PathBuf::from(".cargo-home")], "{form}");
+    }
+    // Outside the checkout, commented out, or no cargo home: nothing to keep out.
+    for text in [
+        "  CARGO_HOME: /usr/local/cargo\n",
+        "  # CARGO_HOME: $CI_PROJECT_DIR/.cargo-home\n",
+        "stages:\n  - check\n",
+        "",
+    ] {
+        assert!(cargo_homes_in_the_checkout(text).is_empty(), "{text}");
+    }
+}
+
 #[test]
 fn there_is_no_claude_md() {
     // Claude Code reads `AGENTS.md` only while the project has no file of that name, and a second
@@ -2341,15 +2395,15 @@ fn there_is_no_claude_md() {
     };
     // The pipeline keeps its cargo home in the checkout, with the sources of every dependency, and
     // a crate may ship a file of that name: `.gitignore` keeps it out of git and of this walk.
-    let pipeline = read(".gitlab-ci.yml");
-    let homes = pipeline
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("CARGO_HOME:"))
-        .filter_map(|home| home.trim().strip_prefix("$CI_PROJECT_DIR/"));
-    for home in homes {
-        let home = Path::new(home.trim_end_matches('/'));
+    // Without a pipeline file there is no such cargo home.
+    let pipeline = match std::fs::read_to_string(root().join(".gitlab-ci.yml")) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => panic!(".gitlab-ci.yml: {e}"),
+    };
+    for home in cargo_homes_in_the_checkout(&pipeline) {
         assert!(
-            skipped(home),
+            skipped(&home),
             ".gitlab-ci.yml keeps CARGO_HOME in the checkout at {}, which .gitignore does not \
              name: add `/{}/` to .gitignore",
             home.display(),

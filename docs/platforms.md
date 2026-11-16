@@ -108,7 +108,7 @@ Run the four checks of [testing.md](contributing/testing.md#the-four-checks)
 on the platform; each must pass. `cargo test` skips the hardware tests,
 which need the instrument (see the
 [manual](manual/README.md#hardware-tests)). On macOS all four passed on
-2026-11-16 at version 0.9.0 (`cargo test --locked`: 647 passed, 0
+2026-11-16 at version 0.9.0 (`cargo test --locked`: 648 passed, 0
 failed, 3 ignored). In the Linux container the first three passed on
 2026-11-14 at version 0.6.0 (commit `669de92`, 394 tests); `cargo deny` was
 not run there.
