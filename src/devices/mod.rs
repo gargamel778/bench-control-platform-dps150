@@ -137,7 +137,7 @@ pub struct Legacy {
     pub tabs: &'static [&'static str],
     /// Its `BCP_TAB` token.
     pub alias: &'static str,
-    /// Each connection key with the flat settings key that held it.
+    /// Each key of its settings table with the flat settings key that held it.
     pub keys: &'static [(&'static str, &'static str)],
 }
 

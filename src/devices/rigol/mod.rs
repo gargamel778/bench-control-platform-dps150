@@ -18,6 +18,12 @@ pub const ENTRY: DeviceEntry = DeviceEntry {
     legacy: Some(Legacy {
         tabs: &["Rigol", "Overview"],
         alias: "rigol",
-        keys: &[],
+        keys: &[
+            ("host", "rigol_host"),
+            ("port", "rigol_port"),
+            ("timeout_ms", "rigol_timeout_ms"),
+            ("measurement_slots", "rigol_measurement_slots"),
+            ("waveform_rate_hz", "rigol_waveform_rate_hz"),
+        ],
     }),
 };

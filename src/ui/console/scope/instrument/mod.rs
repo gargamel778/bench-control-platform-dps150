@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Context};
 use image::ImageReader;
+use serde::de::DeserializeOwned;
 use time::{OffsetDateTime, macros::format_description};
 
 use super::{InspectorTab, ScopeUi, shortcuts};
@@ -25,6 +26,7 @@ use crate::devices::DeviceEntry;
 use crate::devices::rigol::demo;
 use crate::devices::rigol::model::{
     Field, MeasurementSlotConfig, RigolConfig, RigolSnapshot, RigolWaveform,
+    default_measurement_slots, normalize_measurement_slots,
 };
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
 use crate::ui::console::tab_bar::{TabAction, TabSummary};
@@ -101,6 +103,14 @@ impl WaveformCursorTarget {
     }
 }
 
+// The keys of the scope's settings in its table `[devices.<id>]`; each is mirrored into the flat
+// key its entry maps it to (`Legacy::keys`).
+const HOST: &str = "host";
+const PORT: &str = "port";
+const TIMEOUT_MS: &str = "timeout_ms";
+const MEASUREMENT_SLOTS: &str = "measurement_slots";
+const WAVEFORM_RATE_HZ: &str = "waveform_rate_hz";
+
 /// The scope's settings, saved with the settings file.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ScopeSettings {
@@ -113,25 +123,35 @@ pub(crate) struct ScopeSettings {
     pub(crate) waveform_rate_hz: u8,
 }
 
-impl ScopeSettings {
-    /// The values of the flat keys `rigol_*` of `settings`.
-    fn from_flat(settings: &AppSettings) -> Self {
+impl Default for ScopeSettings {
+    /// The defaults of its flat keys (`AppSettings::default`), and the default slots.
+    fn default() -> Self {
+        let flat = AppSettings::default();
         Self {
-            host: settings.rigol_host.clone(),
-            port: settings.rigol_port,
-            timeout_ms: settings.rigol_timeout_ms,
-            measurement_slots: settings.rigol_measurement_slots.clone(),
-            waveform_rate_hz: settings.rigol_waveform_rate_hz,
+            host: flat.rigol_host,
+            port: flat.rigol_port,
+            timeout_ms: flat.rigol_timeout_ms,
+            measurement_slots: default_measurement_slots(),
+            waveform_rate_hz: flat.rigol_waveform_rate_hz,
         }
     }
+}
 
-    /// Writes the values into the flat keys `rigol_*` of `settings`.
-    fn write_flat(&self, settings: &mut AppSettings) {
-        settings.rigol_host = self.host.clone();
-        settings.rigol_port = self.port;
-        settings.rigol_timeout_ms = self.timeout_ms;
-        settings.rigol_measurement_slots = self.measurement_slots.clone();
-        settings.rigol_waveform_rate_hz = self.waveform_rate_hz;
+impl ScopeSettings {
+    /// Each value under its key for the settings file; none for a number TOML cannot hold.
+    fn values(&self) -> Vec<(&'static str, toml::Value)> {
+        let slots = toml::Value::try_from(&self.measurement_slots);
+        let rate = toml::Value::try_from(self.waveform_rate_hz);
+        let values = [
+            (HOST, toml::Value::try_from(&self.host)),
+            (PORT, toml::Value::try_from(self.port)),
+            (TIMEOUT_MS, toml::Value::try_from(self.timeout_ms)),
+            (MEASUREMENT_SLOTS, slots),
+            (WAVEFORM_RATE_HZ, rate),
+        ];
+        let values = values.into_iter();
+        let values = values.filter_map(|(key, value)| Some((key, value.ok()?)));
+        values.collect()
     }
 }
 
@@ -213,7 +233,7 @@ impl ScopeInstrument {
             screenshot_last_fetch: None,
             screenshot_auto_refresh: false,
             screenshot_png_cache: None,
-            settings: ScopeSettings::from_flat(&AppSettings::default()),
+            settings: ScopeSettings::default(),
             ui: ScopeUi::default(),
         }
     }
@@ -408,6 +428,25 @@ impl ScopeInstrument {
         self.forget_moved_view();
     }
 
+    /// The flat settings key its entry maps the settings key `key` to (`Legacy::keys`).
+    fn flat_key(&self, key: &str) -> Option<&'static str> {
+        let keys = self.entry.legacy.map_or(&[][..], |legacy| legacy.keys);
+        let mapped = keys.iter().find(|(own, _)| *own == key);
+        mapped.map(|(_, flat)| *flat)
+    }
+
+    /// The value of the settings key `key` in `settings`: its table's if it has the type `T`,
+    /// else its flat key's if that one has it; `None` without either.
+    fn setting<T: DeserializeOwned>(&self, settings: &AppSettings, key: &str) -> Option<T> {
+        let table = settings.devices.get(self.entry.id);
+        let in_table = table.and_then(|table| table.get(key)).cloned();
+        let in_flat = self
+            .flat_key(key)
+            .and_then(|flat| settings.flat_value(flat));
+        let mut values = [in_table, in_flat].into_iter().flatten();
+        values.find_map(|value| value.try_into().ok())
+    }
+
     /// The wide data of the scope, all four channels shown, focus on CH1.
     fn apply_wide(&mut self) {
         let scope = demo::snapshot_wide();
@@ -584,14 +623,35 @@ impl Instrument for ScopeInstrument {
         }
     }
 
-    /// Takes the flat keys `rigol_*`.
+    /// Each value from its table `[devices.<id>]`; one missing or of the wrong type there from the
+    /// flat key its entry maps it to (`Legacy::keys`), else its default. The slots are filled up
+    /// to four valid ones; a rate that is none of the five is kept as read.
     fn load_settings(&mut self, settings: &AppSettings) {
-        self.settings = ScopeSettings::from_flat(settings);
+        let defaults = ScopeSettings::default();
+        let slots = self.setting(settings, MEASUREMENT_SLOTS);
+        let slots: Vec<MeasurementSlotConfig> = slots.unwrap_or(defaults.measurement_slots);
+        let rate = self.setting(settings, WAVEFORM_RATE_HZ);
+        self.settings = ScopeSettings {
+            host: self.setting(settings, HOST).unwrap_or(defaults.host),
+            port: self.setting(settings, PORT).unwrap_or(defaults.port),
+            timeout_ms: self
+                .setting(settings, TIMEOUT_MS)
+                .unwrap_or(defaults.timeout_ms),
+            measurement_slots: normalize_measurement_slots(&slots),
+            waveform_rate_hz: rate.unwrap_or(defaults.waveform_rate_hz),
+        };
     }
 
-    /// Writes the flat keys `rigol_*`.
+    /// Each value into its table `[devices.<id>]`, whose other keys stay, and into the flat key
+    /// its entry maps it to, so that a build before the table reads the same values.
     fn store_settings(&self, settings: &mut AppSettings) {
-        self.settings.write_flat(settings);
+        for (key, value) in self.settings.values() {
+            if let Some(flat) = self.flat_key(key) {
+                settings.set_flat_value(flat, &value);
+            }
+            let table = settings.devices.entry(self.entry.id.to_string());
+            table.or_default().insert(key.to_string(), value);
+        }
     }
 
     /// Connected in both variants; with `Mixed` one read failed. Its last line says which
@@ -710,15 +770,23 @@ mod tests {
     use crate::app::capture::DemoState;
     use crate::app::instrument::Instrument;
     use crate::core::logging::LogLevel;
-    use crate::core::settings::AppSettings;
+    use crate::core::settings::{
+        AppSettings, deserialize_settings, read_settings, serialize_settings,
+    };
     use crate::core::types::AppTab;
-    use crate::devices::rigol::model::RigolConfig;
+    use crate::devices::rigol::model::{
+        MeasurementKind, MeasurementSlotConfig, RigolConfig, default_measurement_slots,
+    };
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::devices::rigol::{self, demo};
+    use crate::frozen::{FILE_OF_0_8_0, changed_scope_settings, settings_of_0_8_0, slots_of_0_8_0};
     use crate::ui::console::tab_bar::TabAction;
     use crate::ui::console::testing::{Bench, HM, IPS};
 
     const SIZE: [f32; 2] = [1440.0, 900.0];
+
+    /// The scope's id, which names its settings table.
+    const ID: &str = rigol::ENTRY.id;
 
     /// The log lines of `bench` from the `logged`-th on: source, level and message.
     fn lines_since(bench: &Bench, logged: usize) -> Vec<(&str, LogLevel, &str)> {
@@ -782,7 +850,7 @@ mod tests {
             rigol_host: "192.0.2.10".to_string(),
             rigol_port: 5025,
             rigol_timeout_ms: 2800,
-            rigol_measurement_slots: demo::wide_measurement_slots(),
+            rigol_measurement_slots: Some(slots_value(&demo::wide_measurement_slots())),
             rigol_waveform_rate_hz: 5,
             ..AppSettings::default()
         };
@@ -801,7 +869,305 @@ mod tests {
         assert_eq!(scope.waveform_rate_hz(), 4);
         let mut written = AppSettings::default();
         scope.store_settings(&mut written);
+        // Besides its table it gives back the flat keys it took.
+        assert!(written.devices.remove(ID).is_some(), "{written:?}");
         assert_eq!(written, flat);
+    }
+
+    /// The slot list `slots` as the settings keep it.
+    fn slots_value(slots: &[MeasurementSlotConfig]) -> toml::Value {
+        toml::Value::try_from(slots).unwrap()
+    }
+
+    /// The scope with its settings loaded from the settings file `text`.
+    fn loaded(text: &str) -> ScopeInstrument {
+        let mut scope = ScopeInstrument::new(&rigol::ENTRY, None);
+        scope.load_settings(&deserialize_settings(text).unwrap());
+        scope
+    }
+
+    #[test]
+    fn a_settings_file_of_today_gives_the_scope_every_value() {
+        // The text a build of 0.8.0 writes: the scope's values only in the flat keys.
+        let (settings, warnings) = read_settings(FILE_OF_0_8_0).unwrap();
+        assert_eq!(warnings, Vec::<String>::new());
+        assert!(!settings.devices.contains_key(ID), "{settings:?}");
+        let mut scope = ScopeInstrument::new(&rigol::ENTRY, None);
+        scope.load_settings(&settings);
+        let expected = ScopeSettings {
+            host: "192.0.2.10".to_string(),
+            port: 5025,
+            timeout_ms: 2800,
+            measurement_slots: slots_of_0_8_0(),
+            waveform_rate_hz: 8,
+        };
+        assert_eq!(scope.settings, expected);
+        // Each the value a build of 0.8.0 has from the same file.
+        let old = settings_of_0_8_0();
+        let in_old = (
+            old.rigol_host,
+            old.rigol_port,
+            old.rigol_timeout_ms,
+            old.rigol_measurement_slots,
+            old.rigol_waveform_rate_hz,
+        );
+        let taken = (
+            expected.host,
+            expected.port,
+            expected.timeout_ms,
+            expected.measurement_slots,
+            expected.waveform_rate_hz,
+        );
+        assert_eq!(taken, in_old);
+    }
+
+    #[test]
+    fn settings_upgrade_missing_measurement_slots() {
+        let scope = loaded(
+            r#"
+rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 2800
+hanmatek_port = "/dev/cu.usbserial-XXXX"
+hanmatek_baud = 9600
+hanmatek_slave = 1
+hanmatek_timeout_ms = 450
+selected_tab = "Hanmatek"
+"#,
+        );
+        let slots = &scope.settings.measurement_slots;
+        assert_eq!(slots.len(), 4);
+        assert_eq!(slots[0].kind, MeasurementKind::Frequency);
+    }
+
+    #[test]
+    fn settings_normalize_partial_measurement_slots() {
+        let scope = loaded(
+            r#"
+rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 2800
+rigol_measurement_slots = [
+  { channel = 2, kind = "Vmax" },
+  { channel = 7, kind = "Period" },
+]
+hanmatek_port = "/dev/cu.usbserial-XXXX"
+hanmatek_baud = 9600
+hanmatek_slave = 1
+hanmatek_timeout_ms = 450
+selected_tab = "Hanmatek"
+"#,
+        );
+        let slots = &scope.settings.measurement_slots;
+        assert_eq!(slots.len(), 4);
+        assert_eq!(slots[0].channel, 2);
+        assert_eq!(slots[0].kind, MeasurementKind::Vmax);
+        assert_eq!(slots[1].channel, 1);
+        assert_eq!(slots[1].kind, MeasurementKind::Period);
+    }
+
+    #[test]
+    fn the_scope_writes_its_table_and_keeps_the_flat_keys_in_step() {
+        let (mut settings, _) = read_settings(FILE_OF_0_8_0).unwrap();
+        let mut scope = ScopeInstrument::new(&rigol::ENTRY, None);
+        scope.load_settings(&settings);
+        scope.settings = changed_scope_settings();
+        scope.store_settings(&mut settings);
+        let table = &settings.devices[ID];
+        let expected: toml::Table = r#"host = "192.0.2.20"
+port = 5026
+timeout_ms = 2900
+waveform_rate_hz = 12
+measurement_slots = [
+  { channel = 4, kind = "PositiveSlewRate" },
+  { channel = 3, kind = "PeriodArea" },
+  { channel = 2, kind = "Frequency" },
+  { channel = 1, kind = "PeriodicVrms" },
+]
+"#
+        .parse()
+        .unwrap();
+        assert_eq!(*table, expected);
+        // Every key its entry maps holds the value of its table.
+        let keys = rigol::ENTRY.legacy.unwrap().keys;
+        assert_eq!(keys.len(), table.len());
+        for (key, flat) in keys {
+            assert_eq!(
+                settings.flat_value(flat).as_ref(),
+                table.get(*key),
+                "{flat}"
+            );
+        }
+        // The supplies' tables stay as they were, and the scope loads its values back.
+        let old = settings_of_0_8_0();
+        assert_eq!(settings.devices.len(), 3);
+        assert_eq!(settings.devices[HM], old.devices[HM]);
+        assert_eq!(settings.devices[IPS], old.devices[IPS]);
+        let mut again = ScopeInstrument::new(&rigol::ENTRY, None);
+        again.load_settings(&settings);
+        assert_eq!(again.settings, changed_scope_settings());
+    }
+
+    #[test]
+    fn a_table_value_wins_and_a_missing_or_mistyped_one_falls_back() {
+        // A file of today: the scope's values in the flat keys only.
+        let slots = r#"rigol_measurement_slots = [
+  { channel = 2, kind = "Vmax" },
+  { channel = 3, kind = "Vpp" },
+  { channel = 4, kind = "Period" },
+  { channel = 1, kind = "Area" },
+]
+"#;
+        let without = r#"rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 2800
+rigol_waveform_rate_hz = 8
+hanmatek_port = ""
+hanmatek_baud = 9600
+hanmatek_slave = 1
+hanmatek_timeout_ms = 400
+"#;
+        let flat = &format!("{without}{slots}");
+        let with = |table: &str| format!("{flat}\n[devices.rigol-dho924s]\n{table}");
+        let slot = |channel, kind| MeasurementSlotConfig { channel, kind };
+        let of_flat = ScopeSettings {
+            host: "192.0.2.10".to_string(),
+            port: 5555,
+            timeout_ms: 2800,
+            measurement_slots: vec![
+                slot(2, MeasurementKind::Vmax),
+                slot(3, MeasurementKind::Vpp),
+                slot(4, MeasurementKind::Period),
+                slot(1, MeasurementKind::Area),
+            ],
+            waveform_rate_hz: 8,
+        };
+        assert_eq!(loaded(flat).settings, of_flat);
+
+        // The table's value wins, each key on its own.
+        let port = ScopeSettings {
+            port: 5025,
+            ..of_flat.clone()
+        };
+        assert_eq!(loaded(&with("port = 5025\n")).settings, port);
+        let table = r#"host = "192.0.2.30"
+port = 5025
+timeout_ms = 900
+waveform_rate_hz = 12
+measurement_slots = [
+  { channel = 1, kind = "Vrms" },
+  { channel = 1, kind = "Vamp" },
+  { channel = 2, kind = "Vrms" },
+  { channel = 2, kind = "Vamp" },
+]
+"#;
+        let of_table = ScopeSettings {
+            host: "192.0.2.30".to_string(),
+            port: 5025,
+            timeout_ms: 900,
+            measurement_slots: vec![
+                slot(1, MeasurementKind::Vrms),
+                slot(1, MeasurementKind::Vamp),
+                slot(2, MeasurementKind::Vrms),
+                slot(2, MeasurementKind::Vamp),
+            ],
+            waveform_rate_hz: 12,
+        };
+        assert_eq!(loaded(&with(table)).settings, of_table);
+
+        // One missing, mistyped or out of its range there comes from the flat key.
+        for (key, value) in [
+            ("port", "\"x\""),
+            ("port", "70000"),
+            ("port", "-1"),
+            ("port", "5025.0"),
+            ("host", "5"),
+            ("timeout_ms", "-1"),
+            ("timeout_ms", "\"slow\""),
+            ("waveform_rate_hz", "300"),
+            ("measurement_slots", "5"),
+            ("measurement_slots", "[{ channel = 300, kind = \"Vpp\" }]"),
+            ("measurement_slots", "[{ channel = 1, kind = \"Nope\" }]"),
+            ("unknown", "1"),
+        ] {
+            let text = with(&format!("{key} = {value}\n"));
+            assert_eq!(loaded(&text).settings, of_flat, "{key} = {value}");
+        }
+
+        // A rate that is none of the five is kept as read and runs at 4 per second, as from the
+        // flat key; a short slot list is filled up with the default slots.
+        let scope = loaded(&with("waveform_rate_hz = 7\n"));
+        assert_eq!(scope.settings.waveform_rate_hz, 7);
+        assert_eq!(scope.waveform_rate_hz(), 4);
+        let scope = loaded(&with(
+            "measurement_slots = [{ channel = 9, kind = \"Area\" }]\n",
+        ));
+        let mut slots = default_measurement_slots();
+        slots[0] = slot(1, MeasurementKind::Area);
+        assert_eq!(scope.settings.measurement_slots, slots);
+
+        // Neither a value of the table nor of the flat key: the default.
+        let default = ScopeSettings {
+            measurement_slots: default_measurement_slots(),
+            ..of_flat.clone()
+        };
+        assert_eq!(loaded(without).settings, default);
+        let mistyped = format!("{without}rigol_measurement_slots = \"Vpp\"\n");
+        assert_eq!(loaded(&mistyped).settings, default);
+        let table = format!("{mistyped}\n[devices.rigol-dho924s]\nmeasurement_slots = 5\n");
+        assert_eq!(loaded(&table).settings, default);
+        let fresh = ScopeSettings {
+            host: String::new(),
+            port: 5555,
+            timeout_ms: 3000,
+            measurement_slots: default_measurement_slots(),
+            waveform_rate_hz: 4,
+        };
+        let mut scope = ScopeInstrument::new(&rigol::ENTRY, None);
+        assert_eq!(scope.settings, fresh);
+        scope.load_settings(&AppSettings::default());
+        assert_eq!(scope.settings, fresh);
+    }
+
+    #[test]
+    fn a_save_of_a_file_of_today_adds_the_table_and_changes_nothing_else() {
+        // The exact text a build of 0.8.0 writes, with values of the scope other than its
+        // defaults; the scope stores what it loaded, as a save of this build does.
+        assert_eq!(
+            toml::to_string_pretty(&settings_of_0_8_0()).unwrap(),
+            FILE_OF_0_8_0
+        );
+        let (mut settings, _) = read_settings(FILE_OF_0_8_0).unwrap();
+        let mut scope = ScopeInstrument::new(&rigol::ENTRY, None);
+        scope.load_settings(&settings);
+        scope.store_settings(&mut settings);
+        let written = serialize_settings(&settings).unwrap();
+        // The old text, then the scope's table: its last table, as `rigol-dho924s` comes after
+        // the supplies' ids.
+        let table = r#"
+[devices.rigol-dho924s]
+host = "192.0.2.10"
+port = 5025
+timeout_ms = 2800
+waveform_rate_hz = 8
+
+[[devices.rigol-dho924s.measurement_slots]]
+channel = 2
+kind = "Frequency"
+
+[[devices.rigol-dho924s.measurement_slots]]
+channel = 3
+kind = "Vpp"
+
+[[devices.rigol-dho924s.measurement_slots]]
+channel = 4
+kind = "DutyCycle"
+
+[[devices.rigol-dho924s.measurement_slots]]
+channel = 1
+kind = "RiseTime"
+"#;
+        assert_eq!(written, format!("{FILE_OF_0_8_0}{table}"));
     }
 
     #[test]

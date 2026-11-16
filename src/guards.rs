@@ -558,14 +558,15 @@ fn no_device_folder_imports_another() {
     // none of them could not find another device either.
     assert!(into_the_list > 0, "no path into the device list was found");
 
-    // The kinds know no device; the protocols and the transports know neither. The shell and the
-    // core send typed commands and know no protocol (`src/ui`: the test below).
+    // The kinds know no device; the protocols and the transports know neither. The shell sends
+    // typed commands and knows no protocol (`src/ui`: the test below). The core knows no device,
+    // no kind and no protocol, not even in its tests: the settings keep the scope's slots as read.
     for (dir, banned) in [
         ("src/kinds", &["devices"][..]),
         ("src/protocol", &["devices", "kinds"][..]),
         ("src/transport", &["devices", "kinds"][..]),
         ("src/app", &["protocol"][..]),
-        ("src/core", &["protocol"][..]),
+        ("src/core", &["devices", "kinds", "protocol"][..]),
     ] {
         for (file, line, path) in paths_under(dir) {
             if path

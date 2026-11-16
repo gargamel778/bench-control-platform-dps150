@@ -143,6 +143,32 @@ as they are. An older build drops all the tables at its next save, and with
 them every value that no older key holds, such as `slave = 300`, the keys
 the app does not use and the tables with other names.
 
+The oscilloscope keeps its settings in the same way, in the table
+`[devices.rigol-dho924s]`:
+
+```toml
+[devices.rigol-dho924s]
+host = "192.168.1.50"
+port = 5555
+timeout_ms = 3000
+waveform_rate_hz = 4
+
+[[devices.rigol-dho924s.measurement_slots]]
+channel = 1
+kind = "Frequency"
+```
+
+The table holds four `measurement_slots`, one shown here. Each value comes
+from the table; one missing there, or of the wrong type, from the older keys
+(`rigol_host`, `rigol_port`, `rigol_timeout_ms`, `rigol_measurement_slots`,
+`rigol_waveform_rate_hz`), else from its default; every save writes the
+table and the older keys with the same values. A
+slot list with fewer than four slots or a channel other than 1 to 4 is filled
+up from the default slots; a polling rate other than 2, 4, 8, 12 or 20 is
+used as 4 and kept in the file as it is. A build of 0.8.0 reads the older
+keys and keeps the table as it is: a change it saves reaches the older keys
+only, so this app, which reads the table first, does not see it.
+
 A supply whose device nobody has confirmed on the instrument
 (`experimental`; no supply of the list is one) starts in readings only: the
 app sends it no write, and "All outputs off" skips it and names it. It is
@@ -164,9 +190,12 @@ and so is a `devices` that is not a table; the rest of the file loads. The
 next save does not write a left-out value back: an active supply writes its
 own table in its place, with the values it uses, and any other is gone from
 the file. An `active_devices` that is not a list of strings is left out in
-the same way (see [Active devices](#active-devices)). A value of the wrong
-type under any other top-level key, such as `rigol_port = "5025"`, still
-costs the whole file: the app starts with the default settings and the
+the same way (see [Active devices](#active-devices)). A slot list of the
+wrong type, such as `rigol_measurement_slots = 5`, is kept in the file as it
+is; the oscilloscope takes the table's slots or else the default slots, and
+writes its slots over it at the next save while it is active. A value of the
+wrong type under any other top-level key, such as `rigol_port = "5025"`,
+still costs the whole file: the app starts with the default settings and the
 warning `Using default settings: ...` on the Logs page, and its next save
 writes them over the file.
 

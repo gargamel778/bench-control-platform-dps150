@@ -887,11 +887,25 @@ mod tests {
         app.settings.devices.insert("some-psu".to_string(), unknown);
         let before = app.settings.clone();
 
-        // Every active supply writes its table and its flat keys, the scope its flat keys: the
-        // values of their demo.
+        // Every active instrument writes its table and its flat keys: the values of their demo.
         app.sync_settings();
         let mut expected = before.clone();
         expected.rigol_host = "192.168.1.50".to_string();
+        let scope: toml::Table = r#"host = "192.168.1.50"
+port = 5555
+timeout_ms = 3000
+waveform_rate_hz = 4
+measurement_slots = [
+  { channel = 1, kind = "Frequency" },
+  { channel = 1, kind = "Vpp" },
+  { channel = 1, kind = "Vrms" },
+  { channel = 1, kind = "DutyCycle" },
+]
+"#
+        .parse()
+        .unwrap();
+        expected.rigol_measurement_slots = Some(scope["measurement_slots"].clone());
+        expected.devices.insert(SCOPE.to_string(), scope);
         let table = |port: &str, numbers: &str| -> toml::Table {
             format!("port = \"{port}\"\n{numbers}").parse().unwrap()
         };
@@ -1810,6 +1824,53 @@ parity = "none"
     }
 
     #[test]
+    fn the_table_of_an_inactive_scope_is_kept() {
+        use super::BenchControlApp;
+        use crate::core::settings::{deserialize_settings, serialize_settings};
+        const METER: &str = "fnirsi-fnb58";
+
+        // The table and the flat keys disagree, and the flat slot list is short: as read, neither
+        // is the scope's to repair while it is not active.
+        const FILE: &str = r#"rigol_host = "192.0.2.10"
+rigol_port = 5555
+rigol_timeout_ms = 2800
+rigol_measurement_slots = [{ channel = 7, kind = "Period" }]
+rigol_waveform_rate_hz = 7
+hanmatek_port = "/dev/cu.usbserial-77"
+hanmatek_baud = 19200
+hanmatek_slave = 7
+hanmatek_timeout_ms = 650
+selected_tab = "Fnb58"
+
+[devices.rigol-dho924s]
+host = "192.0.2.30"
+port = 5025
+timeout_ms = "slow"
+measurement_slots = 5
+probe = "10x"
+"#;
+        // As `BCP_DEMO=1 BCP_DEVICES=fnirsi-fnb58` starts it.
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let mut app = BenchControlApp::new(&cc, demo_with(METER));
+        assert_eq!(ids(&app.active), [METER]);
+        app.settings = deserialize_settings(FILE).unwrap();
+        // A save: every active instrument writes its values, then the file is written.
+        app.sync_settings();
+        let written: toml::Table = serialize_settings(&app.settings).unwrap().parse().unwrap();
+        let read: toml::Table = FILE.parse().unwrap();
+        assert_eq!(written["devices"][SCOPE], read["devices"][SCOPE]);
+        for key in [
+            "rigol_host",
+            "rigol_port",
+            "rigol_timeout_ms",
+            "rigol_measurement_slots",
+            "rigol_waveform_rate_hz",
+        ] {
+            assert_eq!(written[key], read[key], "{key}");
+        }
+    }
+
+    #[test]
     fn a_save_writes_the_values_the_instruments_hold() {
         use super::BenchControlApp;
         use crate::core::settings::{deserialize_settings, settings_path};
@@ -1846,10 +1907,10 @@ parity = "none"
     #[test]
     fn the_tab_key_wins_and_selected_tab_keeps_an_old_name() {
         use super::tab_from_settings;
-        use crate::core::settings::frozen::{SettingsAt20a0397, TabAt20a0397};
         use crate::core::settings::{AppSettings, serialize_settings};
         use crate::core::types::AppTab;
         use crate::devices::{STARTER, find};
+        use crate::frozen::{SettingsAt20a0397, TabAt20a0397};
         use crate::ui::console::testing::{Bench, TEST_PSU};
 
         let active: Vec<_> = STARTER.iter().filter_map(|id| find(id)).collect();

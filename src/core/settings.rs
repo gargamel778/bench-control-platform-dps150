@@ -8,10 +8,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::devices::rigol::model::{
-    MeasurementSlotConfig, default_measurement_slots, normalize_measurement_slots,
-};
-
 const SETTINGS_FILE_NAME: &str = "settings.toml";
 
 fn default_rigol_waveform_rate_hz() -> u8 {
@@ -31,8 +27,11 @@ pub struct AppSettings {
     pub rigol_host: String,
     pub rigol_port: u16,
     pub rigol_timeout_ms: u64,
-    #[serde(default = "default_measurement_slots")]
-    pub rigol_measurement_slots: Vec<MeasurementSlotConfig>,
+    /// The scope's measurement slots as read, of any type: the scope's instrument reads and
+    /// writes the list (`flat_value`, `set_flat_value`), so that one of the wrong type costs only
+    /// itself. Not written while none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rigol_measurement_slots: Option<toml::Value>,
     #[serde(default = "default_rigol_waveform_rate_hz")]
     pub rigol_waveform_rate_hz: u8,
     pub hanmatek_port: String,
@@ -58,10 +57,10 @@ pub struct AppSettings {
     #[serde(default, deserialize_with = "active_ids")]
     pub active_devices: Option<Vec<String>>,
     pub export_dir: Option<PathBuf>,
-    /// A table `[devices.<id>]` per supply, which its instrument reads and writes; the tables of
-    /// other ids are kept as read. Not written while empty. An entry that is not a table is left
-    /// out, and so is a `devices` that is not one (`device_tables`), with a warning line from
-    /// `left_out`.
+    /// A table `[devices.<id>]` per device with settings (the scope and the supplies), which its
+    /// instrument reads and writes; the tables of other ids are kept as read. Not written while
+    /// empty. An entry that is not a table is left out, and so is a `devices` that is not one
+    /// (`device_tables`), with a warning line from `left_out`.
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",
@@ -128,7 +127,7 @@ impl Default for AppSettings {
             rigol_host: String::new(),
             rigol_port: 5555,
             rigol_timeout_ms: 3000,
-            rigol_measurement_slots: default_measurement_slots(),
+            rigol_measurement_slots: None,
             rigol_waveform_rate_hz: default_rigol_waveform_rate_hz(),
             hanmatek_port: String::new(),
             hanmatek_baud: 9_600,
@@ -146,18 +145,20 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
-    pub fn normalized(mut self) -> Self {
-        self.rigol_measurement_slots = normalize_measurement_slots(&self.rigol_measurement_slots);
-        self
-    }
-
-    /// The value of the flat supply key `key` (`hanmatek_port`, `hanmatek_baud`,
+    /// The value of the flat key `key`: the scope's (`rigol_host`, `rigol_port`,
+    /// `rigol_timeout_ms`, `rigol_measurement_slots`, none while the file has none,
+    /// `rigol_waveform_rate_hz`) and the supplies' (`hanmatek_port`, `hanmatek_baud`,
     /// `hanmatek_slave`, `hanmatek_timeout_ms`, `fnirsi_port`, `fnirsi_timeout_ms`); `None` for
-    /// any other key. A device entry maps its connection keys onto these (`Legacy::keys`).
+    /// any other key. A device entry maps its settings keys onto these (`Legacy::keys`).
     pub fn flat_value(&self, key: &str) -> Option<toml::Value> {
         let text = |text: &str| Some(toml::Value::String(text.to_string()));
         let number = |number: u64| i64::try_from(number).ok().map(toml::Value::Integer);
         match key {
+            "rigol_host" => text(&self.rigol_host),
+            "rigol_port" => number(u64::from(self.rigol_port)),
+            "rigol_timeout_ms" => number(self.rigol_timeout_ms),
+            "rigol_measurement_slots" => self.rigol_measurement_slots.clone(),
+            "rigol_waveform_rate_hz" => number(u64::from(self.rigol_waveform_rate_hz)),
             "hanmatek_port" => text(&self.hanmatek_port),
             "hanmatek_baud" => number(u64::from(self.hanmatek_baud)),
             "hanmatek_slave" => number(u64::from(self.hanmatek_slave)),
@@ -168,8 +169,9 @@ impl AppSettings {
         }
     }
 
-    /// Writes `value` into the flat supply key `key` (those of `flat_value`) if it fits the
-    /// key's type; returns whether it did. Any other key or value leaves the settings as they are.
+    /// Writes `value` into the flat key `key` (those of `flat_value`) if it fits the key's type;
+    /// returns whether it did. `rigol_measurement_slots` takes any value. Any other key or value
+    /// leaves the settings as they are.
     pub fn set_flat_value(&mut self, key: &str, value: &toml::Value) -> bool {
         fn text(field: &mut String, value: &toml::Value) -> bool {
             let Some(text) = value.as_str() else {
@@ -189,6 +191,14 @@ impl AppSettings {
             true
         }
         match key {
+            "rigol_host" => text(&mut self.rigol_host, value),
+            "rigol_port" => number(&mut self.rigol_port, value),
+            "rigol_timeout_ms" => number(&mut self.rigol_timeout_ms, value),
+            "rigol_measurement_slots" => {
+                self.rigol_measurement_slots = Some(value.clone());
+                true
+            }
+            "rigol_waveform_rate_hz" => number(&mut self.rigol_waveform_rate_hz, value),
             "hanmatek_port" => text(&mut self.hanmatek_port, value),
             "hanmatek_baud" => number(&mut self.hanmatek_baud, value),
             "hanmatek_slave" => number(&mut self.hanmatek_slave, value),
@@ -286,7 +296,7 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
 
 pub fn load_settings_from_path(path: &Path) -> Result<(AppSettings, Vec<String>), String> {
     if !path.exists() {
-        return Ok((AppSettings::default().normalized(), Vec::new()));
+        return Ok((AppSettings::default(), Vec::new()));
     }
 
     let contents = std::fs::read_to_string(path)
@@ -323,8 +333,9 @@ pub fn save_settings_to_path(path: &Path, settings: &AppSettings) -> Result<(), 
 
 /// The settings of the file `contents` and a line for the Logs page for each value left out for
 /// its type: an `active_devices` that is not a list of strings, a `devices` that is not a table
-/// and each entry of `devices` that is not one. A value of the wrong type under any other
-/// top-level key fails the whole file; inside a device table it loads.
+/// and each entry of `devices` that is not one. `rigol_measurement_slots` is kept as read,
+/// whatever its type. A value of the wrong type under any other top-level key fails the whole
+/// file; inside a device table it loads.
 pub fn read_settings(contents: &str) -> Result<(AppSettings, Vec<String>), String> {
     let settings = deserialize_settings(contents)?;
     // The text once more as a table, for the lines: the settings themselves come from the text,
@@ -339,64 +350,12 @@ pub fn read_settings(contents: &str) -> Result<(AppSettings, Vec<String>), Strin
 /// The settings of the file `contents`, without the lines of [`read_settings`].
 pub fn deserialize_settings(contents: &str) -> Result<AppSettings, String> {
     toml::from_str::<AppSettings>(contents)
-        .map(|settings| settings.normalized())
         .map_err(|error| format!("failed to parse settings: {error}"))
 }
 
 pub fn serialize_settings(settings: &AppSettings) -> Result<String, String> {
     toml::to_string_pretty(settings)
         .map_err(|error| format!("failed to serialize settings: {error}"))
-}
-
-/// Test builds only: the settings type of a build of `20a0397`, from before the device list, to
-/// load what this build writes. A verbatim copy of that commit's `AppSettings` and `AppTab`
-/// (`git show 20a0397:src/core/settings.rs`, `.../types.rs`); only the names differ.
-#[cfg(test)]
-pub(crate) mod frozen {
-    use std::path::PathBuf;
-
-    use serde::{Deserialize, Serialize};
-
-    use crate::devices::rigol::model::{MeasurementSlotConfig, default_measurement_slots};
-
-    fn default_rigol_waveform_rate_hz() -> u8 {
-        4
-    }
-
-    fn default_fnirsi_timeout_ms() -> u64 {
-        1000
-    }
-
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-    pub struct SettingsAt20a0397 {
-        pub rigol_host: String,
-        pub rigol_port: u16,
-        pub rigol_timeout_ms: u64,
-        #[serde(default = "default_measurement_slots")]
-        pub rigol_measurement_slots: Vec<MeasurementSlotConfig>,
-        #[serde(default = "default_rigol_waveform_rate_hz")]
-        pub rigol_waveform_rate_hz: u8,
-        pub hanmatek_port: String,
-        pub hanmatek_baud: u32,
-        pub hanmatek_slave: u8,
-        pub hanmatek_timeout_ms: u64,
-        #[serde(default)]
-        pub fnirsi_port: String,
-        #[serde(default = "default_fnirsi_timeout_ms")]
-        pub fnirsi_timeout_ms: u64,
-        pub selected_tab: TabAt20a0397,
-        pub export_dir: Option<PathBuf>,
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-    pub enum TabAt20a0397 {
-        #[serde(alias = "Overview")]
-        Rigol,
-        Hanmatek,
-        Fnirsi,
-        Fnb58,
-        Logs,
-    }
 }
 
 #[cfg(test)]
@@ -407,7 +366,12 @@ mod tests {
         AppSettings, copy_settings_once, deserialize_settings, old_settings_path, read_settings,
         serialize_settings, settings_path,
     };
-    use crate::devices::rigol::model::{MeasurementKind, MeasurementSlotConfig};
+
+    /// The TOML value `text`, such as a slot list: the settings keep the scope's slots as read.
+    fn value(text: &str) -> toml::Value {
+        let table: toml::Table = format!("value = {text}").parse().unwrap();
+        table["value"].clone()
+    }
 
     /// A directory `<system temp>/bcp-test-<process id>-settings-<name>`, created empty (removed
     /// first if a crashed run left it), removed with its content on drop, also when the test
@@ -515,24 +479,14 @@ mod tests {
             rigol_host: "192.0.2.10".to_string(),
             rigol_port: 5555,
             rigol_timeout_ms: 2800,
-            rigol_measurement_slots: vec![
-                MeasurementSlotConfig {
-                    channel: 1,
-                    kind: MeasurementKind::Frequency,
-                },
-                MeasurementSlotConfig {
-                    channel: 2,
-                    kind: MeasurementKind::Vpp,
-                },
-                MeasurementSlotConfig {
-                    channel: 3,
-                    kind: MeasurementKind::DutyCycle,
-                },
-                MeasurementSlotConfig {
-                    channel: 4,
-                    kind: MeasurementKind::RiseTime,
-                },
-            ],
+            rigol_measurement_slots: Some(value(
+                r#"[
+  { channel = 1, kind = "Frequency" },
+  { channel = 2, kind = "Vpp" },
+  { channel = 3, kind = "DutyCycle" },
+  { channel = 4, kind = "RiseTime" },
+]"#,
+            )),
             rigol_waveform_rate_hz: 8,
             hanmatek_port: "/dev/cu.usbserial-XXXX".to_string(),
             hanmatek_baud: 9_600,
@@ -564,59 +518,32 @@ timeout_ms = 800"#
     }
 
     #[test]
-    fn settings_upgrade_missing_measurement_slots() {
-        let decoded = deserialize_settings(
-            r#"
-rigol_host = "192.0.2.10"
-rigol_port = 5555
-rigol_timeout_ms = 2800
-hanmatek_port = "/dev/cu.usbserial-XXXX"
-hanmatek_baud = 9600
-hanmatek_slave = 1
-hanmatek_timeout_ms = 450
-selected_tab = "Hanmatek"
-"#,
-        )
-        .unwrap();
-
-        assert_eq!(decoded.rigol_measurement_slots.len(), 4);
-        assert_eq!(
-            decoded.rigol_measurement_slots[0].kind,
-            MeasurementKind::Frequency
-        );
-    }
-
-    #[test]
-    fn settings_normalize_partial_measurement_slots() {
-        let decoded = deserialize_settings(
-            r#"
-rigol_host = "192.0.2.10"
-rigol_port = 5555
-rigol_timeout_ms = 2800
-rigol_measurement_slots = [
-  { channel = 2, kind = "Vmax" },
-  { channel = 7, kind = "Period" },
-]
-hanmatek_port = "/dev/cu.usbserial-XXXX"
-hanmatek_baud = 9600
-hanmatek_slave = 1
-hanmatek_timeout_ms = 450
-selected_tab = "Hanmatek"
-"#,
-        )
-        .unwrap();
-
-        assert_eq!(decoded.rigol_measurement_slots.len(), 4);
-        assert_eq!(decoded.rigol_measurement_slots[0].channel, 2);
-        assert_eq!(
-            decoded.rigol_measurement_slots[0].kind,
-            MeasurementKind::Vmax
-        );
-        assert_eq!(decoded.rigol_measurement_slots[1].channel, 1);
-        assert_eq!(
-            decoded.rigol_measurement_slots[1].kind,
-            MeasurementKind::Period
-        );
+    fn the_slot_list_is_kept_as_read_whatever_its_type() {
+        // The scope's instrument fills up a short list and replaces a mistyped one; the settings
+        // keep what the file holds and write it back as read.
+        let file = |slots: &str| {
+            format!(
+                "rigol_host = \"192.0.2.10\"\nrigol_port = 5555\nrigol_timeout_ms = 2800\n\
+                 rigol_measurement_slots = {slots}\nhanmatek_port = \"\"\nhanmatek_baud = 9600\n\
+                 hanmatek_slave = 1\nhanmatek_timeout_ms = 450\n"
+            )
+        };
+        for slots in [
+            r#"[{ channel = 2, kind = "Vmax" }, { channel = 7, kind = "Period" }]"#,
+            "5",
+            r#""Vpp""#,
+            r#"[{ channel = 300, kind = "Nope" }]"#,
+        ] {
+            let (settings, warnings) = read_settings(&file(slots)).expect(slots);
+            assert_eq!(warnings, Vec::<String>::new(), "{slots}");
+            assert_eq!(
+                settings.rigol_measurement_slots,
+                Some(value(slots)),
+                "{slots}"
+            );
+            let written: toml::Table = serialize_settings(&settings).unwrap().parse().unwrap();
+            assert_eq!(written["rigol_measurement_slots"], value(slots), "{slots}");
+        }
     }
 
     #[test]
@@ -638,6 +565,8 @@ selected_tab = "Rigol"
         assert_eq!(decoded.rigol_waveform_rate_hz, 4);
         assert_eq!(decoded.fnirsi_port, "");
         assert_eq!(decoded.fnirsi_timeout_ms, 1000);
+        // No slot list: the scope's instrument takes its default slots.
+        assert_eq!(decoded.rigol_measurement_slots, None);
     }
 
     #[test]
@@ -715,11 +644,15 @@ name = "Profile 1"
     }
 
     #[test]
-    fn the_six_flat_supply_keys_are_read_and_written_by_name() {
+    fn the_flat_keys_are_read_and_written_by_name() {
         use toml::Value;
         let text = |text: &str| Value::String(text.to_string());
         let mut settings = AppSettings::default();
         let defaults = [
+            ("rigol_host", text("")),
+            ("rigol_port", Value::Integer(5_555)),
+            ("rigol_timeout_ms", Value::Integer(3_000)),
+            ("rigol_waveform_rate_hz", Value::Integer(4)),
             ("hanmatek_port", text("")),
             ("hanmatek_baud", Value::Integer(9_600)),
             ("hanmatek_slave", Value::Integer(1)),
@@ -730,10 +663,18 @@ name = "Profile 1"
         for (key, value) in &defaults {
             assert_eq!(settings.flat_value(key).as_ref(), Some(value), "{key}");
         }
-        assert_eq!(settings.flat_value("rigol_host"), None);
+        // No slot list until one is read or written.
+        assert_eq!(settings.flat_value("rigol_measurement_slots"), None);
         assert_eq!(settings.flat_value("baud"), None);
+        assert_eq!(settings.flat_value("export_dir"), None);
 
+        let slots = value(r#"[{ channel = 2, kind = "Vpp" }]"#);
         let changed = [
+            ("rigol_host", text("192.0.2.10")),
+            ("rigol_port", Value::Integer(5_025)),
+            ("rigol_timeout_ms", Value::Integer(2_800)),
+            ("rigol_measurement_slots", slots.clone()),
+            ("rigol_waveform_rate_hz", Value::Integer(8)),
             ("hanmatek_port", text("/dev/cu.usbserial-77")),
             ("hanmatek_baud", Value::Integer(19_200)),
             ("hanmatek_slave", Value::Integer(247)),
@@ -746,6 +687,11 @@ name = "Profile 1"
             assert_eq!(settings.flat_value(key).as_ref(), Some(value), "{key}");
         }
         let expected = AppSettings {
+            rigol_host: "192.0.2.10".to_string(),
+            rigol_port: 5_025,
+            rigol_timeout_ms: 2_800,
+            rigol_measurement_slots: Some(slots),
+            rigol_waveform_rate_hz: 8,
             hanmatek_port: "/dev/cu.usbserial-77".to_string(),
             hanmatek_baud: 19_200,
             hanmatek_slave: 247,
@@ -758,6 +704,11 @@ name = "Profile 1"
 
         // A value that does not fit the key's type leaves it as it is, and so does another key.
         for (key, value) in [
+            ("rigol_host", Value::Integer(5)),
+            ("rigol_port", Value::Integer(70_000)),
+            ("rigol_port", text("5025")),
+            ("rigol_timeout_ms", Value::Integer(-1)),
+            ("rigol_waveform_rate_hz", Value::Integer(300)),
             ("hanmatek_slave", Value::Integer(300)),
             ("hanmatek_baud", Value::Integer(-1)),
             ("hanmatek_baud", text("fast")),
@@ -765,12 +716,15 @@ name = "Profile 1"
             ("fnirsi_timeout_ms", Value::Float(1.5)),
             ("hanmatek_port", Value::Integer(5)),
             ("fnirsi_port", Value::Boolean(true)),
-            ("rigol_host", text("192.0.2.10")),
-            ("rigol_port", Value::Integer(5025)),
+            ("export_dir", text("/tmp")),
+            ("port", Value::Integer(5025)),
         ] {
             assert!(!settings.set_flat_value(key, &value), "{key} {value}");
         }
         assert_eq!(settings, expected);
+        // The slot list takes any value: the scope's instrument checks it.
+        assert!(settings.set_flat_value("rigol_measurement_slots", &Value::Integer(5)));
+        assert_eq!(settings.rigol_measurement_slots, Some(Value::Integer(5)));
     }
 
     #[test]
@@ -795,33 +749,6 @@ name = "Profile 1"
             ["Overview", "Rigol", "Hanmatek", "Fnirsi", "Fnb58", "Logs"].contains(&tab),
             "{tab}"
         );
-    }
-
-    #[test]
-    fn the_frozen_copy_reads_selected_tab_as_a_build_of_20a0397() {
-        use super::frozen::{SettingsAt20a0397, TabAt20a0397};
-        let file = |tab: &str| {
-            format!(
-                "rigol_host = \"\"\nrigol_port = 5555\nrigol_timeout_ms = 3000\n\
-                 hanmatek_port = \"\"\nhanmatek_baud = 9600\nhanmatek_slave = 1\n\
-                 hanmatek_timeout_ms = 400\nselected_tab = \"{tab}\"\n"
-            )
-        };
-        let load = |tab: &str| toml::from_str::<SettingsAt20a0397>(&file(tab));
-        for (name, tab) in [
-            ("Rigol", TabAt20a0397::Rigol),
-            ("Overview", TabAt20a0397::Rigol),
-            ("Hanmatek", TabAt20a0397::Hanmatek),
-            ("Fnirsi", TabAt20a0397::Fnirsi),
-            ("Fnb58", TabAt20a0397::Fnb58),
-            ("Logs", TabAt20a0397::Logs),
-        ] {
-            assert_eq!(load(name).unwrap().selected_tab, tab, "{name}");
-        }
-        // Such a build drops the whole file on any other value.
-        for name in ["fnirsi-ips3608", "logs", ""] {
-            assert!(load(name).is_err(), "{name}");
-        }
     }
 
     #[test]
@@ -877,17 +804,18 @@ baud = 38400
 
     /// The settings [`FLAT`] and [`HM_TABLE`] hold.
     fn of_the_file() -> AppSettings {
-        let slot = |channel, kind| MeasurementSlotConfig { channel, kind };
         AppSettings {
             rigol_host: "192.0.2.10".to_string(),
             rigol_port: 5025,
             rigol_timeout_ms: 2800,
-            rigol_measurement_slots: vec![
-                slot(1, MeasurementKind::Frequency),
-                slot(2, MeasurementKind::Vpp),
-                slot(3, MeasurementKind::DutyCycle),
-                slot(4, MeasurementKind::RiseTime),
-            ],
+            rigol_measurement_slots: Some(value(
+                r#"[
+  { channel = 1, kind = "Frequency" },
+  { channel = 2, kind = "Vpp" },
+  { channel = 3, kind = "DutyCycle" },
+  { channel = 4, kind = "RiseTime" },
+]"#,
+            )),
             rigol_waveform_rate_hz: 8,
             hanmatek_port: "/dev/cu.usbserial-77".to_string(),
             hanmatek_baud: 19_200,
@@ -909,47 +837,6 @@ baud = 38400
                     .unwrap(),
             )]
             .into(),
-        }
-    }
-
-    #[test]
-    fn a_file_with_an_unlock_loads_in_a_build_of_today() {
-        use super::frozen::{SettingsAt20a0397, TabAt20a0397};
-        let unlock = "\n[devices.acme-ps3005]\nunlocked = \"profile 0123456789abcdef\"\n";
-        let file = format!("{FLAT}{HM_TABLE}{unlock}");
-        // This build reads the unlock into the supply's table and writes it back as it is.
-        let (settings, warnings) = read_settings(&file).unwrap();
-        assert_eq!(warnings, Vec::<String>::new());
-        let table = &settings.devices["acme-ps3005"];
-        let mark = table["unlocked"].as_str();
-        assert_eq!(mark, Some("profile 0123456789abcdef"));
-        let written = serialize_settings(&settings).unwrap();
-        assert!(written.contains(unlock), "{written}");
-        // A build of `20a0397` loads both files with the values of the flat keys.
-        let slot = |channel, kind| MeasurementSlotConfig { channel, kind };
-        let expected = SettingsAt20a0397 {
-            rigol_host: "192.0.2.10".to_string(),
-            rigol_port: 5025,
-            rigol_timeout_ms: 2800,
-            rigol_measurement_slots: vec![
-                slot(1, MeasurementKind::Frequency),
-                slot(2, MeasurementKind::Vpp),
-                slot(3, MeasurementKind::DutyCycle),
-                slot(4, MeasurementKind::RiseTime),
-            ],
-            rigol_waveform_rate_hz: 8,
-            hanmatek_port: "/dev/cu.usbserial-77".to_string(),
-            hanmatek_baud: 19_200,
-            hanmatek_slave: 7,
-            hanmatek_timeout_ms: 650,
-            fnirsi_port: "/dev/cu.usbmodem99".to_string(),
-            fnirsi_timeout_ms: 1500,
-            selected_tab: TabAt20a0397::Fnirsi,
-            export_dir: Some("/tmp/exports".into()),
-        };
-        for text in [file.as_str(), written.as_str()] {
-            let old: SettingsAt20a0397 = toml::from_str(text).unwrap();
-            assert_eq!(old, expected, "{text}");
         }
     }
 

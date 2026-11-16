@@ -1,6 +1,17 @@
 # Changelog
 ## 2026-11-16
 
+### The scope's settings in a table of its own
+
+- The oscilloscope keeps its settings in the table `[devices.rigol-dho924s]`
+  of `settings.toml` (`host`, `port`, `timeout_ms`, `measurement_slots`,
+  `waveform_rate_hz`), as the supplies do: each value comes from the table,
+  then from the older key (`rigol_host` and the like), then from its default,
+  and every save writes both with the same values, so that a build of 0.8.0
+  or older loads the file as before. A `rigol_measurement_slots` of the wrong
+  type no longer costs the whole file: the scope takes its next value. The
+  settings code (`src/core/`) holds no type of a device any more.
+
 ### The supplies' instrument next to their page
 
 - A supply's instrument (`SupplyInstrument`) and its tab's summary

@@ -544,11 +544,11 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::core::settings::frozen::{SettingsAt20a0397, TabAt20a0397};
     use crate::core::settings::{deserialize_settings, serialize_settings};
     use crate::devices::fnirsi::model::ProtectionState;
     use crate::devices::rigol::model::{MeasurementKind, MeasurementSlotConfig};
     use crate::devices::{find, fnirsi};
+    use crate::frozen::{SettingsAt20a0397, TabAt20a0397};
     use crate::kinds::supply::Regulation;
     use crate::ui::console::testing::{
         Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PROFILE, TEST_PSU, bench_device,
@@ -1292,7 +1292,7 @@ kind = "RiseTime"
             rigol_host: "192.0.2.10".to_string(),
             rigol_port: 5025,
             rigol_timeout_ms: 2800,
-            rigol_measurement_slots: slots_of_today(),
+            rigol_measurement_slots: Some(toml::Value::try_from(slots_of_today()).unwrap()),
             rigol_waveform_rate_hz: 8,
             hanmatek_port: "/dev/cu.usbserial-77".to_string(),
             hanmatek_baud: 19_200,
@@ -1350,11 +1350,12 @@ timeout_ms = 1800"#
         let (settings, text) = written_by_the_new_build();
         let old: SettingsAt20a0397 = toml::from_str(&text).unwrap();
         assert_eq!(settings.selected_tab, "Fnirsi");
+        let slots = settings.rigol_measurement_slots.clone().unwrap();
         let expected = SettingsAt20a0397 {
             rigol_host: settings.rigol_host.clone(),
             rigol_port: settings.rigol_port,
             rigol_timeout_ms: settings.rigol_timeout_ms,
-            rigol_measurement_slots: settings.rigol_measurement_slots.clone(),
+            rigol_measurement_slots: slots.try_into().unwrap(),
             rigol_waveform_rate_hz: settings.rigol_waveform_rate_hz,
             hanmatek_port: "/dev/cu.usbserial-88".to_string(),
             hanmatek_baud: 38_400,
