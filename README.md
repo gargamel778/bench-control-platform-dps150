@@ -183,8 +183,10 @@ Rust 2024 with eframe and egui 0.31, drawn with wgpu. Seven layers:
 - `src/kinds/`: the supply contract, which every supply driver implements,
   the supply worker, one thread per supply, and the profile engine, which
   runs a supply from its profile.
-- `src/app/`: the app state, the commands to the workers, demo mode.
-- `src/ui/console/`: the pages, the tab bar, the status bar, the theme.
+- `src/app/`: the shell (one instrument per active device, the settings
+  file, demo mode) and the supplies' instrument.
+- `src/ui/console/`: the pages, the scope's and the meter's instruments next
+  to theirs, the tab bar, the status bar, the theme.
 - `src/core/`: the settings file, the log and shared types.
 
 Each instrument has a worker thread that does the blocking I/O. The UI sends

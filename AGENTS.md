@@ -60,11 +60,11 @@ between the layers and the threads: [docs/architecture.md](docs/architecture.md)
 
 ## Hard rules
 - The UI thread never talks to an instrument. All instrument I/O runs on the instrument's worker
-  thread (`runtime.rs`; a supply's: `src/kinds/supply/worker.rs`); the app sends it commands over a
-  channel and drains its events every frame with `try_recv`. The UI thread does local file work (it
-  copies, loads and saves `settings.toml`, writes a fetched screenshot on "Save PNG" and, in demo
-  mode, the `BCP_CAPTURE` PNG) and blocks in the native save dialog (`pick_save_file`). Add no other
-  blocking call to it.
+  thread (`runtime.rs`; a supply's: `src/kinds/supply/worker.rs`); its instrument sends it commands
+  over a channel and drains its events every frame with `try_recv`. The UI thread does local file
+  work (it copies, loads and saves `settings.toml`, writes a fetched screenshot on "Save PNG" and,
+  in demo mode, the `BCP_CAPTURE` PNG) and blocks in the native save dialog (`pick_save_file`). Add
+  no other blocking call to it.
 - Protocol details (frames, registers, SCPI commands) stay in `src/protocol/`, `src/devices/`,
   `profiles/` and the profile engine in `src/kinds/supply/profile/`. `src/app/`, `src/ui/` and
   `src/core/` import nothing from `crate::protocol`: they send typed commands (`RigolCommand`,

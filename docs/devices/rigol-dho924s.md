@@ -32,14 +32,14 @@ that comment; the owner adds both later.
 
 | Parameter | Value | In the code |
 |---|---|---|
-| Link | TCP over LAN; host or IP address entered by hand on the page | `src/app/mod.rs` (`connect_rigol`) |
+| Link | TCP over LAN; host or IP address entered by hand on the page | `src/ui/console/scope/instrument/mod.rs` (`connect`) |
 | Port | 5555 by default, changeable on the page | `src/core/settings.rs` |
 | Timeout | 3000 ms by default (100 to 20000 ms on the page), for connect, read and write | `src/core/settings.rs`, `src/transport/tcp.rs` |
 | Longer timeouts | 20 s for a screenshot, 10 s for waveform data | `src/devices/rigol/driver.rs` |
 | Framing | each command ends with a newline (added when missing); a reply is one line, or an IEEE 488.2 binary block `#<digits><length><data>` | `src/transport/tcp.rs`, `src/protocol/scpi.rs` |
 | Connections | one connection per status query, 5 ms between them; one connection for a waveform fetch of all its channels; one per command | `src/devices/rigol/runtime.rs` |
 | Status polling | a full status read every 1 s while connected | `src/devices/rigol/runtime.rs` |
-| Live waveforms | 2, 4, 8, 12 or 20 fetches per second (4 by default; another value in the settings file becomes 4), only while the oscilloscope page is shown with its Live switch on, never two at once | `src/app/mod.rs`, `src/core/settings.rs` |
+| Live waveforms | 2, 4, 8, 12 or 20 fetches per second (4 by default; another value in the settings file becomes 4), only while the oscilloscope page is shown with its Live switch on, never two at once | `src/ui/console/scope/instrument/mod.rs` (`handle_waveform_auto_refresh`), `src/core/settings.rs` |
 
 ## Protocol
 
