@@ -1,6 +1,8 @@
 //! The multimeter's values: how to reach it, the functions it names by their tokens, and a reading
 //! as it sent it. No I/O.
 
+use std::time::Duration;
+
 /// The port of its SCPI socket; 5555, the scope's, is closed on the multimeter.
 pub const DEFAULT_PORT: u16 = 5025;
 /// How long a query waits for its reply unless the settings say otherwise (ms).
@@ -45,6 +47,13 @@ pub struct Config {
     pub port: u16,
     /// The reply deadline of each query (ms).
     pub timeout_ms: u64,
+}
+
+impl Config {
+    /// The reply deadline of each query, which also bounds the connect and each send.
+    pub fn timeout(&self) -> Duration {
+        Duration::from_millis(self.timeout_ms)
+    }
 }
 
 /// A measuring function, by the token the multimeter puts after a reading.

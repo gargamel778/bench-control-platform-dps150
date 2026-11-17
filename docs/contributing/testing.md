@@ -387,11 +387,12 @@ BCP_DEMO=mixed BCP_DEVICES=<id> BCP_TAB=<id> BCP_WINDOW=1440x900 BCP_CAPTURE=tar
 ## Hardware tests
 
 A test that needs an instrument is `#[ignore = "<what it needs>"]`, so that
-the four checks skip it. There are three: `hardware_round_trip`
+the four checks skip it. There are four: `hardware_round_trip`
 (`src/devices/fnirsi/driver.rs`, "needs an IPS3608 on FNIRSI_PORT"),
 `fnb58_hardware_stream` (`src/devices/fnb58/driver.rs`) and
 `fnb58_runtime_session` (`src/devices/fnb58/runtime.rs`), both "needs an
-FNB58 on USB".
+FNB58 on USB", and `dm858_hardware_reads`
+(`src/devices/rigol_dm858/driver.rs`, "needs a DM858 on DM858_HOST").
 
 What such a test may change and who runs it are
 [hard rules](../../AGENTS.md#hard-rules). The commands, with what each

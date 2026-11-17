@@ -68,10 +68,11 @@ the kinds and the threads: [docs/architecture.md](docs/architecture.md); what ea
 - Nothing switches an output without a user action. `Write::Output` is sent only by a click on a
   supply's output switch and by "All outputs off"; a memory recall sets voltage and current only.
   No write leaves the app for a supply in readings only; "All outputs off" skips it and names it.
-- Hardware tests are `#[ignore]` (three today) and only read or restore what they change: the
+- Hardware tests are `#[ignore]` (four today) and only read or restore what they change: the
   IPS3608 test refuses to run with the output on and restores the voltage it nudges; the two FNB58
-  tests only read from the meter. Never run `--ignored` or `--include-ignored` without the
-  instrument and its owner; the commands are in [the manual](docs/manual/README.md#hardware-tests).
+  tests only read from the meter, and the DM858's only reads from the multimeter. Never run
+  `--ignored` or `--include-ignored` without the instrument and its owner; the commands are in
+  [the manual](docs/manual/README.md#hardware-tests).
 - Tests reach neither the real settings nor the save dialog: test builds keep `settings.toml` in
   the temporary directory; a test answers the dialog with `save_file_answer`, else opening it
   panics.

@@ -10,9 +10,10 @@ Bench multimeter over LAN with SCPI, the first instrument of the kind
 multimeter. The app only reads from it. Its instrument is
 `MultimeterInstrument` in `src/ui/console/multimeter/instrument.rs`, next
 to its page; the functions and the readings as the multimeter sends them
-are in `src/devices/rigol_dm858/model.rs`. The driver and the worker that
-talk to the multimeter are not written yet: until they are, Connect
-reaches nothing.
+are in `src/devices/rigol_dm858/model.rs`. The driver, `RigolDm858` in
+`src/devices/rigol_dm858/driver.rs`, sends the queries and reads the
+replies. The worker that runs the driver is not written yet: until it is,
+Connect reaches nothing.
 
 ## Status
 
@@ -26,13 +27,25 @@ the page of the app against the instrument. The app only reads.
 |---|---|
 | Hardware revision | not recorded |
 | Firmware | 00.01.00.00.22 |
-| Hardware tests | none |
+| Hardware tests | `dm858_hardware_reads` in `src/devices/rigol_dm858/driver.rs`, read-only and ignored by default; it locks the multimeter's keys while it runs; how to run it is in the [manual](../manual/README.md#hardware-tests) |
 
 The app has not been tried on the instrument. A script sent queries to one
 DM858 on 2026-11-17, and the tokens and values on this page come from its
-replies; `every_token_names_its_function_captured_from_dm858` in
-`src/devices/rigol_dm858/model.rs` checks the tokens. The tests built from
-the captured replies come with the driver.
+replies. These tests are built from them:
+
+- `every_token_names_its_function_captured_from_dm858` and
+  `waits_for_the_first_value_after_a_change_of_function_captured_from_dm858`
+  in `src/devices/rigol_dm858/model.rs`: the tokens, and the replies
+  without a value after a change of function;
+- `parses_the_identity_captured_from_dm858` (with a made-up serial
+  number), `parses_readings_of_the_eight_functions_captured_from_dm858`
+  and `reads_the_setup_of_each_function_captured_from_dm858` in
+  `src/devices/rigol_dm858/driver.rs`: the replies to `*IDN?`,
+  `DATA:LAST?` and the setup queries. The last one runs the driver against
+  the fake multimeter of `src/devices/rigol_dm858/fake.rs`, which answers
+  as the instrument did.
+
+`dm858_hardware_reads` has not been run yet.
 
 ## Transport parameters
 
@@ -40,19 +53,52 @@ the captured replies come with the driver.
 |---|---|---|
 | Link | LAN, a raw TCP socket to the host of the settings | `Config` in `src/devices/rigol_dm858/model.rs` |
 | Port | 5025 by default; port 5555 is closed on the instrument | `DEFAULT_PORT` in `src/devices/rigol_dm858/model.rs` |
-| Framing | a line feed after each query and after each reply | the driver, not written yet |
-| Reply deadline | 1000 ms by default, 200 to 5000 ms; a value outside is brought to the nearer end | `DEFAULT_TIMEOUT_MS`, `TIMEOUT_MS_MIN`, `TIMEOUT_MS_MAX` in `src/devices/rigol_dm858/model.rs` |
+| Framing | a line feed after each query and after each reply | `TcpConnection` in `src/transport/tcp.rs`, under `ScpiClient` in `src/protocol/scpi.rs`, which `RigolDm858` in `src/devices/rigol_dm858/driver.rs` holds |
+| Reply deadline | 1000 ms by default, 200 to 5000 ms; a value outside is brought to the nearer end; it also bounds the connect | `DEFAULT_TIMEOUT_MS`, `TIMEOUT_MS_MIN`, `TIMEOUT_MS_MAX` and `Config::timeout` in `src/devices/rigol_dm858/model.rs` |
 
 Host, port and reply deadline are kept in the settings table
 `[devices.rigol-dm858]` under `host`, `port` and `timeout_ms`.
 
 ## Protocol
 
+The app sends the multimeter twelve queries and nothing else. Each only
+reads; none changes a setting. They are the list `QUERIES` in
+`src/devices/rigol_dm858/driver.rs`, which a test pins, and `RigolDm858`
+sends them through one method that refuses any other text in debug builds.
+
+| Query | The reply, and what the app makes of it | In the code |
+|---|---|---|
+| `*IDN?` | maker, model, serial number and firmware, separated by commas: `Rigol Technologies,DM858,DM8A000000000,00.01.00.00.22`; a model that does not start with `DM858` is an error that names it | `RigolDm858::identify`, `QUERIES` |
+| `DATA:LAST?` | the last reading: a number and the token of its function, `7.50817322E+01 VDC`; anything else, a number that is not finite (`NAN`, `INF`) included, is an error with the reply as received | `RigolDm858::read`, `QUERIES` |
+| `CONFigure?` | the function's word, then its range and its resolution, separated by commas: `VOLT 1.00000000E-01,1.00000000E-06`; the table below | `RigolDm858::setup`, `QUERIES` |
+| `VOLTage:DC:RANGe:AUTO?`, `VOLTage:AC:RANGe:AUTO?`, `CURRent:DC:RANGe:AUTO?`, `CURRent:AC:RANGe:AUTO?`, `RESistance:RANGe:AUTO?`, `CAPacitance:RANGe:AUTO?` | `1` when the multimeter picks the range itself, `0` for a fixed range; any other reply is an error | `RigolDm858::setup`, `QUERIES` |
+| `VOLTage:DC:NPLC?`, `CURRent:DC:NPLC?`, `RESistance:NPLC?` | the integration time in power line cycles, `2.00000000E+01`; a reply that is no finite number is an error | `RigolDm858::setup`, `QUERIES` |
+
+`CONFigure?` is asked for the setup, and its first word decides which of
+the other setup queries follow, in the order of the table:
+
+| `CONFigure?` answered | Function | Range | Then asked |
+|---|---|---|---|
+| `VOLT 1.00000000E-01,1.00000000E-06` | DC voltage | 100 mV | `VOLTage:DC:RANGe:AUTO?`, `VOLTage:DC:NPLC?` |
+| `VOLT:AC 1.00000000E-01,1.00000000E-06` | AC voltage | 100 mV | `VOLTage:AC:RANGe:AUTO?` |
+| `CURR 1.00000000E-04,1.00000000E-09` | DC current | 100 uA | `CURRent:DC:RANGe:AUTO?`, `CURRent:DC:NPLC?` |
+| `CURR:AC 1.00000000E-04,1.00000000E-09` | AC current | 100 uA | `CURRent:AC:RANGe:AUTO?` |
+| `RES 1.00000000E+08,1.00000000E+03` | 2-wire resistance | 100 MOhm | `RESistance:RANGe:AUTO?`, `RESistance:NPLC?` |
+| `CONT` | continuity | none | nothing |
+| `CAP 1.00000000E-06` | capacitance | 1 uF | `CAPacitance:RANGe:AUTO?` |
+| `FREQ` | frequency | none | nothing |
+
+The range is the first number, in volt, ampere, ohm or farad; the second
+number, the resolution, is not shown. Another first word, such as one of
+a function not seen at the instrument, gives no setup, and nothing more is
+asked. A reply whose first word does not start with a letter is an error.
+
 `DATA:LAST?` asks for the last reading. The multimeter answers with a
 number in exponent notation and the token of its function, for example
 `7.50817322E+01 VDC`: 75.0817322 V of DC voltage. `9.90000000E+37` stands
-for no value (`NO_VALUE`). The tokens seen at the instrument, with what
-the app shows for them (`Function` in `src/devices/rigol_dm858/model.rs`):
+for no value (`NO_VALUE`); the programming guide's shorter `9.9E37` is
+read as the same. The tokens seen at the instrument, with what the app
+shows for them (`Function` in `src/devices/rigol_dm858/model.rs`):
 
 | Token | Function | In the tab | Units |
 |---|---|---|---|
@@ -78,6 +124,12 @@ continuity.
   display shows "unlocked".
 - After a change of function the multimeter answers `9.90000000E+37` for
   up to seven polls.
+- A reply that comes late is taken for the next query's. After a query's
+  deadline, `ScpiClient::query_text` in `src/protocol/scpi.rs` drops what
+  arrives within its short wait of 100 ms, and nothing later. A reading
+  that arrives where the setup was asked is an error, since no function
+  word of `CONFigure?` starts with a digit or a sign; a late reading that
+  the next `DATA:LAST?` reads cannot be told from a new one.
 
 ## Limits
 

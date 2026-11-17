@@ -221,3 +221,12 @@ device exclusively, so close the app first and run the tests one at a time:
 ```bash
 cargo test fnb58_ -- --ignored --test-threads=1
 ```
+
+Hardware check against a DM858 on the network (read-only: it asks for the
+identity, one reading and the setup, and prints them). The multimeter's
+keys are locked while it runs and free again when it ends. Set the
+multimeter's address; `DM858_PORT` sets a port other than 5025:
+
+```bash
+DM858_HOST=<address> cargo test dm858_hardware -- --ignored
+```
