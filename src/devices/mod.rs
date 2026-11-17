@@ -14,6 +14,7 @@ pub mod fnirsi;
 #[cfg(test)]
 mod hm310t_profile;
 pub mod rigol;
+pub mod rigol_dm858;
 pub mod sim_psu;
 
 /// How far a device is known to work.
@@ -93,6 +94,7 @@ pub enum Kind {
     Scope,
     Supply(SupplyEntry),
     Meter,
+    Multimeter,
 }
 
 impl Kind {
@@ -102,6 +104,7 @@ impl Kind {
             Self::Scope => "oscilloscope",
             Self::Supply(_) => "power supply",
             Self::Meter => "USB power meter",
+            Self::Multimeter => "bench multimeter",
         }
     }
 
@@ -111,6 +114,7 @@ impl Kind {
             Self::Scope => "Oscilloscope",
             Self::Supply(_) => "Supply",
             Self::Meter => "USB meter",
+            Self::Multimeter => "Multimeter",
         }
     }
 
@@ -122,10 +126,21 @@ impl Kind {
         matches!(self, Self::Meter)
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the demo states that ask for it are not written yet"
+        )
+    )]
+    pub fn is_multimeter(&self) -> bool {
+        matches!(self, Self::Multimeter)
+    }
+
     pub fn supply(&self) -> Option<&SupplyEntry> {
         match self {
             Self::Supply(supply) => Some(supply),
-            Self::Scope | Self::Meter => None,
+            Self::Scope | Self::Meter | Self::Multimeter => None,
         }
     }
 }
@@ -168,6 +183,7 @@ static DRIVERS: &[DeviceEntry] = &[
     fnb58::ENTRY,
     fnirsi::ENTRY,
     rigol::ENTRY,
+    rigol_dm858::ENTRY,
     sim_psu::ENTRY,
 ];
 

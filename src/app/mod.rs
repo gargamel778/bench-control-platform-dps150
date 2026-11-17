@@ -17,6 +17,7 @@ use crate::core::types::{AppTab, ConnectionState, Wake};
 use crate::devices::{self, DeviceEntry, Kind};
 use crate::ui;
 use crate::ui::console::meter::instrument::MeterInstrument;
+use crate::ui::console::multimeter::instrument::MultimeterInstrument;
 use crate::ui::console::scope::instrument::ScopeInstrument;
 use crate::ui::console::supply::instrument::SupplyInstrument;
 use crate::ui::console::tab_bar::{MAX_ACTIVE_DEVICES, TabAction};
@@ -441,6 +442,7 @@ fn instrument_for(entry: &'static DeviceEntry, wake: Option<Wake>) -> Box<dyn In
         Kind::Scope => Box::new(ScopeInstrument::new(entry, wake)),
         Kind::Supply(_) => Box::new(SupplyInstrument::new(entry, wake)),
         Kind::Meter => Box::new(MeterInstrument::new(entry, wake)),
+        Kind::Multimeter => Box::new(MultimeterInstrument::new(entry, wake)),
     }
 }
 
@@ -608,6 +610,7 @@ mod tests {
 
     use crate::devices::rigol::model::RigolWaveform;
     use crate::ui::console::meter::instrument::MeterInstrument;
+    use crate::ui::console::multimeter::instrument::MultimeterInstrument;
     use crate::ui::console::scope::instrument::ScopeInstrument;
     use crate::ui::console::tab_bar::TabAction;
 
@@ -662,6 +665,26 @@ mod tests {
                 .unwrap_or_else(|| panic!("{id} is neither a supply, the meter nor the scope"));
             assert_eq!(supply.handle.receiver().try_recv().err(), closed, "{id}");
         }
+    }
+
+    #[test]
+    fn demo_mode_runs_no_multimeter_worker() {
+        use super::{BenchControlApp, DevOptions, capture::DemoVariant};
+        use crate::devices::find;
+
+        // As `BCP_DEMO=1 BCP_DEVICES=rigol-dm858` starts it.
+        let cc = eframe::CreationContext::_new_kittest(eframe::egui::Context::default());
+        let dev = DevOptions {
+            demo: Some(DemoVariant::Connected),
+            devices: Some(vec![find("rigol-dm858").unwrap()]),
+            ..Default::default()
+        };
+        let app = BenchControlApp::new(&cc, dev);
+        assert_eq!(app.instruments.len(), 1);
+        let any: &dyn std::any::Any = app.instruments[0].as_ref();
+        let multimeter = any.downcast_ref::<MultimeterInstrument>();
+        let multimeter = multimeter.expect("the multimeter's instrument");
+        assert!(!multimeter.has_worker());
     }
 
     /// The ids of the instruments of `app`, in their order.

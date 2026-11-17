@@ -739,12 +739,17 @@ fn a_device_page_imports_only_its_own_device() {
         let (folder, _) = folder.unwrap_or_else(|| panic!("{id} has no device folder"));
         folder.clone()
     };
-    // The pages of the scope and the meter take the list's own items and their device's model;
-    // their instrument (`instrument.rs` or `instrument/`) also its worker and its demo data. The
-    // supply page serves every supply: the list's own items only. Above the test modules.
+    // The pages of the scope, the meter and the multimeter take the list's own items and their
+    // device's model; their instrument (`instrument.rs` or `instrument/`) also its worker and its
+    // demo data. The supply page serves every supply: the list's own items only. Above the test
+    // modules.
     let pages = [
         ("src/ui/console/scope", Some(own(Kind::is_scope, "scope"))),
         ("src/ui/console/meter", Some(own(Kind::is_meter, "meter"))),
+        (
+            "src/ui/console/multimeter",
+            Some(own(Kind::is_multimeter, "multimeter")),
+        ),
         ("src/ui/console/supply", None),
     ];
     let device = device_code();
@@ -777,8 +782,8 @@ fn a_device_page_imports_only_its_own_device() {
                 _ => wrong.push(format!("{file}:{line}: {path}")),
             }
         }
-        // Each page takes `DeviceEntry` from the list, the scope's and the meter's their model and
-        // their instrument their worker: a scan that finds none of them could not find another.
+        // Each page takes `DeviceEntry` from the list, each page of one device its model and its
+        // instrument its worker: a scan that finds none of them could not find another.
         assert!(listed > 0, "{page}: no path into the device list was found");
         if own.is_some() {
             assert!(
@@ -841,12 +846,14 @@ fn ui_imports_neither_protocol_nor_transport() {
 
 #[test]
 fn the_shared_interface_imports_no_device() {
-    // The pages of the scope and the meter draw their own device, and the bench of the tests may
-    // name any; every other file of the interface takes only the list's own items, no device's
-    // code (`device_code`) and no way to all of them (`crate::devices` itself or `*` of it).
-    const OWN: [&str; 3] = [
+    // The pages of the scope, the meter and the multimeter draw their own device, and the bench
+    // of the tests may name any; every other file of the interface takes only the list's own
+    // items, no device's code (`device_code`) and no way to all of them (`crate::devices` itself
+    // or `*` of it).
+    const OWN: [&str; 4] = [
         "src/ui/console/scope",
         "src/ui/console/meter",
+        "src/ui/console/multimeter",
         "src/ui/console/testing.rs",
     ];
     let device = device_code();

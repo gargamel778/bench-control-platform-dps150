@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 //! Test only: the new interface without a window. `Bench` runs the whole app
-//! on the oscilloscope page, a supply page or the meter page, `Stage` a single
-//! control or two; both are
+//! on the oscilloscope page, a supply page, the meter page or the multimeter
+//! page, `Stage` a single control or two; both are
 //! driven through `Driver`. A tool box: not every helper is used by every
 //! test.
 
@@ -21,6 +21,7 @@ use crate::app::{BenchControlApp, DevOptions, starter_devices};
 use crate::core::types::{AppTab, ConnectionState};
 use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event, Fnb58RuntimeHandle};
 use crate::devices::rigol::runtime::{RigolCommand, RigolEvent, RigolRuntimeHandle};
+use crate::devices::rigol_dm858::runtime::{self as multimeter, MultimeterHandle};
 use crate::devices::{
     DeviceEntry, Kind, STARTER, Source, Status, SupplyEntry, devices, find, profile_entry,
 };
@@ -35,6 +36,7 @@ use crate::kinds::supply::{
 };
 use crate::ui::console::controls::{self, id};
 use crate::ui::console::meter::instrument::MeterInstrument;
+use crate::ui::console::multimeter::instrument::MultimeterInstrument;
 use crate::ui::console::scope::instrument::ScopeInstrument;
 use crate::ui::console::supply::instrument::{Control, SupplyInstrument};
 use crate::ui::console::supply::values::{StepSize, same, stepped};
@@ -298,6 +300,8 @@ pub(crate) fn hm_read_with_trips(trips: u16) -> SupplyData {
 const SCOPE: &str = "rigol-dho924s";
 /// The device id of the FNB58.
 const METER: &str = "fnirsi-fnb58";
+/// The device id of the DM858, the multimeter.
+const MULTIMETER: &str = "rigol-dm858";
 
 /// Every supply of the device list and the test profiles, in the order of the ids: the tests of a
 /// property every supply has run over these. The test profiles take them through a supply that
@@ -704,6 +708,9 @@ enum Probe {
     Fnb58 {
         commands: Receiver<Fnb58Command>,
     },
+    Multimeter {
+        commands: Receiver<multimeter::Command>,
+    },
 }
 
 /// The whole app, headless: demo mode, the interface on one page, `states`
@@ -717,6 +724,9 @@ pub(crate) struct Bench {
     /// Events delivered here reach the app as if the FNB58's worker sent them; nobody while the
     /// meter is not active.
     pub meter_events: Sender<Fnb58Event>,
+    /// Events delivered here reach the app as if the multimeter's worker sent them; nobody while
+    /// the multimeter is not active.
+    pub multimeter_events: Sender<multimeter::Event>,
     ctx: egui::Context,
     frame: eframe::Frame,
     /// The probe of every instrument, by device id.
@@ -821,6 +831,27 @@ impl Bench {
         Self::open(size, &[], 1.0, AppTab::Device(METER), mixed)
     }
 
+    /// The new interface on the multimeter's page, the starter devices and the multimeter all
+    /// connected, at scale 1.
+    pub fn multimeter(size: [f32; 2], states: &[DemoState]) -> Self {
+        Self::multimeter_at(size, states, 1.0)
+    }
+
+    /// `multimeter` on a display with `scale` native pixels per point.
+    pub fn multimeter_at(size: [f32; 2], states: &[DemoState], scale: f32) -> Self {
+        let connected = DemoVariant::Connected;
+        let tab = AppTab::Device(MULTIMETER);
+        let devices = starter_and(MULTIMETER);
+        Self::open_with(size, states, scale, tab, connected, devices, false)
+    }
+
+    /// `DemoVariant::Mixed`: the multimeter's connect failed, no reading.
+    pub fn multimeter_mixed(size: [f32; 2]) -> Self {
+        let mixed = DemoVariant::Mixed;
+        let tab = AppTab::Device(MULTIMETER);
+        Self::open_with(size, &[], 1.0, tab, mixed, starter_and(MULTIMETER), false)
+    }
+
     /// The new interface on the Logs page, all instruments connected, on a display with `scale`
     /// native pixels per point.
     pub fn logs_at(size: [f32; 2], scale: f32) -> Self {
@@ -867,9 +898,10 @@ impl Bench {
         );
         let unlock = unlock && !states.contains(&DemoState::SupplyLocked);
         let mut probes = Vec::new();
-        // Without an active scope or meter, events sent here reach nobody.
+        // Without an active scope, meter or multimeter, events sent here reach nobody.
         let mut scope_events = crossbeam_channel::unbounded().0;
         let mut meter_events = crossbeam_channel::unbounded().0;
+        let mut multimeter_events = crossbeam_channel::unbounded().0;
         for entry in app.active.clone() {
             match entry.kind {
                 Kind::Scope => {
@@ -901,6 +933,15 @@ impl Bench {
                     meter_events = events;
                     probes.push((entry.id, Probe::Fnb58 { commands }));
                 }
+                Kind::Multimeter => {
+                    let (handle, commands, events) = MultimeterHandle::probe();
+                    let Some(instrument) = app.instrument::<MultimeterInstrument>(entry.id) else {
+                        panic!("{} has no instrument", entry.id);
+                    };
+                    instrument.set_handle(handle);
+                    multimeter_events = events;
+                    probes.push((entry.id, Probe::Multimeter { commands }));
+                }
             }
         }
 
@@ -908,6 +949,7 @@ impl Bench {
             app,
             scope_events,
             meter_events,
+            multimeter_events,
             ctx,
             frame: eframe::Frame::_new_kittest(),
             probes,
@@ -941,6 +983,14 @@ impl Bench {
     pub fn meter_sent(&mut self) -> Vec<Fnb58Command> {
         let Some(Probe::Fnb58 { commands }) = self.probe(METER) else {
             panic!("the bench has no probe for {METER}");
+        };
+        commands.try_iter().collect()
+    }
+
+    /// The commands sent to the multimeter's worker since the last call.
+    pub fn multimeter_sent(&mut self) -> Vec<multimeter::Command> {
+        let Some(Probe::Multimeter { commands }) = self.probe(MULTIMETER) else {
+            panic!("the bench has no probe for {MULTIMETER}");
         };
         commands.try_iter().collect()
     }
@@ -1058,6 +1108,36 @@ impl Bench {
         });
         done.flatten()
             .unwrap_or_else(|| panic!("the bench has no meter"))
+    }
+
+    /// The multimeter's instrument; panics "the bench has no multimeter" while the multimeter is
+    /// not active.
+    pub fn multimeter_inst(&self) -> &MultimeterInstrument {
+        let mut instruments = self.app.instruments.iter();
+        let found = instruments.find(|instrument| instrument.entry().id == MULTIMETER);
+        let any = found.map(|instrument| -> &dyn std::any::Any { instrument.as_ref() });
+        let multimeter = any.and_then(|any| any.downcast_ref());
+        multimeter.unwrap_or_else(|| panic!("the bench has no multimeter"))
+    }
+
+    /// `multimeter_inst` to change.
+    pub fn multimeter_inst_mut(&mut self) -> &mut MultimeterInstrument {
+        let multimeter = self.app.instrument(MULTIMETER);
+        multimeter.unwrap_or_else(|| panic!("the bench has no multimeter"))
+    }
+
+    /// Calls `f` with the multimeter's instrument and the shell, as a frame hands them to its
+    /// page; panics "the bench has no multimeter" while the multimeter is not active.
+    pub fn with_multimeter<R>(
+        &mut self,
+        f: impl FnOnce(&mut MultimeterInstrument, &mut Shell<'_>) -> R,
+    ) -> R {
+        let done = self.app.with_instrument(MULTIMETER, |instrument, shell| {
+            let any: &mut dyn std::any::Any = instrument;
+            any.downcast_mut().map(|multimeter| f(multimeter, shell))
+        });
+        done.flatten()
+            .unwrap_or_else(|| panic!("the bench has no multimeter"))
     }
 
     /// Deliver the current data of the supply `id` to the app again, as a new report of its
@@ -1220,6 +1300,18 @@ pub(crate) fn meter_benches(states: &[DemoState]) -> Vec<(String, Bench)> {
         for scale in SCALES {
             let label = format!("FNB58 at {}x{}, scale {scale}", size[0], size[1]);
             benches.push((label, Bench::meter_at(size, states, scale)));
+        }
+    }
+    benches
+}
+
+/// A multimeter bench at every size of `SIZES` and scale of `SCALES`, with a text saying which.
+pub(crate) fn multimeter_benches(states: &[DemoState]) -> Vec<(String, Bench)> {
+    let mut benches = Vec::new();
+    for size in SIZES {
+        for scale in SCALES {
+            let label = format!("DM858 at {}x{}, scale {scale}", size[0], size[1]);
+            benches.push((label, Bench::multimeter_at(size, states, scale)));
         }
     }
     benches
@@ -1485,11 +1577,11 @@ mod tests {
     use eframe::egui::Modifiers;
 
     use super::{
-        ACME_PS0305, ACME_PS3005, ACME_PS6010, Bench, Driver, HM, IPS, Kind, METER, REAL_SUPPLIES,
-        SCALES, SIZES, STARTER, Source, Stage, Status, TEST_BARE, TEST_FULL_PROFILE,
+        ACME_PS0305, ACME_PS3005, ACME_PS6010, Bench, Driver, HM, IPS, Kind, METER, MULTIMETER,
+        REAL_SUPPLIES, SCALES, SIZES, STARTER, Source, Stage, Status, TEST_BARE, TEST_FULL_PROFILE,
         TEST_PARTIAL_PROFILE, TEST_PROFILE, TempDir, assert_region_fits, bench_device, devices,
-        find, fitting, id, meter_benches, others, settings_files, supply_benches, supply_entry,
-        supply_ids, supply_tab, test_profiles, toward_room,
+        find, fitting, id, meter_benches, multimeter_benches, others, settings_files,
+        supply_benches, supply_entry, supply_ids, supply_tab, test_profiles, toward_room,
     };
     use crate::app::capture::DemoState;
     use crate::core::types::{AppTab, ConnectionState};
@@ -2048,6 +2140,30 @@ mod tests {
         let mixed = Bench::meter_mixed([1200.0, 740.0]);
         let meter = mixed.meter_inst();
         assert!(meter.reading.is_none() && meter.found.is_empty());
+    }
+
+    #[test]
+    fn the_multimeter_bench_opens_on_its_page_and_reads_what_goes_out() {
+        use crate::devices::rigol_dm858::runtime::{Command, Event};
+        let mut bench = Bench::multimeter([1200.0, 740.0], &[]);
+        assert_eq!(bench.app.selected, AppTab::Device(MULTIMETER));
+        assert!(bench.shown("multimeter.region.band"));
+        assert_eq!(bench.multimeter_sent(), Vec::<Command>::new());
+        // An event reaches the app as if the worker sent it.
+        let mut reading = bench.multimeter_inst().reading.clone().unwrap();
+        reading.value = 1.5;
+        reading.number = "1.50000000E+00".to_string();
+        let event = Event::Reading(reading.clone());
+        bench.multimeter_events.send(event).unwrap();
+        bench.frame();
+        assert_eq!(bench.multimeter_inst().reading, Some(reading));
+        assert_eq!(multimeter_benches(&[]).len(), SIZES.len() * SCALES.len());
+        let mixed = Bench::multimeter_mixed([1200.0, 740.0]);
+        let connection = &mixed.multimeter_inst().connection;
+        assert!(
+            matches!(connection, ConnectionState::Error(_)),
+            "{connection:?}"
+        );
     }
 
     #[test]

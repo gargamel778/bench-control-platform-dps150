@@ -9,6 +9,7 @@ pub mod controls;
 pub mod format;
 pub mod logs;
 pub mod meter;
+pub mod multimeter;
 pub mod plotting;
 pub mod scope;
 pub mod status_bar;
