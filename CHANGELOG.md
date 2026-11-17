@@ -16,8 +16,9 @@
   describes the page, `docs/devices/rigol-dm858.md` the device.
 - The app reaches the multimeter over LAN only, SCPI over TCP on port 5025
   by default: one connection from Connect to Disconnect and a poll twice a
-  second; three failed polls in a row end the connection. Host, port and
-  reply deadline are kept in the table `[devices.rigol-dm858]` of
+  second; three failed polls in a row end the connection, and a reply that
+  shows the multimeter's replies out of step ends it at once. Host, port
+  and reply deadline are kept in the table `[devices.rigol-dm858]` of
   `settings.toml`.
 - The app only reads. It sends the multimeter twelve queries and nothing
   else, all from one list that a test pins. While the app is connected,

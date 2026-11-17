@@ -65,8 +65,8 @@ replies. These tests are built from them:
 | Reply deadline | 1000 ms by default, 200 to 5000 ms; a value outside is brought to the nearer end; it also bounds the connect | `DEFAULT_TIMEOUT_MS`, `TIMEOUT_MS_MIN`, `TIMEOUT_MS_MAX` and `Config::timeout` in `src/devices/rigol_dm858/model.rs`; the bounds applied in `load_settings` of `MultimeterInstrument` |
 | Connect | one connection from Connect to Disconnect; it asks `*IDN?` first, and a model that does not start with `DM858` ends the connect as an error that names it; a second Connect closes the connection before it opens the next | `Command::Connect` in `src/devices/rigol_dm858/runtime.rs` |
 | Polling | `DATA:LAST?` every 500 ms, counted from the start of the poll before; the first poll follows the identity at once | `POLL_INTERVAL` in `src/devices/rigol_dm858/runtime.rs` |
-| Setup | `CONFigure?` and the queries it calls for, read with the first poll, when the token of the reading changes, and when ten polls have passed since the setup was last asked for, also when that read failed. A failed setup read is a failed poll; after one at the first poll or a change of function the page shows the function without range and rate until the next setup read, after one at the tenth poll the range and rate read before | `SETUP_EVERY` in `src/devices/rigol_dm858/runtime.rs` |
-| Failed polls | a poll whose query gets no reply in time, or a reply the driver does not read, fails, and the page greys the last reading; a poll without an error starts the count anew; the third failed poll in a row closes the connection with its error, and only the next Connect opens one again | `FAILED_POLLS` in `src/devices/rigol_dm858/runtime.rs` |
+| Setup | `CONFigure?` and the queries it calls for, read with the first poll, when the token of the reading changes, and when ten polls have passed since the setup was last asked for, also when that read failed. A failed setup read is a failed poll; after one at the first poll or a change of function the page shows the function without range and rate until the next setup read, after one at the tenth poll the range and rate read before. A reading where the setup was asked closes the connection at once (see "Quirks and timing") | `SETUP_EVERY` in `src/devices/rigol_dm858/runtime.rs` |
+| Failed polls | a poll whose query gets no reply in time, or a reply the driver does not read, fails, and the page greys the last reading; a poll without an error starts the count anew; the third failed poll in a row closes the connection with its error, and only the next Connect opens one again. A reply in the form of another query's reply closes the connection at once (`Error::OutOfStep` in `src/devices/rigol_dm858/driver.rs`) | `FAILED_POLLS` in `src/devices/rigol_dm858/runtime.rs` |
 | Writes | none: the worker takes only Connect, Disconnect and Shutdown, and sends only the texts of `QUERIES` | `Command` in `src/devices/rigol_dm858/runtime.rs` |
 
 Host, port and reply deadline are kept in the settings table
@@ -83,10 +83,10 @@ worker with a panic before such a text is sent.
 | Query | The reply, and what the app makes of it | In the code |
 |---|---|---|
 | `*IDN?` | maker, model, serial number and firmware, separated by commas: `Rigol Technologies,DM858,DM8A000000000,00.01.00.00.22`; a model that does not start with `DM858` is an error that names it | `RigolDm858::identify`, `QUERIES` |
-| `DATA:LAST?` | the last reading: a number and the token of its function, `7.50817322E+01 VDC`; anything else, a number that is not finite (`NAN`, `INF`) included, is an error with the reply as received | `RigolDm858::read`, `QUERIES` |
-| `CONFigure?` | the function's word, then its range and its resolution, separated by commas: `VOLT 1.00000000E-01,1.00000000E-06`; the table below | `RigolDm858::setup`, `QUERIES` |
-| `VOLTage:DC:RANGe:AUTO?`, `VOLTage:AC:RANGe:AUTO?`, `CURRent:DC:RANGe:AUTO?`, `CURRent:AC:RANGe:AUTO?`, `RESistance:RANGe:AUTO?`, `CAPacitance:RANGe:AUTO?` | `1` when the multimeter picks the range itself, `0` for a fixed range; any other reply is an error | `RigolDm858::setup`, `QUERIES` |
-| `VOLTage:DC:NPLC?`, `CURRent:DC:NPLC?`, `RESistance:NPLC?` | the integration time in power line cycles, `2.00000000E+01`; a reply that is no finite number is an error | `RigolDm858::setup`, `QUERIES` |
+| `DATA:LAST?` | the last reading: a number and the token of its function, `7.50817322E+01 VDC`. The number is taken only in the multimeter's form, a mantissa with a decimal point and an exponent after `E` (`7.50817322E+01`, `9.9E37`); anything else, `75`, `1e5`, a number that is not finite (`NAN`, `INF`) and the tail of a reply split across its deadline (`0817322E+01`) included, is an error with the reply as received. A reply in the form of a setup reply closes the connection (see "Quirks and timing") | `RigolDm858::read`, `QUERIES` |
+| `CONFigure?` | the function's word, then its range and its resolution, separated by commas: `VOLT 1.00000000E-01,1.00000000E-06`; the table below. A reading in its place closes the connection (see "Quirks and timing") | `RigolDm858::setup`, `QUERIES` |
+| `VOLTage:DC:RANGe:AUTO?`, `VOLTage:AC:RANGe:AUTO?`, `CURRent:DC:RANGe:AUTO?`, `CURRent:AC:RANGe:AUTO?`, `RESistance:RANGe:AUTO?`, `CAPacitance:RANGe:AUTO?` | `1` when the multimeter picks the range itself, `0` for a fixed range; a reading in its place closes the connection, any other reply is an error | `RigolDm858::setup`, `QUERIES` |
+| `VOLTage:DC:NPLC?`, `CURRent:DC:NPLC?`, `RESistance:NPLC?` | the integration time in power line cycles, `2.00000000E+01`; a reading in its place closes the connection, any other reply that is no finite number is an error | `RigolDm858::setup`, `QUERIES` |
 
 `CONFigure?` is asked for the setup, and its first word decides which of
 the other setup queries follow, in the order of the table:
@@ -142,21 +142,21 @@ page shows for a reading without a value is under "Quirks and timing".
   (`WAIT_POLLS` in `src/devices/rigol_dm858/model.rs`); after that, and at
   any later time, it shows OPEN in continuity and OVERLOAD in every other
   function.
-- A reply that comes late is taken for the next query's. After a query's
-  deadline, `ScpiClient::query_text` in `src/protocol/scpi.rs` drops what
-  arrives within its short wait of 100 ms, and nothing later. A reply that
-  comes later still leaves the connection one reply behind until
-  Disconnect: each reading shown is the one of the poll before, and every
-  ten polls the setup query reads a reading and the next reading query the
-  setup's reply, two failed polls that grey the reading and log two errors.
-  The setup is not read again, so range and rate stay as they were. Since
-  three polls never fail in a row, the connection stays; Disconnect and
-  Connect bring it back in step
-  (`a_late_reply_leaves_the_session_one_reply_behind_until_disconnect` in
-  `src/devices/rigol_dm858/runtime.rs`). A reading that arrives where the
-  setup was asked is an error, since no function word of `CONFigure?`
-  starts with a digit or a sign; a late reading that the next `DATA:LAST?`
-  reads cannot be told from a new one.
+- A reply that comes late can be taken for the next query's. After a
+  query's deadline, `ScpiClient::query_text` in `src/protocol/scpi.rs`
+  drops what arrives within its short wait of 100 ms, and nothing later. A
+  reply that comes later still puts the connection one reply behind: each
+  reading shown is the one of the poll before, which no reply can tell
+  apart from a new one, until a reply has the form of another query's
+  reply. A reading where the setup was asked, or a setup reply where a
+  reading was asked, proves the replies out of step, and the connection
+  closes at once with an error that says so and asks to connect again,
+  whatever the count of failed polls; Connect opens a connection in step.
+  The app opens no connection by itself. With the setup read every ten
+  polls, that is within ten polls, about five seconds
+  (`a_late_reply_ends_the_session_at_the_next_setup_read` in
+  `src/devices/rigol_dm858/runtime.rs`). Any other reply the driver does
+  not read stays an ordinary failed poll.
 
 ## Limits
 

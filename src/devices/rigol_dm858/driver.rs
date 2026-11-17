@@ -36,6 +36,14 @@ pub enum Error {
     /// The instrument at the address is not a DM858.
     #[error("the instrument names itself '{0}', not a DM858")]
     OtherModel(String),
+    /// The reply has the form of another query's reply: a reply came after its deadline and
+    /// the client's short wait, and every reply since is one behind. Only a new connection
+    /// brings the replies back in step.
+    #[error(
+        "the multimeter's replies are out of step: {query} got '{reply}', the reply to another \
+         query; connect again"
+    )]
+    OutOfStep { query: &'static str, reply: String },
 }
 
 /// A function the driver reads the setup of: the first word of its `CONFigure?` reply, and the
@@ -122,23 +130,31 @@ impl RigolDm858 {
 
     /// The last reading, taken `t` seconds after the connection opened.
     pub fn read(&mut self, t: f64) -> Result<Reading, Error> {
-        parse_reading(&self.query("DATA:LAST?")?, t)
+        let reply = self.query("DATA:LAST?")?;
+        in_step("DATA:LAST?", &reply, parse_reading(&reply, t))
     }
 
     /// The function, its range, whether the range is on auto and the rate, as set at the
     /// multimeter; `None` for a function whose setup the driver does not read, which then sends
     /// nothing more.
     pub fn setup(&mut self) -> Result<Option<Setup>, Error> {
-        let (word, numbers) = parse_configure(&self.query("CONFigure?")?)?;
+        let reply = self.query("CONFigure?")?;
+        let (word, numbers) = in_step("CONFigure?", &reply, parse_configure(&reply))?;
         let Some(row) = ROWS.iter().find(|row| row.word == word) else {
             return Ok(None);
         };
         let auto_range = match row.auto_range {
-            Some(query) => Some(parse_switch(query, &self.query(query)?)?),
+            Some(query) => {
+                let reply = self.query(query)?;
+                Some(in_step(query, &reply, parse_switch(query, &reply))?)
+            }
             None => None,
         };
         let nplc = match row.nplc {
-            Some(query) => Some(parse_number(query, &self.query(query)?)?),
+            Some(query) => {
+                let reply = self.query(query)?;
+                Some(in_step(query, &reply, parse_number(query, &reply))?)
+            }
             None => None,
         };
         Ok(Some(Setup {
@@ -179,8 +195,57 @@ fn parse_identity(reply: &str) -> Result<Identity, Error> {
     })
 }
 
-/// A `DATA:LAST?` reply: a number and the token of its function, such as `7.50817322E+01 VDC`.
-/// A number that is not finite is refused: Rust reads `NAN` and `inf` as numbers.
+/// `parsed`, the reply to `query` as its own parser read it. A reply the parser refused that has
+/// the form of another query's reply is `Error::OutOfStep`: only a reply that came late explains
+/// it. Any other refused reply stays the parser's error.
+fn in_step<T>(query: &'static str, reply: &str, parsed: Result<T, Error>) -> Result<T, Error> {
+    parsed.map_err(|error| {
+        if answers_another_query(query, reply) {
+            Error::OutOfStep {
+                query,
+                reply: reply.to_string(),
+            }
+        } else {
+            error
+        }
+    })
+}
+
+/// Whether `reply` has the form of a reply to another query than `query`: for `DATA:LAST?`, the
+/// form of a setup reply (`CONFigure?`, a range switch or a rate); for a setup query, the form
+/// of a reading.
+fn answers_another_query(query: &'static str, reply: &str) -> bool {
+    if query == "DATA:LAST?" {
+        parse_configure(reply).is_ok()
+            || parse_switch(query, reply).is_ok()
+            || parse_number(query, reply).is_ok()
+    } else {
+        parse_reading(reply, 0.0).is_ok()
+    }
+}
+
+/// Whether `text` has the form of the multimeter's numbers: an optional sign, digits, a decimal
+/// point, digits, `E`, an optional sign and digits, as `7.50817322E+01` and `9.9E37`.
+fn has_number_form(text: &str) -> bool {
+    fn digits(part: &str) -> bool {
+        !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
+    }
+    fn unsigned(part: &str) -> &str {
+        part.strip_prefix(['+', '-']).unwrap_or(part)
+    }
+    let Some((mantissa, exponent)) = text.split_once('E') else {
+        return false;
+    };
+    let Some((whole, fraction)) = unsigned(mantissa).split_once('.') else {
+        return false;
+    };
+    digits(whole) && digits(fraction) && digits(unsigned(exponent))
+}
+
+/// A `DATA:LAST?` reply: a number in the multimeter's form and the token of its function, such
+/// as `7.50817322E+01 VDC`. Any other number is refused, among them a tail that a reply split
+/// across its deadline could leave (`0817322E+01 VDC`), and a number that is not finite: Rust
+/// reads `NAN` and `inf` as numbers.
 fn parse_reading(reply: &str, t: f64) -> Result<Reading, Error> {
     let refused = || Error::Reply {
         query: "DATA:LAST?",
@@ -190,6 +255,9 @@ fn parse_reading(reply: &str, t: f64) -> Result<Reading, Error> {
     let (Some(number), Some(token), None) = (words.next(), words.next(), words.next()) else {
         return Err(refused());
     };
+    if !has_number_form(number) {
+        return Err(refused());
+    }
     let value = number
         .parse::<f64>()
         .ok()
@@ -259,7 +327,10 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use super::{Error, QUERIES, RigolDm858, parse_configure, parse_identity, parse_reading};
+    use super::{
+        Error, QUERIES, RigolDm858, in_step, parse_configure, parse_identity, parse_number,
+        parse_reading, parse_switch,
+    };
     use crate::devices::rigol_dm858::fake::{Answer, FakeMultimeter, session};
     use crate::devices::rigol_dm858::model::{
         Config, DEFAULT_PORT, DEFAULT_TIMEOUT_MS, Function, Identity, NO_VALUE, Setup,
@@ -370,6 +441,84 @@ mod tests {
                 "{reply}"
             );
         }
+    }
+
+    #[test]
+    fn takes_a_number_only_in_the_form_the_multimeter_sends() {
+        // A tail that a reply split across its deadline can leave, and numbers without a point
+        // or without an exponent after `E`.
+        for reply in [
+            "0817322E+01 VDC",
+            "75 VDC",
+            "1e5 VDC",
+            "7.5 VDC",
+            ".5E+01 VDC",
+            "7.E+01 VDC",
+            "7.5e+01 VDC",
+            "7.5E VDC",
+        ] {
+            let refused = parse_reading(reply, 0.0);
+            assert!(
+                matches!(&refused, Err(Error::Reply { query: "DATA:LAST?", reply: text }) if text == reply),
+                "{reply}"
+            );
+        }
+        for reply in ["-5.77004475E-03 ADC", "+1.0E0 VDC", "9.9E37 VDC"] {
+            assert!(parse_reading(reply, 0.0).is_ok(), "{reply}");
+        }
+    }
+
+    #[test]
+    fn a_reply_in_the_form_of_another_querys_is_out_of_step() {
+        let out_of_step = |result: Result<(), Error>, query: &str, reply: &str| matches!(result, Err(Error::OutOfStep { query: asked, reply: text }) if asked == query && text == reply);
+        // `DATA:LAST?` answered as the setup queries were answered at the bench.
+        for reply in [
+            "VOLT 1.00000000E-01,1.00000000E-06",
+            "CONT",
+            "FREQ",
+            "1",
+            "0",
+            "2.00000000E+01",
+        ] {
+            let read = in_step("DATA:LAST?", reply, parse_reading(reply, 0.0));
+            assert!(out_of_step(read.map(drop), "DATA:LAST?", reply), "{reply}");
+        }
+        // The setup queries answered with a reading.
+        let reading = "7.50817322E+01 VDC";
+        let configure = in_step("CONFigure?", reading, parse_configure(reading));
+        assert!(out_of_step(configure.map(drop), "CONFigure?", reading));
+        let query = "VOLTage:DC:RANGe:AUTO?";
+        let switch = in_step(query, reading, parse_switch(query, reading));
+        assert!(out_of_step(switch.map(drop), query, reading));
+        let query = "VOLTage:DC:NPLC?";
+        let rate = in_step(query, reading, parse_number(query, reading));
+        assert!(out_of_step(rate.map(drop), query, reading));
+
+        // Any other reply a parser refuses stays a failed query.
+        for reply in ["NAN VDC", "", "0817322E+01 VDC"] {
+            let read = in_step("DATA:LAST?", reply, parse_reading(reply, 0.0));
+            assert!(matches!(read, Err(Error::Reply { .. })), "{reply}");
+        }
+        for reply in ["", "VOLT x"] {
+            let configure = in_step("CONFigure?", reply, parse_configure(reply));
+            assert!(matches!(configure, Err(Error::Reply { .. })), "{reply}");
+        }
+        let query = "VOLTage:DC:RANGe:AUTO?";
+        let switch = in_step(query, "ON", parse_switch(query, "ON"));
+        assert!(matches!(switch, Err(Error::Reply { .. })));
+        let query = "VOLTage:DC:NPLC?";
+        let rate = in_step(query, "NAN", parse_number(query, "NAN"));
+        assert!(matches!(rate, Err(Error::Reply { .. })));
+
+        let error = Error::OutOfStep {
+            query: "CONFigure?",
+            reply: reading.to_string(),
+        };
+        assert_eq!(
+            error.to_string(),
+            "the multimeter's replies are out of step: CONFigure? got '7.50817322E+01 VDC', the \
+             reply to another query; connect again"
+        );
     }
 
     #[test]
@@ -587,6 +736,36 @@ mod tests {
             let failed = meter.setup();
             assert!(
                 matches!(&failed, Err(Error::Reply { query: asked, reply: text }) if *asked == query && text == reply),
+                "{failed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reply_out_of_step_fails_its_query_as_out_of_step() {
+        // The setup's reply where a reading was asked, and a reading where the setup was asked.
+        for (query, reply) in [
+            ("DATA:LAST?", "VOLT 1.00000000E-01,1.00000000E-06"),
+            ("CONFigure?", "7.50817322E+01 VDC"),
+            ("VOLTage:DC:NPLC?", "7.50817322E+01 VDC"),
+        ] {
+            let mut bench = session(&["7.50817322E+01 VDC"]);
+            let fake = FakeMultimeter::start(move |line| {
+                if line == query {
+                    Answer::Line(reply.to_string())
+                } else {
+                    bench(line)
+                }
+            });
+            let mut meter = connect(&fake, 500);
+            let failed = if query == "DATA:LAST?" {
+                meter.read(0.0).map(drop)
+            } else {
+                meter.read(0.0).unwrap();
+                meter.setup().map(drop)
+            };
+            assert!(
+                matches!(&failed, Err(Error::OutOfStep { query: asked, reply: text }) if *asked == query && text == reply),
                 "{failed:?}"
             );
         }

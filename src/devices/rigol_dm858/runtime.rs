@@ -182,8 +182,8 @@ fn worker_loop(receiver: Receiver<Command>, sender: Sender<Event>, wake: Wake, i
 }
 
 /// Polls the session in `slot`, if there is one. A poll without an error sets the count of failed
-/// polls to zero; a failed one is reported, and the `FAILED_POLLS`-th in a row ends the session
-/// with its error instead.
+/// polls to zero; a failed one is reported, and the `FAILED_POLLS`-th in a row, or a reply out of
+/// step, ends the session with its error instead.
 fn poll(slot: &mut Option<Session>, interval: Duration, sender: &Sender<Event>, wake: &Wake) {
     let Some(session) = slot.as_mut() else {
         return;
@@ -192,12 +192,15 @@ fn poll(slot: &mut Option<Session>, interval: Duration, sender: &Sender<Event>, 
         Ok(()) => session.failed = 0,
         Err(error) => {
             session.failed += 1;
+            // A reply out of step leaves every later reply of this connection one behind, so the
+            // session ends at once.
+            let final_error = matches!(error, Error::OutOfStep { .. });
             let text = error.to_string();
-            if session.failed < FAILED_POLLS {
+            if session.failed < FAILED_POLLS && !final_error {
                 emit(sender, wake, Event::PollFailed(text));
             } else {
-                // The multimeter is most likely off or its cable out: the connection closes, and
-                // only the user's next Connect opens one again.
+                // The multimeter is most likely off or its cable out, or its replies are out of
+                // step: the connection closes, and only the user's next Connect opens one again.
                 *slot = None;
                 let failed = ConnectionState::Error(text);
                 emit(sender, wake, Event::ConnectionStateChanged(failed));
@@ -612,11 +615,11 @@ mod tests {
     const LATE: Duration = Duration::from_millis(1600);
 
     #[test]
-    fn a_late_reply_leaves_the_session_one_reply_behind_until_disconnect() {
+    fn a_late_reply_ends_the_session_at_the_next_setup_read() {
         // The second reading comes so late that the next query reads it, and every reply after
-        // it is one behind: the readings come a poll late, and every ten polls the setup query
-        // reads a reading and the next reading query the setup's reply. Two failed polls, never
-        // three in a row, so the connection stays until Disconnect.
+        // it is one behind: the readings come a poll late, which nothing can tell, until the
+        // setup query reads a reading. That reply proves the replies out of step, and the
+        // session ends at once, with no further connection.
         let mut readings = session(LATE_SCRIPT);
         let mut asked = 0;
         let fake = FakeMultimeter::start(move |line| {
@@ -638,41 +641,25 @@ mod tests {
         // The second poll times out; the third to the eleventh read the reply of the poll before.
         expected.push("PollFailed timeout".to_string());
         expected.extend((1..=9).map(reading));
-        expected.extend([
-            format!(
-                "PollFailed unexpected reply to CONFigure?: '{}'",
-                LATE_SCRIPT[10]
-            ),
-            "PollFailed unexpected reply to DATA:LAST?: 'VOLT 1.00000000E-01,1.00000000E-06'"
-                .to_string(),
-            reading(11),
-        ]);
+        expected.push(format!(
+            "Error the multimeter's replies are out of step: CONFigure? got '{}', the reply to \
+             another query; connect again",
+            LATE_SCRIPT[10]
+        ));
         let mut labels = labels(&take(&worker, expected.len()));
         assert!(labels[5].starts_with("PollFailed timeout"), "{}", labels[5]);
         labels[5] = "PollFailed timeout".to_string();
         assert_eq!(labels, expected);
 
-        // No setup is read again and no error state comes before the Disconnect's.
-        worker.send(Command::Disconnect);
-        loop {
-            match next(&worker) {
-                Event::ConnectionStateChanged(state) => {
-                    assert_eq!(state, ConnectionState::Disconnected);
-                    break;
-                }
-                Event::Reading(_) | Event::PollFailed(_) => {}
-                other => panic!("{}", label(&other)),
-            }
-        }
+        // The worker opens no connection by itself, and nothing follows the error.
+        assert_eq!(
+            worker.receiver().recv_timeout(QUIET),
+            Err(RecvTimeoutError::Timeout)
+        );
         let mut pinned = FIRST_POLL.to_vec();
         pinned.extend(["DATA:LAST?"; 9]);
-        pinned.extend(["DATA:LAST?", "CONFigure?", "DATA:LAST?", "DATA:LAST?"]);
-        let lines = fake.lines();
-        assert_eq!(lines[..pinned.len()], on_first(&pinned)[..]);
-        let sent = |(connection, line): &(usize, String)| {
-            *connection == 0 && QUERIES.contains(&line.as_str())
-        };
-        assert!(lines.iter().all(sent), "{lines:?}");
+        pinned.extend(["DATA:LAST?", "CONFigure?"]);
+        assert_eq!(fake.lines(), on_first(&pinned));
         assert_eq!(fake.connections(), 1);
     }
 

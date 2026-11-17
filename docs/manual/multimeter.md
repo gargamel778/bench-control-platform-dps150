@@ -56,6 +56,9 @@ stays empty.
 - After a failed poll the reading is grey until the next poll that
   answers, and the Logs page has the error. Three failed polls in a row
   end the connection with the last error; the next Connect opens it again.
+  A reply that came so late that the multimeter's replies are out of step
+  ends the connection at once, with an error that says so; Connect again
+  to read in step.
 - The chips: the function; the range, `AUTO` while the multimeter picks
   the range itself, none in continuity and frequency; the rate, SLOW,
   MEDIUM or FAST (another in power line cycles, `PLC`), only in DC

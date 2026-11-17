@@ -607,10 +607,15 @@ until then ([Comments and doc comments](code-style.md#comments-and-doc-comments)
     and `Error::OtherModel` in `src/devices/rigol_dm858/driver.rs`). A
     driver that only reads keeps every text it may send in one list that
     a test pins, and sends through one method that refuses any other
-    (`QUERIES` and `query` there). Over `ScpiClient`, a reply that comes
-    after its deadline is read as the next query's
-    ([Protocol clients](reuse-catalog.md#protocol-clients)): the device
-    page says under "Quirks and timing" what that does to a session;
+    (`QUERIES` and `query` there). Over `ScpiClient`, `query_text` drops
+    what arrives within its short wait after a deadline, and a reply that
+    comes later still is read as the next query's
+    ([Protocol clients](reuse-catalog.md#protocol-clients)), so every reply
+    after it is one behind. A driver that polls checks each refused reply
+    for the form of another query's reply and ends the session on it with
+    an error that asks to connect again, as `in_step` and
+    `Error::OutOfStep` there do; its device page says under "Quirks and
+    timing" what a late reply does to a session;
   - `runtime.rs`: its worker on `WorkerHandle` (`src/core/worker.rs`): a
     command enum with a `Shutdown` command (`impl Shutdown`), an event
     enum with `ConnectionStateChanged(ConnectionState)` and a typed error
