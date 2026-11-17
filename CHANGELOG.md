@@ -1,4 +1,65 @@
 # Changelog
+## 2026-11-17
+
+### Version 0.11.0
+
+- The version is 0.11.0, was 0.10.0.
+
+### The first multimeter: Rigol DM858
+
+- A new kind of instrument, the bench multimeter, with the Rigol DM858
+  (`rigol-dm858`) as its first device and a page of its own: the reading
+  in large digits with chips of its function, range and rate as the
+  multimeter reports them; minimum, maximum, average and the number of
+  samples, kept by the app and restarted by a Reset of two clicks; and a
+  trend of the last 1, 5 or 15 minutes. `docs/manual/multimeter.md`
+  describes the page, `docs/devices/rigol-dm858.md` the device.
+- The app reaches the multimeter over LAN only, SCPI over TCP on port 5025
+  by default: one connection from Connect to Disconnect and a poll twice a
+  second; three failed polls in a row end the connection. Host, port and
+  reply deadline are kept in the table `[devices.rigol-dm858]` of
+  `settings.toml`.
+- The app only reads. It sends the multimeter twelve queries and nothing
+  else, all from one list that a test pins. While the app is connected,
+  the multimeter locks its keys and shows its remote icon; Disconnect
+  frees them, so the function and the range are set at the multimeter
+  before Connect or after Disconnect.
+- The page names eight functions: DC and AC voltage, DC and AC current,
+  2-wire resistance, continuity, capacitance and frequency. A reading in
+  any other function is shown as the multimeter sent it, number and token,
+  and so is a capacitance, whose scale is not confirmed; neither enters
+  the statistics or the trend. The multimeter's value for no reading shows
+  `--` for up to ten polls after Connect or a change of function, then
+  OVERLOAD, or OPEN in continuity.
+- The DM858 is `experimental`: written from Rigol's programming guide and
+  from replies a script captured from one DM858; nobody has tried the app
+  on the instrument yet. Its hardware test, `dm858_hardware_reads`, only
+  reads and is ignored by default; the manual gives its command.
+- The multimeter is not among the devices the app starts with and has no
+  row in the README's table: it gets a tab when `BCP_DEVICES` or
+  `active_devices` in the settings names `rigol-dm858`, for example
+  `BCP_DEMO=1 BCP_DEVICES=rigol-dm858 cargo run`.
+- In demo mode it is connected and shows five minutes of a DC voltage near
+  10 V; `BCP_DEMO=mixed` shows its failed connect. Its `BCP_STATE` tokens:
+  `multimeter-off`, `multimeter-overload`, `multimeter-ac`,
+  `multimeter-ohm`, `multimeter-raw`, `multimeter-waiting`,
+  `multimeter-wide` and `multimeter-armed`.
+- The recipe's way for an instrument of its own
+  (`docs/contributing/adding-a-device.md`) was walked for the first time.
+  It gained the DM858 as the example of an instrument on the network that
+  is polled over SCPI; which of its steps the first commit that passes the
+  checks holds together; a device page for replies captured without the
+  app; a driver that checks the model at connect and sends only the texts
+  of one pinned list, and whose device page says what a late SCPI reply
+  does to a session; a polling worker that takes its interval as a
+  parameter, and a fake whose answers keep state; the widest demo state
+  and the mixed demo in the page design; and the steps for a device
+  outside the starter devices (its state tokens, its test bench) and for
+  one with a hardware test.
+- `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/architecture.md`, the
+  manual and the other guides name the multimeter beside the oscilloscope,
+  the supplies and the meter.
+
 ## 2026-11-16
 
 ### Version 0.10.0
