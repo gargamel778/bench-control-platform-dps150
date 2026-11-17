@@ -1,11 +1,16 @@
-//! The multimeter as the shell holds it: the handle of its worker, what the worker reported, its
-//! settings and the session state of its page. Only the instrument sends to its worker: the
-//! handle is a private field, and the page calls the instrument. The log lines it writes carry
-//! its device id as the source.
+//! The multimeter as the shell holds it: the handle of its worker, what the worker reported, the
+//! statistics and the trend of its readings, its settings and the session state of its page. Only
+//! the instrument sends to its worker: the handle is a private field, and the page calls the
+//! instrument. The log lines it writes carry its device id as the source.
+
+use std::collections::VecDeque;
 
 use eframe::egui::Context;
 
-use super::{MultimeterUi, values};
+use super::MultimeterUi;
+use super::stats::Stats;
+use super::trend::Sample;
+use super::values::{self, Shown};
 use crate::app::capture::{DemoState, DemoVariant};
 use crate::app::instrument::{Instrument, Shell};
 use crate::core::logging::LogLevel;
@@ -19,6 +24,9 @@ use crate::devices::rigol_dm858::model::{
 };
 use crate::devices::rigol_dm858::runtime::{Command, Event, MultimeterHandle};
 use crate::ui::console::tab_bar::{TabAction, TabSummary};
+
+/// The samples the trend keeps: 1000 s of the two polls a second, more than its longest window.
+pub const MAX_HISTORY: usize = 2_000;
 
 // The keys of the multimeter's settings in its table `[devices.<id>]`; it has no flat keys.
 const HOST: &str = "host";
@@ -75,6 +83,14 @@ pub(crate) struct MultimeterInstrument {
     pub(crate) stale: bool,
     /// The reading is shown as waiting for the first value of its function (`Settling`).
     pub(crate) waiting: bool,
+    /// The statistics of the values since the last restart: a connect, a change of function or
+    /// Reset. A disconnect keeps them.
+    pub(crate) stats: Stats,
+    /// The samples since the statistics restarted, oldest first, for the trend; at most
+    /// `MAX_HISTORY`.
+    pub(crate) history: VecDeque<Sample>,
+    /// The window of the trend in seconds, one of `trend::WINDOWS`.
+    pub(crate) trend_window_s: f64,
     pub(crate) settings: MultimeterSettings,
     pub(crate) ui: MultimeterUi,
     /// Which replies without a value count as waiting; new with each connection.
@@ -94,6 +110,9 @@ impl MultimeterInstrument {
             setup: None,
             stale: false,
             waiting: false,
+            stats: Stats::default(),
+            history: VecDeque::new(),
+            trend_window_s: 300.0,
             settings: MultimeterSettings::default(),
             ui: MultimeterUi::default(),
             settling: Settling::default(),
@@ -103,6 +122,42 @@ impl MultimeterInstrument {
     /// Closes the connection, which frees the multimeter's keys.
     pub(crate) fn disconnect(&mut self) {
         self.handle.send(Command::Disconnect);
+    }
+
+    /// Restarts the statistics and the trend; sends nothing: the multimeter's own statistics are
+    /// not these.
+    pub(crate) fn reset(&mut self) {
+        self.stats = Stats::default();
+        self.history.clear();
+    }
+
+    /// Takes `reading` as the last one, `waiting` already set for it, from the worker or the
+    /// demo. A token other than the last reading's restarts the statistics and the trend. Then
+    /// what the band shows of it decides: a value enters the statistics and the trend, a reply
+    /// out of range is counted apart and leaves a gap in the trend, a reading shown as waiting or
+    /// as sent adds nothing.
+    fn take_reading(&mut self, reading: Reading) {
+        let last = self.reading.as_ref().map(|last| last.token.as_str());
+        if last != Some(reading.token.as_str()) {
+            self.reset();
+        }
+        let (t, value, function) = (reading.t, reading.value, reading.function());
+        self.reading = Some(reading);
+        let sample = match (values::shown(self), function) {
+            (Shown::Value { .. }, Some(function)) => {
+                self.stats.add(function, value);
+                Some(value)
+            }
+            (Shown::Word(_), _) => {
+                self.stats.add_out_of_range();
+                None
+            }
+            _ => return,
+        };
+        if self.history.len() == MAX_HISTORY {
+            self.history.pop_front();
+        }
+        self.history.push_back(Sample { t, value: sample });
     }
 
     /// Forgets what the connection before reported: a reading, a setup or an identity of it is
@@ -115,12 +170,13 @@ impl MultimeterInstrument {
         self.waiting = false;
     }
 
-    /// A demo reading with its setup, shown as waiting or not.
+    /// A demo reading with its setup, shown as waiting or not; it enters the statistics and the
+    /// trend as one from the worker does.
     fn put_in(&mut self, (reading, setup): (Reading, Option<Setup>), waiting: bool) {
-        self.reading = Some(reading);
+        self.waiting = waiting;
+        self.take_reading(reading);
         self.setup = setup;
         self.stale = false;
-        self.waiting = waiting;
     }
 
     /// Replaces its handle: a test gives it a probe.
@@ -164,9 +220,14 @@ impl Instrument for MultimeterInstrument {
                         }
                     }
                     self.forget_the_connection();
+                    // An arming of Reset is for the connection it was made in.
+                    self.ui.reset_armed = None;
                     if state == ConnectionState::Connected {
-                        // A new connection waits for the first value anew.
+                        // A new connection waits for the first value anew, and its readings'
+                        // times start at zero: the statistics and the trend restart. A
+                        // disconnect keeps them, as the last session's.
                         self.settling = Settling::default();
+                        self.reset();
                     }
                     self.connection = state;
                 }
@@ -182,7 +243,7 @@ impl Instrument for MultimeterInstrument {
                 Event::Reading(reading) => {
                     self.waiting = self.settling.take(&reading);
                     self.stale = false;
-                    self.reading = Some(reading);
+                    self.take_reading(reading);
                 }
                 Event::PollFailed(error) => {
                     self.stale = true;
@@ -259,7 +320,8 @@ impl Instrument for MultimeterInstrument {
         }
     }
 
-    /// Connected with its identity, its setup and a reading; with `Mixed` the connect failed.
+    /// Connected with its identity, its setup and five minutes of readings in the statistics and
+    /// the trend; with `Mixed` the connect failed.
     fn apply_demo(&mut self, shell: &mut Shell<'_>, variant: DemoVariant) {
         self.settings.host = demo::HOST.to_string();
         match variant {
@@ -267,7 +329,10 @@ impl Instrument for MultimeterInstrument {
                 self.connection = ConnectionState::Connected;
                 self.identity = Some(demo::identity());
                 self.setup = Some(demo::setup());
-                self.reading = demo::readings().pop();
+                self.waiting = false;
+                for reading in demo::readings() {
+                    self.take_reading(reading);
+                }
             }
             DemoVariant::Mixed => {
                 let error = demo::CONNECT_ERROR.to_string();
@@ -277,7 +342,9 @@ impl Instrument for MultimeterInstrument {
         }
     }
 
-    /// Off as after Disconnect; a reading with its setup of a rarer view; the widest texts.
+    /// Off as after Disconnect, which keeps the statistics and the trend; a reading with its
+    /// setup of a rarer view, which restarts them with a new function; the widest texts; Reset
+    /// armed at time 0.
     fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) {
         match state {
             DemoState::MultimeterOff => {
@@ -296,6 +363,7 @@ impl Instrument for MultimeterInstrument {
                 self.identity = Some(demo::wide_identity());
                 self.settings.host = demo::WIDE_HOST.to_string();
             }
+            DemoState::MultimeterArmed => self.ui.reset_armed = Some(0.0),
             _ => {}
         }
     }
@@ -308,21 +376,206 @@ impl Instrument for MultimeterInstrument {
 
 #[cfg(test)]
 mod tests {
-    use super::{MultimeterInstrument, MultimeterSettings};
+    use super::{MAX_HISTORY, MultimeterInstrument, MultimeterSettings};
     use crate::app::capture::DemoState;
     use crate::app::instrument::Instrument;
     use crate::core::logging::LogLevel;
     use crate::core::settings::AppSettings;
     use crate::core::types::ConnectionState;
-    use crate::devices::rigol_dm858::model::Reading;
+    use crate::devices::rigol_dm858::model::{Function, Reading};
     use crate::devices::rigol_dm858::runtime::{Command, Event};
     use crate::devices::rigol_dm858::{self, demo};
+    use crate::ui::console::multimeter::stats::Stats;
+    use crate::ui::console::multimeter::trend::Sample;
     use crate::ui::console::multimeter::values::{self, Shown};
     use crate::ui::console::tab_bar::TabAction;
     use crate::ui::console::testing::{Bench, Driver};
 
     /// The source of the multimeter's log lines: its id.
     const SOURCE: &str = "rigol-dm858";
+
+    /// A reading at `t` as the multimeter sent `number` and `token`.
+    fn sent(t: f64, number: &str, token: &str) -> Reading {
+        Reading {
+            t,
+            value: number.parse().unwrap(),
+            number: number.to_string(),
+            token: token.to_string(),
+        }
+    }
+
+    /// Delivers `events` as the worker sends them, then runs a frame.
+    fn deliver(bench: &mut Bench, events: impl IntoIterator<Item = Event>) {
+        for event in events {
+            bench.multimeter_events.send(event).unwrap();
+        }
+        bench.frame();
+    }
+
+    /// The statistics and the history of the multimeter of `bench`.
+    fn taken(bench: &Bench) -> (Stats, Vec<Sample>) {
+        let inst = bench.multimeter_inst();
+        (inst.stats, inst.history.iter().copied().collect())
+    }
+
+    #[test]
+    fn readings_feed_the_statistics_and_the_trend() {
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let connected = Event::ConnectionStateChanged(ConnectionState::Connected);
+        deliver(&mut bench, [connected.clone()]);
+        assert_eq!(taken(&bench), (Stats::default(), Vec::new()));
+        let reading = |t: f64, number: &str, token: &str| Event::Reading(sent(t, number, token));
+
+        // Waiting for the first value: nothing.
+        let no_value = "9.90000000E+37";
+        deliver(
+            &mut bench,
+            [reading(0.0, no_value, "VDC"), reading(0.5, no_value, "VDC")],
+        );
+        assert_eq!(taken(&bench), (Stats::default(), Vec::new()));
+
+        // Two values.
+        deliver(
+            &mut bench,
+            [
+                reading(1.0, "2.16183146E+01", "VDC"),
+                reading(1.5, "8.96755442E+01", "VDC"),
+            ],
+        );
+        let (stats, history) = taken(&bench);
+        assert_eq!(stats.samples, 2);
+        assert_eq!(
+            (stats.min(), stats.max()),
+            (Some(21.6183146), Some(89.6755442))
+        );
+        let with_value = |t: f64, value: f64| Sample {
+            t,
+            value: Some(value),
+        };
+        let two = vec![with_value(1.0, 21.6183146), with_value(1.5, 89.6755442)];
+        assert_eq!(history, two);
+
+        // Out of range: counted apart, a sample without a value.
+        deliver(&mut bench, [reading(2.0, no_value, "VDC")]);
+        let (stats, history) = taken(&bench);
+        assert_eq!((stats.samples, stats.out_of_range), (2, 1));
+        assert_eq!(history.len(), 3);
+        assert_eq!(
+            history[2],
+            Sample {
+                t: 2.0,
+                value: None
+            }
+        );
+
+        // A new function, waiting: both empty.
+        deliver(&mut bench, [reading(2.5, no_value, "ADC")]);
+        assert_eq!(taken(&bench), (Stats::default(), Vec::new()));
+        deliver(&mut bench, [reading(3.0, "-7.85717391E-04", "ADC")]);
+        let (stats, history) = taken(&bench);
+        assert_eq!(stats.samples, 1);
+        assert_eq!(stats.function(), Some(Function::DcCurrent));
+        assert_eq!(history, [with_value(3.0, -7.85717391E-04)]);
+
+        // Shown as sent: both empty, also after a second one.
+        for t in [3.5, 4.0] {
+            deliver(&mut bench, [reading(t, "1.60763339E-01", "CAP")]);
+            assert_eq!(taken(&bench), (Stats::default(), Vec::new()), "{t}");
+        }
+
+        // A disconnect keeps both; a new connection empties them.
+        deliver(
+            &mut bench,
+            [
+                reading(4.5, "2.16183146E+01", "VDC"),
+                reading(5.0, "2.16183147E+01", "VDC"),
+            ],
+        );
+        let before = taken(&bench);
+        assert_eq!((before.0.samples, before.1.len()), (2, 2));
+        let disconnected = Event::ConnectionStateChanged(ConnectionState::Disconnected);
+        deliver(&mut bench, [disconnected]);
+        assert_eq!(taken(&bench), before);
+        deliver(&mut bench, [connected]);
+        assert_eq!(taken(&bench), (Stats::default(), Vec::new()));
+        assert_eq!(bench.multimeter_sent(), Vec::<Command>::new());
+    }
+
+    #[test]
+    fn the_history_keeps_its_newest_samples() {
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let connected = Event::ConnectionStateChanged(ConnectionState::Connected);
+        let values = (0..MAX_HISTORY + 5).map(|index| {
+            let t = index as f64 * 0.5;
+            Event::Reading(sent(t, &demo::number(10.0 + t / 1e4), "VDC"))
+        });
+        deliver(&mut bench, std::iter::once(connected).chain(values));
+        let inst = bench.multimeter_inst();
+        assert_eq!(inst.history.len(), MAX_HISTORY);
+        let newest = (MAX_HISTORY + 4) as f64 * 0.5;
+        assert_eq!(inst.history.back().map(|sample| sample.t), Some(newest));
+        assert_eq!(inst.history.front().map(|sample| sample.t), Some(2.5));
+        // The statistics count every value.
+        assert_eq!(inst.stats.samples, (MAX_HISTORY + 5) as u64);
+    }
+
+    #[test]
+    fn the_demo_states_feed_the_statistics() {
+        use DemoState::*;
+        let of = |states: &[DemoState]| {
+            let bench = Bench::multimeter([1440.0, 900.0], states);
+            let inst = bench.multimeter_inst();
+            let last = inst.history.back().copied();
+            (
+                inst.stats.samples,
+                inst.stats.out_of_range,
+                inst.history.len(),
+                last,
+            )
+        };
+        let demo = demo::readings();
+        let newest = demo.last().map(|reading| Sample {
+            t: reading.t,
+            value: Some(reading.value),
+        });
+        assert_eq!(of(&[]), (600, 0, 600, newest));
+        // Out of range in the demo's function: its statistics stay, one sample apart.
+        let gap = Some(Sample {
+            t: 300.0,
+            value: None,
+        });
+        assert_eq!(of(&[MultimeterOverload]), (600, 1, 601, gap));
+        // A new function restarts them.
+        let one = |value: f64| {
+            Some(Sample {
+                t: 300.0,
+                value: Some(value),
+            })
+        };
+        assert_eq!(of(&[MultimeterAc]), (1, 0, 1, one(230.41)));
+        assert_eq!(of(&[MultimeterOhm]), (1, 0, 1, one(4702.3)));
+        assert_eq!(of(&[MultimeterWide]), (1, 0, 1, one(-1.2e8)));
+        assert_eq!(of(&[MultimeterRaw]), (0, 0, 0, None));
+        assert_eq!(of(&[MultimeterWaiting]), (0, 0, 0, None));
+        // A disconnect keeps them.
+        assert_eq!(of(&[MultimeterOff]), (600, 0, 600, newest));
+        // The mixed demo never connected.
+        let mixed = Bench::multimeter_mixed([1440.0, 900.0]);
+        let inst = mixed.multimeter_inst();
+        assert_eq!((inst.stats, inst.history.len()), (Stats::default(), 0));
+
+        let armed = Bench::multimeter([1440.0, 900.0], &[MultimeterArmed]);
+        assert_eq!(armed.multimeter_inst().ui.reset_armed, Some(0.0));
+    }
+
+    #[test]
+    fn a_change_of_the_connection_disarms_reset() {
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterArmed]);
+        let lost = Event::ConnectionStateChanged(ConnectionState::Error("x".into()));
+        deliver(&mut bench, [lost]);
+        assert_eq!(bench.multimeter_inst().ui.reset_armed, None);
+        assert_eq!(bench.multimeter_inst().stats.samples, 600, "kept");
+    }
 
     /// The log lines of `bench` from the `logged`-th on: source, level and message.
     fn lines_since(bench: &Bench, logged: usize) -> Vec<(&str, LogLevel, &str)> {

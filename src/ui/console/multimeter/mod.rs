@@ -5,6 +5,8 @@ pub mod band;
 pub mod instrument;
 pub mod layout;
 pub mod side;
+pub mod stats;
+pub mod trend;
 pub mod values;
 
 use eframe::egui::{self, Context, Frame};
@@ -16,20 +18,52 @@ use crate::devices::rigol_dm858::model::Reading;
 use crate::ui::console::arming;
 use crate::ui::console::tab_bar::{self, NOT_CONNECTED, TabSummary, chip};
 use crate::ui::console::theme::palette;
-use crate::ui::console::widgets::{ChipKind, Edges, region};
+use crate::ui::console::widgets::{self, ChipKind, Edges, region};
 use instrument::MultimeterInstrument;
 use values::Shown;
 
 /// Session state of the multimeter page. Not saved.
 #[derive(Debug, Default)]
 pub struct MultimeterUi {
+    /// The pass in which the page was drawn last (`Context::cumulative_pass_nr`).
+    pub shown_in: Option<u64>,
     /// egui time of the last click on Connect / Disconnect, also of one that did nothing.
     pub connect_clicked: Option<f64>,
+    /// egui time of the click that armed Reset.
+    pub reset_armed: Option<f64>,
 }
 
-/// The multimeter page: fixed regions, each in its own child `Ui`; the statistics and the trend
-/// are empty for now.
+impl MultimeterUi {
+    /// The page was not shown: disarm Reset. The click time stays: it is no pending input.
+    pub fn leave(&mut self) {
+        self.reset_armed = None;
+    }
+
+    /// The page is drawn in the pass `pass`. If it was not drawn in the pass before, it was left:
+    /// `leave`. The first show drops nothing: a demo state can arm Reset before any frame runs.
+    pub fn begin_show(&mut self, pass: u64) {
+        if !widgets::shown_before(self.shown_in, pass) {
+            self.leave();
+        }
+        self.shown_in = Some(pass);
+    }
+}
+
+/// The multimeter page: fixed regions, each in its own child `Ui`.
 pub(crate) fn show(inst: &mut MultimeterInstrument, shell: &mut Shell<'_>, ctx: &Context) {
+    inst.ui.begin_show(ctx.cumulative_pass_nr());
+    let now = ctx.input(|input| input.time);
+    let connected = inst.connection == ConnectionState::Connected;
+    let page = &mut inst.ui;
+    // Reset stays armed only while the multimeter is connected, for at most `ARM_SECS`: an arming
+    // from earlier must not turn a later single click into a restart.
+    if !connected {
+        page.reset_armed = None;
+    }
+    page.reset_armed = arming::still_armed(page.reset_armed, now);
+    if let Some(at) = page.reset_armed {
+        ctx.request_repaint_after(arming::repaint_after_end(at, now));
+    }
     let p = palette();
     egui::CentralPanel::default()
         .frame(Frame::new().fill(p.bg1))
@@ -56,9 +90,11 @@ pub(crate) fn show(inst: &mut MultimeterInstrument, shell: &mut Shell<'_>, ctx: 
                 "multimeter.region.stats",
                 p.bg1,
                 bottom,
-                |_| {},
+                |ui| stats::show(inst, ui),
             );
-            region(ui, r.trend, "multimeter.region.trend", p.bg1, none, |_| {});
+            region(ui, r.trend, "multimeter.region.trend", p.bg1, none, |ui| {
+                trend::show(inst, ui)
+            });
             region(ui, r.side, "multimeter.region.side", p.bg1, left, |ui| {
                 side::show(inst, shell, ui)
             });
@@ -104,6 +140,19 @@ pub(crate) fn connect_click(inst: &mut MultimeterInstrument, shell: &mut Shell<'
     }
 }
 
+/// A click on Reset at `now`: nothing unless connected; else `arming::arm_click` on `reset_armed`
+/// (two clicks, since nothing brings the statistics of a long run back), and on act `reset()`.
+pub(crate) fn reset_click(inst: &mut MultimeterInstrument, now: f64) {
+    if inst.connection != ConnectionState::Connected {
+        return;
+    }
+    let (armed, act) = arming::arm_click(inst.ui.reset_armed, now);
+    inst.ui.reset_armed = armed;
+    if act {
+        inst.reset();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,7 +166,7 @@ mod tests {
     use crate::ui::console::controls;
     use crate::ui::console::tab_bar::{TabAction, TabLine};
     use crate::ui::console::testing::{Bench, Driver, HM, SIZES, multimeter_benches, supply_ids};
-    use eframe::egui::{Pos2, Rect};
+    use eframe::egui::{Modifiers, Pos2, Rect, vec2};
 
     /// The regions of the page, in the order of `expected_regions`.
     const REGIONS: [&str; 4] = [
@@ -210,6 +259,9 @@ mod tests {
         }
     }
 
+    const RESET: &str = "multimeter.stats.reset";
+    const WINDOW: &str = "multimeter.trend.window";
+
     /// The named controls of the page by region, as `assert_page_fits` checks them: the chips the
     /// band has, the error's line while the connection failed.
     fn page_controls(bench: &Bench) -> Vec<(&'static str, Vec<&'static str>)> {
@@ -228,7 +280,15 @@ mod tests {
         if matches!(inst.connection, ConnectionState::Error(_)) {
             side_names.push("multimeter.connection.error");
         }
-        let names = [band_names, Vec::new(), Vec::new(), side_names];
+        let stats_names = vec![
+            "multimeter.stats.minimum",
+            "multimeter.stats.maximum",
+            "multimeter.stats.average",
+            "multimeter.stats.samples",
+            RESET,
+        ];
+        let trend_names = vec![WINDOW, "multimeter.trend.plot"];
+        let names = [band_names, stats_names, trend_names, side_names];
         REGIONS.into_iter().zip(names).collect()
     }
 
@@ -288,7 +348,7 @@ mod tests {
     #[test]
     fn the_whole_multimeter_page_fits_in_every_state_at_every_size() {
         use DemoState::*;
-        let state_sets: [&[DemoState]; 9] = [
+        let state_sets: [&[DemoState]; 11] = [
             &[],
             &[MultimeterOff],
             &[MultimeterOverload],
@@ -298,10 +358,18 @@ mod tests {
             &[MultimeterWaiting],
             &[MultimeterWide],
             &[MultimeterWide, MultimeterOff],
+            &[MultimeterArmed],
+            &[MultimeterWide, MultimeterArmed],
         ];
         for states in state_sets {
             for (label, mut bench) in multimeter_benches(states) {
-                assert_page_fits(&mut bench, &format!("{label} {states:?}"));
+                let what = format!("{label} {states:?}");
+                assert_page_fits(&mut bench, &what);
+                if states.contains(&MultimeterArmed) {
+                    // The frame `clipped` ran drew the armed Reset.
+                    let painted = bench.painted_texts();
+                    assert!(painted.iter().any(|text| text == "Click again"), "{what}");
+                }
             }
         }
         for size in SIZES {
@@ -328,23 +396,44 @@ mod tests {
         assert!(matches!(&sent[..], [Command::Connect(_)]), "{sent:?}");
     }
 
-    /// The centre of every region and of every named control of `page_controls`.
-    fn targets(bench: &Bench) -> Vec<&'static str> {
-        let mut targets: Vec<&'static str> = REGIONS.into();
+    /// Where a test clicks: the centre of every region and of every named control of
+    /// `page_controls`, for the window each of its segments (`Some(index)`).
+    fn targets(bench: &Bench) -> Vec<(&'static str, Option<usize>)> {
+        let mut targets: Vec<(&'static str, Option<usize>)> =
+            REGIONS.map(|region| (region, None)).into();
         for (_, names) in page_controls(bench) {
-            targets.extend(names);
+            for name in names {
+                if name == WINDOW {
+                    targets.extend((0..trend::WINDOWS.len()).map(|index| (name, Some(index))));
+                } else {
+                    targets.push((name, None));
+                }
+            }
         }
         targets
+    }
+
+    /// Panics if anything went to the scope, the meter or a supply since the last call.
+    fn assert_others_got_nothing(bench: &mut Bench, what: &str) {
+        assert_eq!(bench.sent(), Vec::<RigolCommand>::new(), "{what}: scope");
+        let meter = bench.meter_sent();
+        assert_eq!(meter, Vec::<Fnb58Command>::new(), "{what}: meter");
+        for id in supply_ids() {
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{what}: {id}");
+        }
     }
 
     #[test]
     fn no_control_of_the_page_sends_anything_but_connect_and_disconnect() {
         let size = [1440.0, 900.0];
         for states in [&[][..], &[DemoState::MultimeterOff][..]] {
-            for target in targets(&Bench::multimeter(size, states)) {
-                let what = format!("{states:?} {target}");
+            for (target, segment) in targets(&Bench::multimeter(size, states)) {
+                let what = format!("{states:?} {target} {segment:?}");
                 let mut bench = Bench::multimeter(size, states);
-                bench.click(target);
+                match segment {
+                    Some(index) => bench.click_item(target, index),
+                    None => bench.click(target),
+                }
                 bench.frames(2);
                 for command in bench.multimeter_sent() {
                     assert!(
@@ -352,14 +441,71 @@ mod tests {
                         "{what}: {command:?}"
                     );
                 }
-                assert_eq!(bench.sent(), Vec::<RigolCommand>::new(), "{what}: scope");
-                let meter = bench.meter_sent();
-                assert_eq!(meter, Vec::<Fnb58Command>::new(), "{what}: meter");
-                for id in supply_ids() {
-                    assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{what}: {id}");
+                assert_others_got_nothing(&mut bench, &what);
+            }
+        }
+    }
+
+    #[test]
+    fn the_wheel_over_the_page_changes_nothing() {
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let inst = bench.multimeter_inst();
+        let window = inst.trend_window_s;
+        let (stats, history) = (inst.stats, inst.history.len());
+        let settings = inst.settings.clone();
+        // The centre of each region, and of the window, the only control with several values.
+        let mut places: Vec<(&str, Pos2)> = REGIONS
+            .iter()
+            .map(|region| (*region, bench.rect(region).center()))
+            .collect();
+        places.push((WINDOW, bench.rect(WINDOW).center()));
+        for (place, at) in places {
+            for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+                for delta in [vec2(0.0, 120.0), vec2(0.0, -120.0)] {
+                    let what = format!("{place} {delta:?} {modifiers:?}");
+                    bench.hold_modifiers(modifiers);
+                    bench.wheel(at, delta, modifiers);
+                    bench.frame();
+                    assert_eq!(bench.multimeter_sent(), Vec::<Command>::new(), "{what}");
+                    assert_others_got_nothing(&mut bench, &what);
+                    let inst = bench.multimeter_inst();
+                    assert_eq!(inst.trend_window_s, window, "{what}");
+                    assert_eq!(inst.ui.reset_armed, None, "{what}");
+                    assert_eq!((inst.stats, inst.history.len()), (stats, history), "{what}");
+                    assert_eq!(inst.settings, settings, "{what}");
                 }
             }
         }
+        bench.hold_modifiers(Modifiers::NONE);
+    }
+
+    #[test]
+    fn leaving_the_page_disarms_reset() {
+        let mut ui = MultimeterUi {
+            reset_armed: Some(0.0),
+            connect_clicked: Some(0.0),
+            ..Default::default()
+        };
+        ui.begin_show(7); // the first show: a demo state stays
+        assert_eq!((ui.reset_armed, ui.shown_in), (Some(0.0), Some(7)));
+        ui.begin_show(8); // drawn in the frame before
+        assert!(ui.reset_armed.is_some());
+        ui.begin_show(10); // frame 9 showed something else
+        assert_eq!(ui.reset_armed, None);
+        assert_eq!(ui.connect_clicked, Some(0.0), "no pending input");
+
+        // On the bench: armed, a frame on the Logs page, back: the next click arms again.
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        bench.click(RESET);
+        bench.app.selected = AppTab::Logs;
+        bench.frame();
+        bench.app.selected = AppTab::Device(rigol_dm858::ENTRY.id);
+        bench.frame();
+        bench.wait(1.0);
+        bench.click(RESET);
+        let inst = bench.multimeter_inst();
+        assert!(inst.ui.reset_armed.is_some());
+        assert_eq!(inst.stats.samples, 600, "nothing restarted");
     }
 
     #[test]

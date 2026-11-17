@@ -88,11 +88,13 @@ pub enum DemoState {
     MultimeterWaiting,
     /// The multimeter's page shows the widest texts it can: reading, chips, host and model.
     MultimeterWide,
+    /// Reset of the multimeter's statistics is armed at time 0.
+    MultimeterArmed,
 }
 
 impl DemoState {
     /// The `BCP_STATE` token of every state.
-    pub const ALL: [(&'static str, DemoState); 30] = [
+    pub const ALL: [(&'static str, DemoState); 31] = [
         ("scope-off", DemoState::ScopeOff),
         ("scope-failed", DemoState::ScopeFailed),
         ("no-channel", DemoState::NoChannel),
@@ -123,6 +125,7 @@ impl DemoState {
         ("multimeter-raw", DemoState::MultimeterRaw),
         ("multimeter-waiting", DemoState::MultimeterWaiting),
         ("multimeter-wide", DemoState::MultimeterWide),
+        ("multimeter-armed", DemoState::MultimeterArmed),
     ];
 
     /// The `BCP_STATE` token of this state.
@@ -163,7 +166,8 @@ impl DemoState {
             | Self::MultimeterOhm
             | Self::MultimeterRaw
             | Self::MultimeterWaiting
-            | Self::MultimeterWide => kind.is_multimeter(),
+            | Self::MultimeterWide
+            | Self::MultimeterArmed => kind.is_multimeter(),
         }
     }
 }
