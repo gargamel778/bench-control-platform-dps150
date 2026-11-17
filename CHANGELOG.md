@@ -60,6 +60,9 @@
 - `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/architecture.md`, the
   manual and the other guides name the multimeter beside the oscilloscope,
   the supplies and the meter.
+- Over LAN, a command and the line feed the app adds to it leave in one
+  write, for the oscilloscope as for the multimeter: the DM858 beeped at
+  every query whose line feed arrived in a packet of its own.
 
 ## 2026-11-16
 

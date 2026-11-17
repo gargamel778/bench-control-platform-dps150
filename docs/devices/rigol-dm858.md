@@ -51,7 +51,12 @@ replies. These tests are built from them:
   the fake multimeter, which serves readings of the bench and a made-up
   token at the end. It pins every line the worker sends, with the setup
   read at the first poll, after ten polls and at each new token, and each
-  line is one of `QUERIES`.
+  line is one of `QUERIES`;
+- `a_command_and_the_newline_it_gets_leave_in_one_write` in
+  `src/transport/tcp.rs`: a query and its line feed leave in one write. A
+  read-only script showed at one DM858 that the multimeter beeps at each
+  `DATA:LAST?` whose line feed comes in a write of its own, and at no
+  `DATA:LAST?` or `CONFigure?` whose line feed comes in the same write.
 
 `dm858_hardware_reads` has not been run yet.
 
@@ -133,6 +138,10 @@ page shows for a reading without a value is under "Quirks and timing".
 - While a connection is open, the multimeter locks its keys and shows its
   remote icon. When the connection closes, the keys work again and the
   display shows "unlocked".
+- The multimeter beeps, as at a faulty remote command, at every query
+  whose line feed arrives in a packet of its own. `TcpConnection::send` in
+  `src/transport/tcp.rs` sends a query and its line feed in one write, so
+  that they arrive together.
 - The multimeter answers `9.90000000E+37` in three cases, and the reply
   does not say which: no reading yet after a change of function (seen for
   up to seven polls), no reading while the range moves (seen in AC voltage

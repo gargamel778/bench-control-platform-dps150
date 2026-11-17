@@ -411,6 +411,10 @@ has the folder `acme_ps2405` and the driver type `AcmePs2405`.
     `P: Read + Write`, with no trait of its own. The example is
     `TcpConnection::drain` in `src/transport/tcp.rs`, which reads and
     throws away what comes until a read of 100 ms times out;
+  - a command and its line ending leave in one write, as
+    `TcpConnection::send` sends them: an instrument may take a line ending
+    that arrives in a packet of its own as an empty command and fault it
+    (the DM858 beeps at each);
   - where nothing in a command, such as a line ending or a length, marks
     where it ends, a set command without a reply is followed by a wait: the
     time the sources give, else 50 ms, the value of `WRITE_GAP` in
