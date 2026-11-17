@@ -587,6 +587,95 @@ mod tests {
         );
     }
 
+    /// Readings of DC voltage captured at the bench, each another value, so that a reading
+    /// read a poll late shows by its value.
+    const LATE_SCRIPT: &[&str] = &[
+        "7.50817322E+01 VDC",
+        "-8.55339476E+01 VDC",
+        "3.24718326E+01 VDC",
+        "2.88032918E+01 VDC",
+        "-7.59241072E+01 VDC",
+        "1.51341838E+01 VDC",
+        "-2.94788050E+01 VDC",
+        "6.16397524E+01 VDC",
+        "2.02175127E+00 VDC",
+        "-5.98169337E+01 VDC",
+        "4.13514210E+01 VDC",
+        "7.88410767E+01 VDC",
+    ];
+
+    /// The reply deadline of the late reply's test.
+    const LATE_DEADLINE_MS: u64 = 1000;
+
+    /// How late the late reply comes: after its deadline and the client's short wait of 100 ms
+    /// that follows it, and well before the deadline of the next query, which reads it.
+    const LATE: Duration = Duration::from_millis(1600);
+
+    #[test]
+    fn a_late_reply_leaves_the_session_one_reply_behind_until_disconnect() {
+        // The second reading comes so late that the next query reads it, and every reply after
+        // it is one behind: the readings come a poll late, and every ten polls the setup query
+        // reads a reading and the next reading query the setup's reply. Two failed polls, never
+        // three in a row, so the connection stays until Disconnect.
+        let mut readings = session(LATE_SCRIPT);
+        let mut asked = 0;
+        let fake = FakeMultimeter::start(move |line| {
+            let answer = readings(line);
+            if line != "DATA:LAST?" {
+                return answer;
+            }
+            asked += 1;
+            match answer {
+                Answer::Line(text) if asked == 2 => Answer::Late(LATE, text),
+                answer => answer,
+            }
+        });
+        let worker = worker();
+        worker.send(Command::Connect(config(&fake, LATE_DEADLINE_MS)));
+        let reading = |index: usize| format!("Reading {}", LATE_SCRIPT[index]);
+        let mut expected: Vec<String> = CONNECT[..3].iter().map(|line| line.to_string()).collect();
+        expected.extend([reading(0), "Setup Some(DcVoltage)".to_string()]);
+        // The second poll times out; the third to the eleventh read the reply of the poll before.
+        expected.push("PollFailed timeout".to_string());
+        expected.extend((1..=9).map(reading));
+        expected.extend([
+            format!(
+                "PollFailed unexpected reply to CONFigure?: '{}'",
+                LATE_SCRIPT[10]
+            ),
+            "PollFailed unexpected reply to DATA:LAST?: 'VOLT 1.00000000E-01,1.00000000E-06'"
+                .to_string(),
+            reading(11),
+        ]);
+        let mut labels = labels(&take(&worker, expected.len()));
+        assert!(labels[5].starts_with("PollFailed timeout"), "{}", labels[5]);
+        labels[5] = "PollFailed timeout".to_string();
+        assert_eq!(labels, expected);
+
+        // No setup is read again and no error state comes before the Disconnect's.
+        worker.send(Command::Disconnect);
+        loop {
+            match next(&worker) {
+                Event::ConnectionStateChanged(state) => {
+                    assert_eq!(state, ConnectionState::Disconnected);
+                    break;
+                }
+                Event::Reading(_) | Event::PollFailed(_) => {}
+                other => panic!("{}", label(&other)),
+            }
+        }
+        let mut pinned = FIRST_POLL.to_vec();
+        pinned.extend(["DATA:LAST?"; 9]);
+        pinned.extend(["DATA:LAST?", "CONFigure?", "DATA:LAST?", "DATA:LAST?"]);
+        let lines = fake.lines();
+        assert_eq!(lines[..pinned.len()], on_first(&pinned)[..]);
+        let sent = |(connection, line): &(usize, String)| {
+            *connection == 0 && QUERIES.contains(&line.as_str())
+        };
+        assert!(lines.iter().all(sent), "{lines:?}");
+        assert_eq!(fake.connections(), 1);
+    }
+
     #[test]
     fn another_model_is_refused_at_connect() {
         let mut bench = session(DC_VOLTAGE);

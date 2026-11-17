@@ -64,7 +64,7 @@ replies. These tests are built from them:
 | Reply deadline | 1000 ms by default, 200 to 5000 ms; a value outside is brought to the nearer end; it also bounds the connect | `DEFAULT_TIMEOUT_MS`, `TIMEOUT_MS_MIN`, `TIMEOUT_MS_MAX` and `Config::timeout` in `src/devices/rigol_dm858/model.rs` |
 | Connect | one connection from Connect to Disconnect; it asks `*IDN?` first, and a model that does not start with `DM858` ends the connect as an error that names it; a second Connect closes the connection before it opens the next | `Command::Connect` in `src/devices/rigol_dm858/runtime.rs` |
 | Polling | `DATA:LAST?` every 500 ms, counted from the start of the poll before; the first poll follows the identity at once | `POLL_INTERVAL` in `src/devices/rigol_dm858/runtime.rs` |
-| Setup | `CONFigure?` and the queries it calls for, read with the first poll, when the token of the reading changes, and when ten polls have passed since the setup was last read | `SETUP_EVERY` in `src/devices/rigol_dm858/runtime.rs` |
+| Setup | `CONFigure?` and the queries it calls for, read with the first poll, when the token of the reading changes, and when ten polls have passed since the setup was last asked for, also when that read failed; after a failed setup read the page shows the function without range and rate until the next one | `SETUP_EVERY` in `src/devices/rigol_dm858/runtime.rs` |
 | Failed polls | a poll whose query gets no reply in time, or a reply the driver does not read, fails, and the page greys the last reading; a poll without an error starts the count anew; the third failed poll in a row closes the connection with its error, and only the next Connect opens one again | `FAILED_POLLS` in `src/devices/rigol_dm858/runtime.rs` |
 | Writes | none: the worker takes only Connect, Disconnect and Shutdown, and sends only the texts of `QUERIES` | `Command` in `src/devices/rigol_dm858/runtime.rs` |
 
@@ -142,10 +142,19 @@ page shows for a reading without a value is under "Quirks and timing".
   function.
 - A reply that comes late is taken for the next query's. After a query's
   deadline, `ScpiClient::query_text` in `src/protocol/scpi.rs` drops what
-  arrives within its short wait of 100 ms, and nothing later. A reading
-  that arrives where the setup was asked is an error, since no function
-  word of `CONFigure?` starts with a digit or a sign; a late reading that
-  the next `DATA:LAST?` reads cannot be told from a new one.
+  arrives within its short wait of 100 ms, and nothing later. A reply that
+  comes later still leaves the connection one reply behind until
+  Disconnect: each reading shown is the one of the poll before, and every
+  ten polls the setup query reads a reading and the next reading query the
+  setup's reply, two failed polls that grey the reading and log two errors.
+  The setup is not read again, so range and rate stay as they were. Since
+  three polls never fail in a row, the connection stays; Disconnect and
+  Connect bring it back in step
+  (`a_late_reply_leaves_the_session_one_reply_behind_until_disconnect` in
+  `src/devices/rigol_dm858/runtime.rs`). A reading that arrives where the
+  setup was asked is an error, since no function word of `CONFigure?`
+  starts with a digit or a sign; a late reading that the next `DATA:LAST?`
+  reads cannot be told from a new one.
 
 ## Limits
 

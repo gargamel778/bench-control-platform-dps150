@@ -381,6 +381,8 @@ impl Instrument for MultimeterInstrument {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::{MAX_HISTORY, MultimeterInstrument, MultimeterSettings};
     use crate::app::capture::DemoState;
     use crate::app::instrument::Instrument;
@@ -421,6 +423,14 @@ mod tests {
     fn taken(bench: &Bench) -> (Stats, Vec<Sample>) {
         let inst = bench.multimeter_inst();
         (inst.stats, inst.history.iter().copied().collect())
+    }
+
+    #[test]
+    fn a_wake_starts_the_worker_and_none_leaves_the_handle_idle() {
+        // The worker waits for a Connect and sends nothing; dropping the instrument ends it.
+        let started = MultimeterInstrument::new(&rigol_dm858::ENTRY, Some(Arc::new(|| {})));
+        assert!(started.has_worker());
+        assert!(!MultimeterInstrument::new(&rigol_dm858::ENTRY, None).has_worker());
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! A fake DM858 on a local TCP port, for tests: it takes every connection, numbers it, logs each
 //! line it reads and answers the line with the function it was started with, which keeps its state
-//! from one line to the next. `session` answers as the multimeter answered at the bench.
+//! from one line to the next. It serves one client at a time, and its log waits for every
+//! connection to end, so that a test fails when a connection is left open. `session` answers as
+//! the multimeter answered at the bench.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -13,6 +15,9 @@ use std::time::{Duration, Instant};
 /// How long `FakeMultimeter::lines` waits for connections that are still open.
 const SETTLE: Duration = Duration::from_secs(5);
 
+/// How long a connection waits for the connections before it to end before the fake answers it.
+const TURN: Duration = Duration::from_secs(2);
+
 /// What the fake says of itself: the bench's reply with a made-up serial number.
 pub(crate) const IDENTITY: &str = "Rigol Technologies,DM858,DM8A000000000,00.01.00.00.22";
 
@@ -24,13 +29,17 @@ pub(crate) enum Answer {
     Silent,
     /// No answer, and the connection ends, as when the multimeter is switched off.
     Close,
+    /// A line of text that leaves only after the delay, as a reply that comes after its deadline;
+    /// the lines after it wait for it.
+    Late(Duration, String),
 }
 
 /// The function that answers each line, shared by every connection of the fake.
 type Answers = Box<dyn FnMut(&str) -> Answer + Send>;
 
 /// A server on `127.0.0.1` that serves every connection on a thread of its own until it is
-/// dropped.
+/// dropped. It answers a connection only once every connection taken before it has ended, so that
+/// a client that opens a connection before it has closed the one before gets no answer.
 pub(crate) struct FakeMultimeter {
     port: u16,
     shared: Arc<Shared>,
@@ -66,6 +75,25 @@ impl Shared {
     fn answer(&self, line: &str) -> Answer {
         let mut answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
         answers(line)
+    }
+
+    /// Waits, at most `TURN`, until every connection taken before `number` has ended; whether
+    /// they did.
+    fn wait_turn(&self, number: usize) -> bool {
+        let deadline = Instant::now() + TURN;
+        let mut log = self.log();
+        while log.open.keys().any(|&earlier| earlier < number) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            log = self
+                .ended
+                .wait_timeout(log, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        true
     }
 }
 
@@ -103,7 +131,8 @@ impl FakeMultimeter {
     /// Every line read so far, in the order the lines arrived: the number of its connection
     /// (from 0, in the order the fake took them) and the line without its `\n`. Waits first, at
     /// most `SETTLE`, until each connection taken so far has ended, so that no line written
-    /// before a close is missing.
+    /// before a close is missing; panics with the connections still open after that, since a
+    /// client asks for the lines only after it closed its connection.
     pub(crate) fn lines(&self) -> Vec<(usize, String)> {
         let deadline = Instant::now() + SETTLE;
         let mut log = self.shared.log();
@@ -118,6 +147,12 @@ impl FakeMultimeter {
                 .wait_timeout(log, left)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
+        }
+        if log.ended < log.accepted {
+            let mut open: Vec<usize> = log.open.keys().copied().collect();
+            open.sort_unstable();
+            drop(log);
+            panic!("the fake multimeter's connections {open:?} are still open after {SETTLE:?}");
         }
         log.lines.clone()
     }
@@ -169,15 +204,21 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
     }
 }
 
-/// Reads the lines of connection `number` until it ends and answers each; then closes it.
+/// Reads the lines of connection `number` until it ends and answers each, once the connections
+/// before it have ended, else none; then closes it.
 fn serve(stream: TcpStream, number: usize, shared: &Shared) {
+    let in_turn = shared.wait_turn(number);
     if let Ok(mut writer) = stream.try_clone() {
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         while let Ok(1..) = reader.read_line(&mut line) {
             let text = line.strip_suffix('\n').unwrap_or(&line).to_string();
             line.clear();
-            let answer = shared.answer(&text);
+            let answer = if in_turn {
+                shared.answer(&text)
+            } else {
+                Answer::Silent
+            };
             // Logged before the answer leaves, so a client that has its answer finds the line.
             shared.log().lines.push((number, text));
             let reply = match answer {
@@ -186,6 +227,10 @@ fn serve(stream: TcpStream, number: usize, shared: &Shared) {
                 Answer::Close => {
                     let _ = writer.shutdown(Shutdown::Both);
                     break;
+                }
+                Answer::Late(delay, text) => {
+                    thread::sleep(delay);
+                    format!("{text}\n")
                 }
             };
             if writer.write_all(reply.as_bytes()).is_err() {

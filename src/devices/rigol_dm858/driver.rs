@@ -153,7 +153,7 @@ impl RigolDm858 {
 
     /// The one place that sends: a text of `QUERIES` and its reply.
     fn query(&mut self, text: &'static str) -> Result<String, Error> {
-        debug_assert!(QUERIES.contains(&text), "'{text}' is not in QUERIES");
+        assert!(QUERIES.contains(&text), "'{text}' is not in QUERIES");
         Ok(self.client.query_text(text)?)
     }
 }
@@ -594,6 +594,24 @@ mod tests {
 
     #[test]
     fn every_text_of_the_list_is_a_query_without_a_value() {
+        // The list itself, in its order: a text swapped for another fails here.
+        assert_eq!(
+            QUERIES,
+            [
+                "*IDN?",
+                "DATA:LAST?",
+                "CONFigure?",
+                "VOLTage:DC:RANGe:AUTO?",
+                "VOLTage:AC:RANGe:AUTO?",
+                "CURRent:DC:RANGe:AUTO?",
+                "CURRent:AC:RANGe:AUTO?",
+                "RESistance:RANGe:AUTO?",
+                "CAPacitance:RANGe:AUTO?",
+                "VOLTage:DC:NPLC?",
+                "CURRent:DC:NPLC?",
+                "RESistance:NPLC?",
+            ]
+        );
         let never = [
             "READ", "MEAS", "INIT", "ABOR", "*TRG", "R?", "DATA:REM", "DATA2", "*RST", "*CLS",
             "SYST", "*ESR", "*STB", "FUNC", "UNIT",
