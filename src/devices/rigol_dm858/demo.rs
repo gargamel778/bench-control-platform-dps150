@@ -1,13 +1,109 @@
-//! The multimeter in demo mode: five minutes of a DC voltage near 10 V and the error of a failed
-//! connect. Data only; the app puts it on the page.
+//! The multimeter in demo mode: five minutes of a DC voltage near 10 V with its identity and
+//! setup, a reading and setup for each rarer view, and the error of a failed connect. Data only;
+//! the app puts it on the page.
 
-use super::model::Reading;
+use super::model::{Function, Identity, NO_VALUE, Reading, Setup};
 
 /// The address the demo shows as connected.
 pub const HOST: &str = "192.168.1.60";
 /// What a connect to `HOST` reports when nothing answers there.
 pub const CONNECT_ERROR: &str =
     "connection failed: 192.168.1.60:5025: Connection refused (os error 61)";
+/// The longest host name of the demo, for the view with the widest texts.
+pub const WIDE_HOST: &str = "dm858-bench-left.measurement.example";
+
+/// What the demo's multimeter says of itself, with a made-up serial number.
+pub fn identity() -> Identity {
+    Identity {
+        maker: "Rigol Technologies".to_string(),
+        model: "DM858".to_string(),
+        serial: "DM8A000000000".to_string(),
+        firmware: "00.01.00.00.22".to_string(),
+    }
+}
+
+/// `identity` with the model `DM858E`, one character longer.
+pub fn wide_identity() -> Identity {
+    Identity {
+        model: "DM858E".to_string(),
+        ..identity()
+    }
+}
+
+/// The setup of `readings`: DC voltage on the fixed 10 V range, rate slow.
+pub fn setup() -> Setup {
+    Setup {
+        function: Function::DcVoltage,
+        range: Some(10.0),
+        auto_range: Some(false),
+        nplc: Some(20.0),
+    }
+}
+
+/// A DC voltage above the 10 V range: the multimeter answers `NO_VALUE`.
+pub fn overload() -> (Reading, Option<Setup>) {
+    (after_the_demo(NO_VALUE, "VDC"), Some(setup()))
+}
+
+/// The mains, on the fixed 750 V range of AC voltage, which has no rate.
+pub fn ac() -> (Reading, Option<Setup>) {
+    let setup = Setup {
+        function: Function::AcVoltage,
+        range: Some(750.0),
+        auto_range: Some(false),
+        nplc: None,
+    };
+    (after_the_demo(230.41, "VAC"), Some(setup))
+}
+
+/// A resistance in kOhm on auto range.
+pub fn ohm() -> (Reading, Option<Setup>) {
+    let setup = Setup {
+        function: Function::Resistance,
+        range: Some(1e4),
+        auto_range: Some(true),
+        nplc: Some(20.0),
+    };
+    (after_the_demo(4702.3, "OHMS"), Some(setup))
+}
+
+/// A capacitance, whose value is shown as sent: the reply of open leads on the 1 nF range.
+pub fn raw() -> (Reading, Option<Setup>) {
+    let setup = Setup {
+        function: Function::Capacitance,
+        range: Some(1e-9),
+        auto_range: Some(true),
+        nplc: None,
+    };
+    (after_the_demo(0.160763339, "CAP"), Some(setup))
+}
+
+/// The frequency function before its first value, its setup not read yet.
+pub fn waiting() -> (Reading, Option<Setup>) {
+    (after_the_demo(NO_VALUE, "FREQ"), None)
+}
+
+/// The widest texts the page can show, not a reading a bench gives: eight characters of digits
+/// with a sign, a four-letter unit, the longest range and rate.
+pub fn wide() -> (Reading, Option<Setup>) {
+    let setup = Setup {
+        function: Function::Resistance,
+        range: Some(1e8),
+        auto_range: Some(false),
+        nplc: Some(5.0),
+    };
+    (after_the_demo(-1.2e8, "OHMS"), Some(setup))
+}
+
+/// A reading of `value` and `token` one poll after the last of `readings`.
+fn after_the_demo(value: f64, token: &str) -> Reading {
+    Reading {
+        t: READINGS as f64 * 0.5,
+        value,
+        number: number(value),
+        token: token.to_string(),
+    }
+}
 
 /// Readings of the demo, one per poll of 500 ms.
 const READINGS: usize = 600;
@@ -63,7 +159,28 @@ pub fn number(value: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{number, readings};
+    use super::{ac, number, ohm, overload, raw, readings, waiting, wide};
+
+    #[test]
+    fn each_rarer_view_has_a_reply_as_the_multimeter_writes_it() {
+        let sent = [overload(), ac(), ohm(), raw(), waiting(), wide()].map(|(reading, _)| {
+            assert_eq!(reading.number.parse::<f64>(), Ok(reading.value));
+            assert_eq!(reading.t, 300.0);
+            format!("{} {}", reading.number, reading.token)
+        });
+        assert_eq!(
+            sent,
+            [
+                "9.90000000E+37 VDC",
+                "2.30410000E+02 VAC",
+                "4.70230000E+03 OHMS",
+                "1.60763339E-01 CAP",
+                "9.90000000E+37 FREQ",
+                "-1.20000000E+08 OHMS",
+            ]
+        );
+        assert_eq!(waiting().1, None);
+    }
 
     #[test]
     fn a_number_is_written_as_the_multimeter_writes_it() {

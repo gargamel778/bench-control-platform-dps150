@@ -74,11 +74,25 @@ pub enum DemoState {
     MeterCleared,
     /// Reset of the meter's session totals is armed at time 0.
     MeterArmed,
+    /// The multimeter is disconnected; what it reported is gone.
+    MultimeterOff,
+    /// The multimeter answers that it has no value in DC voltage: out of range.
+    MultimeterOverload,
+    /// The multimeter measures AC voltage on a fixed range, which has no rate.
+    MultimeterAc,
+    /// The multimeter measures a resistance in kOhm on auto range.
+    MultimeterOhm,
+    /// The multimeter measures a capacitance, which the page shows as sent.
+    MultimeterRaw,
+    /// The multimeter waits for the first value of a new function; its setup is not read yet.
+    MultimeterWaiting,
+    /// The multimeter's page shows the widest texts it can: reading, chips, host and model.
+    MultimeterWide,
 }
 
 impl DemoState {
     /// The `BCP_STATE` token of every state.
-    pub const ALL: [(&'static str, DemoState); 23] = [
+    pub const ALL: [(&'static str, DemoState); 30] = [
         ("scope-off", DemoState::ScopeOff),
         ("scope-failed", DemoState::ScopeFailed),
         ("no-channel", DemoState::NoChannel),
@@ -102,6 +116,13 @@ impl DemoState {
         ("meter-wide", DemoState::MeterWide),
         ("meter-cleared", DemoState::MeterCleared),
         ("meter-armed", DemoState::MeterArmed),
+        ("multimeter-off", DemoState::MultimeterOff),
+        ("multimeter-overload", DemoState::MultimeterOverload),
+        ("multimeter-ac", DemoState::MultimeterAc),
+        ("multimeter-ohm", DemoState::MultimeterOhm),
+        ("multimeter-raw", DemoState::MultimeterRaw),
+        ("multimeter-waiting", DemoState::MultimeterWaiting),
+        ("multimeter-wide", DemoState::MultimeterWide),
     ];
 
     /// The `BCP_STATE` token of this state.
@@ -136,6 +157,13 @@ impl DemoState {
             | Self::MeterWide
             | Self::MeterCleared
             | Self::MeterArmed => kind.is_meter(),
+            Self::MultimeterOff
+            | Self::MultimeterOverload
+            | Self::MultimeterAc
+            | Self::MultimeterOhm
+            | Self::MultimeterRaw
+            | Self::MultimeterWaiting
+            | Self::MultimeterWide => kind.is_multimeter(),
         }
     }
 }
@@ -733,6 +761,8 @@ mod tests {
             ("fnirsi-ips3608", "supply-locked"),
             ("fnirsi-fnb58", "meter-armed"),
             ("fnirsi-fnb58", "meter-off"),
+            ("rigol-dm858", "multimeter-off"),
+            ("rigol-dm858", "multimeter-wide"),
         ] {
             let pairs = [
                 ("BCP_DEMO", "1"),
@@ -741,7 +771,11 @@ mod tests {
             ];
             assert!(parse(&pairs).is_ok(), "{devices} {state}");
         }
-        for (devices, state) in [("fnirsi-fnb58", "armed"), ("rigol-dho924s", "meter-armed")] {
+        for (devices, state) in [
+            ("fnirsi-fnb58", "armed"),
+            ("rigol-dho924s", "meter-armed"),
+            ("fnirsi-fnb58", "multimeter-off"),
+        ] {
             let pairs = [
                 ("BCP_DEMO", "1"),
                 ("BCP_DEVICES", devices),
@@ -776,8 +810,16 @@ mod tests {
             vec![DemoState::Wide, DemoState::Drawer, DemoState::TabDevice]
         );
         assert!(parse(&[("BCP_DEMO", "1")]).unwrap().states.is_empty());
+        // The starter devices and the multimeter, which the starter list does not have: a device
+        // of every kind, so that every state finds one that takes it.
+        let every_kind = "rigol-dho924s,hanmatek-hm310t,fnirsi-ips3608,fnirsi-fnb58,rigol-dm858";
         for (token, state) in DemoState::ALL {
-            let options = parse(&[("BCP_DEMO", "1"), ("BCP_STATE", token)]).unwrap();
+            let pairs = [
+                ("BCP_DEMO", "1"),
+                ("BCP_DEVICES", every_kind),
+                ("BCP_STATE", token),
+            ];
+            let options = parse(&pairs).unwrap();
             assert_eq!(options.states, vec![state], "{token}");
         }
         let locked = DemoState::ALL

@@ -1,6 +1,78 @@
-//! How the multimeter page writes a value: six significant digits in the unit of its magnitude.
+//! How the multimeter page writes a value: six significant digits in the unit of its magnitude;
+//! a range and a rate as the chips say them; and what the band shows of the last reading.
 
+use super::instrument::MultimeterInstrument;
 use crate::devices::rigol_dm858::model::Function;
+
+/// The integration times in power line cycles that have a name on the multimeter's panel.
+const RATES: [(f64, &str); 3] = [(20.0, "SLOW"), (5.0, "MEDIUM"), (0.4, "FAST")];
+
+/// What the band shows of the last reading.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shown {
+    /// No reading, or none yet after a connect or a change of function.
+    Dashes,
+    /// Six significant digits and their unit.
+    Value { digits: String, unit: &'static str },
+    /// The word of the display for a reading out of range.
+    Word(&'static str),
+    /// The reply as sent: a function whose scale is not confirmed, or a token not seen at the
+    /// instrument.
+    Raw { number: String, token: String },
+}
+
+/// What the band shows of the last reading of `inst`: dashes without one and while it waits for
+/// the first value of its function; for a known function the word out of range or the value;
+/// else the reply as sent, also a reply without a value of a token the model does not know.
+pub fn shown(inst: &MultimeterInstrument) -> Shown {
+    let Some(reading) = inst.reading.as_ref().filter(|_| !inst.waiting) else {
+        return Shown::Dashes;
+    };
+    match reading.function() {
+        Some(function) if reading.is_no_value() => Shown::Word(function.out_of_range_word()),
+        Some(function) if !function.as_sent() => {
+            let (digits, unit) = digits(reading.value, function);
+            Shown::Value { digits, unit }
+        }
+        _ => Shown::Raw {
+            number: reading.number.clone(),
+            token: reading.token.clone(),
+        },
+    }
+}
+
+/// `range` of `function` as its chip says it: in the largest of `function.units()` whose factor is
+/// at most the range (the smallest if none is), the number without trailing zeros: `100 mV`,
+/// `1 nF`.
+pub fn range_text(range: f64, function: Function) -> String {
+    let units = function.units();
+    // A range read as 9.99999999E-07 is still the 1 uF range.
+    let fits = |factor: f64| factor <= range.abs() * (1.0 + 1e-9);
+    let unit = units.iter().rev().find(|(factor, _)| fits(*factor));
+    let (factor, unit) = unit.or(units.first()).copied().unwrap_or((1.0, ""));
+    format!("{} {unit}", plain(range / factor))
+}
+
+/// The integration time `nplc` as its chip says it: `SLOW`, `MEDIUM` and `FAST` for the three
+/// the panel names, any other as its number and `PLC`.
+pub fn rate_text(nplc: f64) -> String {
+    let named = RATES.iter().find(|(rate, _)| (nplc - rate).abs() <= 1e-6);
+    match named {
+        Some((_, name)) => name.to_string(),
+        None => format!("{} PLC", plain(nplc)),
+    }
+}
+
+/// `value` with at most six decimals and none of them trailing zeros: `100`, `0.4`.
+fn plain(value: f64) -> String {
+    let text = format!("{value:.6}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" {
+        "0".to_string()
+    } else {
+        text.to_string()
+    }
+}
 
 /// `value` of `function` in six significant digits, as the multimeter's display reads it, and its
 /// unit: the largest of `function.units()` whose factor is at most the rounded magnitude, the
@@ -38,8 +110,81 @@ pub fn digits(value: f64, function: Function) -> (String, &'static str) {
 
 #[cfg(test)]
 mod tests {
-    use super::digits;
-    use crate::devices::rigol_dm858::model::Function;
+    use super::{Shown, digits, range_text, rate_text, shown};
+    use crate::app::capture::DemoState;
+    use crate::devices::rigol_dm858::model::{Function, Reading};
+    use crate::devices::rigol_dm858::runtime::Event;
+    use crate::ui::console::testing::{Bench, Driver};
+
+    #[test]
+    fn ranges_and_rates_as_the_chips_say_them() {
+        use Function::*;
+        for (range, function, text) in [
+            (1.0E-01, DcVoltage, "100 mV"),
+            (10.0, DcVoltage, "10 V"),
+            (750.0, AcVoltage, "750 V"),
+            (1.0E-04, DcCurrent, "100 uA"),
+            (1.0E+08, Resistance, "100 MOhm"),
+            (1.0E-06, Capacitance, "1 uF"),
+            (1.0E-09, Capacitance, "1 nF"),
+        ] {
+            assert_eq!(range_text(range, function), text);
+        }
+        assert_eq!(rate_text(20.0), "SLOW");
+        assert_eq!(rate_text(5.0), "MEDIUM");
+        assert_eq!(rate_text(0.4), "FAST");
+        assert_eq!(rate_text(10.0), "10 PLC");
+    }
+
+    #[test]
+    fn the_band_shows_dashes_a_value_a_word_or_the_reply_as_sent() {
+        let shown_in = |states: &[DemoState]| {
+            let bench = Bench::multimeter([1440.0, 900.0], states);
+            shown(bench.multimeter_inst())
+        };
+        let value = |digits: &str, unit| Shown::Value {
+            digits: digits.to_string(),
+            unit,
+        };
+        let raw = |number: &str, token: &str| Shown::Raw {
+            number: number.to_string(),
+            token: token.to_string(),
+        };
+        use DemoState::*;
+        assert_eq!(shown_in(&[]), value("9.99960", "V"));
+        assert_eq!(shown_in(&[MultimeterOff]), Shown::Dashes);
+        assert_eq!(shown_in(&[MultimeterOverload]), Shown::Word("OVERLOAD"));
+        assert_eq!(shown_in(&[MultimeterOhm]), value("4.70230", "kOhm"));
+        assert_eq!(shown_in(&[MultimeterRaw]), raw("1.60763339E-01", "CAP"));
+        assert_eq!(shown_in(&[MultimeterWaiting]), Shown::Dashes);
+        assert_eq!(shown_in(&[MultimeterWide]), value("-120.000", "MOhm"));
+
+        let sent = |number: &str, token: &str| {
+            Event::Reading(Reading {
+                t: 0.0,
+                value: number.parse().unwrap(),
+                number: number.to_string(),
+                token: token.to_string(),
+            })
+        };
+        // Continuity with open leads: waiting for ten replies, then the display's word.
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        for _ in 0..10 {
+            let event = sent("9.90000000E+37", "CONT");
+            bench.multimeter_events.send(event).unwrap();
+        }
+        bench.frame();
+        assert_eq!(shown(bench.multimeter_inst()), Shown::Dashes);
+        let event = sent("9.90000000E+37", "CONT");
+        bench.multimeter_events.send(event).unwrap();
+        bench.frame();
+        assert_eq!(shown(bench.multimeter_inst()), Shown::Word("OPEN"));
+
+        // A token not seen at the instrument.
+        bench.multimeter_events.send(sent("1.0", "FRES")).unwrap();
+        bench.frame();
+        assert_eq!(shown(bench.multimeter_inst()), raw("1.0", "FRES"));
+    }
 
     #[test]
     fn six_significant_digits_in_the_unit_of_the_magnitude() {

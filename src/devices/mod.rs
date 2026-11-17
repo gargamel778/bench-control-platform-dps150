@@ -126,13 +126,6 @@ impl Kind {
         matches!(self, Self::Meter)
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the demo states that ask for it are not written yet"
-        )
-    )]
     pub fn is_multimeter(&self) -> bool {
         matches!(self, Self::Multimeter)
     }

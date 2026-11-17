@@ -1,9 +1,11 @@
-//! The multimeter as the shell holds it: the handle of its worker, what the worker reported and
-//! its settings. Only the instrument sends to its worker: the handle is a private field, and the
-//! page calls the instrument. The log lines it writes carry its device id as the source.
+//! The multimeter as the shell holds it: the handle of its worker, what the worker reported, its
+//! settings and the session state of its page. Only the instrument sends to its worker: the
+//! handle is a private field, and the page calls the instrument. The log lines it writes carry
+//! its device id as the source.
 
 use eframe::egui::Context;
 
+use super::{MultimeterUi, values};
 use crate::app::capture::{DemoState, DemoVariant};
 use crate::app::instrument::{Instrument, Shell};
 use crate::core::logging::LogLevel;
@@ -12,7 +14,8 @@ use crate::core::types::{ConnectionState, Wake};
 use crate::devices::DeviceEntry;
 use crate::devices::rigol_dm858::demo;
 use crate::devices::rigol_dm858::model::{
-    Config, DEFAULT_PORT, DEFAULT_TIMEOUT_MS, Reading, TIMEOUT_MS_MAX, TIMEOUT_MS_MIN,
+    Config, DEFAULT_PORT, DEFAULT_TIMEOUT_MS, Identity, Reading, Settling, Setup, TIMEOUT_MS_MAX,
+    TIMEOUT_MS_MIN,
 };
 use crate::devices::rigol_dm858::runtime::{Command, Event, MultimeterHandle};
 use crate::ui::console::tab_bar::{TabAction, TabSummary};
@@ -60,10 +63,22 @@ pub(crate) struct MultimeterInstrument {
     entry: &'static DeviceEntry,
     handle: MultimeterHandle,
     pub(crate) connection: ConnectionState,
+    /// What the multimeter said of itself on this connection.
+    pub(crate) identity: Option<Identity>,
     /// The last reading of the current connection; none before the first and after a change of
     /// the connection.
     pub(crate) reading: Option<Reading>,
+    /// The last setup the worker read on this connection; none while the multimeter is in a
+    /// function whose setup the driver does not read.
+    pub(crate) setup: Option<Setup>,
+    /// The last poll failed: the reading is the one before.
+    pub(crate) stale: bool,
+    /// The reading is shown as waiting for the first value of its function (`Settling`).
+    pub(crate) waiting: bool,
     pub(crate) settings: MultimeterSettings,
+    pub(crate) ui: MultimeterUi,
+    /// Which replies without a value count as waiting; new with each connection.
+    settling: Settling,
 }
 
 impl MultimeterInstrument {
@@ -74,9 +89,38 @@ impl MultimeterInstrument {
             entry,
             handle: MultimeterHandle::idle(),
             connection: ConnectionState::Disconnected,
+            identity: None,
             reading: None,
+            setup: None,
+            stale: false,
+            waiting: false,
             settings: MultimeterSettings::default(),
+            ui: MultimeterUi::default(),
+            settling: Settling::default(),
         }
+    }
+
+    /// Closes the connection, which frees the multimeter's keys.
+    pub(crate) fn disconnect(&mut self) {
+        self.handle.send(Command::Disconnect);
+    }
+
+    /// Forgets what the connection before reported: a reading, a setup or an identity of it is
+    /// never shown as current.
+    fn forget_the_connection(&mut self) {
+        self.identity = None;
+        self.reading = None;
+        self.setup = None;
+        self.stale = false;
+        self.waiting = false;
+    }
+
+    /// A demo reading with its setup, shown as waiting or not.
+    fn put_in(&mut self, (reading, setup): (Reading, Option<Setup>), waiting: bool) {
+        self.reading = Some(reading);
+        self.setup = setup;
+        self.stale = false;
+        self.waiting = waiting;
     }
 
     /// Replaces its handle: a test gives it a probe.
@@ -119,11 +163,32 @@ impl Instrument for MultimeterInstrument {
                             shell.record(source, LogLevel::Info, "Connecting");
                         }
                     }
-                    // A reading of the connection before is never shown as current.
-                    self.reading = None;
+                    self.forget_the_connection();
+                    if state == ConnectionState::Connected {
+                        // A new connection waits for the first value anew.
+                        self.settling = Settling::default();
+                    }
                     self.connection = state;
                 }
-                Event::Reading(reading) => self.reading = Some(reading),
+                Event::Identity(identity) => {
+                    let message = format!(
+                        "{}, serial {}, firmware {}",
+                        identity.model, identity.serial, identity.firmware
+                    );
+                    shell.record(source, LogLevel::Info, message);
+                    self.identity = Some(identity);
+                }
+                Event::Setup(setup) => self.setup = setup,
+                Event::Reading(reading) => {
+                    self.waiting = self.settling.take(&reading);
+                    self.stale = false;
+                    self.reading = Some(reading);
+                }
+                Event::PollFailed(error) => {
+                    self.stale = true;
+                    let message = format!("Reading failed: {error}");
+                    shell.record(source, LogLevel::Error, message);
+                }
             }
         }
     }
@@ -132,7 +197,8 @@ impl Instrument for MultimeterInstrument {
     fn tick(&mut self, _shell: &mut Shell<'_>, _ctx: &Context) {}
 
     fn summary(&self) -> TabSummary {
-        super::summary(self.entry, &self.connection, self.reading.as_ref())
+        let shown = values::shown(self);
+        super::summary(self.entry, &self.connection, self.reading.as_ref(), &shown)
     }
 
     /// Connects to the host, port and reply deadline of its settings; without a host it says so
@@ -193,12 +259,14 @@ impl Instrument for MultimeterInstrument {
         }
     }
 
-    /// Connected with a reading; with `Mixed` the connect failed.
+    /// Connected with its identity, its setup and a reading; with `Mixed` the connect failed.
     fn apply_demo(&mut self, shell: &mut Shell<'_>, variant: DemoVariant) {
         self.settings.host = demo::HOST.to_string();
         match variant {
             DemoVariant::Connected => {
                 self.connection = ConnectionState::Connected;
+                self.identity = Some(demo::identity());
+                self.setup = Some(demo::setup());
                 self.reading = demo::readings().pop();
             }
             DemoVariant::Mixed => {
@@ -209,8 +277,28 @@ impl Instrument for MultimeterInstrument {
         }
     }
 
-    /// The multimeter has no demo state yet.
-    fn apply_state(&mut self, _shell: &mut Shell<'_>, _state: DemoState) {}
+    /// Off as after Disconnect; a reading with its setup of a rarer view; the widest texts.
+    fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) {
+        match state {
+            DemoState::MultimeterOff => {
+                // What the worker reports after Disconnect.
+                self.connection = ConnectionState::Disconnected;
+                self.forget_the_connection();
+                shell.record(self.entry.id, LogLevel::Info, "Disconnected");
+            }
+            DemoState::MultimeterOverload => self.put_in(demo::overload(), false),
+            DemoState::MultimeterAc => self.put_in(demo::ac(), false),
+            DemoState::MultimeterOhm => self.put_in(demo::ohm(), false),
+            DemoState::MultimeterRaw => self.put_in(demo::raw(), false),
+            DemoState::MultimeterWaiting => self.put_in(demo::waiting(), true),
+            DemoState::MultimeterWide => {
+                self.put_in(demo::wide(), false);
+                self.identity = Some(demo::wide_identity());
+                self.settings.host = demo::WIDE_HOST.to_string();
+            }
+            _ => {}
+        }
+    }
 
     /// The multimeter page, drawn from this instrument.
     fn show(&mut self, shell: &mut Shell<'_>, ctx: &Context) {
@@ -221,12 +309,15 @@ impl Instrument for MultimeterInstrument {
 #[cfg(test)]
 mod tests {
     use super::{MultimeterInstrument, MultimeterSettings};
+    use crate::app::capture::DemoState;
     use crate::app::instrument::Instrument;
     use crate::core::logging::LogLevel;
     use crate::core::settings::AppSettings;
     use crate::core::types::ConnectionState;
+    use crate::devices::rigol_dm858::model::Reading;
     use crate::devices::rigol_dm858::runtime::{Command, Event};
     use crate::devices::rigol_dm858::{self, demo};
+    use crate::ui::console::multimeter::values::{self, Shown};
     use crate::ui::console::tab_bar::TabAction;
     use crate::ui::console::testing::{Bench, Driver};
 
@@ -360,11 +451,95 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_connection_empties_the_band() {
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let logged = bench.app.logs.entries().len();
+        let lost = ConnectionState::Error("x".into());
+        bench
+            .multimeter_events
+            .send(Event::ConnectionStateChanged(lost))
+            .unwrap();
+        bench.frame();
+        let multimeter = bench.multimeter_inst();
+        assert_eq!(multimeter.reading, None);
+        assert_eq!(multimeter.setup, None);
+        assert_eq!(multimeter.identity, None);
+        assert_eq!(values::shown(multimeter), Shown::Dashes);
+        let line = (SOURCE, LogLevel::Error, "x");
+        assert_eq!(lines_since(&bench, logged), [line]);
+    }
+
+    #[test]
+    fn a_new_connection_waits_for_the_first_value_anew() {
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let none = Reading {
+            number: "9.90000000E+37".to_string(),
+            value: 9.9e37,
+            ..demo::readings().remove(0)
+        };
+        let send = |bench: &mut Bench, event: Event| {
+            bench.multimeter_events.send(event).unwrap();
+            bench.frame();
+        };
+        // Past the wait: out of range.
+        for _ in 0..11 {
+            send(&mut bench, Event::Reading(none.clone()));
+        }
+        assert!(!bench.multimeter_inst().waiting);
+        for state in [ConnectionState::Disconnected, ConnectionState::Connected] {
+            send(&mut bench, Event::ConnectionStateChanged(state));
+        }
+        send(&mut bench, Event::Reading(none));
+        assert!(bench.multimeter_inst().waiting);
+        assert_eq!(values::shown(bench.multimeter_inst()), Shown::Dashes);
+    }
+
+    #[test]
+    fn the_demo_states_put_the_multimeter_in_rarer_views() {
+        use DemoState::*;
+        let inst = |states: &[DemoState]| {
+            let bench = Bench::multimeter([1440.0, 900.0], states);
+            let multimeter = bench.multimeter_inst();
+            let reading = multimeter.reading.clone();
+            (reading, multimeter.setup, multimeter.waiting)
+        };
+        for (state, (reading, setup), waiting) in [
+            (MultimeterOverload, demo::overload(), false),
+            (MultimeterAc, demo::ac(), false),
+            (MultimeterOhm, demo::ohm(), false),
+            (MultimeterRaw, demo::raw(), false),
+            (MultimeterWaiting, demo::waiting(), true),
+            (MultimeterWide, demo::wide(), false),
+        ] {
+            assert_eq!(inst(&[state]), (Some(reading), setup, waiting), "{state:?}");
+        }
+        let bench = Bench::multimeter([1440.0, 900.0], &[MultimeterWide]);
+        let wide = bench.multimeter_inst();
+        assert_eq!(wide.identity, Some(demo::wide_identity()));
+        assert_eq!(wide.settings.host, demo::WIDE_HOST);
+
+        let bench = Bench::multimeter([1440.0, 900.0], &[MultimeterOff]);
+        let off = bench.multimeter_inst();
+        assert_eq!(off.connection, ConnectionState::Disconnected);
+        assert_eq!(
+            (&off.reading, &off.setup, &off.identity),
+            (&None, &None, &None)
+        );
+        let last = bench.app.logs.entries().back().unwrap();
+        assert_eq!(
+            (last.source.as_str(), last.level, last.message.as_str()),
+            (SOURCE, LogLevel::Info, "Disconnected")
+        );
+    }
+
+    #[test]
     fn the_demo_is_connected_with_its_last_reading_or_a_failed_connect() {
         let bench = Bench::multimeter([1440.0, 900.0], &[]);
         let multimeter = bench.multimeter_inst();
         assert_eq!(multimeter.connection, ConnectionState::Connected);
         assert_eq!(multimeter.reading, demo::readings().pop());
+        assert_eq!(multimeter.identity, Some(demo::identity()));
+        assert_eq!(multimeter.setup, Some(demo::setup()));
         assert_eq!(multimeter.settings.host, demo::HOST);
 
         let bench = Bench::multimeter_mixed([1440.0, 900.0]);

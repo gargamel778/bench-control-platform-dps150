@@ -104,6 +104,30 @@ pub fn chip(ui: &mut Ui, chip: &Chip) {
     painter.galley(text_pos, galley, text);
 }
 
+/// A chip in the colours of `chip`, larger: 22 high, for the chips under a large reading. It has
+/// no leading dot, also for `ChipKind::Rec`.
+pub fn big_chip(ui: &mut Ui, chip: &Chip) {
+    const HEIGHT: f32 = 22.0;
+    const PADDING: f32 = 8.0;
+
+    let p = palette();
+    let (text, fill) = match chip.kind {
+        ChipKind::Ok => (p.ok, p.ok_bg),
+        ChipKind::OkSolid => (p.ok_ink, p.ok),
+        ChipKind::Warn => (p.warn, p.warn_bg),
+        ChipKind::Bad | ChipKind::Rec => (p.bad, p.bad_bg),
+        ChipKind::Neutral => (p.text2, p.bg3),
+    };
+    let galley =
+        ui.painter()
+            .layout_no_wrap(chip.text.clone(), theme::font(UI_SEMIBOLD, 11.0), text);
+    let size = Vec2::new(galley.size().x + 2.0 * PADDING, HEIGHT);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+    let text_pos = rect.left_center() + Vec2::new(PADDING, -galley.size().y / 2.0);
+    ui.painter().galley(text_pos, galley, text);
+}
+
 /// Which edges of a region carry a 1 px separator line.
 #[derive(Clone, Copy, Default)]
 pub struct Edges {
@@ -306,7 +330,25 @@ fn place(ui: &mut Ui, galley: Arc<Galley>) {
 
 #[cfg(test)]
 mod tests {
-    use super::shown_before;
+    use eframe::egui::Rect;
+
+    use super::{Chip, ChipKind, big_chip, chip, shown_before};
+    use crate::ui::console::testing::Stage;
+
+    #[test]
+    fn a_big_chip_is_22_high_and_wider_than_a_chip() {
+        let stage = Stage::new([Rect::NOTHING; 2], |ui, rects| {
+            let shown = Chip {
+                text: "DC VOLTAGE".to_string(),
+                kind: ChipKind::Neutral,
+            };
+            rects[0] = ui.scope(|ui| chip(ui, &shown)).response.rect;
+            rects[1] = ui.scope(|ui| big_chip(ui, &shown)).response.rect;
+        });
+        let [small, big] = stage.state;
+        assert_eq!((small.height(), big.height()), (18.0, 22.0));
+        assert!(big.width() > small.width(), "{big:?} next to {small:?}");
+    }
 
     #[test]
     fn a_page_was_shown_before_only_in_the_pass_right_before() {
