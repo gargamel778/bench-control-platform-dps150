@@ -8,7 +8,7 @@ use crate::protocol::scpi::{ScpiClient, ScpiError};
 use crate::transport::tcp::TcpConnection;
 
 /// Every text the app sends the multimeter, and nothing else is ever sent: each one a query that
-/// only reads. `query` refuses any other text in debug builds, and the tests pin the list.
+/// only reads. `query` refuses any other text in every build, and the tests pin the list.
 pub const QUERIES: [&str; 12] = [
     "*IDN?",
     "DATA:LAST?",
