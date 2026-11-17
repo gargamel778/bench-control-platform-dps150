@@ -264,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn every_token_seen_at_the_instrument_names_its_function() {
+    fn every_token_names_its_function_captured_from_dm858() {
         use Function::*;
         for (token, function, short) in [
             ("VDC", DcVoltage, "DCV"),

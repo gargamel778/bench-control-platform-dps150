@@ -160,8 +160,8 @@ mod tests {
     use crate::core::types::AppTab;
     use crate::devices::fnb58::runtime::Fnb58Command;
     use crate::devices::rigol::runtime::RigolCommand;
-    use crate::devices::rigol_dm858::runtime::Command;
-    use crate::devices::rigol_dm858::{self, demo};
+    use crate::devices::rigol_dm858;
+    use crate::devices::rigol_dm858::runtime::{Command, Event};
     use crate::devices::{fnb58, fnirsi, rigol};
     use crate::ui::console::controls;
     use crate::ui::console::tab_bar::{TabAction, TabLine};
@@ -215,12 +215,9 @@ mod tests {
             }
         );
 
-        let readings = demo::readings();
-        let shown = Shown::Value {
-            digits: "9.99960".into(),
-            unit: "V",
-        };
-        let s = summary(entry, &ON, readings.last(), &shown);
+        let s = Bench::multimeter([1440.0, 900.0], &[])
+            .multimeter_inst()
+            .summary();
         assert_eq!(
             (s.tab, s.name, s.role, s.units),
             (AppTab::Device("rigol-dm858"), "DM858", "Multimeter", true)
@@ -231,11 +228,11 @@ mod tests {
         // Shown as sent: a function whose scale is not confirmed, a token not seen at the
         // instrument.
         for (number, token, short) in [("1.60763339E-01", "CAP", "CAP"), ("1.0", "FRES", "FRES")] {
-            let shown = Shown::Raw {
-                number: number.into(),
-                token: token.into(),
-            };
-            let s = summary(entry, &ON, Some(&sent(number, token)), &shown);
+            let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+            let reading = Event::Reading(sent(number, token));
+            bench.multimeter_events.send(reading).unwrap();
+            bench.frame();
+            let s = bench.multimeter_inst().summary();
             assert_eq!(s.chips, vec![chip(short, ChipKind::Neutral)], "{token}");
             let value = format!("{number} {token}");
             assert_eq!(s.line, TabLine::Values(vec![value]), "{token}");

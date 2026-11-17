@@ -30,7 +30,7 @@ the page of the app against the instrument. The app only reads.
 
 The app has not been tried on the instrument. A script sent queries to one
 DM858 on 2026-11-17, and the tokens and values on this page come from its
-replies; `every_token_seen_at_the_instrument_names_its_function` in
+replies; `every_token_names_its_function_captured_from_dm858` in
 `src/devices/rigol_dm858/model.rs` checks the tokens. The tests built from
 the captured replies come with the driver.
 
@@ -65,8 +65,11 @@ the app shows for them (`Function` in `src/devices/rigol_dm858/model.rs`):
 | `CAP` | capacitance | CAP | none: the value is shown as sent |
 | `FREQ` | frequency | FREQ | Hz, kHz, MHz |
 
-A reading with a token the app does not know, and a reading without a
-value, are shown as sent.
+A reading with a token the app does not know is shown as sent. A reading
+without a value, `9.90000000E+37`, shows as dashes for up to ten replies
+after a connect or a change of function (`WAIT_POLLS` in
+`src/devices/rigol_dm858/model.rs`), then as OVERLOAD, or as OPEN in
+continuity.
 
 ## Quirks and timing
 

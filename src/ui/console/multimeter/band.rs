@@ -2,7 +2,7 @@
 //! chips of its function, range and rate. The right part of the band, the place of a second
 //! reading, stays empty.
 
-use eframe::egui::{Align, Layout, Rangef, Rect, Sense, Ui, UiBuilder, pos2};
+use eframe::egui::{Align, Color32, Layout, Rangef, Rect, Sense, Ui, UiBuilder, pos2};
 
 use super::instrument::MultimeterInstrument;
 use super::layout::Size;
@@ -90,6 +90,19 @@ pub(crate) fn chips(inst: &MultimeterInstrument) -> Vec<(&'static str, String)> 
     chips
 }
 
+/// The colour of the reading: a word out of range in `bad`, dashes quiet, a value and a reply as
+/// sent in `text`. A reading kept after a failed poll is quiet whatever it shows, since it is not
+/// what the multimeter measures now.
+fn reading_color(inst: &MultimeterInstrument, shown: &Shown) -> Color32 {
+    let p = palette();
+    match shown {
+        _ if inst.stale => p.text3,
+        Shown::Value { .. } | Shown::Raw { .. } => p.text,
+        Shown::Word(_) => p.bad,
+        Shown::Dashes => p.text3,
+    }
+}
+
 /// The hover text of the reading: why it is grey, a word or as sent.
 fn reading_tip(inst: &MultimeterInstrument, shown: &Shown) -> Option<&'static str> {
     if inst.stale {
@@ -109,7 +122,6 @@ fn reading_tip(inst: &MultimeterInstrument, shown: &Shown) -> Option<&'static st
 /// The band in `ui.max_rect()` at the size step `size` of the page (`layout::size` of the page
 /// width, from `multimeter::show`): the reading from the left, the chips under it.
 pub(crate) fn show(inst: &MultimeterInstrument, ui: &mut Ui, size: Size) {
-    let p = palette();
     let band = ui.max_rect();
     let slot = match size {
         Size::Large => &LARGE,
@@ -131,14 +143,13 @@ pub(crate) fn show(inst: &MultimeterInstrument, ui: &mut Ui, size: Size) {
         id,
         Sense::hover(),
     );
-    let (digits, unit, color) = match &shown {
-        Shown::Value { digits, unit } => (digits.as_str(), *unit, p.text),
-        Shown::Raw { number, token } => (number.as_str(), token.as_str(), p.text),
-        Shown::Word(word) => (*word, "", p.bad),
-        Shown::Dashes => (NO_DATA, "", p.text3),
+    let (digits, unit) = match &shown {
+        Shown::Value { digits, unit } => (digits.as_str(), *unit),
+        Shown::Raw { number, token } => (number.as_str(), token.as_str()),
+        Shown::Word(word) => (*word, ""),
+        Shown::Dashes => (NO_DATA, ""),
     };
-    // A reading kept after a failed poll is not what the multimeter measures now.
-    let color = if inst.stale { p.text3 } else { color };
+    let color = reading_color(inst, &shown);
     let at = pos2(left, baseline);
     controls::digits_and_unit(ui, at, slot, SLOT_CHARS, digits, unit, color);
     tip(ui, &[id], reading_tip(inst, &shown));
@@ -272,12 +283,44 @@ mod tests {
             (LogLevel::Error, "Reading failed: timeout: reading response")
         );
         // The reading before stays, greyed.
+        let color = |bench: &Bench| {
+            let inst = bench.multimeter_inst();
+            reading_color(inst, &values::shown(inst))
+        };
         assert_eq!(bench.multimeter_inst().reading, demo::readings().pop());
+        assert_eq!(color(&bench), palette().text3);
 
         let next = demo::readings().remove(0);
         bench.multimeter_events.send(Event::Reading(next)).unwrap();
         bench.frame();
         assert!(!bench.multimeter_inst().stale);
+        assert_eq!(color(&bench), palette().text);
+    }
+
+    #[test]
+    fn a_stale_reading_is_quiet_whatever_it_shows() {
+        use DemoState::*;
+        for (states, fresh) in [
+            (&[][..], palette().text),
+            (&[MultimeterOverload][..], palette().bad),
+            (&[MultimeterRaw][..], palette().text),
+            (&[MultimeterOff][..], palette().text3),
+        ] {
+            let mut bench = Bench::multimeter([1440.0, 900.0], states);
+            let inst = bench.multimeter_inst();
+            assert_eq!(
+                reading_color(inst, &values::shown(inst)),
+                fresh,
+                "{states:?}"
+            );
+            bench.with_multimeter(|inst, _| inst.stale = true);
+            let inst = bench.multimeter_inst();
+            assert_eq!(
+                reading_color(inst, &values::shown(inst)),
+                palette().text3,
+                "{states:?}"
+            );
+        }
     }
 
     #[test]
