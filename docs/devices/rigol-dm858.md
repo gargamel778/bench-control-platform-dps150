@@ -12,8 +12,9 @@ multimeter. The app only reads from it. Its instrument is
 to its page; the functions and the readings as the multimeter sends them
 are in `src/devices/rigol_dm858/model.rs`. The driver, `RigolDm858` in
 `src/devices/rigol_dm858/driver.rs`, sends the queries and reads the
-replies. The worker that runs the driver is not written yet: until it is,
-Connect reaches nothing.
+replies. The worker in `src/devices/rigol_dm858/runtime.rs` runs the
+driver on a thread of its own: it holds one connection from Connect to
+Disconnect and polls the multimeter over it twice a second.
 
 ## Status
 
@@ -43,7 +44,13 @@ replies. These tests are built from them:
   `src/devices/rigol_dm858/driver.rs`: the replies to `*IDN?`,
   `DATA:LAST?` and the setup queries. The last one runs the driver against
   the fake multimeter of `src/devices/rigol_dm858/fake.rs`, which answers
-  as the instrument did.
+  as the instrument did;
+- `the_worker_sends_the_pinned_queries` in
+  `src/devices/rigol_dm858/runtime.rs`: the worker over one connection to
+  the fake multimeter, which serves readings of the bench and a made-up
+  token at the end. It pins every line the worker sends, with the setup
+  read at the first poll, after ten polls and at each new token, and each
+  line is one of `QUERIES`.
 
 `dm858_hardware_reads` has not been run yet.
 
@@ -55,6 +62,11 @@ replies. These tests are built from them:
 | Port | 5025 by default; port 5555 is closed on the instrument | `DEFAULT_PORT` in `src/devices/rigol_dm858/model.rs` |
 | Framing | a line feed after each query and after each reply | `TcpConnection` in `src/transport/tcp.rs`, under `ScpiClient` in `src/protocol/scpi.rs`, which `RigolDm858` in `src/devices/rigol_dm858/driver.rs` holds |
 | Reply deadline | 1000 ms by default, 200 to 5000 ms; a value outside is brought to the nearer end; it also bounds the connect | `DEFAULT_TIMEOUT_MS`, `TIMEOUT_MS_MIN`, `TIMEOUT_MS_MAX` and `Config::timeout` in `src/devices/rigol_dm858/model.rs` |
+| Connect | one connection from Connect to Disconnect; it asks `*IDN?` first, and a model that does not start with `DM858` ends the connect as an error that names it; a second Connect closes the connection before it opens the next | `Command::Connect` in `src/devices/rigol_dm858/runtime.rs` |
+| Polling | `DATA:LAST?` every 500 ms, counted from the start of the poll before; the first poll follows the identity at once | `POLL_INTERVAL` in `src/devices/rigol_dm858/runtime.rs` |
+| Setup | `CONFigure?` and the queries it calls for, read with the first poll, when the token of the reading changes, and when ten polls have passed since the setup was last read | `SETUP_EVERY` in `src/devices/rigol_dm858/runtime.rs` |
+| Failed polls | a poll whose query gets no reply in time, or a reply the driver does not read, fails, and the page greys the last reading; a poll without an error starts the count anew; the third failed poll in a row closes the connection with its error, and only the next Connect opens one again | `FAILED_POLLS` in `src/devices/rigol_dm858/runtime.rs` |
+| Writes | none: the worker takes only Connect, Disconnect and Shutdown, and sends only the texts of `QUERIES` | `Command` in `src/devices/rigol_dm858/runtime.rs` |
 
 Host, port and reply deadline are kept in the settings table
 `[devices.rigol-dm858]` under `host`, `port` and `timeout_ms`.
@@ -111,19 +123,23 @@ shows for them (`Function` in `src/devices/rigol_dm858/model.rs`):
 | `CAP` | capacitance | CAP | none: the value is shown as sent |
 | `FREQ` | frequency | FREQ | Hz, kHz, MHz |
 
-A reading with a token the app does not know is shown as sent. A reading
-without a value, `9.90000000E+37`, shows as dashes for up to ten replies
-after a connect or a change of function (`WAIT_POLLS` in
-`src/devices/rigol_dm858/model.rs`), then as OVERLOAD, or as OPEN in
-continuity.
+A reading with a token the app does not know is shown as sent. What the
+page shows for a reading without a value is under "Quirks and timing".
 
 ## Quirks and timing
 
 - While a connection is open, the multimeter locks its keys and shows its
   remote icon. When the connection closes, the keys work again and the
   display shows "unlocked".
-- After a change of function the multimeter answers `9.90000000E+37` for
-  up to seven polls.
+- The multimeter answers `9.90000000E+37` in three cases, and the reply
+  does not say which: no reading yet after a change of function (seen for
+  up to seven polls), no reading while the range moves (seen in AC voltage
+  between two values), and a value out of range (resistance and continuity
+  with open leads, at every poll). So the page shows dashes for at most ten
+  polls after a connect or a change of function, until the first value
+  (`WAIT_POLLS` in `src/devices/rigol_dm858/model.rs`); after that, and at
+  any later time, it shows OPEN in continuity and OVERLOAD in every other
+  function.
 - A reply that comes late is taken for the next query's. After a query's
   deadline, `ScpiClient::query_text` in `src/protocol/scpi.rs` drops what
   arrives within its short wait of 100 ms, and nothing later. A reading

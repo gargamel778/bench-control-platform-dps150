@@ -98,12 +98,17 @@ pub(crate) struct MultimeterInstrument {
 }
 
 impl MultimeterInstrument {
-    /// The multimeter `entry` with an idle handle, whatever `_wake` is: its worker is not written
-    /// yet, so a Connect reaches nothing. Its settings are the defaults until `load_settings`.
-    pub(crate) fn new(entry: &'static DeviceEntry, _wake: Option<Wake>) -> Self {
+    /// The multimeter `entry`. With a `wake` it starts its worker, which calls `wake` after every
+    /// event; without one, as in demo mode, it holds an idle handle and a Connect reaches
+    /// nothing. Its settings are the defaults until `load_settings`.
+    pub(crate) fn new(entry: &'static DeviceEntry, wake: Option<Wake>) -> Self {
+        let handle = match wake {
+            Some(wake) => MultimeterHandle::spawn(wake),
+            None => MultimeterHandle::idle(),
+        };
         Self {
             entry,
-            handle: MultimeterHandle::idle(),
+            handle,
             connection: ConnectionState::Disconnected,
             identity: None,
             reading: None,

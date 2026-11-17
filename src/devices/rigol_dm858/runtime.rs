@@ -1,9 +1,26 @@
-//! The multimeter's worker as the app sees it: the commands it takes, the events it sends and the
-//! handle that joins them. The worker that holds the connection and polls comes with the driver.
+//! The multimeter's worker: the commands it takes, the events it sends, the handle that joins
+//! them, and the thread that holds one connection from Connect to Disconnect and polls over it.
+//! It sends the multimeter only what the driver's methods send, the texts of `QUERIES`.
 
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+
+use super::driver::{Error, RigolDm858};
 use super::model::{Config, Identity, Reading, Setup};
-use crate::core::types::ConnectionState;
+use crate::core::types::{ConnectionState, Wake};
 use crate::core::worker::{Shutdown, WorkerHandle};
+
+/// How often the worker polls while connected, from the start of one poll to the start of the
+/// next.
+pub const POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+/// When this many polls have passed since the setup was last read, the next poll reads it again,
+/// so that a range or a rate changed at the multimeter shows; a new function shows by its token.
+pub const SETUP_EVERY: u32 = 10;
+
+/// This many failed polls in a row end the connection.
+pub const FAILED_POLLS: u32 = 3;
 
 /// What the app asks of the multimeter's worker.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,3 +54,672 @@ pub enum Event {
 
 /// The app's end of the multimeter's worker.
 pub type MultimeterHandle = WorkerHandle<Command, Event>;
+
+impl WorkerHandle<Command, Event> {
+    /// Starts the multimeter's worker; it polls every `POLL_INTERVAL` while connected and calls
+    /// `wake` after every event.
+    pub fn spawn(wake: Wake) -> Self {
+        Self::start(move |commands, events| worker_loop(commands, events, wake, POLL_INTERVAL))
+    }
+}
+
+/// One connection to the multimeter, from Connect to Disconnect, and what its polls keep.
+/// Dropping it closes the connection, which frees the multimeter's keys.
+struct Session {
+    multimeter: RigolDm858,
+    /// When the connection opened: the readings' times count from it.
+    opened: Instant,
+    /// When the next poll is due.
+    next_poll: Instant,
+    /// The token of the last reading; none before the first.
+    token: Option<String>,
+    /// The polls since the setup was last read, this one included while it runs.
+    since_setup: u32,
+    /// The failed polls in a row.
+    failed: u32,
+}
+
+impl Session {
+    /// Opens the connection and asks the multimeter what it is.
+    fn open(config: &Config) -> Result<(Self, Identity), Error> {
+        let mut multimeter = RigolDm858::connect(config)?;
+        let opened = Instant::now();
+        let identity = multimeter.identify()?;
+        let session = Self {
+            multimeter,
+            opened,
+            next_poll: opened,
+            token: None,
+            since_setup: 0,
+            failed: 0,
+        };
+        Ok((session, identity))
+    }
+
+    /// One poll: the reading, sent at once; then the setup, when the reading's token is not the
+    /// one of the reading before or `SETUP_EVERY` polls have passed since the setup was last
+    /// read. The first reading has no token before it.
+    fn poll(
+        &mut self,
+        interval: Duration,
+        sender: &Sender<Event>,
+        wake: &Wake,
+    ) -> Result<(), Error> {
+        self.next_poll = Instant::now() + interval;
+        self.since_setup += 1;
+        let reading = self.multimeter.read(self.opened.elapsed().as_secs_f64())?;
+        let new_token = self.token.as_deref() != Some(reading.token.as_str());
+        if new_token {
+            self.token = Some(reading.token.clone());
+        }
+        emit(sender, wake, Event::Reading(reading));
+        if new_token || self.since_setup >= SETUP_EVERY {
+            // The count starts anew with this read, also when it fails: a failed setup is read
+            // again on the next new token or after `SETUP_EVERY` polls, as any other.
+            self.since_setup = 0;
+            let setup = self.multimeter.setup()?;
+            emit(sender, wake, Event::Setup(setup));
+        }
+        Ok(())
+    }
+}
+
+/// Takes the commands until `Shutdown` or until the app's end of the channel is gone. Without a
+/// session it blocks on the next command; with one it waits for a command until the next poll is
+/// due, every `interval` from the start of the poll before.
+fn worker_loop(receiver: Receiver<Command>, sender: Sender<Event>, wake: Wake, interval: Duration) {
+    let mut session: Option<Session> = None;
+    loop {
+        let command = match &session {
+            Some(open) => {
+                let wait = open.next_poll.saturating_duration_since(Instant::now());
+                match receiver.recv_timeout(wait) {
+                    Ok(command) => Some(command),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            None => match receiver.recv() {
+                Ok(command) => Some(command),
+                Err(_) => break,
+            },
+        };
+        match command {
+            Some(Command::Shutdown) => break,
+            Some(Command::Connect(config)) => {
+                // The connection before closes before the next one opens.
+                session = None;
+                emit(
+                    &sender,
+                    &wake,
+                    Event::ConnectionStateChanged(ConnectionState::Connecting),
+                );
+                match Session::open(&config) {
+                    Ok((opened, identity)) => {
+                        let connected = ConnectionState::Connected;
+                        emit(&sender, &wake, Event::ConnectionStateChanged(connected));
+                        emit(&sender, &wake, Event::Identity(identity));
+                        session = Some(opened);
+                        poll(&mut session, interval, &sender, &wake);
+                    }
+                    Err(error) => {
+                        let failed = ConnectionState::Error(error.to_string());
+                        emit(&sender, &wake, Event::ConnectionStateChanged(failed));
+                    }
+                }
+            }
+            Some(Command::Disconnect) => {
+                session = None;
+                emit(
+                    &sender,
+                    &wake,
+                    Event::ConnectionStateChanged(ConnectionState::Disconnected),
+                );
+            }
+            None => poll(&mut session, interval, &sender, &wake),
+        }
+    }
+}
+
+/// Polls the session in `slot`, if there is one. A poll without an error sets the count of failed
+/// polls to zero; a failed one is reported, and the `FAILED_POLLS`-th in a row ends the session
+/// with its error instead.
+fn poll(slot: &mut Option<Session>, interval: Duration, sender: &Sender<Event>, wake: &Wake) {
+    let Some(session) = slot.as_mut() else {
+        return;
+    };
+    match session.poll(interval, sender, wake) {
+        Ok(()) => session.failed = 0,
+        Err(error) => {
+            session.failed += 1;
+            let text = error.to_string();
+            if session.failed < FAILED_POLLS {
+                emit(sender, wake, Event::PollFailed(text));
+            } else {
+                // The multimeter is most likely off or its cable out: the connection closes, and
+                // only the user's next Connect opens one again.
+                *slot = None;
+                let failed = ConnectionState::Error(text);
+                emit(sender, wake, Event::ConnectionStateChanged(failed));
+            }
+        }
+    }
+}
+
+/// Sends `event` to the app and wakes the UI to take it.
+fn emit(sender: &Sender<Event>, wake: &Wake, event: Event) {
+    let _ = sender.send(event);
+    wake();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use crossbeam_channel::RecvTimeoutError;
+
+    use super::{Command, Event, MultimeterHandle, worker_loop};
+    use crate::core::types::{ConnectionState, Wake};
+    use crate::devices::rigol_dm858::driver::QUERIES;
+    use crate::devices::rigol_dm858::fake::{Answer, FakeMultimeter, IDENTITY, session};
+    use crate::devices::rigol_dm858::model::{Config, Function, Identity, Setup};
+
+    /// How long a test waits for the next event of the worker; only a failed run waits that long.
+    const EVENT_WAIT: Duration = Duration::from_secs(10);
+
+    /// How long a test watches for an event that must not come.
+    const QUIET: Duration = Duration::from_millis(300);
+
+    /// The poll interval of the worker under test: short, so that a test runs many polls.
+    const TEST_INTERVAL: Duration = Duration::from_millis(10);
+
+    /// One reading of the bench, which a session repeats.
+    const DC_VOLTAGE: &[&str] = &["7.50817322E+01 VDC"];
+
+    /// The events of a connect to a session over `DC_VOLTAGE`, up to the setup of its first poll.
+    const CONNECT: &[&str] = &[
+        "Connecting",
+        "Connected",
+        "Identity DM858",
+        "Reading 7.50817322E+01 VDC",
+        "Setup Some(DcVoltage)",
+    ];
+
+    /// Readings of the bench, and one made-up token at the end.
+    const SCRIPT: &[&str] = &[
+        "9.90000000E+37 VDC",
+        "9.90000000E+37 VDC",
+        "2.16183146E+01 VDC",
+        "8.96755442E+01 VDC",
+        "7.13911980E+01 VDC",
+        "1.21153642E+01 VDC",
+        "-4.63133125E+01 VDC",
+        "7.50817322E+01 VDC",
+        "3.24718326E+01 VDC",
+        "2.88032918E+01 VDC",
+        "-7.59241072E+01 VDC",
+        "9.90000000E+37 ADC",
+        "9.90000000E+37 CONT",
+        "5.00104997E+01 FREQ",
+        "1.00000000E+00 XYZ",
+    ];
+
+    /// Every line of a session over `SCRIPT`, up to the setup after its last reading.
+    const PINNED: &[&str] = &[
+        "*IDN?",
+        "DATA:LAST?",
+        "CONFigure?",
+        "VOLTage:DC:RANGe:AUTO?",
+        "VOLTage:DC:NPLC?",
+        "DATA:LAST?",
+        "DATA:LAST?",
+        "DATA:LAST?",
+        "DATA:LAST?",
+        "DATA:LAST?",
+        "DATA:LAST?",
+        "DATA:LAST?",
+        "DATA:LAST?",
+        "DATA:LAST?",
+        // The tenth poll after the setup was read.
+        "DATA:LAST?",
+        "CONFigure?",
+        "VOLTage:DC:RANGe:AUTO?",
+        "VOLTage:DC:NPLC?",
+        // A new token each.
+        "DATA:LAST?",
+        "CONFigure?",
+        "CURRent:DC:RANGe:AUTO?",
+        "CURRent:DC:NPLC?",
+        "DATA:LAST?",
+        "CONFigure?",
+        "DATA:LAST?",
+        "CONFigure?",
+        "DATA:LAST?",
+        "CONFigure?",
+    ];
+
+    /// A worker that polls every `TEST_INTERVAL` and calls `wake` after each event.
+    fn worker_waking(wake: Wake) -> MultimeterHandle {
+        MultimeterHandle::start(move |commands, events| {
+            worker_loop(commands, events, wake, TEST_INTERVAL);
+        })
+    }
+
+    /// A worker that polls every `TEST_INTERVAL` and wakes nobody.
+    fn worker() -> MultimeterHandle {
+        worker_waking(Arc::new(|| {}))
+    }
+
+    /// The settings that reach `fake`, with a reply deadline of `timeout_ms`.
+    fn config(fake: &FakeMultimeter, timeout_ms: u64) -> Config {
+        Config {
+            host: "127.0.0.1".to_string(),
+            port: fake.port(),
+            timeout_ms,
+        }
+    }
+
+    /// What the fake multimeter says of itself, as the driver reads `IDENTITY`.
+    fn identity() -> Identity {
+        let fields: Vec<&str> = IDENTITY.split(',').collect();
+        Identity {
+            maker: fields[0].to_string(),
+            model: fields[1].to_string(),
+            serial: fields[2].to_string(),
+            firmware: fields[3].to_string(),
+        }
+    }
+
+    /// The next event of `worker`; fails after `EVENT_WAIT` without one.
+    fn next(worker: &MultimeterHandle) -> Event {
+        match worker.receiver().recv_timeout(EVENT_WAIT) {
+            Ok(event) => event,
+            Err(error) => panic!("no event within {EVENT_WAIT:?}: {error}"),
+        }
+    }
+
+    /// The next `count` events of `worker`, each waited for as `next` does.
+    fn take(worker: &MultimeterHandle, count: usize) -> Vec<Event> {
+        (0..count).map(|_| next(worker)).collect()
+    }
+
+    /// The event as a line of text: its kind, then the reading as sent, the setup's function or
+    /// the text of a failure.
+    fn label(event: &Event) -> String {
+        match event {
+            Event::ConnectionStateChanged(ConnectionState::Error(text)) => format!("Error {text}"),
+            Event::ConnectionStateChanged(state) => format!("{state:?}"),
+            Event::Identity(identity) => format!("Identity {}", identity.model),
+            Event::Setup(setup) => format!("Setup {:?}", setup.map(|setup| setup.function)),
+            Event::Reading(reading) => format!("Reading {} {}", reading.number, reading.token),
+            Event::PollFailed(text) => format!("PollFailed {text}"),
+        }
+    }
+
+    /// The label of each event.
+    fn labels(events: &[Event]) -> Vec<String> {
+        events.iter().map(label).collect()
+    }
+
+    /// The kind of each event: the first word of its label.
+    fn kinds(events: &[Event]) -> Vec<String> {
+        let kind = |event| {
+            label(event)
+                .split(' ')
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        };
+        events.iter().map(kind).collect()
+    }
+
+    /// The texts of the failed polls and of an error state among `events`, in their order.
+    fn failures(events: &[Event]) -> Vec<&str> {
+        let texts = events.iter().filter_map(|event| match event {
+            Event::PollFailed(text) => Some(text.as_str()),
+            Event::ConnectionStateChanged(ConnectionState::Error(text)) => Some(text.as_str()),
+            _ => None,
+        });
+        texts.collect()
+    }
+
+    /// The next event that is neither a reading nor a setup: those come from polls that ran
+    /// before the worker took the last command.
+    fn after_polls(worker: &MultimeterHandle) -> Event {
+        loop {
+            match next(worker) {
+                Event::Reading(_) | Event::Setup(_) => {}
+                other => return other,
+            }
+        }
+    }
+
+    /// Connects `worker` with `config` to a session over `DC_VOLTAGE` and takes the events of
+    /// `CONNECT`.
+    fn connect(worker: &MultimeterHandle, config: Config) -> Vec<Event> {
+        worker.send(Command::Connect(config));
+        let events = take(worker, CONNECT.len());
+        assert_eq!(labels(&events), CONNECT);
+        events
+    }
+
+    /// A fake that answers the `n`-th `DATA:LAST?`, counted from 1, with `answer(n)` where that
+    /// gives one, and every other line as a session over `DC_VOLTAGE`.
+    fn fake_with(
+        mut answer: impl FnMut(usize) -> Option<Answer> + Send + 'static,
+    ) -> FakeMultimeter {
+        let mut bench = session(DC_VOLTAGE);
+        let mut asked = 0;
+        FakeMultimeter::start(move |line| {
+            if line == "DATA:LAST?" {
+                asked += 1;
+                if let Some(answer) = answer(asked) {
+                    return answer;
+                }
+            }
+            bench(line)
+        })
+    }
+
+    /// `lines`, each on the first connection, as `FakeMultimeter::lines` gives them.
+    fn on_first(lines: &[&str]) -> Vec<(usize, String)> {
+        lines.iter().map(|line| (0, line.to_string())).collect()
+    }
+
+    /// The lines of a connect to a session over `DC_VOLTAGE` and of its first poll.
+    const FIRST_POLL: &[&str] = &[
+        "*IDN?",
+        "DATA:LAST?",
+        "CONFigure?",
+        "VOLTage:DC:RANGe:AUTO?",
+        "VOLTage:DC:NPLC?",
+    ];
+
+    #[test]
+    fn the_worker_sends_the_pinned_queries() {
+        use Function::*;
+        let fake = FakeMultimeter::start(session(SCRIPT));
+        let worker = worker();
+        worker.send(Command::Connect(config(&fake, 2000)));
+
+        // The setups follow the readings 1, 11, 12, 13, 14 and 15: the first poll, the tenth poll
+        // after it and a new token each.
+        let setups = [
+            (1, Some(DcVoltage)),
+            (11, Some(DcVoltage)),
+            (12, Some(DcCurrent)),
+            (13, Some(Continuity)),
+            (14, Some(Frequency)),
+            (15, None),
+        ];
+        let mut expected = vec![
+            "Connecting".to_string(),
+            "Connected".to_string(),
+            "Identity DM858".to_string(),
+        ];
+        for (number, reading) in (1..).zip(SCRIPT) {
+            expected.push(format!("Reading {reading}"));
+            if let Some((_, function)) = setups.iter().find(|(after, _)| *after == number) {
+                expected.push(format!("Setup {function:?}"));
+            }
+        }
+        let events = take(&worker, expected.len());
+        assert_eq!(events.iter().map(label).collect::<Vec<_>>(), expected);
+        assert_eq!(events[2], Event::Identity(identity()));
+        let first = Setup {
+            function: DcVoltage,
+            range: Some(0.1),
+            auto_range: Some(true),
+            nplc: Some(20.0),
+        };
+        assert_eq!(events[4], Event::Setup(Some(first)));
+        let times: Vec<f64> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Reading(reading) => Some(reading.t),
+                _ => None,
+            })
+            .collect();
+        assert!(times.windows(2).all(|pair| pair[0] < pair[1]), "{times:?}");
+
+        worker.send(Command::Disconnect);
+        // The polls that ran before the Disconnect was taken: the last reading again, and its
+        // setup, which the driver does not read, every tenth poll.
+        loop {
+            match next(&worker) {
+                Event::ConnectionStateChanged(ConnectionState::Disconnected) => break,
+                Event::Reading(reading) if reading.token == "XYZ" => {}
+                Event::Setup(None) => {}
+                other => panic!("{other:?} before Disconnected"),
+            }
+        }
+
+        assert_eq!(fake.connections(), 1);
+        let lines = fake.lines();
+        assert_eq!(lines.get(..PINNED.len()), Some(&on_first(PINNED)[..]));
+        for (number, line) in &lines[PINNED.len()..] {
+            assert_eq!(*number, 0);
+            assert!(
+                matches!(line.as_str(), "DATA:LAST?" | "CONFigure?"),
+                "{line}"
+            );
+        }
+        for (_, line) in &lines {
+            assert!(QUERIES.contains(&line.as_str()), "{line} is not in QUERIES");
+        }
+    }
+
+    #[test]
+    fn a_failed_poll_is_reported_and_the_next_poll_recovers() {
+        let fake = fake_with(|asked| matches!(asked, 2 | 3 | 5 | 6).then_some(Answer::Silent));
+        let worker = worker();
+        worker.send(Command::Connect(config(&fake, 200)));
+        let events = take(&worker, 11);
+        assert_eq!(labels(&events[..CONNECT.len()]), CONNECT);
+        assert_eq!(
+            kinds(&events[CONNECT.len()..]),
+            [
+                "PollFailed",
+                "PollFailed",
+                "Reading",
+                // The count started anew: two more failed polls are no error state, and no
+                // setup is due, as the token stayed.
+                "PollFailed",
+                "PollFailed",
+                "Reading",
+            ]
+        );
+        for text in failures(&events) {
+            assert!(text.starts_with("timeout"), "{text}");
+        }
+    }
+
+    #[test]
+    fn three_failed_polls_in_a_row_end_the_connection_with_the_last_error() {
+        let fake = fake_with(|asked| (asked > 1).then_some(Answer::Silent));
+        let worker = worker();
+        worker.send(Command::Connect(config(&fake, 200)));
+        let events = take(&worker, 8);
+        assert_eq!(labels(&events[..CONNECT.len()]), CONNECT);
+        let after = ["PollFailed", "PollFailed", "Error"];
+        assert_eq!(kinds(&events[CONNECT.len()..]), after);
+        for text in failures(&events) {
+            assert!(text.starts_with("timeout"), "{text}");
+        }
+        let quiet = worker.receiver().recv_timeout(QUIET);
+        assert_eq!(quiet, Err(RecvTimeoutError::Timeout));
+
+        // Nothing after the third unanswered `DATA:LAST?`.
+        let mut sent = FIRST_POLL.to_vec();
+        sent.extend(["DATA:LAST?"; 3]);
+        assert_eq!(fake.lines(), on_first(&sent));
+    }
+
+    #[test]
+    fn a_closed_connection_ends_the_session_as_an_error() {
+        let fake = fake_with(|asked| (asked == 2).then_some(Answer::Close));
+        let worker = worker();
+        connect(&worker, config(&fake, 200));
+        let events = take(&worker, 3);
+        assert_eq!(kinds(&events), ["PollFailed", "PollFailed", "Error"]);
+
+        // The fake read the line it closed on, and nothing more; the worker opens no second
+        // connection by itself.
+        let mut sent = FIRST_POLL.to_vec();
+        sent.push("DATA:LAST?");
+        assert_eq!(fake.lines(), on_first(&sent));
+        assert_eq!(fake.connections(), 1);
+    }
+
+    #[test]
+    fn a_malformed_reading_is_a_failed_poll_with_its_text() {
+        let fake = fake_with(|asked| (asked == 2).then(|| Answer::Line("NAN VDC".to_string())));
+        let worker = worker();
+        connect(&worker, config(&fake, 2000));
+        assert_eq!(
+            labels(&take(&worker, 2)),
+            [
+                "PollFailed unexpected reply to DATA:LAST?: 'NAN VDC'",
+                "Reading 7.50817322E+01 VDC",
+            ]
+        );
+    }
+
+    #[test]
+    fn another_model_is_refused_at_connect() {
+        let mut bench = session(DC_VOLTAGE);
+        let scope = "RIGOL TECHNOLOGIES,DHO924S,DHO9S254400123,00.01.04";
+        let fake = FakeMultimeter::start(move |line| match line {
+            "*IDN?" => Answer::Line(scope.to_string()),
+            _ => bench(line),
+        });
+        let worker = worker();
+        worker.send(Command::Connect(config(&fake, 2000)));
+        assert_eq!(
+            labels(&take(&worker, 2)),
+            [
+                "Connecting",
+                "Error the instrument names itself 'DHO924S', not a DM858",
+            ]
+        );
+        assert_eq!(fake.lines(), on_first(&["*IDN?"]));
+    }
+
+    #[test]
+    fn a_host_that_is_no_address_is_an_error_with_its_text() {
+        let fake = FakeMultimeter::start(session(DC_VOLTAGE));
+        let worker = worker();
+        let wrong = Config {
+            host: "127.0.0.1:1".to_string(),
+            ..config(&fake, 2000)
+        };
+        worker.send(Command::Connect(wrong));
+        let events = take(&worker, 2);
+        assert_eq!(kinds(&events), ["Connecting", "Error"]);
+        let address = format!("127.0.0.1:1:{}", fake.port());
+        let text = failures(&events)[0];
+        assert!(text.contains(&address), "{text}");
+
+        // The worker takes a further Connect; the wrong host reached nothing.
+        connect(&worker, config(&fake, 2000));
+        assert_eq!(fake.connections(), 1);
+    }
+
+    #[test]
+    fn a_second_connect_closes_the_first_connection() {
+        let fake = FakeMultimeter::start(session(DC_VOLTAGE));
+        let worker = worker();
+        connect(&worker, config(&fake, 2000));
+        worker.send(Command::Connect(config(&fake, 2000)));
+        assert_eq!(label(&after_polls(&worker)), "Connecting");
+        assert_eq!(labels(&take(&worker, CONNECT.len() - 1)), CONNECT[1..]);
+        // The drop ends the second connection, so that `lines` need not wait for it.
+        drop(worker);
+
+        let lines = fake.lines();
+        assert_eq!(fake.connections(), 2);
+        let second = lines.iter().position(|(number, _)| *number == 1);
+        let second = second.expect("a line on the second connection");
+        assert!(lines[..second].iter().all(|(number, _)| *number == 0));
+        assert!(lines[second..].iter().all(|(number, _)| *number == 1));
+        assert_eq!(lines[second].1, "*IDN?");
+    }
+
+    #[test]
+    fn no_reading_follows_a_disconnect() {
+        let fake = FakeMultimeter::start(session(DC_VOLTAGE));
+        let worker = worker();
+        connect(&worker, config(&fake, 2000));
+        worker.send(Command::Disconnect);
+        assert_eq!(label(&after_polls(&worker)), "Disconnected");
+        let quiet = worker.receiver().recv_timeout(QUIET);
+        assert_eq!(quiet, Err(RecvTimeoutError::Timeout));
+
+        // Without a session, a Disconnect is answered all the same.
+        worker.send(Command::Disconnect);
+        assert_eq!(label(&next(&worker)), "Disconnected");
+        assert_eq!(fake.connections(), 1);
+    }
+
+    #[test]
+    fn the_worker_polls_twice_a_second() {
+        let fake = FakeMultimeter::start(session(DC_VOLTAGE));
+        let worker = MultimeterHandle::spawn(Arc::new(|| {}));
+        let events = connect(&worker, config(&fake, 2000));
+        let Event::Reading(first) = &events[3] else {
+            panic!("no first reading: {events:?}");
+        };
+        let Event::Reading(second) = next(&worker) else {
+            panic!("the second poll gave no reading");
+        };
+        let gap = second.t - first.t;
+        assert!((0.4..=2.0).contains(&gap), "the polls came {gap} s apart");
+    }
+
+    #[test]
+    fn every_worker_event_wakes_the_ui() {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake: Wake = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::SeqCst);
+            })
+        };
+        // Every kind of event: a Disconnect without a session, a connect, two failed polls and
+        // the third that ends the connection, and a Disconnect again.
+        let fake = fake_with(|asked| (asked > 1).then_some(Answer::Silent));
+        let worker = worker_waking(wake);
+        let events = worker.receiver().clone();
+        worker.send(Command::Disconnect);
+        worker.send(Command::Connect(config(&fake, 200)));
+        let mut seen = Vec::new();
+        while !matches!(
+            seen.last(),
+            Some(Event::ConnectionStateChanged(ConnectionState::Error(_)))
+        ) {
+            seen.push(next(&worker));
+        }
+        worker.send(Command::Disconnect);
+        // The drop's Shutdown comes after the Disconnect; after the join every wake has happened.
+        drop(worker);
+        seen.extend(events.try_iter());
+        assert_eq!(
+            kinds(&seen),
+            [
+                "Disconnected",
+                "Connecting",
+                "Connected",
+                "Identity",
+                "Reading",
+                "Setup",
+                "PollFailed",
+                "PollFailed",
+                "Error",
+                "Disconnected",
+            ]
+        );
+        assert_eq!(wakes.load(Ordering::SeqCst), seen.len());
+    }
+}
