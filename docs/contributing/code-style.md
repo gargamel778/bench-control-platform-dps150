@@ -43,7 +43,11 @@ of it.
   (`src/protocol/scpi.rs`), as `Dho900` in `src/devices/rigol/driver.rs`
   does. The driver's own test answers it from an inline `TcpListener` on a
   local port, in that file; `FakeScope` (`src/devices/rigol/fake.rs`)
-  serves the scope worker's tests in `src/devices/rigol/runtime.rs`.
+  serves the scope worker's tests in `src/devices/rigol/runtime.rs`. Or the
+  folder's fake serves both, as `FakeMultimeter`
+  (`src/devices/rigol_dm858/fake.rs`) serves the tests of `RigolDm858` in
+  `src/devices/rigol_dm858/driver.rs` and those of its worker: then a
+  driver test and a worker test talk to the same instrument.
 - The supply contract code: `INFO`, `connect`, the `SupplyDriver` impl and
   the one conversion into `SupplyData`. A new supply driver keeps it in
   `driver.rs`, as `src/devices/sim_psu/driver.rs` does. Only when the
@@ -53,15 +57,16 @@ of it.
 - `demo.rs`: what the device shows in demo mode, data only: no I/O, no
   thread. `demo()` in `src/devices/sim_psu/demo.rs` gives the Sim PSU's
   `SupplyDemo`.
-- `runtime.rs`: the worker thread of a scope or a meter
-  (`src/devices/rigol/runtime.rs`, `src/devices/fnb58/runtime.rs`). A supply
-  has none: the one supply worker, `src/kinds/supply/worker.rs`, runs every
+- `runtime.rs`: the worker thread of a scope, a meter or a multimeter
+  (`src/devices/rigol/runtime.rs`, `src/devices/fnb58/runtime.rs`,
+  `src/devices/rigol_dm858/runtime.rs`). A supply has none: the one supply worker, `src/kinds/supply/worker.rs`, runs every
   supply through its contract.
 - A fake of the port for the folder's tests, in test builds only: a
   `#[cfg(test)] pub(crate) mod fake` in `mod.rs` (`FakePort` in
   `src/devices/fnirsi/mod.rs`), or a file `fake.rs` that `mod.rs` declares
   with `#[cfg(test)] pub(crate) mod fake;` (`FakeScope` in
-  `src/devices/rigol/fake.rs`).
+  `src/devices/rigol/fake.rs`, `FakeMultimeter` in
+  `src/devices/rigol_dm858/fake.rs`).
 - A file for a job of its own is named by the job: the FNB58's CSV
   recording is `src/devices/fnb58/recorder.rs`.
 
@@ -190,16 +195,19 @@ request does not change ([AGENTS.md](../../AGENTS.md#you-want-to-add-a-device)).
   `src/devices/fnb58/runtime.rs`) and `RigolEvent::Notice`
   (`"Waveform export failed: {error}"` in `src/devices/rigol/runtime.rs`).
   `LogLevel::Error` is for a failure reported as a typed error: a
-  connection's, `ConnectionState::Error`, in all three instruments; the
+  connection's, `ConnectionState::Error`, in all four instruments; the
   scope worker's `WaveformError`, `ScreenshotError` and a `ConsoleResult`
-  with an error; and the scope instrument's own failed decode or save of a
-  screenshot (`src/ui/console/scope/instrument/`). `LogLevel::Warn` is for
+  with an error; the multimeter worker's `PollFailed`
+  (`"Reading failed: {error}"` in
+  `src/ui/console/multimeter/instrument.rs`); and the scope instrument's
+  own failed decode or save of a screenshot
+  (`src/ui/console/scope/instrument/`). `LogLevel::Warn` is for
   an instrument's own line on what the user has to act on or what did not
   take effect (`"Choose a serial port for the {} first."` and a value the
   supply did not confirm within 3 s, in
   `src/ui/console/supply/instrument.rs`). A new kind's worker reports a
   failure the user has to see as a typed error event, logged at `Error`, as
-  the scope's `WaveformError`.
+  the scope's `WaveformError` and the multimeter's `PollFailed`.
 - The terminal's log is `tracing`, filtered by `RUST_LOG`. A driver traces
   each frame it sends at `debug`:
   `tracing::debug!(frame = %format_bytes(frame), "FNIRSI TX")` in
@@ -227,9 +235,18 @@ request does not change ([AGENTS.md](../../AGENTS.md#you-want-to-add-a-device)).
   reason in words, as `Status::label`, `Kind::label` and
   `DeviceEntry::transport` in `src/devices/mod.rs`. Once the code gets a
   caller, the expectation is unfulfilled and clippy (`-D warnings`) fails,
-  so the attribute cannot outlive its reason. Older code has a bare
-  `#[allow(dead_code)]` (`src/devices/rigol/model.rs`,
-  `src/ui/console/theme.rs`); do not copy it.
+  so the attribute cannot outlive its reason. The app is a binary crate,
+  so this holds for a field, a variant or a method that only a later
+  commit uses: a driver before its worker, an event nobody sends yet. The
+  commit that gives it a production caller removes the attribute. What the
+  lint counts as used decides where the attribute goes: a derived
+  `PartialEq` reads every field (only derived `Clone` and `Debug` do not),
+  so a field of a `PartialEq` type never warns; and an item under
+  `expect(dead_code)`, also a module line such as `pub mod driver;`, keeps
+  alive what it calls, so a method only that code calls needs no attribute
+  of its own. Older code has a bare `#[allow(dead_code)]`
+  (`src/devices/rigol/model.rs`, `src/ui/console/theme.rs`); do not copy
+  it.
 - `#[rustfmt::skip]` only where a list keeps one entry per line, with a
   comment that says so: `DRIVERS` in `src/devices/mod.rs`, where a new
   driver adds one line and the guards read the lines, and the tables of

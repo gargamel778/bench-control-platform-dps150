@@ -18,6 +18,7 @@ entries `app`. Each instrument has its own page.
 - [Supply pages](supplies.md): Hanmatek HM310T, FNIRSI IPS3608 and every
   other supply the app has
 - [FNB58 page](meter.md): FNIRSI FNB58
+- [Multimeter page](multimeter.md): Rigol DM858
 
 Each device has its own document in [docs/devices/](../devices/).
 
@@ -101,8 +102,8 @@ leaves the old file as it is. So removing the new file brings the old values
 back on the next start: to reset to the defaults, move the old file away too.
 
 Persisted values include the selected tab, Rigol connection defaults, Hanmatek
-and IPS3608 serial defaults, measurement slot configuration, waveform polling rate, and the
-last export directory. The keys `card_layouts`, `layout_profiles` and
+and IPS3608 serial defaults, the DM858's connection, measurement slot configuration, waveform
+polling rate, and the last export directory. The keys `card_layouts`, `layout_profiles` and
 `ui_mode` of an older file are ignored and dropped at the next save; a stored
 Overview tab opens the oscilloscope page.
 
@@ -175,6 +176,22 @@ table's values over it at its next save. To keep such a change, remove the
 table `[devices.rigol-dho924s]` (with its `measurement_slots` blocks) before
 starting this app. A build before 0.7.0 drops the table, as it drops every
 table.
+
+The multimeter keeps its settings in the table `[devices.rigol-dm858]`,
+beside the oscilloscope's:
+
+```toml
+[devices.rigol-dm858]
+host = "192.168.1.60"
+port = 5025
+timeout_ms = 1000
+```
+
+It has no older keys. A value missing in the table, or of the wrong type,
+is its default (no host, port 5025, 1000 ms), and so is a port outside 1
+to 65535; a `timeout_ms` outside 200 to 5000 is brought to the nearer end.
+Every save while the multimeter is active writes the table and keeps its
+other keys.
 
 A supply whose device nobody has confirmed on the instrument
 (`experimental`; no supply of the list is one) starts in readings only: the

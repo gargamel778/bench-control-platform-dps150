@@ -1,6 +1,7 @@
 //! What the shell (`BenchControlApp`) asks of an instrument, and the `Shell` it lends for the
-//! call. Every active device gets one, in tab order: the scope (`ScopeInstrument`) and the meter
-//! (`MeterInstrument`), each next to its page, and the supplies (`SupplyInstrument`).
+//! call. Every active device gets one, in tab order: the scope (`ScopeInstrument`), the meter
+//! (`MeterInstrument`) and the multimeter (`MultimeterInstrument`), each next to its page, and
+//! the supplies (`SupplyInstrument`).
 
 use std::any::Any;
 use std::path::PathBuf;
@@ -98,7 +99,8 @@ pub(crate) trait Instrument: Any {
     /// The instrument's device in the list.
     fn entry(&self) -> &'static DeviceEntry;
     /// The first commands of a normal run (`RefreshPorts` for a supply with a port,
-    /// `RefreshDevices` for the meter, `SetMeasurementSlots` for the scope).
+    /// `RefreshDevices` for the meter, `SetMeasurementSlots` for the scope; none for the
+    /// multimeter, which is asked nothing before Connect).
     fn start(&mut self);
     /// Takes every event its worker sent since the last frame.
     fn drain(&mut self, shell: &mut Shell<'_>, ctx: &Context);

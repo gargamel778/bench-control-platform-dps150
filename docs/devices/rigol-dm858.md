@@ -14,7 +14,8 @@ are in `src/devices/rigol_dm858/model.rs`. The driver, `RigolDm858` in
 `src/devices/rigol_dm858/driver.rs`, sends the queries and reads the
 replies. The worker in `src/devices/rigol_dm858/runtime.rs` runs the
 driver on a thread of its own: it holds one connection from Connect to
-Disconnect and polls the multimeter over it twice a second.
+Disconnect and polls the multimeter over it twice a second. The
+[manual](../manual/multimeter.md) describes its page.
 
 ## Status
 
@@ -61,10 +62,10 @@ replies. These tests are built from them:
 | Link | LAN, a raw TCP socket to the host of the settings | `Config` in `src/devices/rigol_dm858/model.rs` |
 | Port | 5025 by default; port 5555 is closed on the instrument | `DEFAULT_PORT` in `src/devices/rigol_dm858/model.rs` |
 | Framing | a line feed after each query and after each reply | `TcpConnection` in `src/transport/tcp.rs`, under `ScpiClient` in `src/protocol/scpi.rs`, which `RigolDm858` in `src/devices/rigol_dm858/driver.rs` holds |
-| Reply deadline | 1000 ms by default, 200 to 5000 ms; a value outside is brought to the nearer end; it also bounds the connect | `DEFAULT_TIMEOUT_MS`, `TIMEOUT_MS_MIN`, `TIMEOUT_MS_MAX` and `Config::timeout` in `src/devices/rigol_dm858/model.rs` |
+| Reply deadline | 1000 ms by default, 200 to 5000 ms; a value outside is brought to the nearer end; it also bounds the connect | `DEFAULT_TIMEOUT_MS`, `TIMEOUT_MS_MIN`, `TIMEOUT_MS_MAX` and `Config::timeout` in `src/devices/rigol_dm858/model.rs`; the bounds applied in `load_settings` of `MultimeterInstrument` |
 | Connect | one connection from Connect to Disconnect; it asks `*IDN?` first, and a model that does not start with `DM858` ends the connect as an error that names it; a second Connect closes the connection before it opens the next | `Command::Connect` in `src/devices/rigol_dm858/runtime.rs` |
 | Polling | `DATA:LAST?` every 500 ms, counted from the start of the poll before; the first poll follows the identity at once | `POLL_INTERVAL` in `src/devices/rigol_dm858/runtime.rs` |
-| Setup | `CONFigure?` and the queries it calls for, read with the first poll, when the token of the reading changes, and when ten polls have passed since the setup was last asked for, also when that read failed; after a failed setup read the page shows the function without range and rate until the next one | `SETUP_EVERY` in `src/devices/rigol_dm858/runtime.rs` |
+| Setup | `CONFigure?` and the queries it calls for, read with the first poll, when the token of the reading changes, and when ten polls have passed since the setup was last asked for, also when that read failed. A failed setup read is a failed poll; after one at the first poll or a change of function the page shows the function without range and rate until the next setup read, after one at the tenth poll the range and rate read before | `SETUP_EVERY` in `src/devices/rigol_dm858/runtime.rs` |
 | Failed polls | a poll whose query gets no reply in time, or a reply the driver does not read, fails, and the page greys the last reading; a poll without an error starts the count anew; the third failed poll in a row closes the connection with its error, and only the next Connect opens one again | `FAILED_POLLS` in `src/devices/rigol_dm858/runtime.rs` |
 | Writes | none: the worker takes only Connect, Disconnect and Shutdown, and sends only the texts of `QUERIES` | `Command` in `src/devices/rigol_dm858/runtime.rs` |
 
@@ -76,7 +77,8 @@ Host, port and reply deadline are kept in the settings table
 The app sends the multimeter twelve queries and nothing else. Each only
 reads; none changes a setting. They are the list `QUERIES` in
 `src/devices/rigol_dm858/driver.rs`, which a test pins, and `RigolDm858`
-sends them through one method that refuses any other text in debug builds.
+sends them through one method that refuses any other text: it stops the
+worker with a panic before such a text is sent.
 
 | Query | The reply, and what the app makes of it | In the code |
 |---|---|---|
@@ -174,6 +176,13 @@ keep. The instrument's input limits are in Rigol's user guide
   the multimeter answered `1.60763339E-01 CAP`. The value is shown as sent.
 - Whether `CONFigure?` follows the range that auto range chose in DC
   voltage.
+- The largest resistance range: on auto range with open leads the
+  multimeter answered the range `1.00000000E+08` (100 MOhm), where Rigol's
+  documents give 50 MOhm as the largest. The sources disagree, and the app
+  keeps no range of its own: the range chip shows `AUTO` on auto range and
+  a fixed range as the multimeter answers it.
+- Whether Shift, then Single, which the user guide gives for local mode,
+  frees the keys while the app is connected: not tried.
 - The DM858E: not seen.
 
 ## Sources and licenses

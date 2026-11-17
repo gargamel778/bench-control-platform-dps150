@@ -9,9 +9,10 @@ values, clicks): [the UI rules](../../../docs/contributing/ui-rules.md). The
 
 - A page folder is named by its kind and holds its instrument next to the page:
   `src/ui/console/scope/instrument/` (`ScopeInstrument`), `src/ui/console/supply/instrument.rs`
-  (`SupplyInstrument`), `src/ui/console/meter/instrument.rs` (`MeterInstrument`). The instrument
-  implements `Instrument` (`src/app/instrument.rs`) and holds its worker's handle, what the worker
-  reported and the session state of its page ([the map](../../../AGENTS.md#map)).
+  (`SupplyInstrument`), `src/ui/console/meter/instrument.rs` (`MeterInstrument`),
+  `src/ui/console/multimeter/instrument.rs` (`MultimeterInstrument`). The instrument implements
+  `Instrument` (`src/app/instrument.rs`) and holds its worker's handle, what the worker reported
+  and the session state of its page ([the map](../../../AGENTS.md#map)).
 - Only the instrument sends to its worker: [the hard rules](../../../AGENTS.md#hard-rules). The
   supply's handle is `pub(crate)` for the test bench and the tests in `src/app/mod.rs`; its page
   sends each `SupplyAction` through `SupplyInstrument::act`.

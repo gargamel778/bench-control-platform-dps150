@@ -43,7 +43,7 @@ tests run on a fake port in its own folder ([testing.md](testing.md#fakes)).
 
 | Need | Item | File | Example |
 |---|---|---|---|
-| SCPI over TCP: a command, a text query, a binary block query (`#`, the count of length digits, the length, the data) and a longer timeout for one slow call | `ScpiClient`, `command`, `query_text`, `query_binary_block`, `with_timeout` | `src/protocol/scpi.rs` | `Dho900` in `src/devices/rigol/driver.rs` |
+| SCPI over TCP: a command, a text query, a binary block query (`#`, the count of length digits, the length, the data) and a longer timeout for one slow call. After a query's timeout, `query_text` drops what arrives within 100 ms (`TcpConnection::drain`); a reply that comes later is read as the next query's, and the client has no way to drop input before a query. A driver that polls says on its device page what such a reply does to its session, as the DM858's does | `ScpiClient`, `command`, `query_text`, `query_binary_block`, `with_timeout` | `src/protocol/scpi.rs` | `Dho900` in `src/devices/rigol/driver.rs` |
 | Modbus RTU in a driver of its own, over any `Transport`: holding registers read, a single register written, the CRC and the slave checked in each reply, an exception reply as an error | `ModbusClient`, `read_holding_registers`, `write_single_register` | `src/protocol/modbus.rs` | `ProfileSupply` in `src/kinds/supply/profile/engine.rs` |
 | The Modbus CRC-16 of a frame | `crc16_modbus`, `append_crc` | `src/protocol/modbus.rs` | `build_read_request` in `src/protocol/modbus.rs` |
 
@@ -67,6 +67,7 @@ its own fake in its own folder, after the one that fits its port:
 | `FakePort` | `src/devices/fnb58/driver.rs` |
 | `ScriptedPort` | `src/devices/fnb58/runtime.rs` |
 | `FakeScope` | `src/devices/rigol/fake.rs` |
+| `FakeMultimeter` | `src/devices/rigol_dm858/fake.rs` |
 
 ## The supply kind
 
@@ -122,6 +123,7 @@ fonts and regions come from: [the UI rules](ui-rules.md).
 | A large reading and its unit: the digits right-aligned in their slot and drawn smaller when they have more characters than the slot is made for (`digit_size` in `src/ui/console/format.rs`), the unit after the slot on the same baseline; `digit_line` gives that baseline in a number row | `digits_and_unit`, `DigitSlot`, `digit_line` | `src/ui/console/controls.rs` | `show` in `src/ui/console/meter/readouts.rs` |
 | A region of a page with its background and lines, named for the region checks | `region` | `src/ui/console/widgets.rs` | `show` in `src/ui/console/meter/mod.rs` |
 | A status chip and a status dot | `chip`, `dot` | `src/ui/console/widgets.rs` | `tab` in `src/ui/console/tab_bar.rs` |
+| A chip in the colours of `chip`, 22 high, for the chips under a large reading | `big_chip` | `src/ui/console/widgets.rs` | `show` in `src/ui/console/multimeter/band.rs` |
 | The connection box of a page header | `connection_box` | `src/ui/console/widgets.rs` | `show` in `src/ui/console/meter/header.rs` |
 | A section label with a chip, and label and value rows | `section_header`, `kv_row` | `src/ui/console/widgets.rs` | `session_totals` in `src/ui/console/meter/side.rs` |
 | A value with fixed decimals, a value with an SI prefix, a typed value in its unit | `reading`, `si`, `parse_value` | `src/ui/console/format.rs` | `totals` in `src/ui/console/meter/side.rs` |

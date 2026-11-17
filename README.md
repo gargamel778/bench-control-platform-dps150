@@ -96,6 +96,10 @@ device, such as the simulated supply `sim-psu`, has just its page in
 - The meter page streams voltage, current and power at 100 samples per
   second, adds up energy and capacity, and records every sample to a CSV
   file.
+- The multimeter page reads a Rigol DM858 over LAN twice a second: the
+  reading with its function, range and rate, statistics and a trend. It
+  only reads. The DM858 is not one of the four and gets a tab when
+  `BCP_DEVICES` or the settings name it.
 
 The app switches real power supplies, and it comes without any warranty
 (see the [license](#license)).
@@ -167,7 +171,8 @@ Rust 2024 with eframe and egui 0.31, drawn with wgpu. Seven layers:
 - `src/transport/`: TCP, serial ports and USB HID.
 - `src/protocol/`: SCPI, Modbus RTU and the two FNIRSI formats.
 - `src/devices/<device>/`: model and driver of each instrument (the HM310T's
-  profile is in `profiles/`), the worker thread of the scope and the meter.
+  profile is in `profiles/`), the worker thread of the scope, the meter and
+  the multimeter.
 - `src/kinds/`: the supply contract, which every supply driver implements,
   the supply worker, one thread per supply, and the profile engine, which
   runs a supply from its profile.

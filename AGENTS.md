@@ -37,11 +37,11 @@ the kinds and the threads: [docs/architecture.md](docs/architecture.md); what ea
 |---|---|
 | `src/transport/` | bytes over TCP, serial and HID: `TcpConnection`, `SerialTransport` and the `Transport` trait, `open_port`, `HidPort` and the `ReportPort` trait |
 | `src/protocol/` | wire formats: `ScpiClient`, `ModbusClient` (`FakeTransport` and `FakeModbusDevice` in test builds), the IPS3608's frames, the FNB58's reports |
-| `src/devices/` | the device list in `mod.rs` (`Kind`, `DRIVERS`, `devices()`, `find(id)`, `STARTER`) and a folder per driver: `mod.rs` (its `ENTRY`), `model.rs`, `driver.rs`, `demo.rs`, and the scope's and the meter's `runtime.rs` (their worker) |
+| `src/devices/` | the device list in `mod.rs` (`Kind`, `DRIVERS`, `devices()`, `find(id)`, `STARTER`) and a folder per driver: `mod.rs` (its `ENTRY`), `model.rs`, `driver.rs`, `demo.rs`, and the scope's, the meter's and the multimeter's `runtime.rs` (their worker) |
 | `profiles/`, `build.rs` | a supply profile per file, `<id>.toml`, which the build checks: [docs/profiles.md](docs/profiles.md) |
 | `src/kinds/` | `supply/`, the supply kind: the contract `SupplyDriver`, `SupplyInfo` and `SupplyData`, the one worker of every supply (`SupplyHandle`), `SupplyDemo`, and the profile format and engine (`profile/`) |
 | `src/app/` | the shell `BenchControlApp`, no device state: one instrument per active device, built by kind in `instrument_for`; the `Instrument` trait and the `Shell` it lends (`instrument.rs`); demo mode and the capture |
-| `src/ui/console/` | a page folder per kind (`scope/`, `supply/`, `meter/`), each instrument next to its page with its worker's handle, what the worker reported and the page's state; `logs.rs`, `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`; `testing.rs`, the test bench |
+| `src/ui/console/` | a page folder per kind (`scope/`, `supply/`, `meter/`, `multimeter/`), each instrument next to its page with its worker's handle, what the worker reported and the page's state; `logs.rs`, `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`; `testing.rs`, the test bench |
 | `src/core/` | `settings.rs` (`settings.toml`), `logging.rs` (`LogStore`), `types.rs` (`AppTab`, `ConnectionState`, `Wake`), `worker.rs` (`WorkerHandle`, the one handle of every worker) |
 | `src/guards.rs` | test builds: the guards of the definition of done |
 
@@ -56,10 +56,11 @@ the kinds and the threads: [docs/architecture.md](docs/architecture.md); what ea
 - Protocol details (frames, registers, SCPI commands) stay in `src/protocol/`, `src/devices/`,
   `profiles/` and the profile engine in `src/kinds/supply/profile/`. `src/app/`, `src/ui/` and
   `src/core/` import nothing from `crate::protocol`: they send typed commands (`RigolCommand`,
-  `SupplyCommand`, `Fnb58Command`), and the SCPI console sends the text the user typed.
+  `SupplyCommand`, `Fnb58Command`, the multimeter's `Command`), and the SCPI console sends the
+  text the user typed.
 - Pages draw from their instrument, which `drain` fills from its worker's events, and write its
   fields directly (settings, inputs, view flags). Only an instrument sends to its worker; the
-  scope's and the meter's handle is private: their pages call the instrument.
+  scope's, the meter's and the multimeter's handle is private: their pages call the instrument.
 - The UI takes colours and fonts from `theme.rs`, new controls from `controls.rs` and
   `widgets.rs`, and each page its regions and breakpoints from its `layout.rs`; the exceptions and
   the rest: [the UI rules](docs/contributing/ui-rules.md).
@@ -89,7 +90,7 @@ Choose the way and follow its steps in
 |---|---|---|---|
 | [1. A profile](docs/contributing/adding-a-device.md#way-1-a-profile) | a power supply over Modbus RTU that keeps what the page shows in plain registers | `profiles/<id>.toml`, `docs/devices/<id>.md` | nothing |
 | [2. A driver](docs/contributing/adding-a-device.md#way-2-a-driver) | a power supply with a protocol or timing of its own | `src/devices/<folder>/`, from a copy of `src/devices/sim_psu/`; `docs/devices/<id>.md` | `src/devices/mod.rs`: `pub mod <folder>;` where `cargo fmt` puts it (in the order of the module names) and `<folder>::ENTRY,` in `DRIVERS` (in the order of the ids) |
-| [3. An instrument of its own](docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own) | a new kind, a second oscilloscope or USB power meter; planned with a maintainer in an issue before any code | `docs/devices/<id>.md`; `src/devices/<folder>/` with `mod.rs`, `model.rs`, `driver.rs`, `runtime.rs` and `demo.rs`; `src/ui/console/<kind>/` with `mod.rs`, `layout.rs`, a file per region and `instrument.rs`; `docs/manual/<kind>.md` | `src/devices/mod.rs` (`Kind::<Kind>`, its `label` and `role`, `is_<kind>`, the arm of `Kind::supply`, the two lines of way 2); `src/ui/console/mod.rs` (`pub mod <kind>;`); `src/app/mod.rs` (its arm in `instrument_for`, its demo-mode test); `src/app/capture.rs` (its `DemoState`s); `src/ui/console/testing.rs` (its probe); `src/guards.rs` (its rows in `pages` and `OWN`); the places that name each kind: `Cargo.toml` (its `description`), `src/app/instrument.rs` (its doc comments), `docs/manual/README.md`, `README.md`, `CONTRIBUTING.md`, `docs/architecture.md`, `AGENTS.md`, `src/ui/console/AGENTS.md`, `docs/contributing/{code-style,ui-rules,testing,reuse-catalog}.md` |
+| [3. An instrument of its own](docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own) | a new kind, a second oscilloscope, USB power meter or bench multimeter; planned with a maintainer in an issue before any code | `docs/devices/<id>.md`; `src/devices/<folder>/` with `mod.rs`, `model.rs`, `driver.rs`, `runtime.rs` and `demo.rs`; `src/ui/console/<kind>/` with `mod.rs`, `layout.rs`, a file per region and `instrument.rs`; `docs/manual/<kind>.md` | `src/devices/mod.rs` (`Kind::<Kind>`, its `label` and `role`, `is_<kind>`, the arm of `Kind::supply`, the two lines of way 2); `src/ui/console/mod.rs` (`pub mod <kind>;`); `src/app/mod.rs` (its arm in `instrument_for`, its demo-mode test); `src/app/capture.rs` (its `DemoState`s); `src/ui/console/testing.rs` (its probe); `src/guards.rs` (its rows in `pages` and `OWN`); the places that name each kind: `Cargo.toml` (its `description`), `src/app/instrument.rs` (its doc comments), `docs/manual/README.md`, `README.md`, `CONTRIBUTING.md`, `docs/architecture.md`, `AGENTS.md`, `src/ui/console/AGENTS.md`, `docs/contributing/{code-style,ui-rules,testing,reuse-catalog}.md` |
 
 `BCP_DEMO=1 BCP_DEVICES=<id> cargo run` shows the new device. The tests it runs through without a
 line of its own: [testing.md](docs/contributing/testing.md#what-a-new-device-gets-for-free).

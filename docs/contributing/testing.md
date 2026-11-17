@@ -73,9 +73,9 @@ The guards of `src/guards.rs`:
   `a_device_page_imports_only_its_own_device`,
   `the_shared_interface_imports_no_device`,
   `ui_imports_neither_protocol_nor_transport` and `no_worker_names_egui`:
-  the imports between the layers and the folders. A second scope or meter
-  in the list fails `a_device_page_imports_only_its_own_device` with a
-  message that asks for a page of its own.
+  the imports between the layers and the folders. A second scope, meter or
+  multimeter in the list fails `a_device_page_imports_only_its_own_device`
+  with a message that asks for a page of its own.
 - `every_supply_entry_passes_the_contract_checks`: a supply's `SupplyInfo`
   and its demo fit the page (`contract_problems`): at most `MAX_SLOTS`
   slots; only OVP, OCP and OPP missing, each once; each connection key
@@ -163,6 +163,7 @@ built in test builds only.
 | `FakePort` | `src/devices/fnb58/driver.rs`, in its tests | the FNB58's USB HID port, as `ReportPort` (`src/transport/hid.rs`): it serves queued reports and keeps the command byte of each report written | the FNB58 driver's tests |
 | `ScriptedPort` | `src/devices/fnb58/runtime.rs`, in its tests | a meter as the meter worker sees it, as `ReportPort`: data reports after the first write, then silence or a read error, and commands it queues for the worker when something happens | the meter worker's tests |
 | `FakeScope` | `src/devices/rigol/fake.rs` | a DHO924S on a local TCP port: it takes every connection, logs each line and answers with a function (`demo_answer`: the values of the demo snapshot) | the scope worker's tests in `src/devices/rigol/runtime.rs` |
+| `FakeMultimeter` | `src/devices/rigol_dm858/fake.rs` | a DM858 on a local TCP port: it numbers every connection, logs each line and answers it with a closure that keeps its state from one line to the next (`Answer::Line`, `Silent`, `Close`, `Late`; `session` answers as the multimeter did at the bench, a reading after the other). It serves one client at a time, and `lines()` fails on a connection still open, so a test fails when Disconnect or a second Connect leaves one open | the DM858's driver and worker tests in `src/devices/rigol_dm858/driver.rs` and `src/devices/rigol_dm858/runtime.rs` |
 | `WorkerHandle::probe()` | `src/core/worker.rs` | a worker: no thread; the test reads the commands sent through the handle and delivers events as the worker would | `Bench`, for every active device |
 
 Which fake a driver's tests take follows how the driver reaches its
@@ -183,6 +184,19 @@ instrument:
   driver `Dho900` speaks SCPI over TCP and is tested against an inline
   `TcpListener` in `src/devices/rigol/driver.rs`; `FakeScope` serves the
   scope worker's tests.
+- A driver over SCPI that polls, as `RigolDm858`
+  (`src/devices/rigol_dm858/driver.rs`), is tested, driver and worker,
+  against one fake of its folder whose answers keep state, as
+  `FakeMultimeter`: a fake that answers with a plain function, as
+  `FakeScope`, gives the same reading at every poll and cannot serve a
+  sequence of them.
+
+A fake on a TCP port takes a connection on a thread of its own. A test
+that shows that a call sent nothing waits, with a bound, until the fake
+has taken the connection (`connections()` of `FakeMultimeter`) before it
+reads the lines, since `lines()` waits only for the connections taken so
+far: `identifies_and_reads_over_one_connection`
+(`src/devices/rigol_dm858/driver.rs`).
 
 Once its queued replies run out, `FakeTransport` returns an empty reply,
 where `SerialTransport` (`src/transport/serial.rs`) returns
@@ -283,9 +297,12 @@ would send. Every frame runs `BenchControlApp::update`. A bench opens with:
   makes it.
 - `Bench::with_extra(&TEST_PSU, size, states)`: the starter devices and a
   made-up supply outside the list (`TEST_PSU`, `TEST_BARE`), on its page.
-- `Bench::scope(size, states)` and `Bench::meter(size, states)`.
-  `supply`, `with_extra`, `scope` and `meter` each have a form with a
-  display scale (`Bench::supply_at`).
+- `Bench::scope(size, states)`, `Bench::meter(size, states)` and
+  `Bench::multimeter(size, states)`. The multimeter is not in `STARTER`,
+  so its bench opens the starter devices and the multimeter
+  (`starter_and`); the bench of every device outside `STARTER` does.
+  `supply`, `with_extra`, `scope`, `meter` and `multimeter` each have a
+  form with a display scale (`Bench::supply_at`).
 
 Then:
 
@@ -295,14 +312,16 @@ Then:
   `Driver` trait).
 - `bench.sent_to(id)` gives the commands sent to the supply `id` since the
   last call, as text: `["SetOutput(false)"]`. `sent()` gives the scope's,
-  `meter_sent()` the meter's.
+  `meter_sent()` the meter's, `multimeter_sent()` the multimeter's.
 - `bench.deliver(id, event)` hands a `SupplyEvent` to the app as the
   supply's worker would (also `deliver_connection` and `deliver_data`);
-  the scope's and the meter's events go into `bench.scope_events` and
-  `bench.meter_events`.
-- `bench.inst(id)`, `bench.scope_inst()` and `bench.meter_inst()` give the
-  instrument to read; `with_supply`, `with_scope` and `with_meter` call a
-  closure with the instrument and the shell, as a frame does.
+  the scope's, the meter's and the multimeter's events go into
+  `bench.scope_events`, `bench.meter_events` and
+  `bench.multimeter_events`.
+- `bench.inst(id)`, `bench.scope_inst()`, `bench.meter_inst()` and
+  `bench.multimeter_inst()` give the instrument to read; `with_supply`,
+  `with_scope`, `with_meter` and `with_multimeter` call a closure with the
+  instrument and the shell, as a frame does.
 
 Examples: `a_click_on_output_sends_the_opposite_of_what_the_supply_reports`
 (`src/ui/console/supply/readouts.rs`) clicks and reads `sent_to`;
@@ -311,6 +330,12 @@ Examples: `a_click_on_output_sends_the_opposite_of_what_the_supply_reports`
 `the_meter_bench_opens_on_its_page_and_reads_what_goes_out`
 (`src/ui/console/testing.rs`) sends a meter event. `Stage`, in the same
 file, draws a single control or two in a 600 x 400 window.
+`assert_labels_apart`, in the same file, checks that a trend's value
+labels and time labels do not touch; it takes only value labels in V, A
+or W. A trend in other units, as the multimeter's, does without it: its
+fit tests (`assert_region_fits`) and a test of its widest labels
+(`the_widest_value_labels_fit_at_every_size_and_scale` in
+`src/ui/console/multimeter/trend.rs`) check that no label is cut.
 
 Tests reach neither the user's settings nor the save dialog
 ([the hard rules](../../AGENTS.md#hard-rules)), nor a folder of another
@@ -337,7 +362,9 @@ instrument; the variables and the states each takes are in
 [the manual](../manual/README.md#demo-mode). In the code, `DemoState::ALL`
 (`src/app/capture.rs`) lists each `BCP_STATE` token with its state, and a
 state goes to every active device of its kind: `supply-wide` to every
-supply. A new kind of instrument adds its states there.
+supply. A new kind of instrument adds its states there, one with every
+value at its widest among them, as `wide`, `supply-wide`, `meter-wide` and
+`multimeter-wide` are ([Text that fits](ui-rules.md#text-that-fits)).
 
 A new supply needs no state of its own: the states show its demo
 (`SupplyDemo` in `src/kinds/supply/demo.rs`), which `SupplyEntry::demo`
@@ -409,15 +436,26 @@ time is what the test checks, its bound has room:
 5 s between two reads. A fake may sleep to stand for a silent instrument
 (`ScriptedPort`); the test still waits for events.
 
+A worker that polls takes its interval as a parameter of its loop, so that
+its tests run many polls in little time: `spawn` in
+`src/devices/rigol_dm858/runtime.rs` runs `worker_loop` with
+`POLL_INTERVAL`, its tests with 10 ms through `WorkerHandle::start`. The
+scope's worker has its interval fixed, and its test of the poll waits a
+second for each.
+
 Before its commit, a new test that runs a worker passes 20 times in a row
 and 3 times while the whole suite runs beside it, as the pins of
 `src/devices/rigol/runtime.rs` did. Run the test binary itself, so that no
-cargo lock keeps the runs apart:
+cargo lock keeps the runs apart, the test by its whole path with
+`--exact`, and count a run only when it says `1 passed; 0 failed`: a
+misspelt name runs no test and still exits with 0, and a name that is part
+of another runs both.
 
 ```bash
 BIN=$(cargo test --locked --no-run 2>&1 | sed -n 's/.*Executable unittests src\/main.rs (\(.*\))/\1/p')
-for i in $(seq 20); do "$BIN" -q sim_psu_runs_end_to_end_through_the_worker || { echo "failed in run $i"; break; }; done
-for i in 1 2 3; do "$BIN" -q >/dev/null 2>&1 & "$BIN" -q sim_psu_runs_end_to_end_through_the_worker; wait; done
+TEST=devices::sim_psu::tests::sim_psu_runs_end_to_end_through_the_worker
+for i in $(seq 20); do "$BIN" -q --exact "$TEST" | grep -q '1 passed; 0 failed' || { echo "failed in run $i"; break; }; done
+for i in 1 2 3; do "$BIN" -q >/dev/null 2>&1 & "$BIN" -q --exact "$TEST" | grep -q '1 passed; 0 failed' || echo "failed in run $i"; wait; done
 ```
 
 A failure there is fixed in how the test waits, never in what it expects.

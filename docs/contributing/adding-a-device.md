@@ -39,11 +39,11 @@ Rules that live elsewhere, each linked where a step needs it:
    [way 2](#way-2-a-driver). It runs behind the supply contract, on the one
    supply worker and the one supply page.
 3. Every other instrument is an instrument of its own:
-   [way 3](#way-3-an-instrument-of-its-own). That is a new kind, such as a
-   multimeter or an electronic load, and also a second oscilloscope or USB
-   power meter: the scope's page and the meter's page each serve one
-   device. It brings its own worker and page, and it starts with a
-   maintainer.
+   [way 3](#way-3-an-instrument-of-its-own). That is a new kind, such as
+   an electronic load, and also a second oscilloscope, USB power meter or
+   bench multimeter: the scope's, the meter's and the multimeter's page
+   each serve one device. It brings its own worker and page, and it starts
+   with a maintainer.
 
 What the supply contract or the profile format cannot carry faithfully is
 left out and named on the device's page, under "Not supported or not
@@ -139,14 +139,18 @@ command without a reply, both in D3.
 2. **Write `docs/devices/<id>.md` from the skeleton below**, before the
    profile or the driver, and fill it as you learn. Examples: the
    [HM310T's page](../devices/hanmatek-hm310t.md) for a profile, the
-   [IPS3608's page](../devices/fnirsi-ips3608.md) for a driver. Until the
-   device is in the list (P5, D2, K4), `cargo test --locked` fails with
-   `no device of the list has the id <id>`.
+   [IPS3608's page](../devices/fnirsi-ips3608.md) for a driver, the
+   [DM858's page](../devices/rigol-dm858.md) for an instrument of its own.
+   Until the device is in the list (P5, D2, K4), `cargo test --locked`
+   fails with `no device of the list has the id <id>`. A value that no code
+   holds yet has "not written yet" in its "In the code" cell; the commit
+   that writes the code names the item there.
 3. **The head table** under the README link holds the device as the
    profile or the `ENTRY` has it: Maker is `maker`, Model is `name`, Kind
    is the kind's text of `Kind::label` in `src/devices/mod.rs`
-   (`power supply`, `oscilloscope`, `USB power meter`; a new kind adds its
-   own), Status is the status in backticks, Transport is `transport`.
+   (`power supply`, `oscilloscope`, `USB power meter`, `bench multimeter`;
+   a new kind adds its own), Status is the status in backticks, Transport
+   is `transport`.
    Check: `every_device_has_its_doc_page_with_a_head_that_agrees`.
 4. **The eight sections**, in the order of the skeleton, each with what
    its line says. Other sections may stand between them. Check:
@@ -165,6 +169,12 @@ command without a reply, both in D3.
    hardware" of the
    [`Device` template](../../.gitlab/merge_request_templates/Device.md#tried-on-the-hardware),
    not a list of your own.
+6. **A device whose replies were captured from the instrument**, by a
+   script or a tool, but whose app nobody has run against it, is
+   `experimental` too. Its "What was tested" has the table, with the
+   hardware tests, and under it "The app has not been tried on the
+   instrument.", what was captured and when, and the tests built from the
+   captured replies, as on the [DM858's page](../devices/rigol-dm858.md).
 
 The skeleton, with `<...>` to replace and each section's line to replace
 by its content. For a device written without the instrument, the Status
@@ -195,7 +205,9 @@ unlocked>.
 
 <A table of the hardware revision, the firmware, the operating system and
 the hardware tests; or "Not tried on the instrument." and the tests that
-check it against the bytes of its protocol document.>
+check it against the bytes of its protocol document; or, for replies
+captured without the app, the table and "The app has not been tried on
+the instrument." with the tests built from them.>
 
 ## Transport parameters
 
@@ -524,12 +536,29 @@ lines. What a driver does not do:
 
 ## Way 3: an instrument of its own
 
-A new kind of instrument, or a second oscilloscope or USB power meter,
-gets a `Kind` of its own, a worker and a page of its own, with the
-instrument next to the page. It is planned with a maintainer before any
-code. The model to follow is the FNB58: its device folder
-`src/devices/fnb58/` and its page folder `src/ui/console/meter/`. Below,
+A new kind of instrument, or a second oscilloscope, USB power meter or
+bench multimeter, gets a `Kind` of its own, a worker and a page of its
+own, with the instrument next to the page. It is planned with a
+maintainer before any code. The model to follow is the FNB58: its device
+folder `src/devices/fnb58/` and its page folder `src/ui/console/meter/`;
+for an instrument on the network that is polled over SCPI, the DM858:
+`src/devices/rigol_dm858/` and `src/ui/console/multimeter/`. Below,
 `<kind>` is the kind's name in snake case and `<Kind>` in CamelCase.
+
+The steps are in the order of their content, not of the commits. The
+guards check a device folder as part of the list: `device_folders`
+(`src/guards.rs`) fails on a folder whose `mod.rs` has no `id:` line,
+`the_drivers_are_listed_in_id_order_and_named_by_id` on one without its
+`DRIVERS` line, and once the entry is in the list, the doc page guards,
+`every_device_has_an_instrument_with_its_tab_and_demo_data`, the matches
+on `Kind` and `a_device_page_imports_only_its_own_device` want its page,
+its instrument and its rows. So the first commit that passes the checks
+holds K2, the folder's `mod.rs`, `model.rs` and `demo.rs` with the
+worker's command and event types, and K4 to K10 together; the driver and
+the worker can follow as commits of their own. What has no production
+caller until a later commit, such as a method only the driver calls or
+an event only the worker sends, takes the code style's `expect(dead_code)`
+until then ([Comments and doc comments](code-style.md#comments-and-doc-comments)).
 
 - **K1. An issue and the page design, before any code.** In the
   instrument's issue, or a new one from
@@ -540,12 +569,16 @@ code. The model to follow is the FNB58: its device folder
   - the kind's name, named by what the instrument is and not by the
     device (it stands in the shell: K5 to K7), its `label` (the Kind cell
     of the head table) and its `role` (the word in its tab);
-  - the `BCP_STATE` token of each of its demo states;
+  - the `BCP_STATE` token of each of its demo states, one with every value
+    at its widest among them
+    ([Text that fits](ui-rules.md#text-that-fits)), and what the mixed
+    demo shows of it;
   - what it keeps in the settings, if anything;
   - what its worker sends on its own and how often (a poll, a keep-alive),
-    and what reading does to the instrument (a remote mode, a locked front
-    panel), settled in the issue from its documents, or else asked there
-    as a question for the person at the bench;
+    what a failed poll, or a failed part of one, does to that schedule and
+    to the connection, and what reading does to the instrument (a remote
+    mode, a locked front panel), settled in the issue from its documents,
+    or else asked there as a question for the person at the bench;
   - whether it writes to its instrument while `experimental`: with a lock
     of its own, as the supplies' readings only, or with no write in its
     first version. The supplies' lock does not reach another kind;
@@ -557,8 +590,8 @@ code. The model to follow is the FNB58: its device folder
 - **K2. The device page** `docs/devices/<id>.md`, from the skeleton, with
   the kind's `label` in the head table.
 - **K3. The device folder** `src/devices/<folder>/`, the folder named as
-  in way 2, after `src/devices/fnb58/` (after `src/devices/rigol/` for an
-  instrument that speaks SCPI over TCP):
+  in way 2, after `src/devices/fnb58/` (after `src/devices/rigol_dm858/`
+  for an instrument that speaks SCPI over TCP):
   - `mod.rs`: the module lines, the `ENTRY` with `kind: Kind::<Kind>`, the
     id line, `Status::Experimental` and `legacy: None`, and the fake of
     its tests in a `#[cfg(test)] pub(crate) mod fake`;
@@ -566,7 +599,18 @@ code. The model to follow is the FNB58: its device folder
   - `driver.rs`: the protocol over its port or client, chosen in
     [Transports](reuse-catalog.md#transports) and
     [Protocol clients](reuse-catalog.md#protocol-clients), with its tests
-    named as in D5;
+    named as in D5. Its `connect` opens the connection and sends what
+    the protocol needs to open a session, never a write. An identity
+    query goes out only where the sources or captured bytes give the
+    form of its reply, and a reply that names another model ends the
+    connect as an error, as D3 says for a supply (`RigolDm858::identify`
+    and `Error::OtherModel` in `src/devices/rigol_dm858/driver.rs`). A
+    driver that only reads keeps every text it may send in one list that
+    a test pins, and sends through one method that refuses any other
+    (`QUERIES` and `query` there). Over `ScpiClient`, a reply that comes
+    after its deadline is read as the next query's
+    ([Protocol clients](reuse-catalog.md#protocol-clients)): the device
+    page says under "Quirks and timing" what that does to a session;
   - `runtime.rs`: its worker on `WorkerHandle` (`src/core/worker.rs`): a
     command enum with a `Shutdown` command (`impl Shutdown`), an event
     enum with `ConnectionStateChanged(ConnectionState)` and a typed error
@@ -575,15 +619,24 @@ code. The model to follow is the FNB58: its device folder
     alias `pub type <Kind>Handle = WorkerHandle<..>` with its
     `spawn(wake)`, as `Fnb58RuntimeHandle` in
     `src/devices/fnb58/runtime.rs`
-    ([Workers and the shell](reuse-catalog.md#workers-and-the-shell));
-    its tests against a fake wait for events, never for a time
+    ([Workers and the shell](reuse-catalog.md#workers-and-the-shell)). A
+    worker that polls takes its interval as a parameter of its loop, which
+    `spawn` gives the real one, so that its tests run many polls in little
+    time (`worker_loop` in `src/devices/rigol_dm858/runtime.rs`). Its
+    tests against a fake wait for events, never for a time
     ([Worker tests must not flake](testing.md#worker-tests-must-not-flake));
+  - the fake: one that fits its port ([Fakes](testing.md#fakes)); for an
+    instrument that is polled, one whose answers keep state, so that it
+    serves a sequence of readings, as `FakeMultimeter` in
+    `src/devices/rigol_dm858/fake.rs`;
   - `demo.rs`: its demo data, for each demo state, data only.
 - **K4. The kind and the list** (`src/devices/mod.rs`): the variant
   `Kind::<Kind>`; its texts in `Kind::label` and `Kind::role`; a method
-  `is_<kind>` as `is_meter`, which the demo states and the guards call;
-  the variant in the arm of `Kind::supply` that gives `None`; and the two
-  lines of D2, `pub mod <folder>;` and `<folder>::ENTRY,`. Check:
+  `is_<kind>` as `is_meter`, which the demo states and the guards call
+  (the guards are tests: until the arm of `is_for` (K7) calls it, it takes
+  `expect(dead_code)`); the variant in the arm of `Kind::supply` that
+  gives `None`; and the two lines of D2, `pub mod <folder>;` and
+  `<folder>::ENTRY,`. Check:
   `cargo build --locked --all-targets` names each `match` on `Kind` that
   lacks the variant, `instrument_for` (K6) and the test bench's (K8)
   among them, so it builds once those are done; a plain `cargo build`
@@ -594,7 +647,13 @@ code. The model to follow is the FNB58: its device folder
     tab shows ([Workers and the shell](reuse-catalog.md#workers-and-the-shell));
   - `layout.rs`: the regions and breakpoints, pure, with their tests
     ([Fixed pages](ui-rules.md#fixed-pages));
-  - a file per region, from the [page pieces](reuse-catalog.md#page-pieces);
+  - a file per region, from the [page pieces](reuse-catalog.md#page-pieces).
+    A page for an instrument on the network copies the scope's connection
+    fields (`connection_fields` in `src/ui/console/scope/mod.rs`, copied
+    in `src/ui/console/multimeter/side.rs`), which take the scope's
+    instrument and are not shared ([Controls](ui-rules.md#controls)); a
+    note of more than one line is drawn as fixed lines with
+    `controls::fitted` ([Text that fits](ui-rules.md#text-that-fits));
   - `instrument.rs`: `<Kind>Instrument`, which implements `Instrument`
     (`src/app/instrument.rs`) as `MeterInstrument` in
     `src/ui/console/meter/instrument.rs` does: `new(entry, wake)` spawns
@@ -602,7 +661,10 @@ code. The model to follow is the FNB58: its device folder
     (demo mode); the handle is a private field that `set_handle` replaces
     in test builds; `drain` records the worker's events through
     `Shell::record` with the device's id as the source; `apply_demo` takes
-    both `DemoVariant`s and `apply_state` its own states;
+    both `DemoVariant`s, and what `DemoVariant::Mixed` shows of the kind,
+    such as the multimeter's failed connect (`apply_demo` in
+    `src/ui/console/multimeter/instrument.rs`), is part of its page design
+    (K1); `apply_state` takes its own states;
     `load_settings` and `store_settings` keep its values in its table
     `[devices.<id>]` (`AppSettings::devices` in `src/core/settings.rs`)
     as the scope's instrument does, or nothing, as the meter's;
@@ -633,7 +695,11 @@ code. The model to follow is the FNB58: its device folder
   `BCP_STATE` row of the manual's table
   ([Demo mode](../manual/README.md#demo-mode)). The variants and tokens
   stand in the shell: no id, name, maker or folder of a device in them
-  (`the_shell_names_no_device`). Check:
+  (`the_shell_names_no_device`). A token parses only while a device that
+  takes it is active, so a kind outside `STARTER` adds its device to the
+  `BCP_DEVICES` of `parses_state_tokens` and its rows to
+  `a_state_for_no_active_device_is_an_error` (both in
+  `src/app/capture.rs`), as the multimeter did. Check:
   `cargo test --locked parses_state_tokens`.
 - **K8. Its probe in the test bench** (`src/ui/console/testing.rs`), as
   the meter's: a `Probe` variant for its commands, its arm in the `match`
@@ -641,7 +707,13 @@ code. The model to follow is the FNB58: its device folder
   `Bench::<kind>(size, states)`, an accessor of its instrument and one of
   the commands sent, as `Bench::meter`, `meter_inst`, `meter_sent` and
   `meter_events`
-  ([The test bench](testing.md#the-test-bench)).
+  ([The test bench](testing.md#the-test-bench)). A device that is not in
+  `STARTER` gets a bench of the starter devices and itself
+  (`starter_and`), as `Bench::multimeter`. The device folder's `Command`
+  and `Event` carry no prefix ([Names](code-style.md#names)), and the
+  bench imports egui's `Event`: it takes the worker's module under the
+  kind's name, as `rigol_dm858::runtime::{self as multimeter, MultimeterHandle}`,
+  and writes `multimeter::Command` and `multimeter::Event`.
 - **K9. Its rows in the guards' lists of page folders** (`src/guards.rs`):
   `pages` in `a_device_page_imports_only_its_own_device` gets
   `("src/ui/console/<kind>", Some(own(Kind::is_<kind>, "<kind>")))`, and
@@ -664,15 +736,18 @@ code. The model to follow is the FNB58: its device folder
   rest of
   [What a new device gets for free](testing.md#what-a-new-device-gets-for-free).
   `demo_mode_runs_no_instrument_workers` (`src/app/mod.rs`) checks only
-  the starter devices; a new kind adds a test beside it that starts its
-  device alone in demo mode (`DevOptions` with `devices`) and asserts that
-  its instrument's `has_worker()` is false. Check: `cargo test --locked`.
+  the starter devices and needs no branch for a kind outside `STARTER`; a
+  new kind adds a test beside it that starts its device alone in demo
+  mode (`DevOptions` with `devices`) and asserts that its instrument's
+  `has_worker()` is false, as `demo_mode_runs_no_multimeter_worker`.
+  Check: `cargo test --locked`.
 - **K11. The places that name each kind.** Each place below names the
-  scope's, the supply's and the meter's parts, or counts them, and gets
-  the new kind's beside them:
+  scope's, the supply's, the meter's and the multimeter's parts, or counts
+  them, and gets the new kind's beside them:
   - the manual: a page for the kind in `docs/manual/`, as
-    `docs/manual/meter.md`, and its line in the list of pages under
-    "Every page" in `docs/manual/README.md` (its tokens: K7);
+    `docs/manual/meter.md` and `docs/manual/multimeter.md`, and its line in
+    the list of pages under "Every page" in `docs/manual/README.md` (its
+    tokens: K7);
   - `README.md`: "What it does" (a line for its page) and "How it is
     built" (the worker threads of `src/devices/<device>/`);
   - `CONTRIBUTING.md`: its first sentence, the kinds of instrument the
@@ -681,56 +756,72 @@ code. The model to follow is the FNB58: its device folder
   - `src/app/instrument.rs`: its `//!`, the instruments the active devices
     get, and the doc comment of `Instrument::start`, each instrument's
     first commands;
+  - `src/app/capture.rs`: the doc comments of `DemoVariant`, what each
+    demo shows of each kind (the search below leaves this file out: its
+    tokens and tests name the meter on many lines);
   - `docs/architecture.md`: the rows `src/devices/<device>/`,
     `src/ui/console/` and `src/core/` (the worker handles) of "Layers"; the
-    `devices` row (the scope's and the meter's `runtime.rs`) and the `app`
-    row (the instruments that `src/app/mod.rs` builds) of "What each layer
-    imports", and the rows of the table below it that name the scope's and
-    the meter's worker and page; "Kinds" (the variants of `Kind`, the
-    pages that serve one device); "Threads" (the instruments that start a
-    worker, how each worker waits); "Demo mode" (where each instrument's
-    demo comes from). The file is held to 150 lines by
-    `the_agent_guides_stay_short_and_link_every_guide` (`src/guards.rs`):
-    keep these additions short, or make room;
-  - `AGENTS.md`: the Map's rows `src/devices/` and `src/ui/console/`, and
-    the hard rules that list the typed commands and the scope's and the
-    meter's private handles; the same guard holds it to 150 lines;
+    `devices` row (the `runtime.rs` of the scope, the meter and the
+    multimeter) and the `app` row (the instruments that `src/app/mod.rs`
+    builds) of "What each layer imports", and the rows of the table below
+    it that name their worker and page; "Kinds" (the variants of `Kind`,
+    the pages that serve one device, a second device of a kind); "Threads"
+    (the instruments that start a worker, how each worker waits); "Demo
+    mode" (where each instrument's demo comes from). The file is held to
+    150 lines by `the_agent_guides_stay_short_and_link_every_guide`
+    (`src/guards.rs`): keep these additions short, or make room;
+  - `AGENTS.md`: the Map's rows `src/devices/` and `src/ui/console/`, the
+    hard rules that list the typed commands and the private handles, and
+    the row of way 3 (a second device of a kind); the same guard holds it
+    to 150 lines;
   - `src/ui/console/AGENTS.md`: the instruments under "An instrument and
     its page"; the same guard holds it to 60 lines (`NESTED_MOST_LINES`);
   - `docs/contributing/code-style.md`: under "A device's files" the job of
-    `runtime.rs`; under "Errors and log lines" the notices each
-    instrument's `drain` records and the connection errors "in all three
-    instruments";
+    `runtime.rs`; under "Errors and log lines" the notices and the typed
+    errors each instrument's `drain` records, and the count of the
+    instruments whose connection errors are logged ("in all four
+    instruments");
   - `docs/contributing/ui-rules.md`: its opening sentence (the pages there
     are); under "Fixed pages" the `regions` of each page's `layout.rs` and
     each page's breakpoints; under "Text that fits" each kind's demo state
     with every value at its widest; under "Every page fits" each page's
     fit test;
   - `docs/contributing/testing.md`: under "What a new device gets for
-    free" the sentence on a second scope or meter, its fake in the table
-    under "Fakes", and its bench items beside the meter's (`Bench::meter`,
-    `meter_sent`, `meter_events`, `meter_inst`, `with_meter`) under "The
-    test bench";
+    free" the sentence on a second scope, meter or multimeter, its fake in
+    the table under "Fakes", its bench items beside the meter's
+    (`Bench::meter`, `meter_sent`, `meter_events`, `meter_inst`,
+    `with_meter`) under "The test bench", and its widest demo state under
+    "Demo states and captures";
   - `docs/contributing/reuse-catalog.md`: its fake beside the meter's in
     the table under "Fakes" of the fakes that serve their own folder;
+  - `CONTRIBUTING.md`, the last paragraph of "Devices", and this recipe,
+    under [Choose the way](#choose-the-way) and at the head of way 3: the
+    second device of a kind that takes way 3;
   - for a kind that keeps settings (K1, K5): its keys beside the scope's
     in the manual's
     [Settings and Local State](../manual/README.md#settings-and-local-state)
-    and in the architecture's [Settings](../architecture.md#settings).
+    and in the architecture's [Settings](../architecture.md#settings);
+  - for a device with a hardware test: the count and the line in the hard
+    rules of `AGENTS.md`, the list under
+    [Hardware tests](testing.md#hardware-tests) and the command under the
+    manual's [Hardware tests](../manual/README.md#hardware-tests).
 
   Where its page has them, also the lists of `ui-rules.md` that name the
   pages that have them today: the readout decimals and the sizes of large
-  readings ("Numbers"), the two ways values are sent ("Values sent to the
-  instrument"), the controls that hold a click and the actions that arm
-  ("Clicks"), and the trends' series colours ("Colours").
+  readings ("Numbers"), a size of text the page draws itself ("Fonts"),
+  the two ways values are sent ("Values sent to the instrument"), egui's
+  own widgets in its connection fields ("Controls"), the controls that
+  hold a click and the actions that arm ("Clicks"), and the trends' series
+  colours and the values kept after a disconnect ("Colours").
 
   Check: this search lists every line of these places that names the
-  meter's parts or counts the kinds. Each hit that names the meter as one
-  of the kinds, or counts them, names the new kind beside it; a hit about
-  the meter alone, as an example or a fact of the FNB58, stays as it is:
+  meter's or the multimeter's parts or counts the kinds. Each hit that
+  names them as kinds, or counts the kinds, names the new kind beside
+  them; a hit about one of them alone, as an example or a fact of the
+  FNB58 or the DM858, stays as it is:
 
   ```bash
-  rg -n -i '\bmeter|fnb58|all three|three there are|two pages' README.md CONTRIBUTING.md Cargo.toml src/app/instrument.rs AGENTS.md docs/architecture.md docs/contributing/ docs/manual/README.md src/ui/console/AGENTS.md
+  rg -n -i '\bmeter|multimeter|fnb58|all four|four there are|two pages' README.md CONTRIBUTING.md Cargo.toml src/app/instrument.rs AGENTS.md docs/architecture.md docs/contributing/ docs/manual/README.md src/ui/console/AGENTS.md
   ```
 
   Then `cargo test --locked every_doc_link_resolves` and

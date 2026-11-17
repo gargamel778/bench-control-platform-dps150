@@ -17,10 +17,11 @@ const CAPTURE_AFTER_SECS: f64 = 1.5;
 /// Data set of the demo mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DemoVariant {
-    /// All four instruments connected.
+    /// Every active instrument connected.
     Connected,
     /// The scope connected with one failed read, one supply disconnected,
-    /// one supply failed to connect, no meter found.
+    /// one supply failed to connect, no meter found, the multimeter failed
+    /// to connect.
     Mixed,
 }
 

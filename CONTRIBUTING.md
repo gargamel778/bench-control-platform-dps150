@@ -1,8 +1,8 @@
 # Contributing to benchControlPlatform
 
 benchControlPlatform is a desktop app that controls bench instruments, an
-oscilloscope, power supplies and a USB meter today, and an open source base
-for adding your own. The owner's four instruments are examples; most of
+oscilloscope, power supplies, a USB meter and a bench multimeter today, and
+an open source base for adding your own. The owner's four instruments are examples; most of
 what follows is about adding yours.
 
 ## Your instrument
@@ -89,8 +89,8 @@ cannot carry. The files each way adds or changes, and no others:
   source whose license allows its use under this project's license.
 
 To be honest about the rest: a new kind of instrument, and also a second
-oscilloscope or USB power meter, is more work than a supply and starts in
-an issue, with a maintainer:
+oscilloscope, USB power meter or bench multimeter, is more work than a
+supply and starts in an issue, with a maintainer:
 [way 3 of the recipe](docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own).
 
 ## Issues

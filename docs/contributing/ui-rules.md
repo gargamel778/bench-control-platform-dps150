@@ -1,9 +1,10 @@
 # UI rules
 
 How a page of the app looks and behaves, so that the page of a new kind of
-instrument fits next to the three there are: the scope's
-(`src/ui/console/scope/`), the supply's (`src/ui/console/supply/`) and the
-meter's (`src/ui/console/meter/`). Each rule names the place in the code
+instrument fits next to the four there are: the scope's
+(`src/ui/console/scope/`), the supply's (`src/ui/console/supply/`), the
+meter's (`src/ui/console/meter/`) and the multimeter's
+(`src/ui/console/multimeter/`). Each rule names the place in the code
 that holds it. Where the pages differ, the rule says how.
 
 Rules that live elsewhere:
@@ -30,17 +31,19 @@ Rules that live elsewhere:
   the selected tab fills the rest.
 - A page is a set of regions that never overlap. Each page's `layout.rs`
   computes them from the page's rect, in a pure function without a `Ui`:
-  `regions` in `src/ui/console/{scope,supply,meter}/layout.rs` (the scope's
-  also takes whether its drawer is open), with the sizes and the
-  breakpoints as constants there (the meter's `HEADER`, `SIDE`,
-  `READOUTS_LARGE`, `LARGE_FROM`). In a page too small for all of it each
+  `regions` in `src/ui/console/{scope,supply,meter,multimeter}/layout.rs`
+  (the scope's also takes whether its drawer is open), with the sizes and
+  the breakpoints as constants there (the meter's `HEADER`, `SIDE`,
+  `READOUTS_LARGE`, `LARGE_FROM`; the multimeter's `BAND_LARGE`,
+  `BAND_SMALL`, `STATS`, `SIDE`, `LARGE_FROM`). In a page too small for all of it each
   size is cut to what is left. The tests in the same file check the
   regions at given window sizes and that none overlaps another or leaves
   the page (`regions_never_overlap_or_leave_the_page` in
   `src/ui/console/supply/layout.rs`).
 - A breakpoint is a page width from which a region or a size step changes:
   the meter's readouts have the size step `Large` from `LARGE_FROM` (1360)
-  on and `Small` below; the supply's from 1440, and its side column is wide
+  on and `Small` below, and so do the multimeter's band and its digits
+  (its own `LARGE_FROM`, 1360); the supply's from 1440, and its side column is wide
   from `SIDE_WIDE_FROM` (1360); the scope's toolbar is one row from
   `TOOLBAR_ONE_ROW_FROM` (1409), its inspector wide from `WIDE_FROM` (1360).
 - A page's `show` fills an `egui::CentralPanel` with `bg1`, turns
@@ -68,12 +71,12 @@ Each colour has one job:
 |---|---|---|---|
 | Green | `ok`, `ok_bg`, `ok_ink` | running, connected, regulating, an output that is on | `Dot::Ok`, `ChipKind::Ok`, `ChipKind::OkSolid` (`src/ui/console/widgets.rs`); RUN, AUTO and CV chips; a switch that is on |
 | Amber | `warn`, `warn_bg` | limited, busy, not confirmed, armed for a second click | CC, `Dot::Busy` (connecting), SINGLE; a value not confirmed (`ValueSpec::pending` in `src/ui/console/controls.rs`); `Look::Armed`, an armed memory tile |
-| Red | `bad`, `bad_bg`, `bad_line` | a fault, a stopped acquisition, a recording, a button that ends something | a trip, `Dot::Error`, STOP, `ChipKind::Rec`, `Look::Danger` ("Stop recording"), typed text that does not parse |
+| Red | `bad`, `bad_bg`, `bad_line` | a fault, a stopped acquisition, a recording, a button that ends something, a reading out of range | a trip, `Dot::Error`, STOP, `ChipKind::Rec`, `Look::Danger` ("Stop recording"), typed text that does not parse, the multimeter's OVERLOAD and OPEN (`reading_color` in `src/ui/console/multimeter/band.rs`) |
 | Grey | `text2`, `text3`, `bg3`, `bg4` | off, unknown, not connected; `text3` also labels and units | `ChipKind::Neutral` (OFF, an unknown mode), `Dot::Off`, a switch that is off; the label of `kv_row`, the unit of `digits_and_unit` |
 | Selection | `sel_bg`, `sel_line`, `sel_text` | what is selected or on | `Look::Selected`, the selected segment of `segmented`, a toggle that is on, the selected menu row |
 | Accent | `accent`, `accent_ink` | the one item chosen or in focus | the line of the selected tab, the outline of the field being typed, the frame of the scope's armed cursor button (the cursor the next click on the plot places, not a two-click arming), a checked checkbox, the memory tile that holds the setpoints |
 | Channel | `channel_color` | a scope channel, nothing else | traces and channel controls in `src/ui/console/scope/` |
-| Series | `series_v`, `series_a`, `series_w` | voltage, current and power in a trend | `src/ui/console/supply/trend.rs`, `src/ui/console/meter/trend.rs` |
+| Series | `series_v`, `series_a`, `series_w` | voltage, current and power in a trend; `series_v` also a trend's one series, whatever it measures | `src/ui/console/supply/trend.rs`, `src/ui/console/meter/trend.rs`; the line and the title of `src/ui/console/multimeter/trend.rs` |
 | Plot | `plot_bg`, `plot_grid`, `plot_grid_center`, `plot_text`, `plot_cursor` | the inside of a plot, dark like an instrument's screen | `plotting::plot_box`, the scope's plot region |
 
 - An output that is off is grey, not red: off is the safe state.
@@ -83,10 +86,19 @@ Each colour has one job:
 - State colours show what a connected instrument reports now. A reading
   kept from before a disconnect is drawn in `text3` (`dim` in
   `src/ui/console/supply/readouts.rs` and
-  `src/ui/console/meter/readouts.rs`), the supply's output column is green
-  only while the supply is live (`output_lit`), and a tab shows chips only
-  while its instrument is connected (`summary` in
+  `src/ui/console/meter/readouts.rs`), and so are the values a page
+  derives from a session that ended, such as the meter's totals
+  (`src/ui/console/meter/side.rs`) and the multimeter's statistics
+  (`show` in `src/ui/console/multimeter/stats.rs`), and a reading kept
+  after a failed poll (`reading_color` in
+  `src/ui/console/multimeter/band.rs`). The supply's output column is
+  green only while the supply is live (`output_lit`), and a tab shows chips
+  only while its instrument is connected (`summary` in
   `src/ui/console/tab_bar.rs`).
+- A tab's values have no colour of their own (`TabLine::Values` in
+  `src/ui/console/tab_bar.rs`): the multimeter's OVERLOAD, red on its
+  page, is drawn in the tab's text colour. A value in a colour there is a
+  change to the shell.
 
 ## Fonts
 
@@ -112,6 +124,8 @@ page does not copy them.
 The controls carry their own font. Text a page draws itself takes a size
 the pages use:
 
+- 19 in `MONO_SEMIBOLD` for the values of the multimeter's statistics
+  tiles (`VALUE_SIZE` in `src/ui/console/multimeter/stats.rs`);
 - 15 in `UI_SEMIBOLD` for the instrument's name in the page header
   (`src/ui/console/meter/header.rs`, `src/ui/console/supply/header.rs`; the
   title of the Logs page);
@@ -133,15 +147,29 @@ the pages use:
   - `format::si(value, unit)`: four significant digits and an SI prefix
     (`1.000 kHz`, `500.0 us`), for the scope's measurements and cursor
     values.
+  - A reading whose magnitude spans many decades, as a multimeter's, has
+    no fixed decimals: `digits` in `src/ui/console/multimeter/values.rs`
+    gives six significant digits, as the multimeter's display, in the unit
+    of the magnitude (`9.99960 V`, `4.70230 kOhm`), and the statistics
+    tiles use it too. Such a function of a page's own sits in the page
+    folder's `values.rs`, not in `format.rs`.
   - `controls::digits_and_unit`: a large reading right-aligned in its slot
     (`DigitSlot`). With more characters than the slot is made for it is
     drawn smaller (`format::digit_size`), never wider; its unit stands after
-    the slot in `text3`.
+    the slot in `text3`. `controls::digit_line` gives the baseline in a
+    number row; the line it returns is the font's whole line, about 1.3
+    times the size, centred on the row, so it reaches above and below the
+    digits. The meter registers that line as the reading's control; a
+    region without that room around the digits, such as the multimeter's
+    band with its chips below, registers the number row, as high as the
+    size, and takes only the baseline (`show` in
+    `src/ui/console/multimeter/band.rs`).
 - A large reading has a size per size step of the page: the supply's
   voltage and current 76 points in `Large`, 56 in `Small`, its power 56 and
   44 (`slot_of` in `src/ui/console/supply/readouts.rs`); the meter's three
   readings 56 and 44 (`LARGE` and `SMALL` in
-  `src/ui/console/meter/readouts.rs`).
+  `src/ui/console/meter/readouts.rs`); the multimeter's reading 132 and 104
+  (`LARGE` and `SMALL` in `src/ui/console/multimeter/band.rs`).
 - A unit is written with `u` for micro (`500.0 us`), as `format::si`
   writes it; the rules for every text of the app:
   [Text](code-style.md#text) in the code style guide.
@@ -192,8 +220,12 @@ the pages use:
 - New controls come from `src/ui/console/controls.rs` and
   `src/ui/console/widgets.rs`. egui's own widgets remain in the tab bar
   (Connect or Scan, Logs, All outputs off), on the Logs page (Clear, Copy
-  All), in the connection fields of the scope and supply pages and in the
-  SCPI input.
+  All), in the connection fields of the scope, supply and multimeter pages
+  and in the SCPI input. The multimeter's fields are a copy of the
+  scope's (`connection_fields` in `src/ui/console/scope/mod.rs` and in
+  `src/ui/console/multimeter/side.rs`): the scope's takes the scope's
+  instrument, so a page for another instrument on the network copies it
+  and does not share it.
 - Each control has a name, and its egui id is `controls::id(name)`. By that
   name a test finds, measures and clicks it
   ([The test bench](testing.md#the-test-bench)). A name starts with the
@@ -211,9 +243,10 @@ the pages use:
   hover: `controls::tip` gives the text to a disabled control too, and
   `widgets::NOT_CONNECTED` is the text while its instrument is not
   connected. Many enabled controls have a hover text that says what they
-  do, not all (`meter.trend.window` has none). The meter's Reset says in
-  its hover text that it takes two clicks (`reset_tip` in
-  `src/ui/console/meter/side.rs`), and a memory tile says "click twice"
+  do, not all (`meter.trend.window` has none). The meter's Reset and the
+  multimeter's say in their hover text that they take two clicks
+  (`reset_tip` in `src/ui/console/meter/side.rs` and
+  `src/ui/console/multimeter/stats.rs`), and a memory tile says "click twice"
   while the output is on (`tiles` in `src/ui/console/supply/memory.rs`).
 
 ## Text that fits
@@ -223,8 +256,17 @@ the pages use:
   truncation mark where it is wider. In tests every such cut is recorded
   and fails the fit tests: a slot must be wide enough for every realistic
   value. Each kind has a demo state with every value at its widest (`wide`,
-  `supply-wide`, `meter-wide` in `DemoState::ALL`, `src/app/capture.rs`),
-  and its fit test runs it.
+  `supply-wide`, `meter-wide`, `multimeter-wide` in `DemoState::ALL`,
+  `src/app/capture.rs`), and its fit test runs it. A slot that this state
+  leaves empty gets a test of its own with its widest values: the
+  multimeter's widest state has one reading, so its trend shows the hint
+  and no value labels, and
+  `the_widest_value_labels_fit_at_every_size_and_scale`
+  (`src/ui/console/multimeter/trend.rs`) fills the trend with the widest
+  labels instead.
+- A note of more than one line is drawn as fixed lines, each with
+  `fitted` in a row of its own (`NOTE` in
+  `src/ui/console/multimeter/side.rs`), not wrapped.
 - Free text that may be longer, such as an error, an unknown state, a
   port or a file name, is drawn with `controls::cut`, which is not
   recorded, and the whole text goes on hover with `controls::tip`:
@@ -254,7 +296,9 @@ the pages use:
   its own, such as `the_meter_trend_fits_at_every_size_and_scale`
   (`src/ui/console/meter/trend.rs`). The supply's
   `the_whole_page_fits_in_every_state_at_every_size`
-  (`src/ui/console/supply/mod.rs`) checks the same. The scope's test of
+  (`src/ui/console/supply/mod.rs`) and the multimeter's
+  `the_whole_multimeter_page_fits_in_every_state_at_every_size`
+  (`src/ui/console/multimeter/mod.rs`) check the same. The scope's test of
   that name (`src/ui/console/scope/mod.rs`) checks the regions, the cut
   texts and the hover texts; its regions' own tests place the controls
   (`assert_laid_out` in `src/ui/console/testing.rs`).
@@ -272,11 +316,12 @@ The click rules are in `src/ui/console/arming.rs`.
 
 - Click hold (`too_soon`): a click that comes less than `CLICK_HOLD`
   (0.5 s) after the previous click on the same control, acted on or not,
-  does nothing, so that a double click counts once. Three controls hold
+  does nothing, so that a double click counts once. Four controls hold
   today: the meter's Connect and Disconnect and its Record and Stop
   recording (`connect_click` and `record_click` in
-  `src/ui/console/meter/mod.rs`) and the supply's output switch
-  (`output_click` in `src/ui/console/supply/readouts.rs`). The supply's
+  `src/ui/console/meter/mod.rs`), the multimeter's Connect and Disconnect
+  (`connect_click` in `src/ui/console/multimeter/mod.rs`) and the supply's
+  output switch (`output_click` in `src/ui/console/supply/readouts.rs`). The supply's
   Connect and Disconnect (`connect_or_disconnect` in
   `src/ui/console/supply/mod.rs`) and the scope's Run and Stop
   (`toggle_run_stop` in `src/ui/console/scope/toolbar.rs`) do not.
@@ -286,9 +331,10 @@ The click rules are in `src/ui/console/arming.rs`.
   and at most 3 s later acts; a sooner one arms it anew, so a burst of
   clicks never acts. The page repaints just after the arming ends
   (`repaint_after_end`) and drops the arming when its instrument
-  disconnects. Three actions arm today: the meter's Reset of the session
-  totals (`reset_click` in `src/ui/console/meter/mod.rs`), the supply's
-  Unlock (`unlock_button` in `src/ui/console/supply/side.rs`), and a
+  disconnects. Four actions arm today: the meter's Reset of the session
+  totals (`reset_click` in `src/ui/console/meter/mod.rs`), the multimeter's
+  Reset of its statistics and trend (`reset_click` in
+  `src/ui/console/multimeter/mod.rs`), the supply's Unlock (`unlock_button` in `src/ui/console/supply/side.rs`), and a
   memory recall while the output is on or was switched on by the page less
   than `ON_SETTLE` (2 s) ago (`recall_click` and `counts_as_on` in
   `src/ui/console/supply/memory.rs`).
@@ -328,7 +374,9 @@ names:
   `Instrument::hints`: the scope's shortcuts; the supply takes Enter and
   Esc in its `show`);
 - the tab's chips and values, the most important value first;
-- the demo states, one with every value at its widest among them.
+- the demo states, one with every value at its widest among them, and what
+  the mixed demo (`DemoVariant::Mixed` in `src/app/capture.rs`) shows of
+  it, such as a failed connect.
 
 The page's code follows the design the maintainer agreed to. Which files a
 new kind adds: [AGENTS.md](../../AGENTS.md#you-want-to-add-a-device).
