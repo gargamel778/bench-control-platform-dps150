@@ -57,6 +57,11 @@ cannot carry. The files each way adds or changes, and no others:
   template `.gitlab/merge_request_templates/Device.md` asks for, otherwise
   it is `experimental`. The status is set in review. A device without an
   instrument, such as `sim-psu`, is `simulated`.
+- A `verified` device's page compares each value it shows and each value
+  it writes with a reference at the instrument, as
+  [the recipe](docs/contributing/adding-a-device.md#from-experimental-to-verified)
+  says; captured bytes alone confirm the form of a reply, not its unit or
+  scale.
 - A change to the registers or the writes of a `verified` device needs that
   evidence again, with the `Device` template, or sets its status back to
   `experimental`: no test can tell whether the instrument still agrees.

@@ -40,5 +40,9 @@ hold here as everywhere.
   [way 2 of the recipe](../../docs/contributing/adding-a-device.md#way-2-a-driver).
 - A test that needs the instrument is `#[ignore = "<what it needs>"]` and runs only at the
   instrument, with its owner: [the hard rules](../../AGENTS.md#hard-rules).
+- Bytes from a document, or captured with nothing known connected, pin the form of a reply, not
+  its unit or scale; no unit, scale or meaning of a register or a reply is confirmed from a
+  document alone:
+  [Values against a reference](../../docs/contributing/adding-a-device.md#values-against-a-reference).
 - Before you write a port, a client, a fake or a worker:
   [the reuse catalog](../../docs/contributing/reuse-catalog.md).

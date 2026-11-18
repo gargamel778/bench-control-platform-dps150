@@ -111,6 +111,10 @@ An agent cannot confirm that a device works. The person with the instrument does
 request, with everything the template
 [.gitlab/merge_request_templates/Device.md](.gitlab/merge_request_templates/Device.md) asks for;
 without it the device stays `experimental` ([CONTRIBUTING.md](CONTRIBUTING.md#devices)).
+An agent takes no unit, scale or meaning of a register or a reply from a document alone, or from
+bytes captured with nothing known connected, as confirmed: a value is confirmed against a
+reference at the bench, with the person and the steps of
+[Values against a reference](docs/contributing/adding-a-device.md#values-against-a-reference).
 
 ## Guides
 

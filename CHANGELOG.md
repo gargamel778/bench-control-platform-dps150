@@ -36,9 +36,9 @@
   from replies a script captured from one DM858; the owner connected the
   app to it, its hardware test, `dm858_hardware_reads`, passed there, and
   the owner compared the page with its display in ten settings, which
-  matched; a pulled cable and a closed app while connected are not tried
-  yet. The test only reads and is ignored by default; the manual gives its
-  command.
+  matched; a cable pulled while connected behaved as intended; a closed
+  app while connected is not tried yet. The test only reads and is ignored
+  by default; the manual gives its command.
 - The multimeter is not among the devices the app starts with and has no
   row in the README's table: it gets a tab when `BCP_DEVICES` or
   `active_devices` in the settings names `rigol-dm858`, for example
@@ -99,6 +99,16 @@
   load of 2.55 W; the supply's own menu has no OPP setting to compare.
   Whether the registers act at another scale is not known. OVP and OCP set
   from the app showed the same values in the supply's menu.
+
+### Values against a reference
+
+- The recipe (`docs/contributing/adding-a-device.md`) says how a value is
+  confirmed: against the instrument's display or menu or a source whose
+  value is known, on every range or setting that can change its scale or
+  unit, with the steps you and your agent take at the bench. A `verified`
+  device's page holds that comparison; `CONTRIBUTING.md`,
+  `docs/profiles.md`, the `Device` template and the agent guides ask for
+  it. The DM858's units per range and the HM310T's OPP are its two cases.
 
 ## 2026-11-16
 

@@ -23,8 +23,9 @@ Disconnect and polls the multimeter over it twice a second. The
 captured from one DM858 with firmware 00.01.00.00.22. Its hardware test
 passed there, and the owner compared the page of the app with that
 DM858's display in ten settings, which matched (see "What was tested").
-Not tried yet: the cable pulled while connected and the app closed while
-connected. The app only reads.
+The cable pulled while connected behaved as intended (see "What was
+tested"); not tried yet: the app closed while connected. The app only
+reads.
 
 ## What was tested
 
@@ -49,7 +50,9 @@ at 5 V and at 0.05 V, the range and the value following from 0.05 V to
 5 V on auto range, resistance at 100 Ohm and 100 kOhm, DC current at
 5 mA, capacitance at 95 uF, continuity at 100 Ohm, AC voltage at 0.7 V
 and 1 kHz, and a frequency of 1 kHz, which the page shows as sent. All
-matched, and Disconnect freed the keys.
+matched, and Disconnect freed the keys. The same day the person with the
+instrument pulled the cable while connected and found that the app
+behaved as intended (the failed polls of "Transport parameters").
 
 These tests are built from the replies:
 

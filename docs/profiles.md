@@ -70,7 +70,11 @@ RUST_LOG=bench_control_platform::protocol::modbus=debug BCP_DEVICES=<id> cargo r
 ```
 
 Then connect, unlock control, try what the template lists and add the log
-to the merge request. Each exchange that completes is one line with the
+to the merge request. Each reading and each write is compared with the
+supply's display or its menu, not with what the app reads back, and the
+page's "What was tested" holds that comparison, as
+[the recipe](contributing/adding-a-device.md#from-experimental-to-verified)
+says. Each exchange that completes is one line with the
 request and the response in hex bytes. This is a normal start: it loads
 your settings, saves them when a setting changes, and talks to the
 instrument.

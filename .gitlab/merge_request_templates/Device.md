@@ -12,12 +12,12 @@
 
 ## Tried on the hardware
 
-<!-- This list is a supply's; leave out what the supply does not have. A scope, a meter or an instrument of a new kind lists its own operations here instead, each one you tried. -->
+<!-- This list is a supply's; leave out what the supply does not have. A scope, a meter or an instrument of a new kind lists its own operations here instead, each one you tried, with Read as below. -->
 
 - [ ] Connect
-- [ ] Read
+- [ ] Read: each value compared with a reference on every range or setting that changes its scale or unit, in "What was tested" of the device page (`docs/contributing/adding-a-device.md`, "Values against a reference")
 - [ ] Unlock control (an `experimental` supply: Unlock, right of Connect, two clicks)
-- [ ] Each setpoint
+- [ ] Each setpoint and protection level, read on the supply's display or in its menu, not through the app, in "What was tested"
 - [ ] Output on and off
 - [ ] Memory presets: store and recall (where the supply has them)
 - [ ] Buzzer on and off (where the supply has one)

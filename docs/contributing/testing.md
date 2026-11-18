@@ -279,7 +279,9 @@ is not `Send`, and a driver on it does not compile there.
 A driver's tests pin its bytes: what it sends for each command and what it
 makes of each reply. The end of the test's name says where its bytes come
 from ([Names](code-style.md#names)); which bytes a status needs:
-[CONTRIBUTING.md](../../CONTRIBUTING.md#devices).
+[CONTRIBUTING.md](../../CONTRIBUTING.md#devices). Bytes captured with
+nothing known connected pin the form of a reply, not its unit or scale:
+[Values against a reference](adding-a-device.md#values-against-a-reference).
 
 ## The test bench
 

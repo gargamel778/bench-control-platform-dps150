@@ -68,7 +68,10 @@ A profile or a driver is written from its sources: the maker's manual and
 protocol document, other projects that talk to the supply, bytes captured
 from it ([how each is credited](../../CONTRIBUTING.md#devices)). Where the
 sources leave a point open, these rules decide it, for a profile and a
-driver alike; "the page" is the device's page:
+driver alike; "the page" is the device's page. A scale or a unit may come
+from a document or another project; the page names each as taken from
+that source and not compared with the instrument, until
+[the bench](#values-against-a-reference) compares it:
 
 - **What the sources do not settle is left out** and named on the page
   under "Not supported or not confirmed": a register or command whose
@@ -77,8 +80,9 @@ driver alike; "the page" is the device's page:
   source's list of the device has and another source's list lacks.
   Otherwise a register or command stays where the sources give it and
   what its values mean, also where they do not confirm that a write to it
-  works; the page names that write as not confirmed. A status bit whose
-  meaning they disagree on is such a value: a driver leaves it out of
+  works; the page names that write as not confirmed, and a `verified`
+  device offers it only once it was read at the instrument. A status bit
+  whose meaning they disagree on is such a value: a driver leaves it out of
   `trips` and has `has_trips: false` only when no confirmed trip bit is
   left. A profile's `bits` count by position and cannot skip one
   ([the format](../profiles.md#the-format-version-1)): the list ends
@@ -129,6 +133,68 @@ driver alike; "the page" is the device's page:
 What only a driver meets has its rule at its step of
 [way 2](#way-2-a-driver): what `connect` sends and the wait after a set
 command without a reply, both in D3.
+
+## Values against a reference
+
+A value is confirmed only against a reference: the instrument's own
+display or menu, or a source whose value is known, such as a supply's
+setpoint read on its display, a marked resistor or capacitor, a
+generator's setting or a second meter. Bytes captured with nothing known
+connected confirm the form of a reply, not its unit or its scale, and an
+example in a maker's document is no reference. Two devices show why:
+
+- The [DM858](../devices/rigol-dm858.md)'s replies were first captured
+  with nothing on its leads, so the tests built from them proved the
+  parsing, not the meaning. It sends each number in the unit its display
+  uses on the range, Rigol's programming guide gave examples that looked
+  like base units, and 45 mV showed as 45 V. It took a second bench
+  session with a known source on every range to find and fix; no reply
+  gives the unit of a frequency, so the page shows it as sent.
+- The [HM310T](../devices/hanmatek-hm310t.md)'s profile offered OPP, a
+  write to two registers that another project names as OPP. The supply's
+  menu has no OPP, so nothing at the supply showed what the write did, and
+  the app read it back at the same assumed scale. A trip test showed that
+  it did not act, and OPP was removed.
+
+With the instrument at hand, the bench comes before the design, before
+the device page, the profile or the driver:
+
+- every value the page will show is read with a known source, at least
+  once on every range or setting that can change its scale or unit, and
+  the log holds the display's value and unit next to the reply;
+- every value the app writes is checked at the instrument itself, on its
+  display or in its own menu, not read back through the app, which uses
+  the same assumed scale.
+
+You and your agent take the readings this way:
+
+1. Only reads, and only the queries or reads the device will use; anything
+   else, a write too, needs your yes for that one query or write.
+2. One setting per step: the agent names the source, the jacks, the
+   function and the range; you set it and say go; the agent takes one
+   short reading and says what came.
+3. One connection per step where an open connection locks the
+   instrument's panel, as the DM858's does.
+4. A log of every step: the setting, the source, what the display showed
+   and the reply.
+5. Your safety first: the agent names the jack each lead goes into when
+   the function changes, and asks for a load's power rating before a step
+   that puts power into it (a 100 Ohm resistor at 2.5 W overheated in one
+   of these sessions).
+6. Nothing switches an output but you.
+
+What the bench cannot confirm:
+
+- a value whose unit or scale the instrument does not reveal is shown as
+  sent, without a unit, and named on the device page, as the DM858's
+  frequency;
+- a write whose effect cannot be seen at the instrument is not offered by
+  a `verified` device, as the HM310T's OPP is not.
+
+Without the instrument,
+[What the sources leave open](#what-the-sources-leave-open) decides. Where
+the comparison goes:
+[From experimental to verified](#from-experimental-to-verified).
 
 ## Before code: the device page
 
@@ -207,7 +273,17 @@ unlocked>.
 the hardware tests; or "Not tried on the instrument." and the tests that
 check it against the bytes of its protocol document; or, for replies
 captured without the app, the table and "The app has not been tried on
-the instrument." with the tests built from them.>
+the instrument." with the tests built from them. A `verified` device adds
+the comparison with a reference, a row for each value and each range or
+setting, a row for each write:>
+
+| Value | Range or setting | Source | Display | Sent |
+|---|---|---|---|---|
+| <DC voltage> | <100 mV> | <a bench supply at 45 mV> | <the value and unit shown> | <`4.51280214E+01 VDC`> |
+
+| Write | Value | Read at the instrument |
+|---|---|---|
+| <OVP> | <12.00 V> | <in the supply's menu: the value shown> |
 
 ## Transport parameters
 
@@ -235,8 +311,9 @@ without a reply, replies without a line ending, frames sent unasked.>
 
 ## Not supported or not confirmed
 
-<Each thing the code leaves out and why, and each point the sources
-disagree on or do not confirm.>
+<Each thing the code leaves out and why, each point the sources disagree
+on or do not confirm, and each scale or unit not compared with the
+instrument.>
 
 ## Sources and licenses
 
@@ -564,10 +641,11 @@ caller until a later commit, such as a method only the driver calls or
 an event only the worker sends, takes the code style's `expect(dead_code)`
 until then ([Comments and doc comments](code-style.md#comments-and-doc-comments)).
 
-- **K1. An issue and the page design, before any code.** In the
-  instrument's issue, or a new one from
-  `.gitlab/issue_templates/Instrument-request.md`, add a section with the
-  page's design, everything
+- **K1. An issue and the page design, before any code.** With the
+  instrument at hand, [the bench](#values-against-a-reference) comes
+  first, and the design takes its log. In the instrument's issue, or a
+  new one from `.gitlab/issue_templates/Instrument-request.md`, add a
+  section with the page's design, everything
   [A page for a new kind](ui-rules.md#a-page-for-a-new-kind) lists. Ask
   the maintainer there about that design and, besides it:
   - the kind's name, named by what the instrument is and not by the
@@ -845,6 +923,12 @@ until then ([Comments and doc comments](code-style.md#comments-and-doc-comments)
   `.gitlab/merge_request_templates/Device.md` asks for
   ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices)). An agent cannot:
   [AGENTS.md](../../AGENTS.md#what-an-agent-cannot-do).
+- Its page's "What was tested" holds the comparison of
+  [Values against a reference](#values-against-a-reference), in the
+  skeleton's two tables: for each value and each range or setting, the
+  source, what the display showed and what the instrument sent; for each
+  write, where it was read at the instrument. Captured bytes and a debug
+  log do not replace it.
 - A driver's captured bytes are a test built from bytes read from the
   instrument, named as [Names](code-style.md#names) says.
 - A profile's captured bytes are the app's debug log of one session with
