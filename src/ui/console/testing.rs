@@ -1926,12 +1926,17 @@ mod tests {
         // The tests over `supply_ids()` take what they expect from a supply's info, status, spec
         // and data, and check a part only on a supply that has it: these three have every such
         // part and the values those tests had before, so every one of those checks runs on them
-        // as it did.
+        // as it did. The one exception is the HM310T's OPP, which it no longer has: the checks of
+        // OPP run on the other two.
         for id in [HM, IPS, "sim-psu"] {
             let entry = find(id).unwrap_or_else(|| panic!("{id} is not in the list"));
             assert_ne!(entry.status, Status::Experimental, "{id}");
             let info = supply_entry(id).info;
-            assert!(info.missing.is_empty(), "{id} lacks {:?}", info.missing);
+            let missing: &[SupplyField] = match id {
+                HM => &[SupplyField::Opp],
+                _ => &[],
+            };
+            assert_eq!(info.missing, missing, "{id} lacks {:?}", info.missing);
             // The most slots a test of the tiles needs.
             assert!(info.slots >= 3, "{id}: {} slots", info.slots);
             assert!(info.has_trips, "{id}");
@@ -1947,7 +1952,10 @@ mod tests {
             assert!(data.output_on, "{id}");
             assert_ne!(data.buzzer, Some(false), "{id}");
             // Every value has room both ways: a step goes where the test says.
-            for field in SupplyField::ALL {
+            let fields = SupplyField::ALL
+                .into_iter()
+                .filter(|&field| info.has(field));
+            for field in fields {
                 let both = (toward_room(inst, field, 1), toward_room(inst, field, -1));
                 assert_eq!(both, (1, -1), "{id} {field:?}");
             }

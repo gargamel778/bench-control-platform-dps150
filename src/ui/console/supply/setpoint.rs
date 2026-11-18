@@ -704,7 +704,9 @@ mod tests {
                 SupplyField::Ovp,
                 SupplyField::Opp,
             ] {
-                assert!(edited(&bench, id, field), "{id} {field:?}");
+                // The HM310T has no OPP: nothing is pending for it.
+                let lacks = id == HM && field == SupplyField::Opp;
+                assert_eq!(edited(&bench, id, field), !lacks, "{id} {field:?}");
             }
             assert!(
                 matches!(

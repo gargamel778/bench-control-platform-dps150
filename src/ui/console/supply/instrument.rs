@@ -595,7 +595,8 @@ mod tests {
         let bench = Bench::supply(HM, [1440.0, 900.0], &[]);
         let hm = bench.inst(HM).data.clone().unwrap();
         assert!(hm.output_on && hm.trips.is_empty() && hm.regulation.is_none());
-        assert_eq!(hm.values.map(|v| v as f32), [12.0, 2.0, 13.0, 2.5, 60.0]);
+        // The HM310T has no OPP: it reads 0.
+        assert_eq!(hm.values.map(|v| v as f32), [12.0, 2.0, 13.0, 2.5, 0.0]);
         assert_eq!(
             (hm.voltage as f32, hm.current as f32, hm.power as f32),
             (12.0, 0.482, 5.784)
@@ -704,7 +705,7 @@ mod tests {
             };
             let store =
                 format!("SavePreset(3, MemoryPreset {{ voltage: {set_v}, current: {set_a} }})");
-            let cases: [(SupplyAction, &str); 11] = [
+            let cases: [(SupplyAction, &str); 10] = [
                 (ScanPorts, "RefreshPorts"),
                 (Disconnect, "Disconnect"),
                 (Refresh, "RefreshNow"),
@@ -713,7 +714,6 @@ mod tests {
                 (Set(SupplyField::Current, 2.01), "SetCurrent(2.01)"),
                 (Set(SupplyField::Ovp, 13.5), "SetOvp(13.5)"),
                 (Set(SupplyField::Ocp, 2.51), "SetOcp(2.51)"),
-                (Set(SupplyField::Opp, 61.0), "SetOpp(61.0)"),
                 (Recall(2), "RecallPreset(2)"),
                 (Store(3), store.as_str()),
             ];
@@ -721,6 +721,14 @@ mod tests {
                 act(&mut bench, id, action);
                 assert_eq!(bench.sent_to(id), [expected], "{id} {action:?}");
             }
+            // The HM310T has no OPP: nothing is sent for it.
+            act(&mut bench, id, Set(SupplyField::Opp, 61.0));
+            let opp: &[&str] = match id {
+                HM => &[],
+                IPS => &["SetOpp(61.0)"],
+                _ => unreachable!("{id}"),
+            };
+            assert_eq!(bench.sent_to(id), opp, "{id}");
             act(&mut bench, id, Connect);
             let sent = bench.sent_to(id);
             assert!(

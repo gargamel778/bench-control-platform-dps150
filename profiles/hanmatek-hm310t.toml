@@ -8,14 +8,14 @@ maker = "Hanmatek"
 status = "verified"
 protocol = "modbus-rtu"
 transport = "USB serial, Modbus RTU"
-note = "HM310T: OPP and protection decoding are provisional"
+note = "HM310T: the decoding of the protection bits is provisional"
 
 [serial]
 baud = 9600
 slave = 1
 timeout_ms = 400
 
-# Constants of the supply, not read from it: OPP up to 30 V x 10 A.
+# Constants of the supply, not read from it; the power readout's bar goes up to 30 V x 10 A.
 [limits]
 voltage = 30.0
 current = 10.0
@@ -31,13 +31,13 @@ voltage = { register = 0x0010, scale = 100 }
 current = { register = 0x0011, scale = 1000 }
 power = { register = 0x0012, scale = 1000, words = 2 }
 
-# OCP is kept in steps of 0.01 A, the current setpoint in 0.001 A; OPP in two registers, 0.01 W.
+# OCP is kept in steps of 0.01 A, the current setpoint in 0.001 A. No OPP: 2.00 W written to 0x0022
+# and 0x0023 in steps of 0.01 W, as pyHM310T has them, did not trip the supply at 2.55 W.
 [set]
 voltage = { register = 0x0030, scale = 100 }
 current = { register = 0x0031, scale = 1000 }
 ovp = { register = 0x0020, scale = 100 }
 ocp = { register = 0x0021, scale = 100, step = 0.01 }
-opp = { register = 0x0022, scale = 100, words = 2, step = 1.0 }
 
 # Bit 0 OVP to bit 4 SCP; any higher bit shows as UNKNOWN.
 [protection]
@@ -70,7 +70,7 @@ register = 0x9999
 [demo]
 output = true
 measured = { voltage = 12.0, current = 0.482, power = 5.784 }
-set = { voltage = 12.0, current = 2.0, ovp = 13.0, ocp = 2.5, opp = 60.0 }
+set = { voltage = 12.0, current = 2.0, ovp = 13.0, ocp = 2.5 }
 presets = [[3.3, 1.0], [5.0, 2.0], [9.0, 1.0], [12.0, 2.0], [15.0, 1.5], [24.0, 1.0]]
 buzzer = true
 info = [3010, 1]

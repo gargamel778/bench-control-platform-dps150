@@ -594,8 +594,10 @@ mod tests {
         assert!(close(hm.current.fill, 0.482 / 2.5), "{}", hm.current.fill);
         assert!(close(hm.current.tick.unwrap(), 2.0 / 2.5));
         assert_eq!(hm.current.scale, "OCP 2.50 A");
+        // The HM310T has no OPP: the power's bar goes up to its 300 W limit.
         assert_eq!(hm.power.tick, None);
-        assert_eq!(hm.power.scale, "OPP 60.00 W");
+        assert!(close(hm.power.fill, 5.784 / 300.0), "{}", hm.power.fill);
+        assert_eq!(hm.power.scale, "max 300 W");
         assert!(hm.stats.is_empty());
         assert_eq!(hm.output, "ON");
         assert!(hm.output_lit);

@@ -3,7 +3,9 @@
 //! driver did before the profile replaced it, pinned here in constants and literal values: what
 //! it is, every write byte for byte, the reads with the differences the profile accepts, the
 //! pinned sequence through the supply worker, what the page gets, every value the page can send,
-//! and the demo.
+//! and the demo. The one difference in what it does is OPP: the profile has none. At the bench on
+//! 2026-11-18 an OPP of 2.00 W, written as the driver wrote it, did not trip the supply at a load of
+//! 2.55 W, so the page no longer offers it and nothing reads or writes `0x0022` and `0x0023`.
 
 #[cfg(test)]
 mod tests {
@@ -294,6 +296,31 @@ mod tests {
         note: Some("HM310T: OPP and protection decoding are provisional"),
     };
 
+    /// `HM310T_INFO` as the profile has it: no OPP, so its field has the format of a lacking one
+    /// and the note no longer names it.
+    fn info_without_opp() -> SupplyInfo {
+        let mut fields = HM310T_INFO.fields;
+        fields[SupplyField::Opp.index()] = format(1.0, 1.0, 0);
+        SupplyInfo {
+            fields,
+            missing: &[SupplyField::Opp],
+            note: Some("HM310T: the decoding of the protection bits is provisional"),
+            ..HM310T_INFO
+        }
+    }
+
+    /// `data` as the profile reports it: a field the supply lacks reads 0, so OPP does.
+    fn without_opp(data: SupplyData) -> SupplyData {
+        let mut values = data.values;
+        values[SupplyField::Opp.index()] = 0.0;
+        SupplyData { values, ..data }
+    }
+
+    /// The refusal of a write of OPP: the profile has none, and nothing is sent.
+    fn no_opp() -> SupplyError {
+        SupplyError("HM310T has no OPP".to_string())
+    }
+
     /// A copy of `clamp_and_encode` of the hand-written driver, with its `validate_and_clamp`:
     /// the register value it wrote for `value`, `None` where it refused the value.
     fn todays_encode(value: f32, limit: f32, scale: f32) -> Option<u16> {
@@ -378,7 +405,8 @@ mod tests {
     }
 
     /// The sequence of `HM310T_REQUESTS` after the probe: the full read after connect, one poll,
-    /// two values with a fast read back, then store, recall and buzzer with a full one.
+    /// two values with a fast read back, then store, recall and buzzer with a full one. The
+    /// second value, OPP, is refused now and sends nothing; the fast read after it stays.
     fn pinned_sequence(supply: &mut dyn SupplyDriver) {
         supply.read(Depth::Full).unwrap();
         supply.read(Depth::Fast).unwrap();
@@ -386,7 +414,8 @@ mod tests {
             .write(Write::Set(SupplyField::Voltage, 12.1))
             .unwrap();
         supply.read(Depth::Fast).unwrap();
-        supply.write(Write::Set(SupplyField::Opp, 61.0)).unwrap();
+        let opp = supply.write(Write::Set(SupplyField::Opp, 61.0));
+        assert_eq!(opp, Err(no_opp()));
         supply.read(Depth::Fast).unwrap();
         let store = Write::Store {
             slot: 3,
@@ -426,7 +455,8 @@ mod tests {
     /// `requests`, the driver's requests of the pinned sequence, as the profile sends them:
     /// without the first, the probe of the driver's connect (a read of the output); without the
     /// read of the comm address in each fast part; with that read right after each read of the
-    /// model, the first info row of a full read.
+    /// model, the first info row of a full read; and without every request that reaches OPP, its
+    /// read in each fast part and the two words of its write, since the profile has no OPP.
     fn accepted(requests: &[&[u8]]) -> Vec<Vec<u8>> {
         let probe = build_read_request(SLAVE, 0x0001, 1);
         let model = build_read_request(SLAVE, 0x0003, 1);
@@ -435,7 +465,7 @@ mod tests {
         assert_eq!(first, probe, "the first request is the probe");
         let mut accepted = Vec::new();
         for &request in rest {
-            if request == comm_address {
+            if request == comm_address || reaches_the_opp_registers(request) {
                 continue;
             }
             accepted.push(request.to_vec());
@@ -452,7 +482,7 @@ mod tests {
         let texts = (entry.id, entry.name, entry.maker, entry.transport);
         assert_eq!(texts, (ID, "HM310T", "Hanmatek", "USB serial, Modbus RTU"));
         assert_eq!(entry.status, Status::Verified);
-        assert_eq!(*profile().info(), HM310T_INFO);
+        assert_eq!(*profile().info(), info_without_opp());
         assert!(std::ptr::eq(supply().info, profile().info()));
         // What builds before the device list knew it by.
         let legacy = entry.legacy.expect("the HM310T's legacy");
@@ -480,11 +510,94 @@ mod tests {
         }
     }
 
+    /// Whether `request`, a read (`0x03`) or a single-register write (`0x06`), reaches `0x0022`
+    /// or `0x0023`, the registers pyHM310T names as OPP.
+    fn reaches_the_opp_registers(request: &[u8]) -> bool {
+        let start = u16::from_be_bytes([request[2], request[3]]);
+        let count = match request[1] {
+            0x03 => u16::from_be_bytes([request[4], request[5]]),
+            _ => 1,
+        };
+        let registers = u32::from(start)..u32::from(start) + u32::from(count);
+        registers.contains(&0x0022) || registers.contains(&0x0023)
+    }
+
+    /// The owner set OPP to 2.00 W from the app at a load of 2.55 W, and the output stayed on: the
+    /// HM310T offers no OPP, and nothing the page can send reads or writes `0x0022` or `0x0023`.
+    #[test]
+    fn the_hm310t_has_no_opp_and_nothing_reaches_its_registers() {
+        let info = profile().info();
+        assert!(!info.has(SupplyField::Opp));
+        assert_eq!(info.missing, [SupplyField::Opp]);
+        for field in [
+            SupplyField::Voltage,
+            SupplyField::Current,
+            SupplyField::Ovp,
+            SupplyField::Ocp,
+        ] {
+            assert!(info.has(field), "{field:?}");
+        }
+        let check = |request: &[u8]| {
+            assert!(
+                matches!(request[1], 0x03 | 0x06),
+                "function {:02X}",
+                request[1]
+            );
+            assert!(!reaches_the_opp_registers(request), "{request:02X?}");
+        };
+        // The check itself catches the driver's requests for OPP.
+        let driver_opp = HM310T_REQUESTS
+            .iter()
+            .filter(|request| reaches_the_opp_registers(request))
+            .count();
+        // Seven reads and the two words of one write.
+        assert_eq!(driver_opp, 7 + 2);
+
+        let (mut supply, log) = by_profile(FakeModbusDevice::new(SLAVE, DEMO_REGISTERS));
+        supply.read(Depth::Full).unwrap();
+        supply.read(Depth::Fast).unwrap();
+        let mut writes = vec![Write::Output(true), Write::Output(false)];
+        for field in SupplyField::ALL {
+            writes.extend([0.0, 1.0, 2.0, 61.0, 300.0].map(|value| Write::Set(field, value)));
+        }
+        for slot in 0..6 {
+            let store = Write::Store {
+                slot,
+                voltage: 5.0,
+                current: 1.0,
+            };
+            writes.extend([store, Write::Recall(slot)]);
+        }
+        writes.extend([Write::Buzzer(false), Write::Buzzer(true)]);
+        let mut requests = taken(&log);
+        for write in writes {
+            let answer = supply.write(write);
+            if let Write::Set(SupplyField::Opp, _) = write {
+                assert_eq!(answer, Err(no_opp()), "{write:?}");
+                assert_eq!(taken(&log), Vec::<Vec<u8>>::new(), "{write:?}");
+                continue;
+            }
+            answer.unwrap_or_else(|error| panic!("{write:?}: {error}"));
+            supply.read(Depth::Full).unwrap();
+            supply.read(Depth::Fast).unwrap();
+            requests.extend(taken(&log));
+        }
+        assert!(requests.len() > 100, "{}", requests.len());
+        for request in &requests {
+            check(request);
+        }
+    }
+
     #[test]
     fn every_write_is_the_drivers_byte_for_byte() {
         let today = writes(HM310T_REQUESTS);
         assert_eq!(today.len(), 8);
-        assert_eq!(writes(&profile_requests()), today);
+        // But the two words of the OPP, which the profile refuses.
+        let (opp, kept): (Vec<_>, Vec<_>) = today
+            .into_iter()
+            .partition(|request| reaches_the_opp_registers(request));
+        assert_eq!(opp, write_requests(&[(0x0022, 0), (0x0023, 6_100)]));
+        assert_eq!(writes(&profile_requests()), kept);
 
         // The five writes the sequence leaves out.
         let (mut supply, log) = by_profile(FakeModbusDevice::new(SLAVE, DEMO_REGISTERS));
@@ -512,15 +625,20 @@ mod tests {
         let count = |request: &[u8]| HM310T_REQUESTS.iter().filter(|&&r| r == request).count();
         assert_eq!(HM310T_REQUESTS.len(), 119);
         assert_eq!((count(&comm_address), count(&model)), (7, 4));
+        // And in each fast part one read of the OPP's two words, which the profile lacks; its two
+        // writes are in `every_write_is_the_drivers_byte_for_byte`.
+        let opp = build_read_request(SLAVE, 0x0022, 2);
+        assert_eq!(count(&opp), 7);
 
         let accepted = accepted(HM310T_REQUESTS);
-        assert_eq!(accepted.len(), 119 - 1 - 7 + 4);
+        assert_eq!(accepted.len(), 119 - 1 - 7 + 4 - 7 - 2);
         assert_eq!(profile_requests(), accepted);
     }
 
     /// The pinned sequence through the one supply worker, as the app runs the HM310T: Connect,
     /// one poll, then each write right after the last event of the command before it. A command
-    /// restarts the 500 ms wait, so no other poll falls between them.
+    /// restarts the 500 ms wait, so no other poll falls between them. The refused OPP reads
+    /// nothing back: the poll 500 ms after it reads what the driver's read-back read.
     #[test]
     fn the_hm310t_sends_the_pinned_requests_through_the_worker() {
         let fake = FakeModbusDevice::new(SLAVE, DEMO_REGISTERS);
@@ -558,7 +676,7 @@ mod tests {
         drop(handle);
 
         let requests = log.lock().unwrap().clone();
-        assert_eq!(requests.len(), 115);
+        assert_eq!(requests.len(), 106);
         assert_eq!(requests, accepted(HM310T_REQUESTS));
         let notice = |text: &str| SupplyEvent::Notice(text.to_string());
         let notices: Vec<_> = notices
@@ -569,7 +687,7 @@ mod tests {
             notices,
             [
                 notice("Voltage setpoint applied: 12.10 V"),
-                notice("OPP applied: 61.00 W"),
+                notice("HM310T has no OPP"),
                 notice("Preset M4 saved: 12.00 V / 2.000 A"),
                 notice("Preset M3 recalled: 9.00 V / 1.000 A"),
                 notice("Buzzer disabled"),
@@ -596,7 +714,7 @@ mod tests {
             let base = 0x1000 + 0x10 * slot;
             at_limits.extend([(base, 3_000), (base + 1, 10_000)]);
         }
-        let page = todays_page();
+        let page = without_opp(todays_page());
         let labels = |labels: &[&str]| labels.iter().map(|label| label.to_string()).collect();
         // Each case: its registers, the one the fake refuses, if any, and what the page got.
         let cases = [
@@ -636,7 +754,7 @@ mod tests {
                     voltage: 30.0,
                     current: 10.0,
                     power: 300.0,
-                    values: [30.0, 10.0, 30.0, 10.0, 300.0],
+                    values: [30.0, 10.0, 30.0, 10.0, 0.0],
                     presets: vec![(30.0, 10.0); 6],
                     ..page.clone()
                 },
@@ -662,7 +780,10 @@ mod tests {
             assert_eq!(fast, expected, "{case}: fast");
             for field in SupplyField::ALL {
                 let spec = info.field_spec(field, full.limits);
-                let today = HM310T_INFO.field_spec(field, full.limits);
+                let today = match field {
+                    SupplyField::Opp => info_without_opp().field_spec(field, full.limits),
+                    _ => HM310T_INFO.field_spec(field, full.limits),
+                };
                 assert_eq!(spec, today, "{case}: {field:?}");
             }
         }
@@ -701,16 +822,15 @@ mod tests {
     fn every_value_the_page_can_send_encodes_as_before() {
         let (mut supply, log) = by_profile(FakeModbusDevice::new(SLAVE, DEMO_REGISTERS));
 
-        // Each field: its register (the high word's if it has two), its words, the driver's limit
-        // and scale, the resolution the page steps in, and the number of values swept.
+        // Each field: its register, the driver's limit and scale, the resolution the page steps
+        // in, and the number of values swept.
         let fields = [
-            (SupplyField::Voltage, 0x0030, 1, 30.0_f32, 100, 0.01, 36_008),
-            (SupplyField::Current, 0x0031, 1, 10.0, 1_000, 0.001, 20_007),
-            (SupplyField::Ovp, 0x0020, 1, 30.0, 100, 0.01, 6_007),
-            (SupplyField::Ocp, 0x0021, 1, 10.0, 100, 0.01, 2_007),
-            (SupplyField::Opp, 0x0022, 2, 300.0, 100, 0.01, 60_007),
+            (SupplyField::Voltage, 0x0030, 30.0_f32, 100, 0.01, 36_008),
+            (SupplyField::Current, 0x0031, 10.0, 1_000, 0.001, 20_007),
+            (SupplyField::Ovp, 0x0020, 30.0, 100, 0.01, 6_007),
+            (SupplyField::Ocp, 0x0021, 10.0, 100, 0.01, 2_007),
         ];
-        for (field, register, words, limit, scale, resolution, size) in fields {
+        for (field, register, limit, scale, resolution, size) in fields {
             let mut values = sweep(f64::from(limit), scale, resolution);
             if field == SupplyField::Voltage {
                 values.extend((0..=30_000).map(|k| f64::from(k) / 1_000.0));
@@ -722,12 +842,7 @@ mod tests {
                 let sent = taken(&log);
                 match todays_encode(value as f32, limit, scale as f32) {
                     Some(counts) => {
-                        // The OPP's counts fit its low word (300 W is 30000): the driver wrote
-                        // the high word 0, then them.
-                        let writes = match words {
-                            2 => vec![(register, 0), (register + 1, counts)],
-                            _ => vec![(register, counts)],
-                        };
+                        let writes = [(register, counts)];
                         assert_eq!(sent, write_requests(&writes), "{field:?} {value}");
                         // The value written, at most the limit.
                         let written = f64::from(value as f32).min(f64::from(limit));
@@ -744,6 +859,16 @@ mod tests {
             }
             // -0, -0.01 and NaN.
             assert_eq!(refusals, 3, "{field:?}");
+        }
+
+        // The driver's OPP, two words at 0x0022 in 0.01 W up to 300 W: each value it took is
+        // refused now, and nothing is sent.
+        let values = sweep(300.0, 100, 0.01);
+        assert_eq!(values.len(), 60_007);
+        for value in values {
+            let answer = supply.write(Write::Set(SupplyField::Opp, value));
+            assert_eq!(answer, Err(no_opp()), "OPP {value}");
+            assert_eq!(taken(&log), Vec::<Vec<u8>>::new(), "OPP {value}");
         }
 
         // Each value of a preset: the driver's limit and scale, the resolution and the number of
@@ -798,14 +923,14 @@ mod tests {
             (demo.port, demo.wide_port),
             ("/dev/cu.usbserial-1420", "/dev/cu.usbserial-A50285BI")
         );
-        let page = todays_page();
+        let page = without_opp(todays_page());
         assert_eq!(demo.data, page);
         // Every reading, set value and preset at its limit; the trips as in the demo, none.
         let wide = SupplyData {
             voltage: 30.0,
             current: 10.0,
             power: 300.0,
-            values: [30.0, 10.0, 30.0, 10.0, 300.0],
+            values: [30.0, 10.0, 30.0, 10.0, 0.0],
             presets: vec![(30.0, 10.0); 6],
             ..page
         };

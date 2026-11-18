@@ -287,14 +287,14 @@ maker = "Hanmatek"
 status = "verified"
 protocol = "modbus-rtu"
 transport = "USB serial, Modbus RTU"
-note = "HM310T: OPP and protection decoding are provisional"
+note = "HM310T: the decoding of the protection bits is provisional"
 
 [serial]
 baud = 9600
 slave = 1
 timeout_ms = 400
 
-# Constants of the supply, not read from it: OPP up to 30 V x 10 A.
+# Constants of the supply, not read from it; the power readout's bar goes up to 30 V x 10 A.
 [limits]
 voltage = 30.0
 current = 10.0
@@ -310,13 +310,13 @@ voltage = { register = 0x0010, scale = 100 }
 current = { register = 0x0011, scale = 1000 }
 power = { register = 0x0012, scale = 1000, words = 2 }
 
-# OCP is kept in steps of 0.01 A, the current setpoint in 0.001 A; OPP in two registers, 0.01 W.
+# OCP is kept in steps of 0.01 A, the current setpoint in 0.001 A. No OPP: 2.00 W written to 0x0022
+# and 0x0023 in steps of 0.01 W, as pyHM310T has them, did not trip the supply at 2.55 W.
 [set]
 voltage = { register = 0x0030, scale = 100 }
 current = { register = 0x0031, scale = 1000 }
 ovp = { register = 0x0020, scale = 100 }
 ocp = { register = 0x0021, scale = 100, step = 0.01 }
-opp = { register = 0x0022, scale = 100, words = 2, step = 1.0 }
 
 # Bit 0 OVP to bit 4 SCP; any higher bit shows as UNKNOWN.
 [protection]
@@ -349,7 +349,7 @@ register = 0x9999
 [demo]
 output = true
 measured = { voltage = 12.0, current = 0.482, power = 5.784 }
-set = { voltage = 12.0, current = 2.0, ovp = 13.0, ocp = 2.5, opp = 60.0 }
+set = { voltage = 12.0, current = 2.0, ovp = 13.0, ocp = 2.5 }
 presets = [[3.3, 1.0], [5.0, 2.0], [9.0, 1.0], [12.0, 2.0], [15.0, 1.5], [24.0, 1.0]]
 buzzer = true
 info = [3010, 1]
@@ -358,20 +358,26 @@ trend = { current_before = 0.300, at = 0.4 }
 
 What follows from it:
 
-- Its poll is ten requests: `0x0001` (output), `0x0030` and `0x0031` (set
+- Its poll is nine requests: `0x0001` (output), `0x0030` and `0x0031` (set
   voltage and current), `0x0010`, `0x0011` and `0x0012` with two words
-  (measured), `0x0002` (protection), `0x0020`, `0x0021` and `0x0022` with
-  two words (OVP, OCP, OPP).
-- Its full read is nineteen: `0x0003` (Model), `0x9999` (Comm address),
+  (measured), `0x0002` (protection), `0x0020` and `0x0021` (OVP, OCP).
+- Its full read is eighteen: `0x0003` (Model), `0x9999` (Comm address),
   `0x8804` (buzzer), the six slots at `0x1000`, `0x1010` up to `0x1050`
-  with two registers each, then the ten of the poll.
+  with two registers each, then the nine of the poll.
 - No info row has `expect`, so connect sends nothing and the full read is
   the first exchange.
 - OCP has scale 100 and step 0.01: it steps by 0.01 A, as the supply keeps
   it. The current setpoint, scale 1000, has the resolution 0.001 A and the
   default step 10 / 1000 = 0.01 A.
-- OPP has two words at `0x0022` and `0x0023` in 0.01 W: a write is two
-  single-register writes, `0x0022` first.
+- The measured power has two words at `0x0012` and `0x0013` in 0.001 W:
+  one request of two registers, the high word at `0x0012`. A set value of
+  two words is written the same way round, as two single-register writes,
+  the high word first; the HM310T has none.
+- It has no OPP: pyHM310T names `0x0022` and `0x0023` as OPP, but 2.00 W
+  written there in steps of 0.01 W did not trip the supply at 2.55 W. Its
+  OPP row reads "not available", a write of OPP is refused with
+  `HM310T has no OPP`, and nothing reads or writes the two registers. The
+  power readout's bar goes up to `[limits] power`, 300 W.
 - Its demo shows 12 V and 0.482 A at a set 12 V and 2 A, and a trend whose
   current steps from 0.3 A to 0.482 A at 40 % of the 15 minutes.
 - Its old names, the `BCP_TAB` token `hanmatek`, the `selected_tab` value

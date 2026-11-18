@@ -90,6 +90,16 @@
   the one after for a late reply to a range switch or a rate, not within
   ten polls.
 
+### The HM310T without OPP
+
+- The HM310T no longer offers OPP: its OPP row reads "not available", the
+  power readout's bar goes up to 300 W, and the app neither reads nor
+  writes registers `0x0022` and `0x0023`, which pyHM310T names as OPP. At
+  the bench, OPP set from the app to 2.00 W did not trip the supply at a
+  load of 2.55 W; the supply's own menu has no OPP setting to compare.
+  Whether the registers act at another scale is not known. OVP and OCP set
+  from the app showed the same values in the supply's menu.
+
 ## 2026-11-16
 
 ### Version 0.10.0

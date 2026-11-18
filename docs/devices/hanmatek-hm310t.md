@@ -32,6 +32,18 @@ it. How the page works is in the [manual](../manual/supplies.md).
 Hardware revision and firmware are not recorded yet; the owner adds them
 later.
 
+The owner's checks at the bench on 2026-11-18:
+
+- OVP and OCP set from the app, then read in the supply's own menu: both
+  showed the values set.
+- A trip test of OPP: with a load of about 100 ohm the page showed
+  15.00 V, 0.170 A and 2.550 W with the output on; OPP set from the app to
+  2.00 W. The output stayed on and the protection status stayed OK.
+- The page showed the model id 3010 (register `0x0003`).
+
+The measured voltage, current and power were not compared with the
+supply's display digit by digit that evening.
+
 ## Transport parameters
 
 | Parameter | Value | In the code |
@@ -67,7 +79,6 @@ Registers the profile names (`profiles/hanmatek-hm310t.toml`):
 | `0x0012`, `0x0013` | power display | u32, high register first, / 1000 W | `measured.power` |
 | `0x0020` | OVP | / 100 V | `set.ovp` |
 | `0x0021` | OCP | / 100 A | `set.ocp` |
-| `0x0022`, `0x0023` | OPP | u32, high register first, / 100 W | `set.opp` |
 | `0x0030` | voltage setpoint | / 100 V | `set.voltage` |
 | `0x0031` | current setpoint | / 1000 A | `set.current` |
 | `0x1000` + `0x10` per slot | memory presets M1 to M6: voltage, then current in the next register | / 100 V, / 1000 A | `[presets]` |
@@ -78,12 +89,12 @@ Protection status as the app decodes it (`[protection] bits`): bit 0 OVP,
 bit 1 OCP, bit 2 OPP, bit 3 OTP, bit 4 SCP; any of bits 5 to 15 shows as
 UNKNOWN; 0 is OK.
 
-Each poll is ten reads, one request each, in this order: output, voltage
+Each poll is nine reads, one request each, in this order: output, voltage
 setpoint, current setpoint, voltage display, current display, power display,
-protection status, OVP, OCP and OPP. On connect, on Refresh and after a
+protection status, OVP and OCP. On connect, on Refresh and after a
 buzzer or preset command the shared supply worker asks for a full read: the
 model id and the comm address, the buzzer, M1 to M6 (one request of two
-registers each), then the ten reads of a poll. The engine keeps model, comm
+registers each), then the nine reads of a poll. The engine keeps model, comm
 address, buzzer and presets for the polls. The comm address is shown as the
 number it reads, also above 255. A recall reads the preset's two registers
 and writes them as the voltage and current setpoints.
@@ -94,8 +105,8 @@ and writes them as the voltage and current setpoints.
   write with a read of the whole status, so the page shows any value the
   supply clamped or normalized; a command restarts the 500 ms wait for the
   next poll.
-- OPP and each preset are written as two single-register writes (high and
-  low word, voltage and current), not as one multi-register write.
+- Each preset is written as two single-register writes (voltage and
+  current), not as one multi-register write.
 - Some models expose the buzzer register only in the hidden config menu
   (comment in the profile); when its read fails, the buzzer shows as not
   available instead of the read failing.
@@ -110,7 +121,7 @@ and writes them as the voltage and current setpoints.
 |---|---|---|
 | Voltage | 30 V for the setpoint, OVP and presets | `[limits] voltage` of the profile |
 | Current | 10 A for the setpoint, OCP and presets | `[limits] current` of the profile |
-| Power | 300 W (30 V x 10 A) for OPP | `[limits] power` of the profile |
+| Power | 300 W (30 V x 10 A), the end of the power readout's bar | `[limits] power` of the profile |
 | Presets | 6 slots, M1 to M6 | `[presets] count` of the profile |
 
 The limits are `[limits]` of the profile, not read from the supply. A
@@ -120,7 +131,13 @@ limit, then rounded to the register's integer.
 ## Not supported or not confirmed
 
 - The profile assumes the current HM310T register map.
-- OPP and the decoding of the protection bits are still provisional.
+- OPP is not offered: its row under Protection reads "not available", and
+  the app neither reads nor writes `0x0022` and `0x0023`. pyHM310T names
+  these two registers as OPP (u32, high register first, / 100 W); a write
+  of 2.00 W at that scale did not trip the supply at 2.55 W (see
+  [What was tested](#what-was-tested)). Whether they act at another scale
+  is not known.
+- The decoding of the protection bits is still provisional.
 - The model id is shown as a raw number, not decoded.
 
 ## Sources and licenses

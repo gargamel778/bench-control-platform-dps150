@@ -144,7 +144,8 @@ mod tests {
             ("HM310T", hm(), Current, 0.001, 0.01, 10.0, 3, "A"),
             ("HM310T", hm(), Ovp, 0.01, 0.1, 30.0, 2, "V"),
             ("HM310T", hm(), Ocp, 0.01, 0.01, 10.0, 2, "A"),
-            ("HM310T", hm(), Opp, 0.01, 1.0, 300.0, 2, "W"),
+            // The HM310T has no OPP: the format of a field the supply lacks.
+            ("HM310T", hm(), Opp, 1.0, 1.0, 300.0, 0, "W"),
             ("IPS3608", IPS, Voltage, 0.01, 0.1, 36.0, 2, "V"),
             ("IPS3608", IPS, Current, 0.001, 0.01, ips_a, 3, "A"),
             ("IPS3608", IPS, Ovp, 0.01, 0.1, 36.0, 2, "V"),
@@ -241,7 +242,6 @@ mod tests {
         assert_eq!(text(2.0, &spec(hm(), Current)), "2.000 A");
         assert_eq!(text(2.5, &spec(hm(), Ocp)), "2.50 A");
         assert_eq!(text(1.5, &spec(IPS, Ocp)), "1.500 A");
-        assert_eq!(text(60.0, &spec(hm(), Opp)), "60.00 W");
         assert_eq!(text(50.0, &spec(IPS, Opp)), "50.0 W");
     }
 

@@ -43,12 +43,13 @@ with Protection, Connection and Device.
   the supply's limit, captioned for example `max 30 V`; one without memory
   slots shows "not available" in the memory strip; one without a protection
   status shows no protection chip, in the header or under Protection.
-  Nothing is sent for a field or a slot the supply lacks.
+  Nothing is sent for a field or a slot the supply lacks. The HM310T has
+  no OPP: its power bar reads `max 300 W`.
 - A click on - or + steps a value: Shift steps ten times as far, Alt one
   resolution step. A stepped value is amber with an apply and a discard
   button; nothing is sent until apply or Enter. Discard or Esc drops it.
-  Set, Limit and the protection values go up to the HM310T profile's 30 V,
-  10 A and 300 W; on the IPS3608 up to what it reports, at most its
+  Set, Limit and the protection values go up to the HM310T profile's 30 V
+  and 10 A; on the IPS3608 up to what it reports, at most its
   driver's 36 V and 8.2 A (OPP 295.2 W). The same limits hold for typed
   values.
 - A click on a value lets you type it. Enter sends it at once, rounded to

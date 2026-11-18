@@ -715,6 +715,8 @@ mod tests {
     fn a_missing_field_keeps_its_row_and_reads_not_available() {
         let size = [1440.0, 900.0];
         let hm = Bench::supply(HM, size, &[]);
+        // The HM310T has no OPP: the made-up supply with OVP, OCP and OPP shows where its stepper is.
+        let psu = Bench::with_extra(&TEST_PSU, size, &[]);
         let bench = Bench::with_extra(&TEST_BARE, size, &[]);
         // The made-up supply has the HM310T's connection params.
         let bare = TEST_BARE.kind.supply().expect("a supply");
@@ -743,11 +745,12 @@ mod tests {
             .collect();
         missing.sort_by(|a, b| a.top().total_cmp(&b.top()));
         assert_eq!(missing.len(), 2, "{missing:?}");
-        for (rect, name) in missing
+        for ((rect, name), with) in missing
             .into_iter()
             .zip(["supply.set.ovp", "supply.set.opp"])
+            .zip([&hm, &psu])
         {
-            let stepper = hm.rect(name);
+            let stepper = with.rect(name);
             assert!(
                 stepper.contains_rect(rect),
                 "not available at {rect:?} is not where {name} is, at {stepper:?}"
@@ -771,8 +774,13 @@ mod tests {
             bench.click("supply.set.ovp.apply");
             assert_eq!(bench.sent_to(id), [ovp], "{id}");
             bench.wait(1.0);
-            bench.type_into("supply.set.opp", "40");
-            assert_eq!(bench.sent_to(id), ["SetOpp(40.0)"], "{id}");
+            // The HM310T has no OPP, so no field to type into.
+            if id == HM {
+                assert!(!bench.shown("supply.set.opp"), "{id}");
+            } else {
+                bench.type_into("supply.set.opp", "40");
+                assert_eq!(bench.sent_to(id), ["SetOpp(40.0)"], "{id}");
+            }
 
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             bench.click_part("supply.set.ocp", "plus");
@@ -1264,26 +1272,29 @@ mod tests {
     #[test]
     fn the_opp_label_has_the_note_only_on_a_supply_with_an_opp() {
         let size = [1440.0, 900.0];
-        // The HM310T has an OPP and a note: a rest on its OPP label shows the note.
-        let mut bench = Bench::supply(HM, size, &[]);
-        let info = bench.inst(HM).info();
-        let note = info.note.expect("the HM310T has a note");
+        // The made-up supply has an OPP and a note: a rest on its OPP label shows the note.
+        let id = TEST_PSU.id;
+        let mut bench = Bench::with_extra(&TEST_PSU, size, &[]);
+        let info = bench.inst(id).info();
+        let note = info.note.expect("the made-up supply has a note");
         assert!(info.has(SupplyField::Opp));
         assert!(bench.shown("supply.side.opp"));
         let label = in_side(&bench, "OPP");
         let texts = bench.hover_texts(label.center());
         assert!(texts.iter().any(|text| text == note), "{texts:?}");
 
-        // The partial test profile has a note but no OPP: its faded OPP label shows none.
-        let id = TEST_PARTIAL_PROFILE.id;
-        let mut bench = Bench::supply(id, size, &[]);
-        let info = bench.inst(id).info();
-        let note = info.note.expect("the partial test profile has a note");
-        assert!(!info.has(SupplyField::Opp));
-        assert!(!bench.shown("supply.side.opp"));
-        let label = in_side(&bench, "OPP");
-        let texts = bench.hover_texts(label.center());
-        assert!(!texts.iter().any(|text| text == note), "{texts:?}");
+        // The partial test profile and the HM310T have a note but no OPP: their faded OPP label
+        // shows none.
+        for id in [TEST_PARTIAL_PROFILE.id, HM] {
+            let mut bench = Bench::supply(id, size, &[]);
+            let info = bench.inst(id).info();
+            let note = info.note.expect("a note");
+            assert!(!info.has(SupplyField::Opp), "{id}");
+            assert!(!bench.shown("supply.side.opp"), "{id}");
+            let label = in_side(&bench, "OPP");
+            let texts = bench.hover_texts(label.center());
+            assert!(!texts.iter().any(|text| text == note), "{id}: {texts:?}");
+        }
     }
 
     #[test]
