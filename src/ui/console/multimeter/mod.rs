@@ -192,13 +192,14 @@ mod tests {
         [r.band, r.stats, r.trend, r.side]
     }
 
-    /// A reading as the multimeter sent `number` and `token`.
+    /// A reading as the multimeter sent `number` and `token`, without a range.
     fn sent(number: &str, token: &str) -> Reading {
         Reading {
             t: 0.0,
             value: number.parse().unwrap(),
             number: number.to_string(),
             token: token.to_string(),
+            range: None,
         }
     }
 
@@ -225,9 +226,13 @@ mod tests {
         assert_eq!(s.chips, vec![chip("DCV", ChipKind::Neutral)]);
         assert_eq!(s.line, TabLine::Values(vec!["9.99960 V".to_string()]));
 
-        // Shown as sent: a function whose scale is not confirmed, a token not seen at the
-        // instrument.
-        for (number, token, short) in [("1.60763339E-01", "CAP", "CAP"), ("1.0", "FRES", "FRES")] {
+        // Shown as sent: a frequency, a capacitance on a range not known, a token not seen at
+        // the instrument.
+        for (number, token, short) in [
+            ("9.99990526E+01", "FREQ", "FREQ"),
+            ("1.60763339E-01", "CAP", "CAP"),
+            ("1.0", "FRES", "FRES"),
+        ] {
             let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
             let reading = Event::Reading(sent(number, token));
             bench.multimeter_events.send(reading).unwrap();

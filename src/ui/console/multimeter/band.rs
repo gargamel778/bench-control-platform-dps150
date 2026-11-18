@@ -8,6 +8,7 @@ use super::instrument::MultimeterInstrument;
 use super::layout::Size;
 use super::values::{self, Shown, range_text, rate_text};
 use crate::core::types::ConnectionState;
+use crate::devices::rigol_dm858::model::Function;
 use crate::ui::console::controls::{self, DigitSlot, tip};
 use crate::ui::console::theme::palette;
 use crate::ui::console::widgets::{self, Chip, ChipKind};
@@ -103,15 +104,21 @@ fn reading_color(inst: &MultimeterInstrument, shown: &Shown) -> Color32 {
     }
 }
 
-/// The hover text of the reading: why it is grey, a word or as sent.
+/// The hover text of the reading: why it is grey, a word or as sent; for a frequency where its
+/// unit is read.
 fn reading_tip(inst: &MultimeterInstrument, shown: &Shown) -> Option<&'static str> {
     if inst.stale {
         return Some("The last poll failed");
     }
+    let function = inst.reading.as_ref().and_then(|reading| reading.function());
     match shown {
         Shown::Word(_) => Some(
             "The multimeter answers 9.90000000E+37: out of range, or no reading. \
              The reply does not say which.",
+        ),
+        Shown::Raw { .. } if function == Some(Function::Frequency) => Some(
+            "The multimeter sends the frequency in the unit of its display. \
+             Read the unit, Hz or kHz, there.",
         ),
         Shown::Raw { .. } => Some("Shown as the multimeter sent it"),
         Shown::Dashes if inst.connection == ConnectionState::Connected => Some("No reading yet"),
@@ -184,6 +191,7 @@ mod tests {
     use crate::app::capture::DemoState;
     use crate::core::logging::LogLevel;
     use crate::devices::rigol_dm858::demo;
+    use crate::devices::rigol_dm858::model::Reading;
     use crate::devices::rigol_dm858::runtime::Event;
     use crate::ui::console::multimeter::layout;
     use crate::ui::console::testing::{Bench, Driver, assert_region_fits, multimeter_benches};
@@ -342,6 +350,26 @@ mod tests {
         );
         assert_eq!(
             tip_of(&[MultimeterRaw]),
+            Some(
+                "The multimeter sends the frequency in the unit of its display. \
+                 Read the unit, Hz or kHz, there."
+            )
+        );
+        // Any other reading as sent: a token not seen at the instrument.
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let reading = Reading {
+            number: "1.0".to_string(),
+            token: "FRES".to_string(),
+            ..demo::readings().remove(0)
+        };
+        bench
+            .multimeter_events
+            .send(Event::Reading(reading))
+            .unwrap();
+        bench.frame();
+        let inst = bench.multimeter_inst();
+        assert_eq!(
+            reading_tip(inst, &values::shown(inst)),
             Some("Shown as the multimeter sent it")
         );
         assert_eq!(tip_of(&[MultimeterWaiting]), Some("No reading yet"));

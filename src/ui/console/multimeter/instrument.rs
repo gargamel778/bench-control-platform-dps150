@@ -138,22 +138,22 @@ impl MultimeterInstrument {
 
     /// Takes `reading` as the last one, `waiting` already set for it, from the worker or the
     /// demo. A token other than the last reading's restarts the statistics and the trend. Then
-    /// what the band shows of it decides: a value enters the statistics and the trend, a reply
-    /// out of range is counted apart and leaves a gap in the trend, a reading shown as waiting or
-    /// as sent adds nothing.
+    /// what the band shows of it decides: a value enters the statistics and the trend in its base
+    /// unit, a reply out of range is counted apart and leaves a gap in the trend, a reading shown
+    /// as waiting or as sent adds nothing.
     fn take_reading(&mut self, reading: Reading) {
         let last = self.reading.as_ref().map(|last| last.token.as_str());
         if last != Some(reading.token.as_str()) {
             self.reset();
         }
-        let (t, value, function) = (reading.t, reading.value, reading.function());
+        let (t, value, function) = (reading.t, reading.base_value(), reading.function());
         self.reading = Some(reading);
-        let sample = match (values::shown(self), function) {
-            (Shown::Value { .. }, Some(function)) => {
+        let sample = match (values::shown(self), function, value) {
+            (Shown::Value { .. }, Some(function), Some(value)) => {
                 self.stats.add(function, value);
                 Some(value)
             }
-            (Shown::Word(_), _) => {
+            (Shown::Word(_), _, _) => {
                 self.stats.add_out_of_range();
                 None
             }
@@ -401,13 +401,20 @@ mod tests {
     /// The source of the multimeter's log lines: its id.
     const SOURCE: &str = "rigol-dm858";
 
-    /// A reading at `t` as the multimeter sent `number` and `token`.
+    /// A reading at `t` as the multimeter sent `number` and `token` on the range the fake
+    /// answers for it: 100 mV in DC voltage, 100 uA in DC current, none in the other functions.
     fn sent(t: f64, number: &str, token: &str) -> Reading {
+        let range = match token {
+            "VDC" => Some(0.1),
+            "ADC" => Some(1e-4),
+            _ => None,
+        };
         Reading {
             t,
             value: number.parse().unwrap(),
             number: number.to_string(),
             token: token.to_string(),
+            range,
         }
     }
 
@@ -457,17 +464,16 @@ mod tests {
                 reading(1.5, "8.96755442E+01", "VDC"),
             ],
         );
+        // In V: the numbers are mV on the 100 mV range.
         let (stats, history) = taken(&bench);
         assert_eq!(stats.samples, 2);
-        assert_eq!(
-            (stats.min(), stats.max()),
-            (Some(21.6183146), Some(89.6755442))
-        );
+        let (low, high) = (21.6183146 * 1e-3, 89.6755442 * 1e-3);
+        assert_eq!((stats.min(), stats.max()), (Some(low), Some(high)));
         let with_value = |t: f64, value: f64| Sample {
             t,
             value: Some(value),
         };
-        let two = vec![with_value(1.0, 21.6183146), with_value(1.5, 89.6755442)];
+        let two = vec![with_value(1.0, low), with_value(1.5, high)];
         assert_eq!(history, two);
 
         // Out of range: counted apart, a sample without a value.
@@ -490,13 +496,22 @@ mod tests {
         let (stats, history) = taken(&bench);
         assert_eq!(stats.samples, 1);
         assert_eq!(stats.function(), Some(Function::DcCurrent));
-        assert_eq!(history, [with_value(3.0, -7.85717391E-04)]);
+        assert_eq!(history, [with_value(3.0, -7.85717391E-04 * 1e-6)]);
 
-        // Shown as sent: both empty, also after a second one.
+        // Shown as sent: both empty, also after a second one; a frequency always.
         for t in [3.5, 4.0] {
-            deliver(&mut bench, [reading(t, "1.60763339E-01", "CAP")]);
+            deliver(&mut bench, [reading(t, "9.99990526E+01", "FREQ")]);
             assert_eq!(taken(&bench), (Stats::default(), Vec::new()), "{t}");
         }
+        // A capacitance has its unit: in F.
+        let capacitance = Reading {
+            range: Some(1e-6),
+            ..sent(4.25, "1.41080058E-01", "CAP")
+        };
+        deliver(&mut bench, [Event::Reading(capacitance)]);
+        let (stats, history) = taken(&bench);
+        assert_eq!(stats.function(), Some(Function::Capacitance));
+        assert_eq!(history, [with_value(4.25, 1.41080058E-01 * 1e-6)]);
 
         // A disconnect keeps both; a new connection empties them.
         deliver(
@@ -569,7 +584,8 @@ mod tests {
         };
         assert_eq!(of(&[MultimeterAc]), (1, 0, 1, one(230.41)));
         assert_eq!(of(&[MultimeterOhm]), (1, 0, 1, one(4702.3)));
-        assert_eq!(of(&[MultimeterWide]), (1, 0, 1, one(-1.2e8)));
+        assert_eq!(of(&[MultimeterWide]), (1, 0, 1, one(-1.2e5)));
+        // A frequency, shown as sent, adds nothing.
         assert_eq!(of(&[MultimeterRaw]), (0, 0, 0, None));
         assert_eq!(of(&[MultimeterWaiting]), (0, 0, 0, None));
         // A disconnect keeps them.

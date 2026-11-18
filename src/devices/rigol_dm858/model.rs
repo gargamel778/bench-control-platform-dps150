@@ -1,5 +1,5 @@
-//! The multimeter's values: how to reach it, the functions it names by their tokens, and a reading
-//! as it sent it. No I/O.
+//! The multimeter's values: how to reach it, the functions it names by their tokens, the unit of
+//! its numbers on each range, and a reading as it sent it. No I/O.
 
 use std::time::Duration;
 
@@ -136,10 +136,54 @@ impl Function {
         }
     }
 
-    /// Whether its value is shown as the multimeter sent it, number and token: the capacitance,
-    /// whose scale is not confirmed.
-    pub fn as_sent(self) -> bool {
-        matches!(self, Self::Capacitance)
+    /// The factor from the number the multimeter sends on `range` to the base unit: the number is
+    /// in the unit its display uses on that range, as each range showed at the bench. Continuity
+    /// sends ohm; none for frequency, whose number is in Hz or kHz as the display shows it and no
+    /// reply says which, and none for a range not measured at the bench.
+    pub fn scale(self, range: Option<f64>) -> Option<f64> {
+        let table: &[(f64, f64)] = match self {
+            Self::DcVoltage => &[(1e-1, 1e-3), (1.0, 1.0), (1e1, 1.0), (1e2, 1.0), (1e3, 1.0)],
+            Self::AcVoltage => &[
+                (1e-1, 1e-3),
+                (1.0, 1.0),
+                (1e1, 1.0),
+                (1e2, 1.0),
+                (750.0, 1.0),
+            ],
+            Self::DcCurrent | Self::AcCurrent => &[
+                (1e-4, 1e-6),
+                (1e-3, 1e-3),
+                (1e-2, 1e-3),
+                (1e-1, 1e-3),
+                (1.0, 1.0),
+                (1e1, 1.0),
+            ],
+            Self::Resistance => &[
+                (1e2, 1.0),
+                (1e3, 1e3),
+                (1e4, 1e3),
+                (1e5, 1e3),
+                (1e6, 1e6),
+                (1e7, 1e6),
+                (1e8, 1e6),
+            ],
+            Self::Capacitance => &[
+                (1e-9, 1e-9),
+                (1e-8, 1e-9),
+                (1e-7, 1e-9),
+                (1e-6, 1e-6),
+                (1e-5, 1e-6),
+                (1e-4, 1e-6),
+                (1e-3, 1e-3),
+                (1e-2, 1e-3),
+            ],
+            Self::Continuity => return Some(1.0),
+            Self::Frequency => return None,
+        };
+        let range = range?;
+        // A range can come as 9.99999999E-07 for 1E-06.
+        let row = table.iter().find(|(of, _)| (range - of).abs() <= of * 1e-6);
+        row.map(|(_, factor)| *factor)
     }
 }
 
@@ -154,12 +198,22 @@ pub struct Reading {
     pub number: String,
     /// The token of its function as the multimeter sent it, e.g. `VDC`.
     pub token: String,
+    /// The range it was taken on, in the function's base unit, as `CONFigure?` answered it before
+    /// and after the reading; none for a function without one.
+    pub range: Option<f64>,
 }
 
 impl Reading {
     /// The function of its token; `None` for a token not seen at the instrument.
     pub fn function(&self) -> Option<Function> {
         Function::from_token(&self.token)
+    }
+
+    /// `value` in the base unit of its function (V, A, Ohm, F); none where the unit of its number
+    /// is not known (`Function::scale`), and for a token not seen at the instrument.
+    pub fn base_value(&self) -> Option<f64> {
+        let scale = self.function()?.scale(self.range)?;
+        Some(self.value * scale)
     }
 
     /// Whether the multimeter sent `NO_VALUE`, in either spelling (`9.9E37`, `9.90000000E+37`).
@@ -211,6 +265,7 @@ mod tests {
             value: number.parse().unwrap(),
             number: number.into(),
             token: token.into(),
+            range: None,
         }
     }
 
@@ -287,7 +342,6 @@ mod tests {
         ] {
             assert_eq!(Function::from_token(token), Some(function), "{token}");
             assert_eq!(function.short(), short);
-            assert_eq!(function.as_sent(), function == Capacitance);
             assert!(
                 function
                     .units()
@@ -307,6 +361,7 @@ mod tests {
             value: number.parse().unwrap(),
             number: number.into(),
             token: token.into(),
+            range: None,
         };
         assert_eq!(
             reading("7.50817322E+01", "VDC").function(),
@@ -316,5 +371,40 @@ mod tests {
         assert!(reading("9.90000000E+37", "OHMS").is_no_value());
         assert!(reading("9.9E37", "CONT").is_no_value());
         assert_eq!(reading("1.0", "FRES").function(), None);
+    }
+
+    #[test]
+    fn the_scale_is_known_only_for_the_ranges_of_the_bench() {
+        use Function::*;
+        // A range read a little off is still its range.
+        assert_eq!(Capacitance.scale(Some(9.99999999E-07)), Some(1e-6));
+        assert_eq!(Resistance.scale(Some(1.00000001E+08)), Some(1e6));
+        // No rule for a range the bench did not show, nor without a range.
+        for (function, range) in [
+            (DcVoltage, Some(2.0)),
+            (DcVoltage, Some(1e4)),
+            (AcVoltage, Some(1e3)),
+            (DcCurrent, Some(1e-5)),
+            (Resistance, Some(1e9)),
+            (Capacitance, Some(1e-1)),
+            (DcVoltage, None),
+        ] {
+            assert_eq!(function.scale(range), None, "{function:?} {range:?}");
+        }
+        // Continuity sends ohm; frequency the unit of the display, which no reply says.
+        assert_eq!(Continuity.scale(None), Some(1.0));
+        assert_eq!(Frequency.scale(None), None);
+        assert_eq!(Frequency.scale(Some(1.0)), None);
+
+        let on = |number: &str, token: &str, range: Option<f64>| Reading {
+            t: 0.0,
+            value: number.parse().unwrap(),
+            number: number.into(),
+            token: token.into(),
+            range,
+        };
+        assert_eq!(on("2.5E+00", "OHMS", Some(1e4)).base_value(), Some(2500.0));
+        assert_eq!(on("2.5E+00", "OHMS", None).base_value(), None);
+        assert_eq!(on("1.0E+00", "FRES", Some(1e4)).base_value(), None);
     }
 }

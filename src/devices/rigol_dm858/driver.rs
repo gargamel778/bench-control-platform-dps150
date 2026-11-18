@@ -108,6 +108,33 @@ const ROWS: [Row; 8] = [
     },
 ];
 
+/// A `CONFigure?` reply as the driver reads it: the function's word and the numbers after it,
+/// such as `VOLT` and 0.1 and 1E-06. Two polls compare it to see whether the setup moved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Configuration {
+    word: String,
+    numbers: Vec<f64>,
+}
+
+impl Configuration {
+    /// The row of its function; none for a function whose setup the driver does not read.
+    fn row(&self) -> Option<&'static Row> {
+        ROWS.iter().find(|row| row.word == self.word)
+    }
+
+    /// Its function; none for a function whose setup the driver does not read.
+    fn function(&self) -> Option<Function> {
+        self.row().map(|row| row.function)
+    }
+
+    /// The range in the function's base unit: the first number, in the functions that have one,
+    /// those with a range switch.
+    fn range(&self) -> Option<f64> {
+        let row = self.row()?;
+        row.auto_range.and(self.numbers.first().copied())
+    }
+}
+
 /// A DM858 on one open connection. While the connection is open, the multimeter locks its keys.
 pub struct RigolDm858 {
     client: ScpiClient,
@@ -128,19 +155,26 @@ impl RigolDm858 {
         parse_identity(&self.query("*IDN?")?)
     }
 
-    /// The last reading, taken `t` seconds after the connection opened.
-    pub fn read(&mut self, t: f64) -> Result<Reading, Error> {
+    /// The last reading, taken `t` seconds after the connection opened, with the setup it was
+    /// taken on: `CONFigure?`, `DATA:LAST?` and `CONFigure?` again. Gives the second
+    /// `CONFigure?` reply, and the reading unless the two replies differ or name another known
+    /// function than its token (`taken`): the range or the function can move between the
+    /// queries. Where the word or the token is unknown, the reading comes without a range.
+    pub fn read(&mut self, t: f64) -> Result<(Configuration, Option<Reading>), Error> {
+        let before = self.configuration()?;
         let reply = self.query("DATA:LAST?")?;
-        in_step("DATA:LAST?", &reply, parse_reading(&reply, t))
+        let reading = in_step("DATA:LAST?", &reply, parse_reading(&reply, t))?;
+        let after = self.configuration()?;
+        let reading = taken(&before, reading, &after);
+        Ok((after, reading))
     }
 
-    /// The function, its range, whether the range is on auto and the rate, as set at the
-    /// multimeter; `None` for a function whose setup the driver does not read, which then sends
-    /// nothing more.
-    pub fn setup(&mut self) -> Result<Option<Setup>, Error> {
-        let reply = self.query("CONFigure?")?;
-        let (word, numbers) = in_step("CONFigure?", &reply, parse_configure(&reply))?;
-        let Some(row) = ROWS.iter().find(|row| row.word == word) else {
+    /// The setup of `configuration`, a reply of `read`: the function, its range, whether the
+    /// range is on auto and the rate, as set at the multimeter. Sends the queries of its range
+    /// switch and its rate, where it has them; `None` for a function whose setup the driver does
+    /// not read, which then sends nothing.
+    pub fn setup(&mut self, configuration: &Configuration) -> Result<Option<Setup>, Error> {
+        let Some(row) = configuration.row() else {
             return Ok(None);
         };
         let auto_range = match row.auto_range {
@@ -159,12 +193,16 @@ impl RigolDm858 {
         };
         Ok(Some(Setup {
             function: row.function,
-            // The first number is the range, in the functions that have one: those with a range
-            // switch.
-            range: row.auto_range.and(numbers.first().copied()),
+            range: configuration.range(),
             auto_range,
             nplc,
         }))
+    }
+
+    /// The `CONFigure?` reply.
+    fn configuration(&mut self) -> Result<Configuration, Error> {
+        let reply = self.query("CONFigure?")?;
+        in_step("CONFigure?", &reply, parse_configure(&reply))
     }
 
     /// The one place that sends: a text of `QUERIES` and its reply.
@@ -209,6 +247,23 @@ fn in_step<T>(query: &'static str, reply: &str, parsed: Result<T, Error>) -> Res
             error
         }
     })
+}
+
+/// `reading` as a poll takes it between the `CONFigure?` replies `before` and `after`: none if
+/// they differ, or if the function of its token and the function of their word are both known
+/// and differ, as the range or the function moved between the queries; with the range of the
+/// setup if both are known and the same; else, the word or the token unknown, without a range,
+/// so that the page shows it as sent.
+fn taken(before: &Configuration, reading: Reading, after: &Configuration) -> Option<Reading> {
+    if before != after {
+        return None;
+    }
+    let range = match (reading.function(), after.function()) {
+        (Some(token), Some(word)) if token != word => return None,
+        (Some(_), Some(_)) => after.range(),
+        _ => None,
+    };
+    Some(Reading { range, ..reading })
 }
 
 /// Whether `reply` has the form of a reply to another query than `query`: for `DATA:LAST?`, the
@@ -268,13 +323,14 @@ fn parse_reading(reply: &str, t: f64) -> Result<Reading, Error> {
         value,
         number: number.to_string(),
         token: token.to_string(),
+        range: None,
     })
 }
 
 /// A `CONFigure?` reply: the function's word, which starts with a letter, and the numbers after
 /// it, separated by commas, such as `VOLT 1.00000000E-01,1.00000000E-06`. A reply that starts
 /// with a digit or a sign is a reading that came late, and is refused.
-fn parse_configure(reply: &str) -> Result<(String, Vec<f64>), Error> {
+fn parse_configure(reply: &str) -> Result<Configuration, Error> {
     let refused = || Error::Reply {
         query: "CONFigure?",
         reply: reply.to_string(),
@@ -294,7 +350,10 @@ fn parse_configure(reply: &str) -> Result<(String, Vec<f64>), Error> {
             .ok_or_else(refused)?,
         None => Vec::new(),
     };
-    Ok((word.to_string(), numbers))
+    Ok(Configuration {
+        word: word.to_string(),
+        numbers,
+    })
 }
 
 /// A range switch's reply: `1` for auto range, `0` for a fixed one.
@@ -328,12 +387,12 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        Error, QUERIES, RigolDm858, in_step, parse_configure, parse_identity, parse_number,
-        parse_reading, parse_switch,
+        Configuration, Error, QUERIES, RigolDm858, in_step, parse_configure, parse_identity,
+        parse_number, parse_reading, parse_switch, taken,
     };
     use crate::devices::rigol_dm858::fake::{Answer, FakeMultimeter, session};
     use crate::devices::rigol_dm858::model::{
-        Config, DEFAULT_PORT, DEFAULT_TIMEOUT_MS, Function, Identity, NO_VALUE, Setup,
+        Config, DEFAULT_PORT, DEFAULT_TIMEOUT_MS, Function, Identity, NO_VALUE, Reading, Setup,
     };
 
     /// The driver on a new connection to `fake`, with a reply deadline of `timeout_ms`.
@@ -542,18 +601,19 @@ mod tests {
                 "{reply}"
             );
         }
+        let read = |word: &str, numbers: Vec<f64>| Configuration {
+            word: word.to_string(),
+            numbers,
+        };
         assert_eq!(
             parse_configure("VOLT:AC 1.00000000E-01,1.00000000E-06").unwrap(),
-            ("VOLT:AC".to_string(), vec![0.1, 1e-6])
+            read("VOLT:AC", vec![0.1, 1e-6])
         );
         assert_eq!(
             parse_configure("CAP 1.00000000E-06").unwrap(),
-            ("CAP".to_string(), vec![1e-6])
+            read("CAP", vec![1e-6])
         );
-        assert_eq!(
-            parse_configure("CONT").unwrap(),
-            ("CONT".to_string(), vec![])
-        );
+        assert_eq!(parse_configure("CONT").unwrap(), read("CONT", vec![]));
     }
 
     #[test]
@@ -581,13 +641,19 @@ mod tests {
                 firmware: "00.01.00.00.22".to_string(),
             }
         );
-        let readings = [meter.read(0.5).unwrap(), meter.read(1.0).unwrap()];
+        let readings = [meter.read(0.5).unwrap().1, meter.read(1.0).unwrap().1];
         for (reading, t) in readings.iter().zip([0.5, 1.0]) {
+            let reading = reading.as_ref().unwrap();
             let read = (reading.t, reading.value, reading.token.as_str());
             assert_eq!(read, (t, 75.0817322, "VDC"));
+            // 75 mV on the 100 mV range.
+            assert_eq!(reading.range, Some(0.1));
         }
         drop(meter);
-        let sent = ["*IDN?", "DATA:LAST?", "DATA:LAST?"];
+        let poll = ["CONFigure?", "DATA:LAST?", "CONFigure?"];
+        let mut sent = vec!["*IDN?"];
+        sent.extend(poll);
+        sent.extend(poll);
         let expected: Vec<(usize, String)> =
             sent.iter().map(|line| (0, line.to_string())).collect();
         assert_eq!(fake.lines(), expected);
@@ -687,11 +753,17 @@ mod tests {
         for (readings, setup, queries) in rows {
             let fake = FakeMultimeter::start(session(readings));
             let mut meter = connect(&fake, 500);
-            let reading = meter.read(0.0).unwrap();
+            let (configuration, reading) = meter.read(0.0).unwrap();
+            let reading = reading.unwrap();
             assert_eq!(reading.function(), Some(setup.function), "{readings:?}");
-            assert_eq!(meter.setup().unwrap(), Some(setup), "{readings:?}");
+            assert_eq!(reading.range, setup.range, "{readings:?}");
+            assert_eq!(
+                meter.setup(&configuration).unwrap(),
+                Some(setup),
+                "{readings:?}"
+            );
             drop(meter);
-            let mut expected = vec!["DATA:LAST?", "CONFigure?"];
+            let mut expected = vec!["CONFigure?", "DATA:LAST?", "CONFigure?"];
             expected.extend(queries);
             assert_eq!(lines(&fake), expected, "{readings:?}");
         }
@@ -701,10 +773,13 @@ mod tests {
     fn a_function_the_driver_does_not_know_has_no_setup() {
         let fake = FakeMultimeter::start(session(&["1.00000000E+00 XYZ"]));
         let mut meter = connect(&fake, 500);
-        meter.read(0.0).unwrap();
-        assert_eq!(meter.setup().unwrap(), None);
+        let (configuration, reading) = meter.read(0.0).unwrap();
+        // Neither its token nor its word is known: the reading is taken, without a range.
+        let reading = reading.unwrap();
+        assert_eq!((reading.token.as_str(), reading.range), ("XYZ", None));
+        assert_eq!(meter.setup(&configuration).unwrap(), None);
         drop(meter);
-        assert_eq!(lines(&fake), ["DATA:LAST?", "CONFigure?"]);
+        assert_eq!(lines(&fake), ["CONFigure?", "DATA:LAST?", "CONFigure?"]);
     }
 
     #[test]
@@ -732,8 +807,8 @@ mod tests {
                 }
             });
             let mut meter = connect(&fake, 500);
-            meter.read(0.0).unwrap();
-            let failed = meter.setup();
+            let (configuration, _) = meter.read(0.0).unwrap();
+            let failed = meter.setup(&configuration);
             assert!(
                 matches!(&failed, Err(Error::Reply { query: asked, reply: text }) if *asked == query && text == reply),
                 "{failed:?}"
@@ -758,15 +833,220 @@ mod tests {
                 }
             });
             let mut meter = connect(&fake, 500);
-            let failed = if query == "DATA:LAST?" {
-                meter.read(0.0).map(drop)
+            let failed = if query == "VOLTage:DC:NPLC?" {
+                let (configuration, _) = meter.read(0.0).unwrap();
+                meter.setup(&configuration).map(drop)
             } else {
-                meter.read(0.0).unwrap();
-                meter.setup().map(drop)
+                meter.read(0.0).map(drop)
             };
             assert!(
                 matches!(&failed, Err(Error::OutOfStep { query: asked, reply: text }) if *asked == query && text == reply),
                 "{failed:?}"
+            );
+        }
+    }
+
+    /// The `CONFigure?` reply and the `DATA:LAST?` reply of a poll as `read` takes them, and the
+    /// reading's value in the base unit.
+    fn base_value(configure: &str, reply: &str) -> Option<f64> {
+        let configuration = parse_configure(configure).unwrap();
+        let reading = parse_reading(reply, 0.0).unwrap();
+        let reading = taken(&configuration, reading, &configuration).unwrap();
+        reading.base_value()
+    }
+
+    #[test]
+    fn a_reading_is_in_the_unit_of_the_display_on_its_range_captured_from_dm858() {
+        // One reading of each range at the bench, with a known source on each.
+        for (configure, reply, value) in [
+            (
+                "VOLT 1.00000000E-01,1.00000000E-06",
+                "4.55871451E+01 VDC",
+                4.55871451E-02,
+            ),
+            (
+                "VOLT 1.00000000E+02,1.00000000E-03",
+                "4.99662234E+00 VDC",
+                4.99662234,
+            ),
+            (
+                "VOLT 1.00000000E+03,1.00000000E-02",
+                "4.99305303E+00 VDC",
+                4.99305303,
+            ),
+            (
+                "VOLT:AC 1.00000000E-01,1.00000000E-06",
+                "6.96284826E+01 VAC",
+                6.96284826E-02,
+            ),
+            (
+                "VOLT:AC 1.00000000E+00,1.00000000E-05",
+                "7.07062522E-01 VAC",
+                7.07062522E-01,
+            ),
+            (
+                "VOLT:AC 1.00000000E+01,1.00000000E-04",
+                "7.06057731E-01 VAC",
+                7.06057731E-01,
+            ),
+            (
+                "VOLT:AC 1.00000000E+02,1.00000000E-03",
+                "6.66862835E-01 VAC",
+                6.66862835E-01,
+            ),
+            (
+                "VOLT:AC 7.50000000E+02,1.00000000E-02",
+                "3.93872593E-01 VAC",
+                3.93872593E-01,
+            ),
+            (
+                "CURR 1.00000000E-04,1.00000000E-09",
+                "5.01587462E+01 ADC",
+                5.01587462E-05,
+            ),
+            (
+                "CURR 1.00000000E-03,1.00000000E-08",
+                "5.01687924E-02 ADC",
+                5.01687924E-05,
+            ),
+            (
+                "CURR 1.00000000E-02,1.00000000E-07",
+                "4.93720608E+00 ADC",
+                4.93720608E-03,
+            ),
+            (
+                "CURR 1.00000000E-01,1.00000000E-06",
+                "4.93804479E+00 ADC",
+                4.93804479E-03,
+            ),
+            (
+                "CURR 1.00000000E+00,1.00000000E-05",
+                "4.94159545E-03 ADC",
+                4.94159545E-03,
+            ),
+            (
+                "CURR 1.00000000E+01,1.00000000E-04",
+                "5.04352886E-03 ADC",
+                5.04352886E-03,
+            ),
+            (
+                "CURR:AC 1.00000000E-04,1.00000000E-09",
+                "5.00424035E+01 AAC",
+                5.00424035E-05,
+            ),
+            (
+                "CURR:AC 1.00000000E-03,1.00000000E-08",
+                "4.98294124E-02 AAC",
+                4.98294124E-05,
+            ),
+            (
+                "CURR:AC 1.00000000E-02,1.00000000E-07",
+                "1.64777655E+00 AAC",
+                1.64777655E-03,
+            ),
+            (
+                "CURR:AC 1.00000000E-01,1.00000000E-06",
+                "1.61120628E+00 AAC",
+                1.61120628E-03,
+            ),
+            (
+                "CURR:AC 1.00000000E+00,1.00000000E-05",
+                "1.17040409E-03 AAC",
+                1.17040409E-03,
+            ),
+            (
+                "CURR:AC 1.00000000E+01,1.00000000E-04",
+                "2.59600407E-04 AAC",
+                2.59600407E-04,
+            ),
+            (
+                "RES 1.00000000E+02,1.00000000E-03",
+                "9.88457923E+01 OHMS",
+                9.88457923E+01,
+            ),
+            (
+                "RES 1.00000000E+03,1.00000000E-02",
+                "9.89291185E-02 OHMS",
+                9.89291185E+01,
+            ),
+            (
+                "RES 1.00000000E+04,1.00000000E-01",
+                "9.89642234E-02 OHMS",
+                9.89642234E+01,
+            ),
+            (
+                "RES 1.00000000E+05,1.00000000E+00",
+                "1.00229284E-01 OHMS",
+                1.00229284E+02,
+            ),
+            (
+                "RES 1.00000000E+06,1.00000000E+01",
+                "1.70122137E-04 OHMS",
+                1.70122137E+02,
+            ),
+            (
+                "RES 1.00000000E+07,1.00000000E+02",
+                "9.92669935E-02 OHMS",
+                9.92669935E+04,
+            ),
+            (
+                "RES 1.00000000E+08,1.00000000E+03",
+                "9.84498403E-02 OHMS",
+                9.84498403E+04,
+            ),
+            ("CAP 1.00000000E-09", "1.76246937E-01 CAP", 1.76246937E-10),
+            ("CAP 1.00000000E-08", "2.45540194E-01 CAP", 2.45540194E-10),
+            ("CAP 1.00000000E-07", "2.74276069E-01 CAP", 2.74276069E-10),
+            ("CAP 1.00000000E-06", "1.41080058E-01 CAP", 1.41080058E-07),
+            ("CAP 1.00000000E-05", "1.41292575E-01 CAP", 1.41292575E-07),
+            ("CAP 1.00000000E-04", "9.50222002E+01 CAP", 9.50222002E-05),
+            ("CAP 1.00000000E-03", "1.02772788E-01 CAP", 1.02772788E-04),
+            ("CAP 1.00000000E-02", "1.03093891E-01 CAP", 1.03093891E-04),
+            ("CONT", "9.87712788E+01 CONT", 9.87712788E+01),
+            ("CONT", "1.00852149E+03 CONT", 1.00852149E+03),
+        ] {
+            let got = base_value(configure, reply).unwrap_or(f64::NAN);
+            let off = ((got - value) / value).abs();
+            assert!(off < 1e-12, "{configure} | {reply}: {got}, not {value}");
+        }
+        // 100 Hz, 500 Hz, 1 kHz and 100 kHz: the display's Hz and kHz, which no reply says.
+        for reply in [
+            "9.99990526E+01 FREQ",
+            "4.99996500E-01 FREQ",
+            "9.99995085E-01 FREQ",
+            "9.99993086E+01 FREQ",
+        ] {
+            assert_eq!(base_value("FREQ", reply), None, "{reply}");
+        }
+    }
+
+    #[test]
+    fn a_reading_is_taken_only_on_the_setup_before_and_after_it() {
+        let read = |reply: &str| parse_reading(reply, 0.0).unwrap();
+        let configure = |reply: &str| parse_configure(reply).unwrap();
+        let hundred_mv = configure("VOLT 1.00000000E-01,1.00000000E-06");
+        let one_v = configure("VOLT 1.00000000E+00,1.00000000E-05");
+        // Auto range moved between the queries.
+        assert_eq!(taken(&hundred_mv, read("4.55871451E+01 VDC"), &one_v), None);
+        // The function moved: the token names another function than the setup's word.
+        let current = configure("CURR 1.00000000E-04,1.00000000E-09");
+        assert_eq!(taken(&current, read("4.55871451E+01 VDC"), &current), None);
+        // The same setup and its token: with its range.
+        let kept = taken(&hundred_mv, read("4.55871451E+01 VDC"), &hundred_mv);
+        assert_eq!(kept.map(|reading| reading.range), Some(Some(0.1)));
+        // The word or the token unknown: taken without a range, so the page shows it as sent.
+        let four_wire = configure("FRES 1.00000000E+03,1.00000000E-02");
+        for (setup, reply) in [
+            (&four_wire, "1.00000000E+00 OHMS"),
+            (&current, "1.0E+00 XYZ"),
+            (&configure("XYZ"), "1.0E+00 XYZ"),
+        ] {
+            let reading = taken(setup, read(reply), setup);
+            let reading = reading.unwrap_or_else(|| panic!("{setup:?} {reply}: not taken"));
+            assert_eq!(
+                (reading.range, reading.base_value()),
+                (None, None),
+                "{reply}"
             );
         }
     }
@@ -826,7 +1106,9 @@ mod tests {
         };
         let mut meter = RigolDm858::connect(&config).unwrap();
         println!("{:?}", meter.identify().unwrap());
-        println!("{:?}", meter.read(0.0).unwrap());
-        println!("{:?}", meter.setup().unwrap());
+        let (configuration, reading) = meter.read(0.0).unwrap();
+        let base_value = reading.as_ref().and_then(Reading::base_value);
+        println!("{reading:?}, in the base unit: {base_value:?}");
+        println!("{:?}", meter.setup(&configuration).unwrap());
     }
 }

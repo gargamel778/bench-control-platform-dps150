@@ -81,9 +81,10 @@ pub enum DemoState {
     MultimeterOverload,
     /// The multimeter measures AC voltage on a fixed range, which has no rate.
     MultimeterAc,
-    /// The multimeter measures a resistance in kOhm on auto range.
+    /// The multimeter measures a resistance in kOhm on auto range, which it sends in kOhm.
     MultimeterOhm,
-    /// The multimeter measures a capacitance, which the page shows as sent.
+    /// The multimeter measures a frequency, which the page shows as sent: the multimeter sends it
+    /// in the unit of its display, which no reply says.
     MultimeterRaw,
     /// The multimeter waits for the first value of a new function; its setup is not read yet.
     MultimeterWaiting,

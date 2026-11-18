@@ -38,7 +38,13 @@ stays empty.
   after Disconnect.
 - The reading has six significant digits in the unit of its magnitude: mV
   or V in DC and AC voltage, uA, mA or A in DC and AC current, Ohm, kOhm
-  or MOhm in resistance, Ohm in continuity, Hz, kHz or MHz in frequency.
+  or MOhm in resistance, Ohm in continuity, nF, uF or mF in capacitance.
+  The multimeter sends its number in the unit its display uses on the
+  range; the app asks for the setup before and after each reading. It
+  drops the reading when the two differ, or when the function of the
+  reading and the function of the setup are both known and differ, so a
+  poll in which auto range or the function moves shows nothing new. When
+  the app knows only one of the two, the reading is shown as sent.
   From 1360 px page width the digits are larger. Without a connection, and
   while the multimeter has no reading yet, it shows `--`.
 - The multimeter answers one value, `9.90000000E+37`, for three things and
@@ -48,24 +54,30 @@ stays empty.
   the first value; after that it shows OVERLOAD in red, and OPEN in
   continuity. Its hover text says that the reply does not tell the cases
   apart.
-- A function the app does not know (4-wire resistance, diode, period and
-  temperature were not seen at the instrument), and capacitance, whose
-  scale is not confirmed, are shown as the multimeter sent them: the
-  number and its token, such as `1.60763339E-01 CAP`. They enter neither
-  the statistics nor the trend.
+- A frequency is shown as the multimeter sent it, the number and its
+  token, such as `9.99990526E+01 FREQ`: the multimeter sends it in the
+  unit of its display, Hz or kHz, and no reply says which, so read the
+  unit on the multimeter's display. Its hover text says so. So are shown a
+  function the app does not know (4-wire resistance, diode, period and
+  temperature were not seen at the instrument) and a reading on a range
+  whose unit was not measured. None of them enters the statistics or the
+  trend.
 - After a failed poll the reading is grey until the next poll that
   answers, and the Logs page has the error. Three failed polls in a row
   end the connection with the last error; the next Connect opens it again.
   A reply that came so late that the multimeter's replies are out of step
-  ends the connection at once, with an error that says so; Connect again
-  to read in step.
+  ends the connection at the next poll or the one after, with an error
+  that says so; Connect again to read in step.
 - The chips: the function; the range, `AUTO` while the multimeter picks
   the range itself, none in continuity and frequency; the rate, SLOW,
   MEDIUM or FAST (another in power line cycles, `PLC`), only in DC
   voltage, DC current and resistance, the functions that have one to read.
-  Range and rate are read with the first poll, at a change of function and
-  every ten polls, so a change at the multimeter shows within 5 s; until
-  they are read for the function shown, its chip stands alone.
+  The largest resistance range reads `50 MOhm`, as the multimeter's panel
+  names it. A new function or range shows at the next poll, so the range
+  follows auto range; whether the range is on auto and the rate are read
+  with the first poll, at a new function or range and every ten polls, so
+  a change of them alone shows within 5 s. Until they are read for the
+  function shown, its chip stands alone.
 - Stats: minimum, maximum and average of the values, and Samples, kept by
   the app, not the multimeter's own statistics. A sample is one poll's
   answer, two a second: the app cannot tell whether the multimeter has
@@ -107,7 +119,7 @@ with `BCP_DEMO=mixed` its connect failed. Its states for `BCP_STATE`
 - `multimeter-ac`: the mains in AC voltage on the fixed 750 V range, which
   has no rate.
 - `multimeter-ohm`: a resistance in kOhm on auto range.
-- `multimeter-raw`: a capacitance, shown as sent.
+- `multimeter-raw`: a frequency, shown as sent.
 - `multimeter-waiting`: frequency before its first value, its setup not
   read yet.
 - `multimeter-wide`: the widest texts of the page: reading, chips, host

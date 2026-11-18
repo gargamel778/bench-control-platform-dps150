@@ -28,14 +28,17 @@
 - The page names eight functions: DC and AC voltage, DC and AC current,
   2-wire resistance, continuity, capacitance and frequency. A reading in
   any other function is shown as the multimeter sent it, number and token,
-  and so is a capacitance, whose scale is not confirmed; neither enters
-  the statistics or the trend. The multimeter's value for no reading shows
-  `--` for up to ten polls after Connect or a change of function, then
-  OVERLOAD, or OPEN in continuity.
+  and so is a frequency (see below); neither enters the statistics or the
+  trend. The multimeter's value for no reading shows `--` for up to ten
+  polls after Connect or a change of function, then OVERLOAD, or OPEN in
+  continuity.
 - The DM858 is `experimental`: written from Rigol's programming guide and
-  from replies a script captured from one DM858; nobody has tried the app
-  on the instrument yet. Its hardware test, `dm858_hardware_reads`, only
-  reads and is ignored by default; the manual gives its command.
+  from replies a script captured from one DM858; the owner connected the
+  app to it, its hardware test, `dm858_hardware_reads`, passed there, and
+  the owner compared the page with its display in ten settings, which
+  matched; a pulled cable and a closed app while connected are not tried
+  yet. The test only reads and is ignored by default; the manual gives its
+  command.
 - The multimeter is not among the devices the app starts with and has no
   row in the README's table: it gets a tab when `BCP_DEVICES` or
   `active_devices` in the settings names `rigol-dm858`, for example
@@ -63,6 +66,29 @@
 - Over LAN, a command and the line feed the app adds to it leave in one
   write, for the oscilloscope as for the multimeter: the DM858 beeped at
   every query whose line feed arrived in a packet of its own.
+- The multimeter's reading is in its base unit on every range. The DM858
+  sends the number in the unit its display uses on the current range, not
+  in V, A, Ohm or F: 45 mV on the 100 mV range came as `4.51280214E+01 VDC`
+  and the page showed 45 V. Each poll now asks `CONFigure?`, `DATA:LAST?`
+  and `CONFigure?` again. It drops the reading when the two setups differ,
+  or when the function of the reading's token and the function of the
+  setup are both known and differ; it scales the reading by the unit of
+  the range when both are known and the same, measured at one DM858 for
+  every range of DC and AC voltage, DC and AC current, resistance and
+  capacitance; when either is unknown, it shows the reading as sent. A
+  poll that drops its reading shows nothing new and is no failed poll. A
+  range the bench did not measure is shown as sent.
+- Capacitance is shown in nF, uF or mF and enters the statistics and the
+  trend. A frequency is shown as sent, without a unit: the multimeter
+  sends it in the unit of its display, Hz or kHz, and no reply says which.
+  Its hover text says to read the unit there. `multimeter-raw` shows a
+  frequency.
+- The range chip follows auto range within one poll, and the largest
+  resistance range reads `50 MOhm`, as the panel names it; `CONFigure?`
+  answers it as `1.00000000E+08`. A reply that comes so late that the
+  replies are out of step now ends the connection at the next poll, or
+  the one after for a late reply to a range switch or a rate, not within
+  ten polls.
 
 ## 2026-11-16
 

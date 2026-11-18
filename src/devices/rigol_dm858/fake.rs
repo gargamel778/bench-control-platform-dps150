@@ -2,7 +2,7 @@
 //! line it reads and answers the line with the function it was started with, which keeps its state
 //! from one line to the next. It serves one client at a time, and its log waits for every
 //! connection to end, so that a test fails when a connection is left open. `session` answers as
-//! the multimeter answered at the bench.
+//! the multimeter answered at the bench, each number in the unit its display uses on the range.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -249,6 +249,8 @@ fn serve(stream: TcpStream, number: usize, shared: &Shared) {
 
 /// What the multimeter answered at the bench for each function, by the token of its reading:
 /// `CONFigure?`, then the query of its range switch and the query of its rate, where it has them.
+/// A reading of a script is in the unit the display uses on the range named here: mV for DC
+/// voltage, as `7.50817322E+01 VDC` is 75 mV.
 const FUNCTIONS: [(&str, &str, Option<&str>, Option<&str>); 8] = [
     (
         "VDC",
@@ -296,13 +298,17 @@ const AUTO_RANGE: &str = "1";
 const NPLC: &str = "2.00000000E+01";
 
 /// A multimeter as it answered at the bench: `*IDN?` gets `IDENTITY`, each `DATA:LAST?` the next
-/// of `readings` (the last one again once they run out), and `CONFigure?` and the setup queries
-/// the answers of the function of the reading served last; a token the bench did not see gets
-/// itself for `CONFigure?`. Anything else gets no answer.
+/// of `readings` (the last one again once they run out). `CONFigure?` answers for the function of
+/// the reading served last while no `CONFigure?` has followed it, else for the reading served
+/// next, as the multimeter answers before and after a reading; a token the bench did not see gets
+/// itself. The query of a range switch and of a rate get the answers of the function of the last
+/// `CONFigure?`. Anything else gets no answer.
 pub(crate) fn session(
     readings: &'static [&'static str],
 ) -> impl FnMut(&str) -> Answer + Send + 'static {
     let mut served = 0;
+    // Whether a `CONFigure?` came after the reading served last; so before the first.
+    let mut followed = true;
     let mut token: Option<&'static str> = None;
     move |line| {
         let text = match line {
@@ -312,27 +318,28 @@ pub(crate) fn session(
                     return Answer::Silent;
                 };
                 served += 1;
-                token = reading.split_whitespace().nth(1);
+                followed = false;
                 reading
             }
-            query => {
+            "CONFigure?" => {
+                let index = if followed { served } else { served - 1 };
+                followed = true;
+                let reading = readings.get(index).or(readings.last()).copied();
+                token = reading.and_then(|reading| reading.split_whitespace().nth(1));
                 let Some(token) = token else {
                     return Answer::Silent;
                 };
                 match FUNCTIONS.iter().find(|row| row.0 == token) {
-                    Some(&(_, configure, range, nplc)) => {
-                        if query == "CONFigure?" {
-                            configure
-                        } else if Some(query) == range {
-                            AUTO_RANGE
-                        } else if Some(query) == nplc {
-                            NPLC
-                        } else {
-                            return Answer::Silent;
-                        }
-                    }
-                    None if query == "CONFigure?" => token,
-                    None => return Answer::Silent,
+                    Some(&(_, configure, _, _)) => configure,
+                    None => token,
+                }
+            }
+            query => {
+                let row = FUNCTIONS.iter().find(|row| Some(row.0) == token);
+                match row {
+                    Some(&(_, _, range, _)) if Some(query) == range => AUTO_RANGE,
+                    Some(&(_, _, _, nplc)) if Some(query) == nplc => NPLC,
+                    _ => return Answer::Silent,
                 }
             }
         };
@@ -349,7 +356,12 @@ mod tests {
 
     #[test]
     fn the_fake_answers_from_its_script_and_logs_each_line() {
-        let fake = FakeMultimeter::start(session(&["7.50817322E+01 VDC", "3.24718326E+01 VDC"]));
+        let script = &[
+            "7.50817322E+01 VDC",
+            "-5.77004475E-03 ADC",
+            "3.24718326E+01 VDC",
+        ];
+        let fake = FakeMultimeter::start(session(script));
         let mut stream = TcpStream::connect(("127.0.0.1", fake.port())).unwrap();
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut ask = |query: &str| {
@@ -358,11 +370,23 @@ mod tests {
             reader.read_line(&mut line).unwrap();
             line
         };
+        let volt = "VOLT 1.00000000E-01,1.00000000E-06\n";
+        let current = "CURR 1.00000000E-04,1.00000000E-09\n";
         assert_eq!(ask("*IDN?"), format!("{IDENTITY}\n"));
+        // A poll: the setup before the reading, the reading, the setup after it.
+        assert_eq!(ask("CONFigure?"), volt);
         assert_eq!(ask("DATA:LAST?"), "7.50817322E+01 VDC\n");
+        assert_eq!(ask("CONFigure?"), volt);
+        assert_eq!(ask("VOLTage:DC:NPLC?"), "2.00000000E+01\n");
+        // The next poll: the setup of the next reading's function.
+        assert_eq!(ask("CONFigure?"), current);
+        assert_eq!(ask("DATA:LAST?"), "-5.77004475E-03 ADC\n");
+        assert_eq!(ask("CONFigure?"), current);
+        assert_eq!(ask("CURRent:DC:RANGe:AUTO?"), "1\n");
+        // Readings without a setup between them, and the last one again.
         assert_eq!(ask("DATA:LAST?"), "3.24718326E+01 VDC\n");
         assert_eq!(ask("DATA:LAST?"), "3.24718326E+01 VDC\n");
-        assert_eq!(ask("CONFigure?"), "VOLT 1.00000000E-01,1.00000000E-06\n");
+        assert_eq!(ask("CONFigure?"), volt);
 
         // A text the multimeter would not answer gets nothing: the connection ends without
         // another byte.
@@ -374,7 +398,14 @@ mod tests {
 
         let read = [
             "*IDN?",
+            "CONFigure?",
             "DATA:LAST?",
+            "CONFigure?",
+            "VOLTage:DC:NPLC?",
+            "CONFigure?",
+            "DATA:LAST?",
+            "CONFigure?",
+            "CURRent:DC:RANGe:AUTO?",
             "DATA:LAST?",
             "DATA:LAST?",
             "CONFigure?",

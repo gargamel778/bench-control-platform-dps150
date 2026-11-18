@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
-use super::driver::{Error, RigolDm858};
+use super::driver::{Configuration, Error, RigolDm858};
 use super::model::{Config, Identity, Reading, Setup};
 use crate::core::types::{ConnectionState, Wake};
 use crate::core::worker::{Shutdown, WorkerHandle};
@@ -16,7 +16,8 @@ use crate::core::worker::{Shutdown, WorkerHandle};
 pub const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// When this many polls have passed since the setup was last read, the next poll reads it again,
-/// so that a range or a rate changed at the multimeter shows; a new function shows by its token.
+/// so that a change of the range switch or the rate at the multimeter shows; a new function or
+/// range shows at once by the `CONFigure?` reply.
 pub const SETUP_EVERY: u32 = 10;
 
 /// This many failed polls in a row end the connection.
@@ -46,7 +47,8 @@ pub enum Event {
     /// Its function, range and rate as read; `None` while it is in a function whose setup the
     /// driver does not read.
     Setup(Option<Setup>),
-    /// The last reading of a poll.
+    /// The reading of a poll, with the range it was taken on; a poll whose range or function
+    /// moved between its queries sends none.
     Reading(Reading),
     /// A poll that failed, with what went wrong.
     PollFailed(String),
@@ -71,8 +73,8 @@ struct Session {
     opened: Instant,
     /// When the next poll is due.
     next_poll: Instant,
-    /// The token of the last reading; none before the first.
-    token: Option<String>,
+    /// The `CONFigure?` reply of the last poll; none before the first.
+    configuration: Option<Configuration>,
     /// The polls since the setup was last read, this one included while it runs.
     since_setup: u32,
     /// The failed polls in a row.
@@ -89,16 +91,17 @@ impl Session {
             multimeter,
             opened,
             next_poll: opened,
-            token: None,
+            configuration: None,
             since_setup: 0,
             failed: 0,
         };
         Ok((session, identity))
     }
 
-    /// One poll: the reading, sent at once; then the setup, when the reading's token is not the
-    /// one of the reading before or `SETUP_EVERY` polls have passed since the setup was last
-    /// read. The first reading has no token before it.
+    /// One poll: the reading with its setup (`RigolDm858::read`), sent at once if the poll took
+    /// one; then the range switch and the rate, when the `CONFigure?` reply is not the one of the
+    /// poll before or `SETUP_EVERY` polls have passed since they were last read. The first poll
+    /// has no reply before it.
     fn poll(
         &mut self,
         interval: Duration,
@@ -107,18 +110,17 @@ impl Session {
     ) -> Result<(), Error> {
         self.next_poll = Instant::now() + interval;
         self.since_setup += 1;
-        let reading = self.multimeter.read(self.opened.elapsed().as_secs_f64())?;
-        let new_token = self.token.as_deref() != Some(reading.token.as_str());
-        if new_token {
-            self.token = Some(reading.token.clone());
+        let (configuration, reading) = self.multimeter.read(self.opened.elapsed().as_secs_f64())?;
+        if let Some(reading) = reading {
+            emit(sender, wake, Event::Reading(reading));
         }
-        emit(sender, wake, Event::Reading(reading));
-        if new_token || self.since_setup >= SETUP_EVERY {
+        if self.configuration.as_ref() != Some(&configuration) || self.since_setup >= SETUP_EVERY {
             // The count starts anew with this read, also when it fails: a failed setup is read
-            // again on the next new token or after `SETUP_EVERY` polls, as any other.
+            // again on the next other reply or after `SETUP_EVERY` polls, as any other.
             self.since_setup = 0;
-            let setup = self.multimeter.setup()?;
-            emit(sender, wake, Event::Setup(setup));
+            let setup = self.multimeter.setup(&configuration);
+            self.configuration = Some(configuration);
+            emit(sender, wake, Event::Setup(setup?));
         }
         Ok(())
     }
@@ -272,32 +274,56 @@ mod tests {
     /// Every line of a session over `SCRIPT`, up to the setup after its last reading.
     const PINNED: &[&str] = &[
         "*IDN?",
+        "CONFigure?",
         "DATA:LAST?",
         "CONFigure?",
         "VOLTage:DC:RANGe:AUTO?",
         "VOLTage:DC:NPLC?",
+        "CONFigure?",
         "DATA:LAST?",
+        "CONFigure?",
+        "CONFigure?",
         "DATA:LAST?",
+        "CONFigure?",
+        "CONFigure?",
         "DATA:LAST?",
+        "CONFigure?",
+        "CONFigure?",
         "DATA:LAST?",
+        "CONFigure?",
+        "CONFigure?",
         "DATA:LAST?",
+        "CONFigure?",
+        "CONFigure?",
         "DATA:LAST?",
+        "CONFigure?",
+        "CONFigure?",
         "DATA:LAST?",
+        "CONFigure?",
+        "CONFigure?",
         "DATA:LAST?",
+        "CONFigure?",
+        "CONFigure?",
         "DATA:LAST?",
+        "CONFigure?",
         // The tenth poll after the setup was read.
+        "CONFigure?",
         "DATA:LAST?",
         "CONFigure?",
         "VOLTage:DC:RANGe:AUTO?",
         "VOLTage:DC:NPLC?",
-        // A new token each.
+        // Another `CONFigure?` reply each.
+        "CONFigure?",
         "DATA:LAST?",
         "CONFigure?",
         "CURRent:DC:RANGe:AUTO?",
         "CURRent:DC:NPLC?",
-        "DATA:LAST?",
         "CONFigure?",
         "DATA:LAST?",
+        "CONFigure?",
+        "CONFigure?",
+        "DATA:LAST?",
+        "CONFigure?",
         "CONFigure?",
         "DATA:LAST?",
         "CONFigure?",
@@ -434,6 +460,7 @@ mod tests {
     /// The lines of a connect to a session over `DC_VOLTAGE` and of its first poll.
     const FIRST_POLL: &[&str] = &[
         "*IDN?",
+        "CONFigure?",
         "DATA:LAST?",
         "CONFigure?",
         "VOLTage:DC:RANGe:AUTO?",
@@ -448,7 +475,7 @@ mod tests {
         worker.send(Command::Connect(config(&fake, 2000)));
 
         // The setups follow the readings 1, 11, 12, 13, 14 and 15: the first poll, the tenth poll
-        // after it and a new token each.
+        // after it and another `CONFigure?` reply each.
         let setups = [
             (1, Some(DcVoltage)),
             (11, Some(DcVoltage)),
@@ -478,6 +505,11 @@ mod tests {
             nplc: Some(20.0),
         };
         assert_eq!(events[4], Event::Setup(Some(first)));
+        // 75 mV on the 100 mV range, which the reading carries.
+        let Event::Reading(reading) = &events[3] else {
+            panic!("no first reading: {events:?}");
+        };
+        assert_eq!(reading.range, Some(0.1));
         let times: Vec<f64> = events
             .iter()
             .filter_map(|event| match event {
@@ -502,7 +534,8 @@ mod tests {
         assert_eq!(fake.connections(), 1);
         let lines = fake.lines();
         assert_eq!(lines.get(..PINNED.len()), Some(&on_first(PINNED)[..]));
-        for (number, line) in &lines[PINNED.len()..] {
+        let polls = &lines[PINNED.len()..];
+        for (number, line) in polls {
             assert_eq!(*number, 0);
             assert!(
                 matches!(line.as_str(), "DATA:LAST?" | "CONFigure?"),
@@ -528,7 +561,7 @@ mod tests {
                 "PollFailed",
                 "Reading",
                 // The count started anew: two more failed polls are no error state, and no
-                // setup is due, as the token stayed.
+                // setup is due, as the setup stayed.
                 "PollFailed",
                 "PollFailed",
                 "Reading",
@@ -556,7 +589,9 @@ mod tests {
 
         // Nothing after the third unanswered `DATA:LAST?`.
         let mut sent = FIRST_POLL.to_vec();
-        sent.extend(["DATA:LAST?"; 3]);
+        for _ in 0..3 {
+            sent.extend(["CONFigure?", "DATA:LAST?"]);
+        }
         assert_eq!(fake.lines(), on_first(&sent));
     }
 
@@ -571,7 +606,7 @@ mod tests {
         // The fake read the line it closed on, and nothing more; the worker opens no second
         // connection by itself.
         let mut sent = FIRST_POLL.to_vec();
-        sent.push("DATA:LAST?");
+        sent.extend(["CONFigure?", "DATA:LAST?"]);
         assert_eq!(fake.lines(), on_first(&sent));
         assert_eq!(fake.connections(), 1);
     }
@@ -591,20 +626,11 @@ mod tests {
     }
 
     /// Readings of DC voltage captured at the bench, each another value, so that a reading
-    /// read a poll late shows by its value.
+    /// read a query late shows by its value.
     const LATE_SCRIPT: &[&str] = &[
         "7.50817322E+01 VDC",
         "-8.55339476E+01 VDC",
         "3.24718326E+01 VDC",
-        "2.88032918E+01 VDC",
-        "-7.59241072E+01 VDC",
-        "1.51341838E+01 VDC",
-        "-2.94788050E+01 VDC",
-        "6.16397524E+01 VDC",
-        "2.02175127E+00 VDC",
-        "-5.98169337E+01 VDC",
-        "4.13514210E+01 VDC",
-        "7.88410767E+01 VDC",
     ];
 
     /// The reply deadline of the late reply's test.
@@ -615,11 +641,10 @@ mod tests {
     const LATE: Duration = Duration::from_millis(1600);
 
     #[test]
-    fn a_late_reply_ends_the_session_at_the_next_setup_read() {
-        // The second reading comes so late that the next query reads it, and every reply after
-        // it is one behind: the readings come a poll late, which nothing can tell, until the
-        // setup query reads a reading. That reply proves the replies out of step, and the
-        // session ends at once, with no further connection.
+    fn a_late_reply_ends_the_session_at_the_next_poll() {
+        // The second reading comes so late that the next query reads it: the `CONFigure?` that
+        // starts the next poll. A reading where the setup was asked proves the replies out of
+        // step, and the session ends at once, with no further connection.
         let mut readings = session(LATE_SCRIPT);
         let mut asked = 0;
         let fake = FakeMultimeter::start(move |line| {
@@ -635,17 +660,18 @@ mod tests {
         });
         let worker = worker();
         worker.send(Command::Connect(config(&fake, LATE_DEADLINE_MS)));
-        let reading = |index: usize| format!("Reading {}", LATE_SCRIPT[index]);
         let mut expected: Vec<String> = CONNECT[..3].iter().map(|line| line.to_string()).collect();
-        expected.extend([reading(0), "Setup Some(DcVoltage)".to_string()]);
-        // The second poll times out; the third to the eleventh read the reply of the poll before.
-        expected.push("PollFailed timeout".to_string());
-        expected.extend((1..=9).map(reading));
-        expected.push(format!(
-            "Error the multimeter's replies are out of step: CONFigure? got '{}', the reply to \
-             another query; connect again",
-            LATE_SCRIPT[10]
-        ));
+        expected.extend([
+            format!("Reading {}", LATE_SCRIPT[0]),
+            "Setup Some(DcVoltage)".to_string(),
+            // The second poll times out; the third reads its reply.
+            "PollFailed timeout".to_string(),
+            format!(
+                "Error the multimeter's replies are out of step: CONFigure? got '{}', the reply \
+                 to another query; connect again",
+                LATE_SCRIPT[1]
+            ),
+        ]);
         let mut labels = labels(&take(&worker, expected.len()));
         assert!(labels[5].starts_with("PollFailed timeout"), "{}", labels[5]);
         labels[5] = "PollFailed timeout".to_string();
@@ -657,10 +683,113 @@ mod tests {
             Err(RecvTimeoutError::Timeout)
         );
         let mut pinned = FIRST_POLL.to_vec();
-        pinned.extend(["DATA:LAST?"; 9]);
-        pinned.extend(["DATA:LAST?", "CONFigure?"]);
+        pinned.extend(["CONFigure?", "DATA:LAST?", "CONFigure?"]);
         assert_eq!(fake.lines(), on_first(&pinned));
         assert_eq!(fake.connections(), 1);
+    }
+
+    #[test]
+    fn a_poll_whose_setup_moved_sends_no_reading_and_does_not_fail() {
+        // The second and third polls get no reading, and so does the fifth. In the fourth, auto
+        // range moves between the two `CONFigure?`: no reading, and no failed poll either, so
+        // that the fifth is the first failed one again.
+        let mut script = session(LATE_SCRIPT);
+        let (mut configures, mut readings) = (0, 0);
+        let fake = FakeMultimeter::start(move |line| {
+            match line {
+                "CONFigure?" => {
+                    configures += 1;
+                    if configures == 5 {
+                        let one_volt = "VOLT 1.00000000E+00,1.00000000E-05";
+                        return Answer::Line(one_volt.to_string());
+                    }
+                }
+                "DATA:LAST?" => {
+                    readings += 1;
+                    if matches!(readings, 2 | 3 | 5) {
+                        return Answer::Silent;
+                    }
+                }
+                _ => {}
+            }
+            script(line)
+        });
+        let worker = worker();
+        worker.send(Command::Connect(config(&fake, 200)));
+        let events = take(&worker, CONNECT.len() + 4);
+        let first = format!("Reading {}", LATE_SCRIPT[0]);
+        assert_eq!(
+            labels(&events[3..5]),
+            [first, "Setup Some(DcVoltage)".to_string()]
+        );
+        let after = labels(&events[5..]);
+        assert_eq!(kinds(&events[5..8]), ["PollFailed"; 3], "{after:?}");
+        // The fourth poll's reading is gone; the sixth's is the next of the script.
+        assert_eq!(after[3], format!("Reading {}", LATE_SCRIPT[2]));
+        drop(worker);
+
+        let lines = fake.lines();
+        let polls: Vec<&str> = lines[FIRST_POLL.len()..]
+            .iter()
+            .map(|(_, line)| line.as_str())
+            .take(12)
+            .collect();
+        let mut expected = vec!["CONFigure?", "DATA:LAST?", "CONFigure?", "DATA:LAST?"];
+        // The fourth poll asks for no setup: its second reply is the one of the first poll.
+        expected.extend(["CONFigure?", "DATA:LAST?", "CONFigure?"]);
+        expected.extend(["CONFigure?", "DATA:LAST?"]);
+        expected.extend(["CONFigure?", "DATA:LAST?", "CONFigure?"]);
+        assert_eq!(polls, expected);
+    }
+
+    #[test]
+    fn a_reading_of_another_function_than_its_setup_is_not_taken() {
+        // The multimeter is already in DC current when the second poll's reading still has the
+        // token of DC voltage: the setup is read anew, the reading is not taken.
+        let mut script = session(&["7.50817322E+01 VDC", "-5.77004475E-03 ADC"]);
+        let mut readings = 0;
+        let fake = FakeMultimeter::start(move |line| {
+            if line == "DATA:LAST?" {
+                readings += 1;
+                if readings == 2 {
+                    return Answer::Line("3.24718326E+01 VDC".to_string());
+                }
+            }
+            script(line)
+        });
+        let worker = worker();
+        connect(&worker, config(&fake, 2000));
+        assert_eq!(
+            labels(&take(&worker, 2)),
+            ["Setup Some(DcCurrent)", "Reading -5.77004475E-03 ADC"]
+        );
+    }
+
+    #[test]
+    fn a_reading_of_a_setup_the_driver_does_not_know_is_taken_without_a_range() {
+        // 4-wire resistance could answer a word the driver does not know with a token it does:
+        // the reading is taken without a range, so the page shows it as sent, and there is no
+        // setup to read.
+        let fake = FakeMultimeter::start(|line| {
+            let text = match line {
+                "*IDN?" => IDENTITY,
+                "CONFigure?" => "FRES 1.00000000E+03,1.00000000E-02",
+                "DATA:LAST?" => "1.00000000E+00 OHMS",
+                _ => return Answer::Silent,
+            };
+            Answer::Line(text.to_string())
+        });
+        let worker = worker();
+        worker.send(Command::Connect(config(&fake, 2000)));
+        let events = take(&worker, 5);
+        assert_eq!(
+            labels(&events[3..]),
+            ["Reading 1.00000000E+00 OHMS", "Setup None"]
+        );
+        let Event::Reading(reading) = &events[3] else {
+            panic!("no reading: {events:?}");
+        };
+        assert_eq!((reading.range, reading.base_value()), (None, None));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! The multimeter in demo mode: five minutes of a DC voltage near 10 V with its identity and
-//! setup, a reading and setup for each rarer view, and the error of a failed connect. Data only;
+//! setup, a reading and setup for each rarer view, and the error of a failed connect. Each number
+//! is written as the multimeter writes it on its range, in the unit of its display. Data only;
 //! the app puts it on the page.
 
 use super::model::{Function, Identity, NO_VALUE, Reading, Setup};
@@ -42,7 +43,10 @@ pub fn setup() -> Setup {
 
 /// A DC voltage above the 10 V range: the multimeter answers `NO_VALUE`.
 pub fn overload() -> (Reading, Option<Setup>) {
-    (after_the_demo(NO_VALUE, "VDC"), Some(setup()))
+    (
+        after_the_demo(NO_VALUE, "VDC", setup().range),
+        Some(setup()),
+    )
 }
 
 /// The mains, on the fixed 750 V range of AC voltage, which has no rate.
@@ -53,10 +57,10 @@ pub fn ac() -> (Reading, Option<Setup>) {
         auto_range: Some(false),
         nplc: None,
     };
-    (after_the_demo(230.41, "VAC"), Some(setup))
+    (after_the_demo(230.41, "VAC", setup.range), Some(setup))
 }
 
-/// A resistance in kOhm on auto range.
+/// A resistance of 4.7023 kOhm on auto range, on the 10 kOhm range: in kOhm.
 pub fn ohm() -> (Reading, Option<Setup>) {
     let setup = Setup {
         function: Function::Resistance,
@@ -64,44 +68,47 @@ pub fn ohm() -> (Reading, Option<Setup>) {
         auto_range: Some(true),
         nplc: Some(20.0),
     };
-    (after_the_demo(4702.3, "OHMS"), Some(setup))
+    (after_the_demo(4.7023, "OHMS", setup.range), Some(setup))
 }
 
-/// A capacitance, whose value is shown as sent: the reply of open leads on the 1 nF range.
+/// A frequency, whose value is shown as sent: 100 Hz from a signal generator, which the
+/// multimeter sends in Hz, as its display shows it. Frequency has no range and no rate.
 pub fn raw() -> (Reading, Option<Setup>) {
     let setup = Setup {
-        function: Function::Capacitance,
-        range: Some(1e-9),
-        auto_range: Some(true),
+        function: Function::Frequency,
+        range: None,
+        auto_range: None,
         nplc: None,
     };
-    (after_the_demo(0.160763339, "CAP"), Some(setup))
+    (after_the_demo(99.9990526, "FREQ", None), Some(setup))
 }
 
 /// The frequency function before its first value, its setup not read yet.
 pub fn waiting() -> (Reading, Option<Setup>) {
-    (after_the_demo(NO_VALUE, "FREQ"), None)
+    (after_the_demo(NO_VALUE, "FREQ", None), None)
 }
 
 /// The widest texts the page can show, not a reading a bench gives: eight characters of digits
-/// with a sign, a four-letter unit, the longest range and rate.
+/// with a sign, a four-letter unit, the longest range text (100 kOhm) and the longest rate.
+/// -120 kOhm on that range, which the multimeter sends in kOhm.
 pub fn wide() -> (Reading, Option<Setup>) {
     let setup = Setup {
         function: Function::Resistance,
-        range: Some(1e8),
+        range: Some(1e5),
         auto_range: Some(false),
         nplc: Some(5.0),
     };
-    (after_the_demo(-1.2e8, "OHMS"), Some(setup))
+    (after_the_demo(-120.0, "OHMS", setup.range), Some(setup))
 }
 
-/// A reading of `value` and `token` one poll after the last of `readings`.
-fn after_the_demo(value: f64, token: &str) -> Reading {
+/// A reading of `value` as sent, `token` and `range` one poll after the last of `readings`.
+fn after_the_demo(value: f64, token: &str, range: Option<f64>) -> Reading {
     Reading {
         t: READINGS as f64 * 0.5,
         value,
         number: number(value),
         token: token.to_string(),
+        range,
     }
 }
 
@@ -114,7 +121,8 @@ const START: u32 = 6;
 /// The counts of the last digit above 9.9991 V that the walk stays within.
 const TOP: u32 = 12;
 
-/// Five minutes of DC voltage, one reading every 0.5 s from `t` 0: 9.9991 V to 10.0003 V, each
+/// Five minutes of DC voltage on the 10 V range of `setup`, which the multimeter sends in V, one
+/// reading every 0.5 s from `t` 0: 9.9991 V to 10.0003 V, each
 /// reading one count of the last digit above, below or at the one before, as a 5.5 digit reading
 /// drifts. A fixed walk, so that every demo run and every capture shows the same trend.
 pub fn readings() -> Vec<Reading> {
@@ -139,6 +147,7 @@ pub fn readings() -> Vec<Reading> {
                 value,
                 number: number(value),
                 token: "VDC".to_string(),
+                range: setup().range,
             }
         })
         .collect()
@@ -163,9 +172,11 @@ mod tests {
 
     #[test]
     fn each_rarer_view_has_a_reply_as_the_multimeter_writes_it() {
-        let sent = [overload(), ac(), ohm(), raw(), waiting(), wide()].map(|(reading, _)| {
+        let sent = [overload(), ac(), ohm(), raw(), waiting(), wide()].map(|(reading, setup)| {
             assert_eq!(reading.number.parse::<f64>(), Ok(reading.value));
             assert_eq!(reading.t, 300.0);
+            // On the range of its setup, as the worker sends it.
+            assert_eq!(reading.range, setup.and_then(|setup| setup.range));
             format!("{} {}", reading.number, reading.token)
         });
         assert_eq!(
@@ -173,12 +184,14 @@ mod tests {
             [
                 "9.90000000E+37 VDC",
                 "2.30410000E+02 VAC",
-                "4.70230000E+03 OHMS",
-                "1.60763339E-01 CAP",
+                "4.70230000E+00 OHMS",
+                "9.99990526E+01 FREQ",
                 "9.90000000E+37 FREQ",
-                "-1.20000000E+08 OHMS",
+                "-1.20000000E+02 OHMS",
             ]
         );
+        let base = [ac(), ohm(), raw(), wide()].map(|(reading, _)| reading.base_value());
+        assert_eq!(base, [Some(230.41), Some(4702.3), None, Some(-1.2e5)]);
         assert_eq!(waiting().1, None);
     }
 
@@ -211,6 +224,7 @@ mod tests {
         }
         for reading in &readings {
             assert_eq!(reading.token, "VDC");
+            assert_eq!(reading.base_value(), Some(reading.value));
             assert_eq!(reading.number.parse::<f64>(), Ok(reading.value));
         }
     }
