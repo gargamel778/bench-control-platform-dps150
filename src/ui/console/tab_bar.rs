@@ -409,7 +409,7 @@ fn second_line(ui: &mut Ui, summary: &TabSummary) -> Option<TabAction> {
                 |ui| {
                     ui.add(
                         egui::Label::new(
-                            RichText::new(error_cause(message))
+                            RichText::new(widgets::error_cause(message))
                                 .font(theme::font(UI, 11.0))
                                 .color(p.bad),
                         )
@@ -420,15 +420,6 @@ fn second_line(ui: &mut Ui, summary: &TabSummary) -> Option<TabAction> {
             );
             button(ui, *action)
         }
-    }
-}
-
-/// The part of an error text a person can act on, which a tab shows first: for "<what>: <cause>"
-/// the cause after the last ": ", else the whole text.
-fn error_cause(message: &str) -> &str {
-    match message.rsplit_once(": ") {
-        Some((_, cause)) if !cause.trim().is_empty() => cause,
-        _ => message,
     }
 }
 
@@ -689,13 +680,10 @@ mod tests {
     fn a_tab_shows_the_cause_of_an_error_first_and_the_whole_text_on_hover() {
         use crate::ui::console::testing::Bench;
 
+        // What the cause is: `the_cause_of_an_error_is_the_part_after_the_last_colon`
+        // (`src/ui/console/widgets.rs`).
         let open = "Failed to open /dev/cu.usbmodem14201: No such file or directory (os error 2)";
         let cause = "No such file or directory (os error 2)";
-        assert_eq!(error_cause(open), cause);
-        let refused = "connection failed: scope.local:5025: Connection refused (os error 61)";
-        assert_eq!(error_cause(refused), "Connection refused (os error 61)");
-        assert_eq!(error_cause("no answer"), "no answer");
-        assert_eq!(error_cause("Error: "), "Error: ");
 
         // The mixed demo: the IPS3608 failed to open its port. At 1200 its tab shows the cause,
         // and the whole text on hover.

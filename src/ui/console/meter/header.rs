@@ -11,7 +11,9 @@ use crate::devices::fnb58::model::{USB_PID, USB_VID};
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::format;
 use crate::ui::console::theme::{self, UI, UI_SEMIBOLD, palette};
-use crate::ui::console::widgets::{self, Chip, ChipKind, Dot, NOT_CONNECTED, paint_from, slot};
+use crate::ui::console::widgets::{
+    self, Chip, ChipKind, Dot, NOT_CONNECTED, error_cause, paint_from, slot,
+};
 
 /// Space at both ends of the header.
 const PADDING: f32 = 16.0;
@@ -45,8 +47,10 @@ pub struct HeaderModel {
     /// "Connected", "Connecting...", "Not connected", "Error".
     pub state: &'static str,
     /// Connected: "2E3C:5558, FN58A2301147" (the first scanned meter's serial; "2E3C:5558" without one);
-    /// failed: the error text; else empty.
+    /// failed: the cause of the error (`error_cause`); else empty.
     pub detail: String,
+    /// The connection box's hover text: the detail, or the whole error text after a failure.
+    pub hover: String,
     /// "REC 00:03:12" (`ChipKind::Rec`, hours from `format::hms`) while the worker reports a recording.
     pub rec: Option<Chip>,
     /// "Stop recording" with `Look::Danger` while the worker reports a recording, else "Record" with `Look::Plain`.
@@ -67,7 +71,11 @@ pub(crate) fn model(inst: &MeterInstrument) -> HeaderModel {
         ConnectionState::Connected => (Dot::Ok, "Connected", usb_id_and_serial(inst)),
         ConnectionState::Connecting => (Dot::Busy, "Connecting...", String::new()),
         ConnectionState::Disconnected => (Dot::Off, "Not connected", String::new()),
-        ConnectionState::Error(error) => (Dot::Error, "Error", error.clone()),
+        ConnectionState::Error(error) => (Dot::Error, "Error", error_cause(error).to_string()),
+    };
+    let hover = match connection {
+        ConnectionState::Error(error) => error.clone(),
+        _ => detail.clone(),
     };
     let recording = inst.recording.as_ref();
     let rec = recording.map(|status| Chip {
@@ -83,6 +91,7 @@ pub(crate) fn model(inst: &MeterInstrument) -> HeaderModel {
         dot,
         state,
         detail,
+        hover,
         rec,
         record_label,
         record_look,
@@ -138,7 +147,7 @@ pub(crate) fn show(inst: &mut MeterInstrument, shell: &mut Shell<'_>, ui: &mut U
         vec2(BOX_WIDTH, BOX_HEIGHT),
     );
     let (dot, state, detail) = (model.dot, model.state, &model.detail);
-    widgets::connection_box(ui, boxed, BOX, dot, state, detail);
+    widgets::connection_box(ui, boxed, BOX, dot, state, detail, &model.hover);
     let note = column(boxed.right() + GAP, NOTE_SLOT);
     let font = theme::font(UI, 12.0);
     paint_from(
@@ -254,7 +263,9 @@ mod tests {
         let failed = model(bench.meter_inst());
         assert_eq!(failed.state, "Error");
         assert_eq!(failed.dot, Dot::Error);
-        assert_eq!(failed.detail, OPEN_FAILED);
+        // The cause first, the whole text on hover.
+        assert_eq!(failed.detail, "failed to open device");
+        assert_eq!(failed.hover, OPEN_FAILED);
         assert_eq!(failed.connect_label, "Connect");
 
         bench.meter_inst_mut().connection = ConnectionState::Connecting;
@@ -461,12 +472,12 @@ mod tests {
         let mut bench = Bench::meter_mixed([1200.0, 740.0]);
         assert_header_fits(&mut bench, false, "FNB58 mixed at 1200x740");
 
-        // The demo still records: the chip and "Stop recording" next to the longest detail.
+        // The demo still records: the chip and "Stop recording" next to an error.
         let mut bench = Bench::meter([1200.0, 740.0], &[]);
         bench.meter_inst_mut().connection = ConnectionState::Error(OPEN_FAILED.into());
         bench.frame();
         assert_eq!(
-            model(bench.meter_inst()).detail,
+            model(bench.meter_inst()).hover,
             OPEN_FAILED,
             "the box has a hover text"
         );

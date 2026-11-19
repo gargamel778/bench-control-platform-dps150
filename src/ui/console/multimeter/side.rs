@@ -13,7 +13,7 @@ use crate::devices::rigol_dm858::model::{Identity, TIMEOUT_MS_MAX, TIMEOUT_MS_MI
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, MONO, UI, palette};
 use crate::ui::console::widgets::{
-    self, Chip, ChipKind, Rows, kv_row, paint_from, section_header, slot,
+    self, Chip, ChipKind, Rows, error_cause, kv_row, paint_from, section_header, slot,
 };
 
 /// Space left and right inside the column.
@@ -127,15 +127,17 @@ fn connection_section(
         connecting.then_some("Connecting..."),
     );
 
-    // The hint, or in its place the error of the last connect, cut and whole on hover.
+    // The hint, or in its place the error of the last connect: its cause first, cut at its end,
+    // and the whole text on hover.
     let line = rows.next(HINT_ROW);
     match &inst.connection {
         ConnectionState::Error(error) => {
             let font = theme::font(UI, 11.0);
+            let cause = error_cause(error);
             paint_from(
                 ui,
                 line,
-                controls::cut(ui, error, font, p.bad, line.width()),
+                controls::cut(ui, cause, font, p.bad, line.width()),
             );
             let id = controls::id(ERROR);
             ui.interact(line, id, Sense::hover());
@@ -366,8 +368,11 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_connect_shows_its_error_whole_on_hover() {
+    fn a_failed_connect_shows_the_cause_of_its_error_first_and_the_whole_text_on_hover() {
         let mut bench = Bench::multimeter_mixed([1200.0, 740.0]);
+        // Before, the line showed the whole text and cut it before its cause.
+        let shown = bench.texts_in(bench.rect(ERROR));
+        assert_eq!(shown, ["Connection refused (os error 61)"]);
         let at = bench.rect(ERROR).center();
         let added = bench.hover_texts(at);
         assert!(

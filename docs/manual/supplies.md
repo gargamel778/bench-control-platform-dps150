@@ -95,7 +95,12 @@ with Protection, Connection and Device.
 - A poll that fails writes `Poll failed: <error>` to the log and dims the
   readings of the last good poll; the supply stays connected, and the next
   poll that succeeds shows them as usual again. The third failed poll in a
-  row ends the connection with its error.
+  row ends the connection with its error. The header then shows `Error`
+  and the cause of the error, as the tab does, with the whole text on
+  hover. A failed read or write of the serial port reads `serial I/O
+  failed: <cause>`; where the port's device is gone, as when its USB plug
+  is pulled, the cause reads `the port is gone (<system text>)`, such as
+  `the port is gone (No such device or address)`.
 - While a supply is not connected its last values are dimmed, and the
   output switch shows the state it last reported with the caption
   `last reported state`: switch the output off at the supply itself if it

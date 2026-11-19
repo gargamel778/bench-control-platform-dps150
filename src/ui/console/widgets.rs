@@ -301,10 +301,28 @@ pub(crate) fn cut_row(
     tip(ui, &[id], hover);
 }
 
+/// The part of an error text a person can act on, which a tab and a page header show first: for
+/// "<what>: <cause>" the cause after the last ": ", else the whole text.
+pub fn error_cause(message: &str) -> &str {
+    match message.rsplit_once(": ") {
+        Some((_, cause)) if !cause.trim().is_empty() => cause,
+        _ => message,
+    }
+}
+
 /// The connection box of a page header in `rect`, registered as the control `name`: `dot`, the
-/// `state` and the `detail` (a port, a USB ID, an error text), which may be cut and shows in full
-/// on hover. An empty `detail` is left out.
-pub fn connection_box(ui: &mut Ui, rect: Rect, name: &str, dot: Dot, state: &str, detail: &str) {
+/// `state` and the `detail` (a port, a USB ID, the cause of an error), which may be cut. The box's
+/// hover text is `whole`: the detail, or the whole error text whose cause the detail is. An empty
+/// `detail` is left out, and an empty `whole` gives no hover text.
+pub fn connection_box(
+    ui: &mut Ui,
+    rect: Rect,
+    name: &str,
+    dot: Dot,
+    state: &str,
+    detail: &str,
+    whole: &str,
+) {
     let p = palette();
     ui.interact(rect, controls::id(name), Sense::hover());
     ui.painter().rect(
@@ -337,7 +355,7 @@ pub fn connection_box(ui: &mut Ui, rect: Rect, name: &str, dot: Dot, state: &str
     tip(
         ui,
         &[controls::id(name)],
-        (!detail.is_empty()).then_some(detail),
+        (!whole.is_empty()).then_some(whole),
     );
 }
 
@@ -351,7 +369,7 @@ fn place(ui: &mut Ui, galley: Arc<Galley>) {
 mod tests {
     use eframe::egui::Rect;
 
-    use super::{Chip, ChipKind, big_chip, chip, shown_before};
+    use super::{Chip, ChipKind, big_chip, chip, error_cause, shown_before};
     use crate::ui::console::testing::Stage;
 
     #[test]
@@ -367,6 +385,22 @@ mod tests {
         let [small, big] = stage.state;
         assert_eq!((small.height(), big.height()), (18.0, 22.0));
         assert!(big.width() > small.width(), "{big:?} next to {small:?}");
+    }
+
+    #[test]
+    fn the_cause_of_an_error_is_the_part_after_the_last_colon() {
+        let open = "Failed to open /dev/cu.usbmodem14201: No such file or directory (os error 2)";
+        assert_eq!(error_cause(open), "No such file or directory (os error 2)");
+        let refused = "connection failed: scope.local:5025: Connection refused (os error 61)";
+        assert_eq!(error_cause(refused), "Connection refused (os error 61)");
+        assert_eq!(error_cause("no answer"), "no answer");
+        assert_eq!(error_cause("Error: "), "Error: ");
+        // A serial port that is gone: the cause has no ": " of its own and stays whole.
+        let gone = "serial I/O failed: the port is gone (No such device or address)";
+        assert_eq!(
+            error_cause(gone),
+            "the port is gone (No such device or address)"
+        );
     }
 
     #[test]

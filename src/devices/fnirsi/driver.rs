@@ -14,7 +14,7 @@ use thiserror::Error;
 
 use crate::devices::fnirsi::model::{FnirsiSnapshot, MemoryPreset, PRESET_COUNT};
 use crate::protocol::fnirsi::{self, Frame, FrameParser};
-use crate::transport::serial::{SerialConfig, SerialError, format_bytes, open_port};
+use crate::transport::serial::{SerialConfig, SerialError, format_bytes, io_cause, open_port};
 
 const REG_VOLTAGE_SETPOINT: u8 = 0xC1;
 const REG_CURRENT_SETPOINT: u8 = 0xC2;
@@ -43,7 +43,8 @@ const WRITE_GAP: Duration = Duration::from_millis(50);
 pub enum DeviceError {
     #[error(transparent)]
     Serial(#[from] SerialError),
-    #[error("serial I/O failed: {0}")]
+    /// The same text as `SerialError::Io`.
+    #[error("serial I/O failed: {}", io_cause(.0))]
     Io(#[from] std::io::Error),
     #[error("no reply for register {register:#04x} within {timeout:?}")]
     Timeout { register: u8, timeout: Duration },
@@ -267,6 +268,31 @@ mod tests {
                 0xF1, 0xA1, 0xDE, 0x01, 0x00, 0xDF, // read model
                 0xF1, 0xA1, 0xFF, 0x01, 0x00, 0x00, // read state dump
             ]
+        );
+    }
+
+    #[test]
+    fn a_failed_read_or_write_has_the_text_of_the_serial_transport() {
+        use std::io::{Error, ErrorKind};
+
+        use crate::transport::serial::SerialError;
+
+        let cases = [
+            (ErrorKind::BrokenPipe, "Broken pipe"),
+            (ErrorKind::Other, "No such device or address"),
+            (ErrorKind::TimedOut, "Operation timed out"),
+        ];
+        for (kind, text) in cases {
+            let device = DeviceError::Io(Error::new(kind, text)).to_string();
+            let source = Error::new(kind, text);
+            assert_eq!(device, SerialError::Io { source }.to_string(), "{text}");
+        }
+        // The text of the IPS3608's log at the bench on 2026-11-19, "serial I/O failed: Broken
+        // pipe", now says what happened.
+        let pulled = DeviceError::Io(Error::new(ErrorKind::BrokenPipe, "Broken pipe"));
+        assert_eq!(
+            pulled.to_string(),
+            "serial I/O failed: the port is gone (Broken pipe)"
         );
     }
 

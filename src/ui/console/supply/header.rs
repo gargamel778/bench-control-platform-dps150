@@ -11,7 +11,7 @@ use crate::core::types::ConnectionState;
 use crate::kinds::supply::{Regulation, SupplyAction};
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, UI, UI_SEMIBOLD, palette};
-use crate::ui::console::widgets::{self, Chip, ChipKind, Dot, slot};
+use crate::ui::console::widgets::{self, Chip, ChipKind, Dot, error_cause, slot};
 
 /// Space at both ends of the header.
 const PADDING: f32 = 16.0;
@@ -38,8 +38,11 @@ pub struct HeaderModel {
     pub dot: Dot,
     /// "Connected", "Connecting...", "Not connected", "Error".
     pub state: &'static str,
-    /// The saved port while connected; the error text after a failure; else empty.
+    /// The saved port while connected; the cause of the error after a failure (`error_cause`);
+    /// else empty.
     pub detail: String,
+    /// The connection box's hover text: the detail, or the whole error text after a failure.
+    pub hover: String,
     /// With data that has a regulation mode: CV (`Ok`), "CC, current limited" (`Warn`), "mode 7"
     /// (`Neutral`).
     pub mode: Option<Chip>,
@@ -75,7 +78,11 @@ pub(crate) fn model(supply: &SupplyInstrument) -> HeaderModel {
         ConnectionState::Connected => (Dot::Ok, "Connected", supply.values.port.trim().to_string()),
         ConnectionState::Connecting => (Dot::Busy, "Connecting...", String::new()),
         ConnectionState::Disconnected => (Dot::Off, STATE_DISCONNECTED, String::new()),
-        ConnectionState::Error(error) => (Dot::Error, "Error", error.clone()),
+        ConnectionState::Error(error) => (Dot::Error, "Error", error_cause(error).to_string()),
+    };
+    let hover = match connection {
+        ConnectionState::Error(error) => error.clone(),
+        _ => detail.clone(),
     };
     // The chips only for data of this connection: the previous one's would show as current.
     let live = data.filter(|_| supply.live());
@@ -102,6 +109,7 @@ pub(crate) fn model(supply: &SupplyInstrument) -> HeaderModel {
         dot,
         state,
         detail,
+        hover,
         mode,
         protection,
         note: info.note,
@@ -168,7 +176,15 @@ pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut 
         vec2(BOX_WIDTH, BOX_HEIGHT),
     );
     let (dot, state, detail) = (model.dot, model.state, &model.detail);
-    widgets::connection_box(ui, boxed, "supply.header.box", dot, state, detail);
+    widgets::connection_box(
+        ui,
+        boxed,
+        "supply.header.box",
+        dot,
+        state,
+        detail,
+        &model.hover,
+    );
 
     let mut x = boxed.right();
     let chips = [
@@ -324,7 +340,11 @@ mod tests {
         let ConnectionState::Error(error) = &mixed.inst(IPS).connection else {
             panic!("the IPS3608 of the mixed demo has no error");
         };
-        assert_eq!(&failed.detail, error);
+        // The cause first, the whole text on hover.
+        let cause = "No such file or directory (os error 2)";
+        assert_eq!(failed.detail, cause);
+        assert_ne!(error, cause);
+        assert_eq!(&failed.hover, error);
         assert_eq!(failed.sub, "FNIRSI");
         assert!(failed.connect_enabled);
 
@@ -492,6 +512,50 @@ mod tests {
             "supply.region.header",
             &CUT_HEADER,
             "a cut tile",
+        );
+    }
+
+    #[test]
+    fn the_header_shows_the_cause_of_an_error_first_and_the_whole_text_on_hover() {
+        // The texts both supplies end with since 2026-11-19, when at the bench their USB plugs
+        // were pulled while connected: the HM310T's log read "No such device or address", the
+        // IPS3608's "Broken pipe". Before, the HM310T's header showed the port and cut the
+        // cause away.
+        let gone = [
+            (HM, "the port is gone (No such device or address)"),
+            (IPS, "the port is gone (Broken pipe)"),
+        ];
+        for (id, cause) in gone {
+            let whole = format!("serial I/O failed: {cause}");
+            let mut bench = Bench::supply(id, [1200.0, 740.0], &[]);
+            bench.deliver_connection(id, ConnectionState::Error(whole.clone()));
+            bench.frames(2);
+            let header = model(bench.inst(id));
+            assert_eq!((header.detail.as_str(), &header.hover), (cause, &whole));
+
+            let boxed = bench.rect("supply.header.box");
+            let shown = bench.texts_in(boxed);
+            // At 1200 x 740 the cause may be cut at its end, never at its start.
+            let detail = shown
+                .iter()
+                .find(|text| text.starts_with("the port is gone"));
+            assert!(detail.is_some(), "{id}: {shown:?}");
+            assert!(
+                !shown.iter().any(|text| text.contains("serial I/O")),
+                "{id}: {shown:?}"
+            );
+            let texts = bench.hover_texts(boxed.center());
+            assert!(texts.contains(&whole), "{id}: {texts:?}");
+        }
+
+        // A text without a "<what>: " is shown whole and is its own hover text.
+        let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
+        bench.deliver_connection(HM, ConnectionState::Error("no answer".into()));
+        bench.frame();
+        let header = model(bench.inst(HM));
+        assert_eq!(
+            (header.detail.as_str(), header.hover.as_str()),
+            ("no answer", "no answer")
         );
     }
 

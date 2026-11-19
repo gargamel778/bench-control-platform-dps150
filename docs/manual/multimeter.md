@@ -28,7 +28,8 @@ stays empty.
   Disconnect. The values are kept in the table `[devices.rigol-dm858]` of
   the settings (see [Settings](README.md#settings-and-local-state)).
   Without a host Connect sends nothing and the Logs page says so. A failed
-  connect shows its error under the button, whole on hover; a model that
+  connect shows the cause of its error under the button, as a tab does,
+  the whole text on hover; a model that
   does not start with `DM858` ends the connect as an error that names it.
   Device shows the model, the serial number and the firmware the
   multimeter names.

@@ -289,8 +289,9 @@ the pages use:
   are `TRIP` in place of a trip's bits, without the regulation mode
   (`summary` in `src/ui/console/supply/mod.rs`). The role label is left
   out first. A failed connection shows the cause of its error first, the
-  part after the last ": " (`error_cause`), cut at its end; the whole text
-  goes on hover. `five_tabs_fit_the_bar_at_1200` checks five tabs at
+  part after the last ": " (`error_cause` in `src/ui/console/widgets.rs`),
+  cut at its end; the whole text goes on hover. A page's header and the
+  multimeter's line under Connect show an error the same way. `five_tabs_fit_the_bar_at_1200` checks five tabs at
   1200 px, a trip and readings only among them.
 
 ## Every page fits

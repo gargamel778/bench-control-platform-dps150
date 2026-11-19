@@ -126,6 +126,7 @@ fonts and regions come from: [the UI rules](ui-rules.md).
 | A status chip and a status dot | `chip`, `dot` | `src/ui/console/widgets.rs` | `tab` in `src/ui/console/tab_bar.rs` |
 | A chip in the colours of `chip`, 22 high, for the chips under a large reading | `big_chip` | `src/ui/console/widgets.rs` | `show` in `src/ui/console/multimeter/band.rs` |
 | The connection box of a page header | `connection_box` | `src/ui/console/widgets.rs` | `show` in `src/ui/console/meter/header.rs` |
+| The cause of an error text, which a tab and a header show first: the part after the last ": " | `error_cause` | `src/ui/console/widgets.rs` | `model` in `src/ui/console/meter/header.rs` |
 | A section label with a chip, and label and value rows | `section_header`, `kv_row` | `src/ui/console/widgets.rs` | `session_totals` in `src/ui/console/meter/side.rs` |
 | A value with fixed decimals, a value with an SI prefix, a typed value in its unit | `reading`, `si`, `parse_value` | `src/ui/console/format.rs` | `totals` in `src/ui/console/meter/side.rs` |
 | A trend axis from zero, or around the data | `Axis`, `axis_from_zero`, `axis_around` | `src/ui/console/axis.rs` | `axis` in `src/ui/console/meter/trend.rs` |

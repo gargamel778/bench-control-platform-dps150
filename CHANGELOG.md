@@ -88,6 +88,18 @@
 - A tab whose connection failed shows the cause of the error first, such
   as `No such file or directory (os error 2)`, cut at its end; the whole
   text stays on hover and in the log.
+- At the bench on 2026-11-19 the USB plugs of both supplies were pulled
+  while the app was connected. The same event read differently: the
+  IPS3608's tab showed `Broken pipe`, the HM310T's `No such device or
+  address`, and the HM310T's header showed `serial I/O on` and the port,
+  cut before the cause. A failed serial read or write now reads `serial
+  I/O failed: <cause>` on every supply, without the port's name, and
+  where the system says the port's device is gone, as for these two
+  texts, the cause reads `the port is gone (<system text>)`, such as
+  `serial I/O failed: the port is gone (Broken pipe)`. The headers of the
+  supply and meter pages and the multimeter's line under Connect show the
+  cause of an error first, as the tab does, cut at its end, with the whole
+  text on hover; before, they showed the whole text and cut it at its end.
 - A supply in readings only says why under its connection buttons, in two
   lines: `Readings only: nobody has confirmed yet that the` / `app sets
   this supply right. All outputs off skips it.` Unlocked, the lines read

@@ -18,7 +18,10 @@ it, the tab shows the chip `TRIP` in their place, without the regulation
 mode, and the page shows the bits. A tab whose connection failed shows the
 cause first, for an error such as `Failed to open <port>: <cause>` the
 part after the last colon, cut at its end if it must be; the whole text is
-on hover and in the log. The
+on hover and in the log. A page's header shows the cause the same way. A
+serial port whose device is gone, such as a supply whose USB plug was
+pulled, gives the cause `the port is gone (<system text>)`, such as `the
+port is gone (Broken pipe)`. The
 status bar shows the latest log entry, and there is a Logs
 page: each entry with its time, level, source and message. A device's
 entries have its device id as the source, such as `fnirsi-ips3608` (each
