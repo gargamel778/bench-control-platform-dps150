@@ -535,7 +535,7 @@ mod tests {
         registers.contains(&0x0022) || registers.contains(&0x0023)
     }
 
-    /// The owner set OPP to 2.00 W from the app at a load of 2.55 W, and the output stayed on: the
+    /// OPP was set to 2.00 W from the app at a load of 2.55 W, and the output stayed on: the
     /// HM310T offers no OPP, and nothing the page can send reads or writes `0x0022` or `0x0023`.
     #[test]
     fn the_hm310t_has_no_opp_and_nothing_reaches_its_registers() {

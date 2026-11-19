@@ -14,7 +14,7 @@ SCPI client `src/protocol/scpi.rs` on the TCP transport
 
 ## Status
 
-`verified`: the project's owner runs this instrument with the app.
+`verified`: the maintainer runs this instrument with the app.
 
 ## What was tested
 
@@ -26,7 +26,7 @@ SCPI client `src/protocol/scpi.rs` on the TCP transport
 | Hardware tests | none in the code |
 
 The hardware revision is not recorded yet, and the firmware only through
-that comment; the owner adds both later.
+that comment; the maintainer adds both later.
 
 Measurements against the scope's own Result panel, on 2026-11-19: the
 scope's generator as source (square, 1 kHz) on CH1, 500 mV/div, probe 1x;

@@ -18,7 +18,7 @@ with: an oscilloscope, two power supplies and a USB meter.
 ## Add your instrument
 
 The four instruments in the table below are examples: the ones on the
-owner's bench. The aim of the project is that you add yours. What there is
+maintainer's bench. The aim of the project is that you add yours. What there is
 to build on:
 
 - Transports for TCP, serial ports and USB HID, and clients for SCPI and
@@ -75,7 +75,7 @@ Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
 | [FNIRSI FNB58](docs/devices/fnirsi-fnb58.md) | USB power meter | USB HID | `verified` | macOS 26.7.3; revision and firmware not recorded |
 
 These four are the examples: each shows one transport and protocol at work.
-All four are `verified`: the project's owner runs each of them with the app.
+All four are `verified`: the maintainer runs each of them with the app.
 When a device counts as `verified` is a rule of
 [CONTRIBUTING.md](CONTRIBUTING.md#devices). The page of each of the four
 lists the protocol, the timing, the limits and what is not supported or not

@@ -1225,7 +1225,7 @@ devices.fnirsi-ips3608 = 5
 [devices.hanmatek-hm310t]
 port = "/dev/cu.usbserial-88"
 "#;
-        // A file of its own, neither the settings of a test build nor the owner's.
+        // A file of its own, neither the settings of a test build nor the user's.
         let dir = TempDir::new("mistyped-settings");
         let path = dir.path().join("settings.toml");
         std::fs::write(&path, FILE).unwrap();

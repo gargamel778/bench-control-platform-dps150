@@ -175,10 +175,10 @@
   replies are out of step now ends the connection at the next poll, or
   the one after for a late reply to a range switch or a rate, not within
   ten polls.
-- The DM858 stays `experimental`. The owner connected the app to it, its
-  hardware test, `dm858_hardware_reads`, passed there, and the owner
-  compared the page with its display in ten settings, which matched; a
-  cable pulled while connected behaved as intended; a closed app while
+- The DM858 stays `experimental`. The app was connected to it, its
+  hardware test, `dm858_hardware_reads`, passed there, and the page was
+  compared with its display in ten settings, which matched; a cable
+  pulled while connected behaved as intended; a closed app while
   connected is not tried yet.
 
 ### The HM310T without OPP

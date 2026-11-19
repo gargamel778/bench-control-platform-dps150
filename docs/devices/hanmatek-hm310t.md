@@ -18,7 +18,7 @@ it. How the page works is in the [manual](../manual/supplies.md).
 
 ## Status
 
-`verified`: the project's owner runs this instrument with the app.
+`verified`: the maintainer runs this instrument with the app.
 
 ## What was tested
 
@@ -29,10 +29,10 @@ it. How the page works is in the [manual](../manual/supplies.md).
 | Operating system | macOS, version 26.7.3 at the time of writing (2026-11-14); earlier runs may have used an earlier version |
 | Hardware tests | none in the code |
 
-Hardware revision and firmware are not recorded yet; the owner adds them
-later.
+Hardware revision and firmware are not recorded yet; the maintainer adds
+them later.
 
-The owner's checks at the bench on 2026-11-18:
+Checks at the bench on 2026-11-18:
 
 - OVP and OCP set from the app, then read in the supply's own menu: both
   showed the values set.

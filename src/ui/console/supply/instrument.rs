@@ -830,7 +830,7 @@ mod tests {
         assert_eq!(TEST_PROFILE.status, crate::devices::Status::Experimental);
         assert_eq!(control(&TEST_PROFILE), Control::Locked);
         // Every supply of the list and the test profiles is free but an experimental one: the
-        // owner's two and the simulated one are free.
+        // maintainer's two and the simulated one are free.
         let ids = supply_ids();
         for id in [HM, IPS, "sim-psu"] {
             assert!(ids.contains(&id), "{id} is not in {ids:?}");

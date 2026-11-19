@@ -466,7 +466,7 @@ mod tests {
             assert!(hover.iter().any(|shown| shown == text), "{name}: {hover:?}");
         }
         // A name and a maker line that fit are drawn as before, without a hover. This pins the
-        // owner's two supplies and the three test profiles, whose texts fit; a supply added to
+        // maintainer's two supplies and the three test profiles, whose texts fit; a supply added to
         // the list may be cut.
         let profiles = test_profiles().map(|entry| entry.id);
         for id in REAL_SUPPLIES.into_iter().chain(profiles) {

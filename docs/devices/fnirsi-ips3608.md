@@ -18,7 +18,7 @@ with the state dump; the supply worker shared by both supplies
 
 ## Status
 
-`verified`: the project's owner runs this instrument with the app.
+`verified`: the maintainer runs this instrument with the app.
 
 ## What was tested
 
@@ -29,8 +29,8 @@ with the state dump; the supply worker shared by both supplies
 | Operating system | macOS, version 26.7.3 at the time of writing (2026-11-14); earlier runs may have used an earlier version |
 | Hardware tests | `hardware_round_trip` in `src/devices/fnirsi/driver.rs`, ignored by default; how to run it is in the [manual](../manual/README.md#hardware-tests) |
 
-Hardware revision and firmware are not recorded yet; the owner adds them
-later.
+Hardware revision and firmware are not recorded yet; the maintainer adds
+them later.
 
 ## Transport parameters
 
@@ -100,7 +100,9 @@ when the preset's is below the current setpoint, else the voltage first.
 
 - The front panel: other IPS3608 tools report that it stays locked until
   the session is closed (comment in the driver), so the app closes the
-  session whenever the connection ends.
+  session whenever the connection ends. At the bench on 2026-11-19 the
+  front panel did nothing while the app was connected, and Disconnect
+  gave it back.
 - Once the session is open, the supply pushes telemetry frames on its own,
   about every 550 ms. The driver skips them and waits for the reply to its
   own read; replies arrive between them.

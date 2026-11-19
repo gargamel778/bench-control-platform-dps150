@@ -269,7 +269,7 @@ pub(crate) const SIZES: [[f32; 2]; 4] = [
 pub(crate) const HM: &str = "hanmatek-hm310t";
 /// The device id of the IPS3608.
 pub(crate) const IPS: &str = "fnirsi-ips3608";
-/// The owner's two supplies: the tests whose expectations differ per device run over these.
+/// The maintainer's two supplies: the tests whose expectations differ per device run over these.
 pub(crate) const REAL_SUPPLIES: [&str; 2] = [HM, IPS];
 
 /// The supply `id` of the device list or of the test profiles.
@@ -1595,7 +1595,7 @@ mod tests {
 
     #[test]
     fn the_bench_names_supplies_by_id_and_keeps_them_apart() {
-        // Every supply of the list, the owner's two among them, and the test profiles.
+        // Every supply of the list, the maintainer's two among them, and the test profiles.
         let ids = supply_ids();
         for id in REAL_SUPPLIES {
             assert!(ids.contains(&id), "{id} is not in {ids:?}");
@@ -2219,7 +2219,7 @@ mod tests {
         // No other test saves the settings while this one compares the file's stamps.
         let _files = settings_files();
         let path = crate::core::settings::settings_path().unwrap();
-        // Test builds never point at the owner's configuration directory.
+        // Test builds never point at the user's configuration directory.
         let config_dir = dirs::config_dir().unwrap();
         assert!(!path.starts_with(&config_dir), "{path:?}");
         let stamp = || {

@@ -21,8 +21,8 @@ Disconnect and polls the multimeter over it twice a second. The
 
 `experimental`: written from Rigol's programming guide and from replies
 captured from one DM858 with firmware 00.01.00.00.22. Its hardware test
-passed there, and the owner compared the page of the app with that
-DM858's display in ten settings, which matched (see "What was tested").
+passed there, and the page of the app was compared with that DM858's
+display in ten settings, which matched (see "What was tested").
 The cable pulled while connected behaved as intended (see "What was
 tested"); not tried yet: the app closed while connected. The app only
 reads.
@@ -35,17 +35,17 @@ reads.
 | Firmware | 00.01.00.00.22 |
 | Hardware tests | `dm858_hardware_reads` in `src/devices/rigol_dm858/driver.rs`, read-only and ignored by default; it locks the multimeter's keys while it runs; how to run it is in the [manual](../manual/README.md#hardware-tests) |
 
-The owner connected the app to one DM858 on 2026-11-17, and it read
-without a beep. The owner ran `dm858_hardware_reads` there on 2026-11-18,
-and it passed. Read-only scripts sent queries to that DM858 on 2026-11-17
-and 2026-11-18, and the tokens and values on this page come from their
-replies. On 2026-11-18 a script took readings on every range of DC and AC
-voltage, DC and AC current, resistance and capacitance, in continuity and
-in frequency, each with a known source: a bench supply, resistors,
-capacitors and a signal generator.
+The app was connected to one DM858 on 2026-11-17 and read without a beep.
+`dm858_hardware_reads` was run there on 2026-11-18 and passed. Read-only
+scripts sent queries to that DM858 on 2026-11-17 and 2026-11-18, and the
+tokens and values on this page come from their replies. On 2026-11-18 a
+script took readings on every range of DC and AC voltage, DC and AC
+current, resistance and capacitance, in continuity and in frequency, each
+with a known source: a bench supply, resistors, capacitors and a signal
+generator.
 
-On 2026-11-18 the owner then compared the page of the app, with its
-readings scaled by their range, with the multimeter's display: DC voltage
+On 2026-11-18 the page of the app, with its readings scaled by their
+range, was then compared with the multimeter's display: DC voltage
 at 5 V and at 0.05 V, the range and the value following from 0.05 V to
 5 V on auto range, resistance at 100 Ohm and 100 kOhm, DC current at
 5 mA, capacitance at 95 uF, continuity at 100 Ohm, AC voltage at 0.7 V

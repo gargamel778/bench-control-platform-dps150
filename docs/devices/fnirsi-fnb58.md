@@ -13,7 +13,7 @@ USB power meter over USB HID. The driver is `Fnb58` in
 
 ## Status
 
-`verified`: the project's owner runs this instrument with the app.
+`verified`: the maintainer runs this instrument with the app.
 
 ## What was tested
 
@@ -24,8 +24,8 @@ USB power meter over USB HID. The driver is `Fnb58` in
 | Operating system | macOS, version 26.7.3 at the time of writing (2026-11-14); earlier runs may have used an earlier version |
 | Hardware tests | `fnb58_hardware_stream` in `src/devices/fnb58/driver.rs` and `fnb58_runtime_session` in `src/devices/fnb58/runtime.rs`, both read-only and ignored by default; how to run them is in the [manual](../manual/README.md#hardware-tests) |
 
-Hardware revision and firmware are not recorded yet; the owner adds them
-later.
+Hardware revision and firmware are not recorded yet; the maintainer adds
+them later.
 
 ## Transport parameters
 

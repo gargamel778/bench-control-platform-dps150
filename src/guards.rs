@@ -1071,7 +1071,7 @@ fn has_extension(path: &Path, extension: &str) -> bool {
 /// The Markdown the doc guards read, as paths from the checkout, sorted: the root's `*.md` but
 /// `CHANGELOG.md` (history), `docs/*.md`, everything under `docs/contributing/`, `docs/manual/`,
 /// `docs/devices/` and `.gitlab/`, and every `AGENTS.md` under `src/`. Never `docs/superpowers/`
-/// or `docs/research/`: the owner's checkout has them, clones and CI do not.
+/// or `docs/research/`: the maintainer's checkout has them, clones and CI do not.
 fn tracked_markdown() -> Vec<PathBuf> {
     const TREES: [&str; 4] = [
         "docs/contributing",
@@ -1218,7 +1218,7 @@ fn the_tracked_markdown_is_the_docs_and_the_guides() {
     ] {
         assert!(files.contains(&PathBuf::from(file)), "{file}: {files:?}");
     }
-    // History, the owner's planning folders and the fonts' notes are not scanned.
+    // History, the maintainer's planning folders and the fonts' notes are not scanned.
     for file in &files {
         assert!(has_extension(file, "md"), "{}", file.display());
         assert!(!file.ends_with("CHANGELOG.md"), "{}", file.display());
@@ -1646,8 +1646,8 @@ fn markdown_links_are_the_links_outside_code() {
     assert_eq!(links, expected);
 }
 
-/// The paths `.gitignore` keeps out of git (its lines `/name` and `/name/`): the owner's checkout
-/// has them, a clone and CI do not.
+/// The paths `.gitignore` keeps out of git (its lines `/name` and `/name/`): the
+/// maintainer's checkout has them, a clone and CI do not.
 fn ignored_paths() -> Vec<PathBuf> {
     let text = read(".gitignore");
     let lines = text.lines().map(str::trim);

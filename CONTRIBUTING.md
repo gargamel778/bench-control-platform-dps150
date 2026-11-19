@@ -2,8 +2,8 @@
 
 benchControlPlatform is a desktop app that controls bench instruments, an
 oscilloscope, power supplies, a USB meter and a bench multimeter today, and
-an open source base for adding your own. The owner's four instruments are examples; most of
-what follows is about adding yours.
+an open source base for adding your own. The maintainer's four instruments
+are examples; most of what follows is about adding yours.
 
 ## Your instrument
 

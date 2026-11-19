@@ -86,7 +86,8 @@ impl<P: Read + Write> FnirsiIps3608<P> {
 
     /// Opens the PC session and reads the model name. Other IPS3608 tools
     /// report the front panel stays locked until the session is closed (see
-    /// `Drop`).
+    /// `Drop`); at the bench on 2026-11-19 it did nothing while the app was
+    /// connected.
     pub fn open_session(&mut self) -> Result<(), DeviceError> {
         self.send(&fnirsi::session_request(true))?;
         thread::sleep(SESSION_SETTLE);

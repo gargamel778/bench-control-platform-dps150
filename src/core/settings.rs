@@ -237,7 +237,7 @@ fn config_dir() -> Result<PathBuf, String> {
 
 /// Test builds keep their settings in a directory of their own under the
 /// system's temporary directory, one per test process, so no test can read or
-/// overwrite the owner's settings file.
+/// overwrite the user's settings file.
 #[cfg(test)]
 pub fn settings_path() -> Result<PathBuf, String> {
     Ok(std::env::temp_dir()
