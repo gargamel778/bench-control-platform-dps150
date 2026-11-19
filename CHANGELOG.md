@@ -138,6 +138,12 @@
 - The pipeline has a fifth job, `advisories`, which runs
   `cargo deny check advisories bans sources` and is allowed to fail: it
   shows an advisory in a dependency without blocking a merge request.
+- The lock file takes `anyhow` 1.0.104, `webbrowser` 1.2.7, and
+  `quick-xml` 0.41.0 with `wayland-scanner` 0.31.11, which clears the
+  advisories on `anyhow` and `webbrowser` and those on that copy of
+  `quick-xml`. Seven advisories stay, all on crates that come with eframe
+  0.31: `quick-xml` 0.30.0 (two) and the unmaintained `paste`,
+  `ttf-parser`, `zbus_names`, `zvariant` and `zvariant_derive`.
 - This changelog files the changes of 2026-11-18 under that date, no
   longer under version 0.11.0 of 2026-11-17.
 
