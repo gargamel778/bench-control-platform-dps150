@@ -8,6 +8,7 @@ use std::collections::VecDeque;
 use eframe::egui::Context;
 
 use super::MultimeterUi;
+use super::console::{self, Console, Entry};
 use super::stats::Stats;
 use super::trend::Sample;
 use super::values::{self, Shown};
@@ -124,6 +125,8 @@ pub(crate) struct MultimeterInstrument {
     /// What the band says of the last write the multimeter did not take, until the next pick or
     /// a change of the connection.
     pub(crate) notice: Option<String>,
+    /// The console's entries, also while the drawer is closed.
+    pub(crate) console: Console,
 }
 
 impl MultimeterInstrument {
@@ -157,6 +160,7 @@ impl MultimeterInstrument {
             settling: Settling::default(),
             control,
             notice: None,
+            console: Console::default(),
         }
     }
 
@@ -362,16 +366,23 @@ impl Instrument for MultimeterInstrument {
                     late,
                     error,
                 } => {
-                    if let Some(reply) = reply {
+                    if let Some(reply) = &reply {
                         shell.record(source, LogLevel::Info, format!("{line} -> {reply}"));
                     }
-                    if let Some(error) = error {
+                    if let Some(error) = &error {
                         shell.record(source, LogLevel::Error, format!("{line}: {error}"));
                     }
-                    for text in late {
+                    for text in &late {
                         let message = format!("{line}: late reply dropped: {text}");
                         shell.record(source, LogLevel::Warn, message);
                     }
+                    self.console.push(Entry {
+                        time: console::clock(),
+                        line,
+                        reply,
+                        late,
+                        error,
+                    });
                 }
             }
         }
@@ -480,7 +491,7 @@ impl Instrument for MultimeterInstrument {
     /// Off as after Disconnect, which keeps the statistics and the trend; a reading with its
     /// setup of a rarer view, which restarts them with a new function; the widest texts; Reset
     /// armed at time 0; control unlocked, as after Unlock, without a log line, and with it the list
-    /// of the function chip open.
+    /// of the function chip open or the console's drawer open with the demo's entries.
     fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) {
         match state {
             DemoState::MultimeterOff => {
@@ -504,6 +515,19 @@ impl Instrument for MultimeterInstrument {
             DemoState::MultimeterList => {
                 self.control = Control::Unlocked;
                 self.ui.open_list = Some(super::band::FUNCTION);
+            }
+            DemoState::MultimeterConsole => {
+                self.control = Control::Unlocked;
+                self.ui.console_open = true;
+                for (time, line, reply, error) in demo::CONSOLE {
+                    self.console.push(Entry {
+                        time: time.to_string(),
+                        line: line.to_string(),
+                        reply: reply.map(str::to_string),
+                        late: Vec::new(),
+                        error: error.map(str::to_string),
+                    });
+                }
             }
             _ => {}
         }
@@ -1042,7 +1066,7 @@ mod tests {
     }
 
     #[test]
-    fn a_console_result_is_logged() {
+    fn a_console_result_is_an_entry_and_a_log_line() {
         let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
         let result =
             |line: &str, reply: Option<&str>, late: &[&str], error: Option<&str>| Event::Console {
@@ -1078,7 +1102,25 @@ mod tests {
                 .map(|(level, text)| (SOURCE, level, text))
                 .collect();
             assert_eq!(lines_since(&bench, before), expected, "{event:?}");
+            // The newest entry of the console is the event's, with the time it came.
+            let Event::Console {
+                line,
+                reply,
+                late,
+                error,
+            } = event
+            else {
+                unreachable!()
+            };
+            let newest = bench.multimeter_inst().console.entries.back().cloned();
+            let newest = newest.expect("an entry");
+            assert_eq!(
+                (newest.line, newest.reply, newest.late, newest.error),
+                (line, reply, late, error)
+            );
+            assert_eq!(newest.time.len(), 8, "{}", newest.time);
         }
+        assert_eq!(bench.multimeter_inst().console.entries.len(), 3);
     }
 
     #[test]

@@ -2,7 +2,8 @@
 //! or 15 minutes of the time the readings carry, the newest at the right. A reply out of range
 //! leaves a gap. The scene is computed from the instrument's `history` (pure) and painted with
 //! egui's painter, so that it is tested without a window. The window acts on `trend_window_s`,
-//! sends nothing and so works while the multimeter is not connected.
+//! sends nothing and so works while the multimeter is not connected; so does the toggle at the
+//! right of its header row, which opens and closes the console's drawer.
 
 use std::collections::VecDeque;
 
@@ -16,7 +17,7 @@ use crate::ui::console::axis;
 use crate::ui::console::controls::{self, Seg};
 use crate::ui::console::plotting;
 use crate::ui::console::theme::{self, UI, UI_SEMIBOLD, palette};
-use crate::ui::console::widgets::paint_to;
+use crate::ui::console::widgets::{paint_to, slot};
 
 /// The windows of the trend: seconds and label.
 pub const WINDOWS: [(f64, &str); 3] = [(60.0, "1 min"), (300.0, "5 min"), (900.0, "15 min")];
@@ -135,6 +136,9 @@ const HEADER: f32 = 40.0;
 /// Between the items of the header row.
 const HEADER_GAP: f32 = 10.0;
 const WINDOW_SEGMENT: f32 = 46.0;
+/// The toggle of the console at the right end of the header row, `controls::toggle`'s height.
+const CONSOLE_WIDTH: f32 = 64.0;
+const TOGGLE_HEIGHT: f32 = 18.0;
 /// Inside the plot box around the plot: the value labels at the left, as wide as `1000.001 kOhm`
 /// (an axis around a value just below 1000 of its unit), the time labels below.
 const PLOT_LEFT: f32 = 88.0;
@@ -150,9 +154,10 @@ const TITLE_SPACING: f32 = 0.44;
 const WINDOW: &str = "multimeter.trend.window";
 const PLOT: &str = "multimeter.trend.plot";
 const NOTE: &str = "Restarts on a new function";
+const CONSOLE: &str = "multimeter.trend.console";
 
-/// The trend in `ui.max_rect()`: a header row with the label, the window and the note, under it
-/// the plot box `multimeter.trend.plot`.
+/// The trend in `ui.max_rect()`: a header row with the label, the window, the note and the
+/// console's toggle, under it the plot box `multimeter.trend.plot`.
 pub(crate) fn show(inst: &mut MultimeterInstrument, ui: &mut Ui) {
     let p = palette();
     let area = ui.max_rect();
@@ -175,9 +180,25 @@ pub(crate) fn show(inst: &mut MultimeterInstrument, ui: &mut Ui) {
     if let Some(index) = controls::segmented(&mut row, WINDOW, &segments, selected, true) {
         inst.trend_window_s = WINDOWS[index].0;
     }
-    let room = (header.right() - row.min_rect().right() - HEADER_GAP).max(0.0);
+    let toggle = Rect::from_min_max(
+        pos2(
+            header.right() - CONSOLE_WIDTH,
+            header.center().y - TOGGLE_HEIGHT / 2.0,
+        ),
+        pos2(header.right(), header.center().y + TOGGLE_HEIGHT / 2.0),
+    );
+    slot(ui, toggle, "multimeter.trend.toggle", true, |ui| {
+        let open = inst.ui.console_open;
+        if controls::toggle(ui, CONSOLE, "Console", CONSOLE_WIDTH, open).clicked() {
+            inst.ui.console_open = !open;
+        }
+    });
+    // The note ends `HEADER_GAP` left of the toggle.
+    let note_end = toggle.left() - HEADER_GAP;
+    let room = (note_end - row.min_rect().right() - HEADER_GAP).max(0.0);
     let note = controls::fitted(ui, NOTE, theme::font(UI, 11.0), p.text3, room);
-    paint_to(ui, header, note);
+    let note_rect = Rect::from_x_y_ranges(header.left()..=note_end, header.y_range());
+    paint_to(ui, note_rect, note);
 
     let plot_box = Rect::from_min_max(
         pos2(area.left() + PAD, header.bottom()),
@@ -228,11 +249,13 @@ mod tests {
     use super::*;
     use crate::app::capture::DemoState;
     use crate::devices::rigol_dm858::runtime::Command;
+    use crate::ui::console::multimeter::instrument::Control;
+    use crate::ui::console::multimeter::layout::MIN_TREND;
     use crate::ui::console::testing::{
         Bench, Driver, SIZES, assert_region_fits, multimeter_benches,
     };
 
-    const NAMES: [&str; 2] = [WINDOW, PLOT];
+    const NAMES: [&str; 3] = [WINDOW, PLOT, CONSOLE];
 
     #[test]
     fn the_scene_scales_to_the_largest_value_and_breaks_at_a_gap() {
@@ -365,6 +388,67 @@ mod tests {
                 widest.clone().any(|text| text.len() == 13),
                 "{label}: {painted:?}"
             );
+        }
+    }
+
+    #[test]
+    fn the_console_toggle_opens_and_closes_the_drawer() {
+        for states in [&[][..], &[DemoState::MultimeterOff][..]] {
+            let mut bench = Bench::multimeter([1440.0, 900.0], states);
+            let trend = bench.rect("multimeter.region.trend");
+            assert!(!bench.multimeter_inst().ui.console_open);
+            assert!(!bench.shown("multimeter.region.console"));
+            // The note ends 10 left of the toggle.
+            let toggle = bench.rect(CONSOLE);
+            assert_eq!(toggle.width(), 64.0);
+            assert_eq!(toggle.right(), trend.right() - PAD);
+            let note = bench
+                .painted_rects()
+                .into_iter()
+                .find(|(text, _)| text == NOTE)
+                .map(|(_, rect)| rect);
+            let note = note.expect("the note");
+            assert!(
+                (note.right() - (toggle.left() - 10.0)).abs() < 0.5,
+                "{note:?}"
+            );
+            assert_eq!(bench.texts_in(toggle), ["Console"]);
+
+            bench.click(CONSOLE);
+            bench.frame();
+            assert!(bench.multimeter_inst().ui.console_open, "{states:?}");
+            assert!(bench.shown("multimeter.region.console"), "{states:?}");
+            assert!(bench.rect("multimeter.region.trend").height() < trend.height());
+            bench.click(CONSOLE);
+            bench.frame();
+            assert!(!bench.multimeter_inst().ui.console_open, "{states:?}");
+            assert!(!bench.shown("multimeter.region.console"), "{states:?}");
+            assert_eq!(bench.rect("multimeter.region.trend"), trend);
+            assert_eq!(bench.multimeter_inst().control, Control::Locked);
+            assert_eq!(bench.multimeter_sent(), Vec::<Command>::new());
+        }
+    }
+
+    #[test]
+    fn the_trend_fits_above_the_open_drawer_at_every_size_and_scale() {
+        use DemoState::*;
+        for states in [
+            &[MultimeterConsole][..],
+            &[MultimeterWide, MultimeterConsole][..],
+        ] {
+            for (label, mut bench) in multimeter_benches(states) {
+                let what = format!("{label} {states:?}");
+                assert!(bench.shown("multimeter.region.console"), "{what}");
+                let trend = bench.rect("multimeter.region.trend");
+                assert!(trend.height() >= MIN_TREND, "{what}");
+                assert_region_fits(&mut bench, "multimeter.region.trend", &NAMES, &what);
+                for (seconds, _) in WINDOWS {
+                    bench.multimeter_inst_mut().trend_window_s = seconds;
+                    bench.frame();
+                    let what = format!("{what} {seconds} s");
+                    assert_region_fits(&mut bench, "multimeter.region.trend", &NAMES, &what);
+                }
+            }
         }
     }
 

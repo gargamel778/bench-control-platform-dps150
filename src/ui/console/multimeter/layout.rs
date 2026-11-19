@@ -10,6 +10,10 @@ pub const BAND_SMALL: f32 = 172.0;
 pub const STATS: f32 = 84.0;
 /// The width of the side column.
 pub const SIDE: f32 = 272.0;
+/// The height of the console's drawer under the trend.
+pub const CONSOLE: f32 = 190.0;
+/// The trend keeps at least this above the open drawer; with less room the drawer stays closed.
+pub const MIN_TREND: f32 = 200.0;
 /// From this page width on the page has the size step `Large`.
 pub const LARGE_FROM: f32 = 1360.0;
 
@@ -37,12 +41,17 @@ pub struct Regions {
     pub stats: Rect,
     pub trend: Rect,
     pub side: Rect,
+    /// The console's drawer under the trend, left of the side column; none while it is closed or
+    /// the trend would keep less than `MIN_TREND`.
+    pub console: Option<Rect>,
 }
 
 /// The regions of `page`. The band spans the top in the height of the size step, the side column
 /// the right below it; left of the side column, from the top, the statistics and the trend.
-/// In a page too small for all of it each size is cut to what is left; nothing is negative.
-pub fn regions(page: Rect) -> Regions {
+/// In a page too small for all of it each size is cut to what is left; nothing is negative. With
+/// `console_open` the console takes the bottom `CONSOLE` of the trend if the trend keeps
+/// `MIN_TREND`.
+pub fn regions(page: Rect, console_open: bool) -> Regions {
     let height = page.height().max(0.0);
     let width = page.width().max(0.0);
     let right = page.left() + width;
@@ -63,11 +72,17 @@ pub fn regions(page: Rect) -> Regions {
         Rect::from_min_max(Pos2::new(page.left(), top), Pos2::new(column_right, bottom))
     };
 
+    let console_top = bottom - CONSOLE;
+    let console = (console_open && console_top - stats_bottom >= MIN_TREND)
+        .then(|| column(console_top, bottom));
+    let trend_bottom = console.map_or(bottom, |console| console.top());
+
     Regions {
         band,
         stats: column(body_top, stats_bottom),
-        trend: column(stats_bottom, bottom),
+        trend: column(stats_bottom, trend_bottom),
         side,
+        console,
     }
 }
 
@@ -87,13 +102,22 @@ mod tests {
 
     #[test]
     fn regions_at_1440_and_at_the_smallest() {
-        let r = regions(page(1440.0, 900.0));
+        let r = regions(page(1440.0, 900.0), false);
         assert_eq!(size(1440.0), Size::Large);
         assert_eq!(r.band, rect(0.0, 52.0, 1440.0, 256.0));
         assert_eq!(r.side, rect(1168.0, 256.0, 1440.0, 876.0));
         assert_eq!(r.stats, rect(0.0, 256.0, 1168.0, 340.0));
         assert_eq!(r.trend, rect(0.0, 340.0, 1168.0, 876.0));
-        let r = regions(page(1200.0, 740.0));
+        assert_eq!(r.console, None);
+        // The console open: the bottom of the trend.
+        let open = regions(page(1440.0, 900.0), true);
+        assert_eq!(open.console, Some(rect(0.0, 686.0, 1168.0, 876.0)));
+        assert_eq!(open.trend, rect(0.0, 340.0, 1168.0, 686.0));
+        assert_eq!(
+            (open.band, open.stats, open.side),
+            (r.band, r.stats, r.side)
+        );
+        let r = regions(page(1200.0, 740.0), false);
         assert_eq!(
             (size(1200.0), size(1359.0), size(1360.0)),
             (Size::Small, Size::Small, Size::Large)
@@ -102,6 +126,14 @@ mod tests {
         assert_eq!(r.side, rect(928.0, 224.0, 1200.0, 716.0));
         assert_eq!(r.stats, rect(0.0, 224.0, 928.0, 308.0));
         assert_eq!(r.trend, rect(0.0, 308.0, 928.0, 716.0));
+        assert_eq!(r.console, None);
+        let open = regions(page(1200.0, 740.0), true);
+        assert_eq!(open.console, Some(rect(0.0, 526.0, 928.0, 716.0)));
+        assert_eq!(open.trend, rect(0.0, 308.0, 928.0, 526.0));
+        assert_eq!(
+            (open.band, open.stats, open.side),
+            (r.band, r.stats, r.side)
+        );
     }
 
     #[test]
@@ -115,24 +147,34 @@ mod tests {
             (308.0, 200.0),
             (120.0, 90.0),
         ] {
-            let page = page(width, height);
-            let r = regions(page);
-            let all = [r.band, r.stats, r.trend, r.side];
-            for (index, a) in all.iter().enumerate() {
-                assert!(
-                    a.width() >= 0.0 && a.height() >= 0.0,
-                    "{width}x{height}: {a:?}"
-                );
-                assert!(
-                    page.expand(0.01).contains_rect(*a),
-                    "{width}x{height}: {a:?} leaves the page"
-                );
-                for b in &all[index + 1..] {
-                    let overlap = a.intersect(*b);
+            for open in [false, true] {
+                let page = page(width, height);
+                let r = regions(page, open);
+                // At 900x500 and below the trend has no room for the console.
+                let room = width > 900.0;
+                assert_eq!(r.console.is_some(), open && room, "{width}x{height} {open}");
+                if let Some(console) = r.console {
+                    assert_eq!(console.height(), CONSOLE);
+                    assert!(r.trend.height() >= MIN_TREND, "{width}x{height}");
+                }
+                let mut all = vec![r.band, r.stats, r.trend, r.side];
+                all.extend(r.console);
+                for (index, a) in all.iter().enumerate() {
                     assert!(
-                        overlap.width() <= 0.01 || overlap.height() <= 0.01,
-                        "{width}x{height}: {a:?} overlaps {b:?}"
+                        a.width() >= 0.0 && a.height() >= 0.0,
+                        "{width}x{height}: {a:?}"
                     );
+                    assert!(
+                        page.expand(0.01).contains_rect(*a),
+                        "{width}x{height}: {a:?} leaves the page"
+                    );
+                    for b in &all[index + 1..] {
+                        let overlap = a.intersect(*b);
+                        assert!(
+                            overlap.width() <= 0.01 || overlap.height() <= 0.01,
+                            "{width}x{height}: {a:?} overlaps {b:?}"
+                        );
+                    }
                 }
             }
         }

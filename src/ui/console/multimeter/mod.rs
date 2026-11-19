@@ -1,7 +1,10 @@
 //! The multimeter's page: the band with the reading across the top, the row of statistics, the
-//! trend and the side column, drawn from its instrument (`instrument.rs`).
+//! trend with the console's drawer under it and the side column, drawn from its instrument
+//! (`instrument.rs`).
 
 pub mod band;
+pub mod console;
+pub mod drawer;
 pub mod instrument;
 pub mod layout;
 pub mod side;
@@ -37,6 +40,8 @@ pub struct MultimeterUi {
     pub unlock_armed: Option<f64>,
     /// The chip whose list the next frame opens, once: a demo state.
     pub open_list: Option<&'static str>,
+    /// The console's drawer is open: under the trend while the trend keeps `layout::MIN_TREND`.
+    pub console_open: bool,
 }
 
 impl MultimeterUi {
@@ -77,7 +82,7 @@ pub(crate) fn show(inst: &mut MultimeterInstrument, shell: &mut Shell<'_>, ctx: 
         .frame(Frame::new().fill(p.bg1))
         .show(ctx, |ui| {
             ui.style_mut().interaction.selectable_labels = false;
-            let r = layout::regions(ui.max_rect());
+            let r = layout::regions(ui.max_rect(), inst.ui.console_open);
             // The size step `regions` used for the band's height, for its digits too.
             let size = layout::size(ui.max_rect().width());
             let bottom = Edges {
@@ -103,6 +108,15 @@ pub(crate) fn show(inst: &mut MultimeterInstrument, shell: &mut Shell<'_>, ctx: 
             region(ui, r.trend, "multimeter.region.trend", p.bg1, none, |ui| {
                 trend::show(inst, ui)
             });
+            if let Some(console) = r.console {
+                let top = Edges {
+                    top: true,
+                    ..Edges::default()
+                };
+                region(ui, console, "multimeter.region.console", p.bg1, top, |ui| {
+                    drawer::show(inst, ui)
+                });
+            }
             region(ui, r.side, "multimeter.region.side", p.bg1, left, |ui| {
                 side::show(inst, shell, ui)
             });
@@ -187,28 +201,35 @@ mod tests {
     use crate::ui::console::testing::{Bench, Driver, HM, SIZES, multimeter_benches, supply_ids};
     use eframe::egui::{Key, Modifiers, Pos2, Rect, vec2};
 
-    /// The regions of the page, in the order of `expected_regions`.
+    /// The regions the page always has, in the order of `expected_regions`.
     const REGIONS: [&str; 4] = [
         "multimeter.region.band",
         "multimeter.region.stats",
         "multimeter.region.trend",
         "multimeter.region.side",
     ];
+    /// The region of the console's drawer, after them while it is open.
+    const CONSOLE: &str = "multimeter.region.console";
 
     fn near(a: Rect, b: Rect) -> bool {
         (a.min - b.min).length() < 0.5 && (a.max - b.max).length() < 0.5
     }
 
-    /// The four regions as `layout::regions` puts them on the page the tab bar and the status bar
-    /// leave, in the order of `REGIONS`.
-    fn expected_regions(bench: &Bench) -> [Rect; 4] {
+    /// The regions as `layout::regions` puts them on the page the tab bar and the status bar
+    /// leave, in the order of `REGIONS`, then the console's while it is open.
+    fn expected_regions(bench: &Bench) -> Vec<(&'static str, Rect)> {
         let screen = bench.ctx().screen_rect();
         let page = Rect::from_min_max(
             Pos2::new(0.0, 52.0),
             Pos2::new(screen.width(), screen.height() - 24.0),
         );
-        let r = layout::regions(page);
-        [r.band, r.stats, r.trend, r.side]
+        let r = layout::regions(page, bench.multimeter_inst().ui.console_open);
+        let mut regions: Vec<(&'static str, Rect)> = REGIONS
+            .into_iter()
+            .zip([r.band, r.stats, r.trend, r.side])
+            .collect();
+        regions.extend(r.console.map(|console| (CONSOLE, console)));
+        regions
     }
 
     /// A reading as the multimeter sent `number` and `token`, without a range.
@@ -315,16 +336,27 @@ mod tests {
             "multimeter.stats.samples",
             RESET,
         ];
-        let trend_names = vec![WINDOW, "multimeter.trend.plot"];
+        let trend_names = vec![WINDOW, "multimeter.trend.plot", "multimeter.trend.console"];
         let names = [band_names, stats_names, trend_names, side_names];
-        REGIONS.into_iter().zip(names).collect()
+        let mut regions: Vec<(&'static str, Vec<&'static str>)> =
+            REGIONS.into_iter().zip(names).collect();
+        if bench.shown(CONSOLE) {
+            let drawer = vec!["multimeter.console.clear", "multimeter.console.close"];
+            regions.push((CONSOLE, drawer));
+        }
+        regions
     }
 
     /// The regions are where the layout puts them, every named control lies inside its own region
     /// and reaches into no other, no two controls of a region overlap, no text is cut and every
     /// hover text found its control.
     fn assert_page_fits(bench: &mut Bench, what: &str) {
-        let regions: Vec<(&str, Rect)> = REGIONS.into_iter().zip(expected_regions(bench)).collect();
+        let regions = expected_regions(bench);
+        assert_eq!(
+            bench.shown(CONSOLE),
+            regions.len() == 5,
+            "{what}: the console"
+        );
         for (name, expected) in &regions {
             let drawn = bench.rect(name);
             assert!(
@@ -376,7 +408,7 @@ mod tests {
     #[test]
     fn the_whole_multimeter_page_fits_in_every_state_at_every_size() {
         use DemoState::*;
-        let state_sets: [&[DemoState]; 17] = [
+        let state_sets: [&[DemoState]; 20] = [
             &[],
             &[MultimeterOff],
             &[MultimeterOverload],
@@ -394,6 +426,9 @@ mod tests {
             &[MultimeterList],
             &[MultimeterWide, MultimeterList],
             &[MultimeterAc, MultimeterUnlocked],
+            &[MultimeterConsole],
+            &[MultimeterWide, MultimeterConsole],
+            &[MultimeterOff, MultimeterConsole],
         ];
         for states in state_sets {
             for (label, mut bench) in multimeter_benches(states) {
@@ -477,9 +512,9 @@ mod tests {
     /// Where a test clicks: the centre of every region and of every named control of
     /// `page_controls`, for the window each of its segments (`Some(index)`).
     fn targets(bench: &Bench) -> Vec<(&'static str, Option<usize>)> {
-        let mut targets: Vec<(&'static str, Option<usize>)> =
-            REGIONS.map(|region| (region, None)).into();
-        for (_, names) in page_controls(bench) {
+        let mut targets: Vec<(&'static str, Option<usize>)> = Vec::new();
+        for (region, names) in page_controls(bench) {
+            targets.push((region, None));
             for name in names {
                 if name == WINDOW {
                     targets.extend((0..trend::WINDOWS.len()).map(|index| (name, Some(index))));
@@ -544,11 +579,25 @@ mod tests {
             }
             assert_others_got_nothing(bench, what);
         };
-        for states in [&[][..], &[DemoState::MultimeterOff][..]] {
-            // A click on every target of the page, the chips among them, then Enter and Space.
-            for (target, segment) in targets(&Bench::multimeter(size, states)) {
-                let what = format!("{states:?} {target} {segment:?}");
-                let mut bench = Bench::multimeter(size, states);
+        // The page with the console's drawer open or not.
+        let page = |states: &[DemoState], open: bool| {
+            let mut bench = Bench::multimeter(size, states);
+            bench.multimeter_inst_mut().ui.console_open = open;
+            bench.frames(2);
+            assert_eq!(bench.shown(CONSOLE), open);
+            bench
+        };
+        for (states, open) in [
+            (&[][..], false),
+            (&[][..], true),
+            (&[DemoState::MultimeterOff][..], false),
+            (&[DemoState::MultimeterOff][..], true),
+        ] {
+            // A click on every target of the page, the chips, the console's toggle and the
+            // drawer's buttons among them, then Enter and Space.
+            for (target, segment) in targets(&page(states, open)) {
+                let what = format!("{states:?} {open} {target} {segment:?}");
+                let mut bench = page(states, open);
                 match segment {
                     Some(index) => bench.click_item(target, index),
                     None => bench.click(target),

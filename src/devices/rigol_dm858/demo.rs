@@ -1,9 +1,10 @@
 //! The multimeter in demo mode: five minutes of a DC voltage near 10 V with its identity and
-//! setup, a reading and setup for each rarer view, and the error of a failed connect. Each number
+//! setup, a reading and setup for each rarer view, the error of a failed connect and the entries
+//! of the console. Each number
 //! is written as the multimeter writes it on its range, in the unit of its display. Data only;
 //! the app puts it on the page.
 
-use super::model::{Function, Identity, NO_VALUE, Reading, Setup};
+use super::model::{Function, Identity, NO_VALUE, REFUSED_REMOTE, Reading, Setup};
 
 /// The address the demo shows as connected.
 pub const HOST: &str = "192.168.1.60";
@@ -12,6 +13,20 @@ pub const CONNECT_ERROR: &str =
     "connection failed: 192.168.1.60:5025: Connection refused (os error 61)";
 /// The longest host name of the demo, for the view with the widest texts.
 pub const WIDE_HOST: &str = "dm858-bench-left.measurement.example";
+
+/// The console's entries of the demo, oldest first: time, line, reply and error. A query with its
+/// reply, a command, and `SYSTem:REMote` refused.
+pub const CONSOLE: [(&str, &str, Option<&str>, Option<&str>); 4] = [
+    (
+        "12:00:01",
+        "*IDN?",
+        Some("Rigol Technologies,DM858,DM8A000000000,00.01.00.00.22"),
+        None,
+    ),
+    ("12:00:09", "FUNCtion?", Some("\"VOLT\""), None),
+    ("12:00:15", "CONFigure:VOLTage:DC 10", None, None),
+    ("12:00:21", "SYSTem:REMote", None, Some(REFUSED_REMOTE)),
+];
 
 /// What the demo's multimeter says of itself, with a made-up serial number.
 pub fn identity() -> Identity {
