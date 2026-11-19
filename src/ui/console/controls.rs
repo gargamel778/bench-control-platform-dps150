@@ -755,10 +755,6 @@ const CHIP_MENU_MARK: f32 = 14.0;
 /// `bg3`, on `bg4` while hovered, and in no state amber: it shows what the instrument reports. A
 /// click opens `menu` with `rows` and `selected`; returns the row picked this frame. Its id is
 /// `id(name)`, its rows `id(name).with(index)`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the multimeter's band is its first caller")
-)]
 pub fn chip_menu(
     ui: &mut Ui,
     name: &str,
@@ -788,10 +784,6 @@ pub fn chip_menu(
 }
 
 /// Opens the list of the menu `name`, as a click on its anchor does; for a demo state.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the multimeter's band is its first caller")
-)]
 pub fn open_menu(ui: &Ui, name: &str) {
     let popup = id(name).with("popup");
     ui.memory_mut(|memory| memory.open_popup(popup));

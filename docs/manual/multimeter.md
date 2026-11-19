@@ -133,3 +133,5 @@ with `BCP_DEMO=mixed` its connect failed. Its states for `BCP_STATE`
   and model.
 - `multimeter-armed`: Reset armed.
 - `multimeter-unlocked`: control unlocked, as after Unlock.
+- `multimeter-list`: control unlocked and the list of the function chip
+  open.

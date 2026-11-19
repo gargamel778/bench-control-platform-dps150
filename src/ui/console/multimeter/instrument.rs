@@ -121,6 +121,9 @@ pub(crate) struct MultimeterInstrument {
     /// Whether the app writes to it; nothing that writes or sends a line of the console leaves
     /// while it is locked.
     pub(crate) control: Control,
+    /// What the band says of the last write the multimeter did not take, until the next pick or
+    /// a change of the connection.
+    pub(crate) notice: Option<String>,
 }
 
 impl MultimeterInstrument {
@@ -153,7 +156,25 @@ impl MultimeterInstrument {
             ui: MultimeterUi::default(),
             settling: Settling::default(),
             control,
+            notice: None,
         }
+    }
+
+    /// Connected and control not locked: a write would reach the multimeter. The page's controls
+    /// that write have their lists only while it holds.
+    pub(crate) fn writable(&self) -> bool {
+        self.connection == ConnectionState::Connected && self.control != Control::Locked
+    }
+
+    /// Sends `write` to the worker, which writes it between two polls and reads the setup back;
+    /// clears the notice. Nothing unless `writable`. Keeps nothing of the write: the band goes on
+    /// showing what the multimeter reports.
+    pub(crate) fn set(&mut self, write: Write) {
+        if !self.writable() {
+            return;
+        }
+        self.notice = None;
+        self.handle.send(Command::Write(write));
     }
 
     /// The user unlocks locked control: the app may write to the multimeter from now on, and the
@@ -281,8 +302,9 @@ impl Instrument for MultimeterInstrument {
                         }
                     }
                     self.forget_the_connection();
-                    // An arming of Reset is for the connection it was made in.
+                    // An arming of Reset and a notice are for the connection they came in.
                     self.ui.reset_armed = None;
+                    self.notice = None;
                     if state == ConnectionState::Connected {
                         // A new connection waits for the first value anew, and its readings'
                         // times start at zero: the statistics and the trend restart. A
@@ -311,7 +333,11 @@ impl Instrument for MultimeterInstrument {
                     let message = format!("Reading failed: {error}");
                     shell.record(source, LogLevel::Error, message);
                 }
-                Event::NotTaken(write) => shell.record(source, LogLevel::Warn, not_taken(write)),
+                Event::NotTaken(write) => {
+                    let notice = not_taken(write);
+                    shell.record(source, LogLevel::Warn, notice.clone());
+                    self.notice = Some(notice);
+                }
                 // The same multimeter on a new connection: the statistics, the trend, the
                 // reading, the setup and the identity stay.
                 Event::Reconnected => shell.record(
@@ -442,7 +468,8 @@ impl Instrument for MultimeterInstrument {
 
     /// Off as after Disconnect, which keeps the statistics and the trend; a reading with its
     /// setup of a rarer view, which restarts them with a new function; the widest texts; Reset
-    /// armed at time 0; control unlocked, as after Unlock, without a log line.
+    /// armed at time 0; control unlocked, as after Unlock, without a log line, and with it the list
+    /// of the function chip open.
     fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) {
         match state {
             DemoState::MultimeterOff => {
@@ -463,6 +490,10 @@ impl Instrument for MultimeterInstrument {
             }
             DemoState::MultimeterArmed => self.ui.reset_armed = Some(0.0),
             DemoState::MultimeterUnlocked => self.control = Control::Unlocked,
+            DemoState::MultimeterList => {
+                self.control = Control::Unlocked;
+                self.ui.open_list = Some(super::band::FUNCTION);
+            }
             _ => {}
         }
     }
@@ -487,6 +518,7 @@ mod tests {
     use crate::devices::rigol_dm858::runtime::{Command, Event};
     use crate::devices::rigol_dm858::{self, demo};
     use crate::devices::{DeviceEntry, Status};
+    use crate::ui::console::multimeter::band;
     use crate::ui::console::multimeter::stats::Stats;
     use crate::ui::console::multimeter::trend::Sample;
     use crate::ui::console::multimeter::values::{self, Shown};
@@ -495,6 +527,8 @@ mod tests {
 
     /// The source of the multimeter's log lines: its id.
     const SOURCE: &str = "rigol-dm858";
+    /// The notice of a write the multimeter did not take, in the band.
+    const NOTICE: &str = "multimeter.band.notice";
 
     /// A reading at `t` as the multimeter sent `number` and `token` on the range the fake
     /// answers for it: 100 mV in DC voltage, 100 uA in DC current, none in the other functions.
@@ -887,9 +921,15 @@ mod tests {
     }
 
     #[test]
-    fn a_write_not_taken_is_logged_as_a_warning() {
+    fn a_write_not_taken_is_a_notice_and_a_warning() {
         use Function::*;
-        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterUnlocked]);
+        let chips = |bench: &Bench| -> Vec<String> {
+            let chips = band::chips(bench.multimeter_inst()).into_iter();
+            chips.map(|chip| chip.text).collect()
+        };
+        let reported = chips(&bench);
+        assert_eq!(reported, ["DC VOLTAGE", "RANGE 10 V", "RATE SLOW"]);
         for (write, text) in [
             (
                 Write::Function(DcCurrent),
@@ -915,6 +955,37 @@ mod tests {
                 [(SOURCE, LogLevel::Warn, text)],
                 "{write:?}"
             );
+            assert_eq!(bench.multimeter_inst().notice.as_deref(), Some(text));
+            // The band draws it after the chips.
+            assert_eq!(bench.texts_in(bench.rect(NOTICE)), [text], "{write:?}");
+            let notice = bench.rect(NOTICE);
+            for chip in band::chips(bench.multimeter_inst()) {
+                let chip = bench.rect(chip.name);
+                assert!(notice.left() > chip.right(), "{notice:?} {chip:?}");
+            }
+            assert_eq!(chips(&bench), reported, "{write:?}");
+        }
+        // The next pick clears it and sends its write.
+        bench.with_multimeter(|multimeter, _| multimeter.set(Write::Function(DcCurrent)));
+        bench.frame();
+        assert_eq!(bench.multimeter_inst().notice, None);
+        assert!(!bench.shown(NOTICE));
+        let sent = vec![Command::Write(Write::Function(DcCurrent))];
+        assert_eq!(bench.multimeter_sent(), sent);
+        assert_eq!(chips(&bench), reported);
+    }
+
+    #[test]
+    fn a_change_of_the_connection_drops_the_notice() {
+        use ConnectionState::*;
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterUnlocked]);
+        for state in [Disconnected, Connecting, Connected, Error("x".into())] {
+            let not_taken = Event::NotTaken(Write::Function(Function::DcCurrent));
+            deliver(&mut bench, [not_taken]);
+            assert!(bench.multimeter_inst().notice.is_some());
+            deliver(&mut bench, [Event::ConnectionStateChanged(state.clone())]);
+            assert_eq!(bench.multimeter_inst().notice, None, "{state:?}");
+            assert!(!bench.shown(NOTICE), "{state:?}");
         }
     }
 

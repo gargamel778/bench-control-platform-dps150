@@ -554,23 +554,36 @@ mod tests {
         assert_eq!(page_rects(&bench), page);
     }
 
-    /// The rects of the named controls of the page outside the side column.
+    /// The rects of the named controls of the page outside the side column. Of the band's chips
+    /// only the row and the first chip's left edge: unlocked, each chip has a list and the
+    /// expand mark that says so, and is wider.
     fn page_rects(bench: &Bench) -> Vec<Rect> {
-        [
+        let mut rects: Vec<Rect> = [
             "multimeter.region.band",
             "multimeter.region.stats",
             "multimeter.region.trend",
             "multimeter.band.reading",
-            "multimeter.band.function",
-            "multimeter.band.range",
-            "multimeter.band.rate",
             "multimeter.stats.reset",
             "multimeter.trend.window",
             "multimeter.trend.plot",
         ]
         .iter()
         .map(|name| bench.rect(name))
-        .collect()
+        .collect();
+        for chip in [
+            "multimeter.band.function",
+            "multimeter.band.range",
+            "multimeter.band.rate",
+        ] {
+            let rect = bench.rect(chip);
+            let left = if chip == "multimeter.band.function" {
+                rect.left()
+            } else {
+                0.0
+            };
+            rects.push(Rect::from_x_y_ranges(left..=left, rect.y_range()));
+        }
+        rects
     }
 
     #[test]

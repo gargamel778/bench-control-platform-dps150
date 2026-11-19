@@ -125,6 +125,7 @@ fonts and regions come from: [the UI rules](ui-rules.md).
 | A region of a page with its background and lines, named for the region checks | `region` | `src/ui/console/widgets.rs` | `show` in `src/ui/console/meter/mod.rs` |
 | A status chip and a status dot | `chip`, `dot` | `src/ui/console/widgets.rs` | `tab` in `src/ui/console/tab_bar.rs` |
 | A chip in the colours of `chip`, 22 high, for the chips under a large reading | `big_chip` | `src/ui/console/widgets.rs` | `show` in `src/ui/console/multimeter/band.rs` |
+| A chip under a large reading that opens a list | `chip_menu`, `open_menu` | `src/ui/console/controls.rs` | `show` in `src/ui/console/multimeter/band.rs` |
 | The connection box of a page header | `connection_box` | `src/ui/console/widgets.rs` | `show` in `src/ui/console/meter/header.rs` |
 | The cause of an error text, which a tab and a header show first: the part after the last ": " | `error_cause` | `src/ui/console/widgets.rs` | `model` in `src/ui/console/meter/header.rs` |
 | A section label with a chip, and label and value rows | `section_header`, `kv_row` | `src/ui/console/widgets.rs` | `session_totals` in `src/ui/console/meter/side.rs` |

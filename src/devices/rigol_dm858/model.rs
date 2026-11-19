@@ -72,6 +72,18 @@ pub enum Function {
 }
 
 impl Function {
+    /// Every function, in the order of the enum.
+    pub const ALL: [Function; 8] = [
+        Self::DcVoltage,
+        Self::AcVoltage,
+        Self::DcCurrent,
+        Self::AcCurrent,
+        Self::Resistance,
+        Self::Continuity,
+        Self::Capacitance,
+        Self::Frequency,
+    ];
+
     /// The function of `token`, exactly as the multimeter sends it; `None` for a token not seen
     /// at the instrument.
     pub fn from_token(token: &str) -> Option<Function> {
@@ -237,10 +249,6 @@ fn near(value: f64, of: f64) -> bool {
 }
 
 /// An integration time the panel names.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the page sends it once its chips are lists")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rate {
     Slow,
@@ -249,6 +257,17 @@ pub enum Rate {
 }
 
 impl Rate {
+    /// Every rate, from the slowest.
+    pub const ALL: [Rate; 3] = [Self::Slow, Self::Medium, Self::Fast];
+
+    /// The rate whose integration time is `nplc` power line cycles, within 1E-6; none for any
+    /// other.
+    pub fn of(nplc: f64) -> Option<Rate> {
+        Self::ALL
+            .into_iter()
+            .find(|rate| (nplc - rate.nplc()).abs() <= 1e-6)
+    }
+
     /// Its integration time in power line cycles.
     pub fn nplc(self) -> f64 {
         match self {
@@ -274,10 +293,6 @@ impl Rate {
 pub const WRITES_REVISION: u32 = 1;
 
 /// A setting a page writes to the multimeter: the driver's `line` gives its line.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the page sends it once its chips are lists")
-)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Write {
     /// The function, with the range and the rate the multimeter keeps for it.

@@ -35,10 +35,6 @@ pub enum Command {
     Disconnect,
     /// Sends the line of a typed write between two polls and reads the setup back at once;
     /// nothing without a connection.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the page sends it once its chips are lists")
-    )]
     Write(Write),
     /// Closes the connection and opens a new one to the same multimeter, which locks its keys
     /// again after Local; the readings' times go on from the first connection. Nothing without a

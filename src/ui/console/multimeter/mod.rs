@@ -33,6 +33,8 @@ pub struct MultimeterUi {
     pub reset_armed: Option<f64>,
     /// egui time of the click that armed Unlock.
     pub unlock_armed: Option<f64>,
+    /// The chip whose list the next frame opens, once: a demo state.
+    pub open_list: Option<&'static str>,
 }
 
 impl MultimeterUi {
@@ -165,12 +167,13 @@ mod tests {
     use crate::devices::fnb58::runtime::Fnb58Command;
     use crate::devices::rigol::runtime::RigolCommand;
     use crate::devices::rigol_dm858;
+    use crate::devices::rigol_dm858::model::{Function, Write};
     use crate::devices::rigol_dm858::runtime::{Command, Event};
     use crate::devices::{fnb58, fnirsi, rigol};
     use crate::ui::console::controls;
     use crate::ui::console::tab_bar::{TabAction, TabLine};
     use crate::ui::console::testing::{Bench, Driver, HM, SIZES, multimeter_benches, supply_ids};
-    use eframe::egui::{Modifiers, Pos2, Rect, vec2};
+    use eframe::egui::{Key, Modifiers, Pos2, Rect, vec2};
 
     /// The regions of the page, in the order of `expected_regions`.
     const REGIONS: [&str; 4] = [
@@ -273,7 +276,10 @@ mod tests {
     fn page_controls(bench: &Bench) -> Vec<(&'static str, Vec<&'static str>)> {
         let inst = bench.multimeter_inst();
         let mut band_names = vec!["multimeter.band.reading"];
-        band_names.extend(band::chips(inst).into_iter().map(|(name, _)| name));
+        band_names.extend(band::chips(inst).into_iter().map(|chip| chip.name));
+        if inst.notice.is_some() {
+            band_names.push("multimeter.band.notice");
+        }
         let mut side_names = vec![
             "multimeter.connection.chip",
             "multimeter.connection.host",
@@ -357,7 +363,7 @@ mod tests {
     #[test]
     fn the_whole_multimeter_page_fits_in_every_state_at_every_size() {
         use DemoState::*;
-        let state_sets: [&[DemoState]; 14] = [
+        let state_sets: [&[DemoState]; 17] = [
             &[],
             &[MultimeterOff],
             &[MultimeterOverload],
@@ -372,11 +378,22 @@ mod tests {
             &[MultimeterUnlocked],
             &[MultimeterWide, MultimeterUnlocked],
             &[MultimeterOff, MultimeterUnlocked],
+            &[MultimeterList],
+            &[MultimeterWide, MultimeterList],
+            &[MultimeterAc, MultimeterUnlocked],
         ];
         for states in state_sets {
             for (label, mut bench) in multimeter_benches(states) {
                 let what = format!("{label} {states:?}");
                 assert_page_fits(&mut bench, &what);
+                if states.contains(&MultimeterList) {
+                    // The open list: every row inside the screen.
+                    let screen = bench.ctx().screen_rect();
+                    for index in 0..8 {
+                        let row = bench.item("multimeter.band.function", index);
+                        assert!(screen.contains_rect(row), "{what}: row {index} at {row:?}");
+                    }
+                }
                 if states.contains(&MultimeterArmed) {
                     // The frame `clipped` ran drew the armed Reset.
                     let painted = bench.painted_texts();
@@ -446,10 +463,48 @@ mod tests {
         }
     }
 
+    /// Every event the multimeter's worker sends, every connection state among them.
+    fn every_event() -> Vec<Event> {
+        let reading = crate::devices::rigol_dm858::demo::readings().remove(0);
+        let setup = crate::devices::rigol_dm858::demo::setup();
+        let mut events = vec![
+            Event::Setup(Some(setup)),
+            Event::Setup(None),
+            Event::Reading(reading),
+            Event::NotTaken(Write::Function(Function::DcCurrent)),
+            Event::Reconnected,
+            Event::Console {
+                line: "*IDN?".to_string(),
+                reply: Some("x".to_string()),
+                late: vec!["y".to_string()],
+                error: Some("z".to_string()),
+            },
+            Event::PollFailed("x".to_string()),
+        ];
+        let states = [
+            ConnectionState::Disconnected,
+            ConnectionState::Connecting,
+            ConnectionState::Error("x".to_string()),
+            ConnectionState::Connected,
+        ];
+        events.extend(states.map(Event::ConnectionStateChanged));
+        events
+    }
+
     #[test]
-    fn no_control_of_the_page_sends_anything_but_connect_and_disconnect() {
+    fn a_locked_multimeter_sends_no_write_and_no_console_line() {
         let size = [1440.0, 900.0];
+        let only_connect = |bench: &mut Bench, what: &str| {
+            for command in bench.multimeter_sent() {
+                assert!(
+                    matches!(command, Command::Connect(_) | Command::Disconnect),
+                    "{what}: {command:?}"
+                );
+            }
+            assert_others_got_nothing(bench, what);
+        };
         for states in [&[][..], &[DemoState::MultimeterOff][..]] {
+            // A click on every target of the page, the chips among them, then Enter and Space.
             for (target, segment) in targets(&Bench::multimeter(size, states)) {
                 let what = format!("{states:?} {target} {segment:?}");
                 let mut bench = Bench::multimeter(size, states);
@@ -458,48 +513,117 @@ mod tests {
                     None => bench.click(target),
                 }
                 bench.frames(2);
-                for command in bench.multimeter_sent() {
-                    assert!(
-                        matches!(command, Command::Connect(_) | Command::Disconnect),
-                        "{what}: {command:?}"
-                    );
-                }
-                assert_others_got_nothing(&mut bench, &what);
+                bench.key(Key::Enter);
+                bench.key(Key::Space);
+                bench.frames(2);
+                assert_eq!(bench.multimeter_inst().control, instrument::Control::Locked);
+                only_connect(&mut bench, &what);
             }
+
+            // Every write called directly, then every event delivered and every write again.
+            let mut bench = Bench::multimeter(size, states);
+            let set_all = |bench: &mut Bench| {
+                for write in Write::all() {
+                    bench.with_multimeter(|multimeter, _| multimeter.set(write));
+                }
+            };
+            set_all(&mut bench);
+            only_connect(&mut bench, &format!("{states:?} set"));
+            for event in every_event() {
+                let what = format!("{states:?} {event:?}");
+                bench.multimeter_events.send(event).unwrap();
+                bench.frames(2);
+                set_all(&mut bench);
+                only_connect(&mut bench, &what);
+            }
+        }
+
+        // A lock that blocks everything fails too: unlocked, a write leaves.
+        let mut bench = Bench::multimeter(size, &[DemoState::MultimeterUnlocked]);
+        let write = Write::Function(Function::DcCurrent);
+        bench.with_multimeter(|multimeter, _| multimeter.set(write));
+        assert_eq!(bench.multimeter_sent(), [Command::Write(write)]);
+    }
+
+    #[test]
+    fn no_key_sends_a_write() {
+        // Each key, a letter with the text it types.
+        let keys = [
+            (Key::Enter, None),
+            (Key::Space, None),
+            (Key::Tab, None),
+            (Key::ArrowUp, None),
+            (Key::ArrowDown, None),
+            (Key::ArrowLeft, None),
+            (Key::ArrowRight, None),
+            (Key::R, Some("r")),
+            (Key::A, Some("a")),
+            (Key::F, Some("f")),
+        ];
+        for (key, text) in keys {
+            let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterUnlocked]);
+            assert!(bench.multimeter_inst().writable());
+            assert_eq!(bench.ctx().memory(|memory| memory.focused()), None);
+            bench.key(key);
+            if let Some(text) = text {
+                bench.step(vec![egui::Event::Text(text.to_string())], 1.0 / 60.0);
+            }
+            bench.frames(2);
+            let what = format!("{key:?}");
+            assert_eq!(bench.multimeter_sent(), Vec::<Command>::new(), "{what}");
+            assert_others_got_nothing(&mut bench, &what);
+        }
+        // All of them one after the other on one page, twice.
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterUnlocked]);
+        for (key, text) in keys.into_iter().chain(keys) {
+            bench.key(key);
+            if let Some(text) = text {
+                bench.step(vec![egui::Event::Text(text.to_string())], 1.0 / 60.0);
+            }
+            bench.frames(2);
+            let what = format!("in a row: {key:?}");
+            assert_eq!(bench.multimeter_sent(), Vec::<Command>::new(), "{what}");
+            assert_others_got_nothing(&mut bench, &what);
         }
     }
 
     #[test]
     fn the_wheel_over_the_page_changes_nothing() {
-        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
-        let inst = bench.multimeter_inst();
-        let window = inst.trend_window_s;
-        let (stats, history) = (inst.stats, inst.history.len());
-        let settings = inst.settings.clone();
-        // The centre of each region, and of the window, the only control with several values.
-        let mut places: Vec<(&str, Pos2)> = REGIONS
-            .iter()
-            .map(|region| (*region, bench.rect(region).center()))
-            .collect();
-        places.push((WINDOW, bench.rect(WINDOW).center()));
-        for (place, at) in places {
-            for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
-                for delta in [vec2(0.0, 120.0), vec2(0.0, -120.0)] {
-                    let what = format!("{place} {delta:?} {modifiers:?}");
-                    bench.hold_modifiers(modifiers);
-                    bench.wheel(at, delta, modifiers);
-                    bench.frame();
-                    assert_eq!(bench.multimeter_sent(), Vec::<Command>::new(), "{what}");
-                    assert_others_got_nothing(&mut bench, &what);
-                    let inst = bench.multimeter_inst();
-                    assert_eq!(inst.trend_window_s, window, "{what}");
-                    assert_eq!(inst.ui.reset_armed, None, "{what}");
-                    assert_eq!((inst.stats, inst.history.len()), (stats, history), "{what}");
-                    assert_eq!(inst.settings, settings, "{what}");
+        for states in [&[][..], &[DemoState::MultimeterUnlocked][..]] {
+            let mut bench = Bench::multimeter([1440.0, 900.0], states);
+            let inst = bench.multimeter_inst();
+            let window = inst.trend_window_s;
+            let (stats, history) = (inst.stats, inst.history.len());
+            let settings = inst.settings.clone();
+            // The centre of each region, of the window, the only control with several values,
+            // and of each chip, which has a list while unlocked.
+            let mut places: Vec<(&str, Pos2)> = REGIONS
+                .iter()
+                .map(|region| (*region, bench.rect(region).center()))
+                .collect();
+            places.push((WINDOW, bench.rect(WINDOW).center()));
+            for chip in band::chips(bench.multimeter_inst()) {
+                places.push((chip.name, bench.rect(chip.name).center()));
+            }
+            for (place, at) in places {
+                for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+                    for delta in [vec2(0.0, 120.0), vec2(0.0, -120.0)] {
+                        let what = format!("{states:?} {place} {delta:?} {modifiers:?}");
+                        bench.hold_modifiers(modifiers);
+                        bench.wheel(at, delta, modifiers);
+                        bench.frame();
+                        assert_eq!(bench.multimeter_sent(), Vec::<Command>::new(), "{what}");
+                        assert_others_got_nothing(&mut bench, &what);
+                        let inst = bench.multimeter_inst();
+                        assert_eq!(inst.trend_window_s, window, "{what}");
+                        assert_eq!(inst.ui.reset_armed, None, "{what}");
+                        assert_eq!((inst.stats, inst.history.len()), (stats, history), "{what}");
+                        assert_eq!(inst.settings, settings, "{what}");
+                    }
                 }
             }
+            bench.hold_modifiers(Modifiers::NONE);
         }
-        bench.hold_modifiers(Modifiers::NONE);
     }
 
     #[test]

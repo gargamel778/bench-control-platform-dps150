@@ -1,6 +1,7 @@
 //! The band across the top of the multimeter page: the reading in large digits and, under it, the
-//! chips of its function, range and rate. The right part of the band, the place of a second
-//! reading, stays empty.
+//! chips of its function, range and rate, each a list that sets it while control is not locked,
+//! and after them the notice of a write the multimeter did not take. The right part of the band,
+//! the place of a second reading, stays empty.
 
 use eframe::egui::{Align, Color32, Layout, Rangef, Rect, Sense, Ui, UiBuilder, pos2};
 
@@ -8,7 +9,7 @@ use super::instrument::MultimeterInstrument;
 use super::layout::Size;
 use super::values::{self, Shown, range_text, rate_text};
 use crate::core::types::ConnectionState;
-use crate::devices::rigol_dm858::model::Function;
+use crate::devices::rigol_dm858::model::{Function, Rate, Write};
 use crate::ui::console::controls::{self, DigitSlot, tip};
 use crate::ui::console::theme::{self, UI, palette};
 use crate::ui::console::widgets::{self, Chip, ChipKind};
@@ -46,7 +47,7 @@ const SMALL: DigitSlot = DigitSlot {
 };
 
 const READING: &str = "multimeter.band.reading";
-const FUNCTION: &str = "multimeter.band.function";
+pub(crate) const FUNCTION: &str = "multimeter.band.function";
 const RANGE: &str = "multimeter.band.range";
 const RATE: &str = "multimeter.band.rate";
 
@@ -58,6 +59,17 @@ const FREQUENCY_NOTE: &str =
     "Shown as sent, not counted: read the unit, Hz or kHz, on the multimeter's display";
 const RAW_NOTE: &str = "Shown as sent, not counted";
 const NOTE: &str = "multimeter.band.note";
+/// The line after the chips that names a write the multimeter did not take, in the slot of the
+/// note and in its place.
+const NOTICE: &str = "multimeter.band.notice";
+
+/// The hover texts of the chips while they have a list.
+const FUNCTION_TIP: &str = "Sets the multimeter's function. Resistance, continuity and capacitance \
+                            put its test current on the leads: connect the leads for the function \
+                            first.";
+const RANGE_TIP: &str = "Sets the range of this function, or AUTO";
+const RATE_TIP: &str =
+    "Sets the integration time: SLOW is 20, MEDIUM 5 and FAST 0.4 power line cycles";
 /// Between the last chip and the line.
 const NOTE_GAP: f32 = 12.0;
 
@@ -69,35 +81,129 @@ pub(crate) fn second_reading_width(size: Size) -> f32 {
     }
 }
 
-/// The chips under the reading, each with its control's name. Without a reading `FUNCTION --`,
-/// `RANGE --` and `RATE --`. With one its function's label, or its token as sent; the range and
-/// the rate only while the setup is of the reading's function: a setup is read apart from the
-/// reading and may still be of the function before. No range chip without a range (continuity,
-/// frequency), no rate chip without a rate.
-pub(crate) fn chips(inst: &MultimeterInstrument) -> Vec<(&'static str, String)> {
+/// A chip under the reading: its control's name, its text and, while the multimeter is writable,
+/// its list.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BandChip {
+    pub name: &'static str,
+    pub text: String,
+    pub list: Option<List>,
+}
+
+/// The list of a chip: its rows, the row in use and the write of each row.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct List {
+    pub rows: Vec<String>,
+    pub selected: Option<usize>,
+    pub writes: Vec<Write>,
+}
+
+/// The chips under the reading. Without a reading `FUNCTION --`, `RANGE --` and `RATE --`. With
+/// one its function's label, or its token as sent; the range and the rate only while the setup is
+/// of the reading's function: a setup is read apart from the reading and may still be of the
+/// function before. No range chip without a range (continuity, frequency), no rate chip without a
+/// rate. A chip's text is what the multimeter reports, never a pick.
+///
+/// While `inst.writable()`: the function chip has the list of `Function::ALL`, the reading's
+/// function selected, also for a token the model does not know and before the first reading; a
+/// range chip of a setup has `AUTO` and the function's ranges, auto range or the setup's range
+/// selected; a rate chip of a setup has `Rate::ALL`, the setup's rate selected. `RANGE --` and
+/// `RATE --` have none: without a reading no function names their rows.
+pub(crate) fn chips(inst: &MultimeterInstrument) -> Vec<BandChip> {
+    let writable = inst.writable();
+    let function = inst.reading.as_ref().and_then(|reading| reading.function());
+    let function_list = writable.then(|| List {
+        rows: Function::ALL.map(|f| f.label().to_string()).into(),
+        selected: function.and_then(|f| Function::ALL.iter().position(|of| *of == f)),
+        writes: Function::ALL.map(Write::Function).into(),
+    });
     let Some(reading) = &inst.reading else {
-        return [(FUNCTION, "FUNCTION"), (RANGE, "RANGE"), (RATE, "RATE")]
-            .map(|(name, what)| (name, format!("{what} {NO_DATA}")))
-            .into();
+        let text = |what: &str| format!("{what} {NO_DATA}");
+        return vec![
+            BandChip {
+                name: FUNCTION,
+                text: text("FUNCTION"),
+                list: function_list,
+            },
+            BandChip {
+                name: RANGE,
+                text: text("RANGE"),
+                list: None,
+            },
+            BandChip {
+                name: RATE,
+                text: text("RATE"),
+                list: None,
+            },
+        ];
     };
-    let function = reading.function();
     let label = function.map_or_else(|| reading.token.clone(), |f| f.label().to_string());
-    let mut chips = vec![(FUNCTION, label)];
+    let mut chips = vec![BandChip {
+        name: FUNCTION,
+        text: label,
+        list: function_list,
+    }];
     let setup = inst.setup.filter(|setup| Some(setup.function) == function);
     if let Some(setup) = setup {
+        let function = setup.function;
         if let Some(range) = setup.range {
-            let text = if setup.auto_range == Some(true) {
+            let auto = setup.auto_range == Some(true);
+            let text = if auto {
                 "AUTO".to_string()
             } else {
-                range_text(range, setup.function)
+                range_text(range, function)
             };
-            chips.push((RANGE, format!("RANGE {text}")));
+            let list = writable.then(|| {
+                let ranges = function.ranges();
+                let near = |of: f64| (range - of).abs() <= of.abs() * 1e-6;
+                let selected = if auto {
+                    Some(0)
+                } else {
+                    ranges
+                        .iter()
+                        .position(|of| near(*of))
+                        .map(|index| index + 1)
+                };
+                let mut rows = vec!["AUTO".to_string()];
+                rows.extend(ranges.iter().map(|range| range_text(*range, function)));
+                let mut writes = vec![Write::AutoRange(function)];
+                writes.extend(ranges.iter().map(|range| Write::Range(function, *range)));
+                List {
+                    rows,
+                    selected,
+                    writes,
+                }
+            });
+            chips.push(BandChip {
+                name: RANGE,
+                text: format!("RANGE {text}"),
+                list,
+            });
         }
         if let Some(nplc) = setup.nplc {
-            chips.push((RATE, format!("RATE {}", rate_text(nplc))));
+            let list = writable.then(|| List {
+                rows: Rate::ALL.map(|rate| rate.label().to_string()).into(),
+                selected: Rate::of(nplc).and_then(|of| Rate::ALL.iter().position(|r| *r == of)),
+                writes: Rate::ALL.map(|rate| Write::Rate(function, rate)).into(),
+            });
+            chips.push(BandChip {
+                name: RATE,
+                text: format!("RATE {}", rate_text(nplc)),
+                list,
+            });
         }
     }
     chips
+}
+
+/// The hover text of the chip `name` while it has a list.
+fn chip_tip(name: &str) -> Option<&'static str> {
+    match name {
+        FUNCTION => Some(FUNCTION_TIP),
+        RANGE => Some(RANGE_TIP),
+        RATE => Some(RATE_TIP),
+        _ => None,
+    }
 }
 
 /// The colour of the reading: a word out of range in `bad`, dashes quiet, a value and a reply as
@@ -147,8 +253,9 @@ fn reading_tip(inst: &MultimeterInstrument, shown: &Shown) -> Option<&'static st
 }
 
 /// The band in `ui.max_rect()` at the size step `size` of the page (`layout::size` of the page
-/// width, from `multimeter::show`): the reading from the left, the chips under it.
-pub(crate) fn show(inst: &MultimeterInstrument, ui: &mut Ui, size: Size) {
+/// width, from `multimeter::show`): the reading from the left, the chips under it, a list each
+/// while the multimeter is writable, whose pick `inst.set` sends; then the notice, else the note.
+pub(crate) fn show(inst: &mut MultimeterInstrument, ui: &mut Ui, size: Size) {
     let band = ui.max_rect();
     let slot = match size {
         Size::Large => &LARGE,
@@ -185,34 +292,57 @@ pub(crate) fn show(inst: &MultimeterInstrument, ui: &mut Ui, size: Size) {
         band.bottom() - CHIPS_BOTTOM - CHIP_HEIGHT,
         band.bottom() - CHIPS_BOTTOM,
     );
+    // A demo state opens a list once.
+    if let Some(name) = inst.ui.open_list.take() {
+        controls::open_menu(ui, name);
+    }
     let mut x = left;
-    for (name, text) in chips(inst) {
+    let mut picked = None;
+    for chip in chips(inst) {
         let rect = Rect::from_x_y_ranges(x.min(main.right())..=main.right(), row);
         let mut child = ui.new_child(
             UiBuilder::new()
-                .id_salt(name)
+                .id_salt(chip.name)
                 .max_rect(rect)
                 .layout(Layout::left_to_right(Align::Center)),
         );
-        let chip = Chip {
-            text,
-            kind: ChipKind::Neutral,
-        };
-        widgets::big_chip(&mut child, &chip);
-        let drawn = child.min_rect();
-        ui.interact(drawn, controls::id(name), Sense::hover());
-        x = drawn.right() + CHIP_GAP;
+        match &chip.list {
+            Some(list) => {
+                let rows = &list.rows;
+                let pick =
+                    controls::chip_menu(&mut child, chip.name, &chip.text, rows, list.selected);
+                picked = picked.or(pick.and_then(|index| list.writes.get(index).copied()));
+                tip(&child, &[controls::id(chip.name)], chip_tip(chip.name));
+            }
+            None => {
+                let plain = Chip {
+                    text: chip.text,
+                    kind: ChipKind::Neutral,
+                };
+                widgets::big_chip(&mut child, &plain);
+                ui.interact(child.min_rect(), controls::id(chip.name), Sense::hover());
+            }
+        }
+        x = child.min_rect().right() + CHIP_GAP;
     }
-    if let Some(text) = note(inst, &shown) {
+    if let Some(write) = picked {
+        inst.set(write);
+    }
+    // The notice of a write not taken, in amber; else the note of a reading shown as sent.
+    let p = palette();
+    let line = match &inst.notice {
+        Some(notice) => Some((notice.as_str(), p.warn, NOTICE)),
+        None => note(inst, &shown).map(|text| (text, p.text3, NOTE)),
+    };
+    if let Some((text, color, name)) = line {
         let left = (x - CHIP_GAP + NOTE_GAP).min(main.right());
         let rect = Rect::from_x_y_ranges(left..=main.right(), row);
-        let p = palette();
         let font = theme::font(UI, 11.0);
-        let galley = controls::fitted(ui, text, font, p.text3, rect.width());
+        let galley = controls::fitted(ui, text, font, color, rect.width());
         let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
         let drawn = Rect::from_min_size(at, galley.size());
-        ui.painter().galley(at, galley, p.text3);
-        ui.interact(drawn, controls::id(NOTE), Sense::hover());
+        ui.painter().galley(at, galley, color);
+        ui.interact(drawn, controls::id(name), Sense::hover());
     }
 }
 
@@ -222,8 +352,8 @@ mod tests {
     use crate::app::capture::DemoState;
     use crate::core::logging::LogLevel;
     use crate::devices::rigol_dm858::demo;
-    use crate::devices::rigol_dm858::model::Reading;
-    use crate::devices::rigol_dm858::runtime::Event;
+    use crate::devices::rigol_dm858::model::{Rate, Reading, Setup, Write};
+    use crate::devices::rigol_dm858::runtime::{Command, Event};
     use crate::ui::console::multimeter::layout;
     use crate::ui::console::testing::{Bench, Driver, assert_region_fits, multimeter_benches};
 
@@ -256,7 +386,7 @@ mod tests {
                 let what = format!("{label} {states:?}");
                 let chips = chips(bench.multimeter_inst());
                 let mut names = vec![READING];
-                names.extend(chips.iter().map(|(name, _)| *name));
+                names.extend(chips.iter().map(|chip| chip.name));
                 // The line of a reading shown as sent, after the chips.
                 let raw = states.contains(&DemoState::MultimeterRaw);
                 assert_eq!(bench.shown(NOTE), raw, "{what}");
@@ -312,6 +442,238 @@ mod tests {
             assert!(!starts(&texts, "RANGE"), "{what}: {texts:?}");
             assert!(!starts(&texts, "RATE"), "{what}: {texts:?}");
             assert!(!bench.shown(RANGE) && !bench.shown(RATE), "{what}");
+        }
+    }
+
+    /// The chips of the band of `bench`: name, text and list.
+    fn chips_of(bench: &Bench) -> Vec<BandChip> {
+        chips(bench.multimeter_inst())
+    }
+
+    /// The texts of the chips of `bench`.
+    fn chip_texts(bench: &Bench) -> Vec<String> {
+        chips_of(bench).into_iter().map(|chip| chip.text).collect()
+    }
+
+    /// The rows of `rows` as owned strings.
+    fn rows(rows: &[&str]) -> Vec<String> {
+        rows.iter().map(|row| row.to_string()).collect()
+    }
+
+    #[test]
+    fn the_chips_are_plain_while_locked_and_lists_while_unlocked() {
+        use DemoState::*;
+        let locked = Bench::multimeter([1440.0, 900.0], &[]);
+        assert!(chips_of(&locked).iter().all(|chip| chip.list.is_none()));
+        assert_eq!(
+            chip_texts(&locked),
+            ["DC VOLTAGE", "RANGE 10 V", "RATE SLOW"]
+        );
+
+        let unlocked = Bench::multimeter([1440.0, 900.0], &[MultimeterUnlocked]);
+        let chips = chips_of(&unlocked);
+        assert_eq!(chip_texts(&unlocked), chip_texts(&locked));
+        let names: Vec<&str> = chips.iter().map(|chip| chip.name).collect();
+        assert_eq!(names, [FUNCTION, RANGE, RATE]);
+        let lists: Vec<&List> = chips.iter().filter_map(|chip| chip.list.as_ref()).collect();
+        let [function, range, rate] = lists[..] else {
+            panic!("{} lists", lists.len());
+        };
+        let labels: Vec<String> = Function::ALL.map(|f| f.label().to_string()).into();
+        assert_eq!(function.rows, labels);
+        assert_eq!(
+            function.rows,
+            rows(&[
+                "DC VOLTAGE",
+                "AC VOLTAGE",
+                "DC CURRENT",
+                "AC CURRENT",
+                "RESISTANCE 2-WIRE",
+                "CONTINUITY",
+                "CAPACITANCE",
+                "FREQUENCY",
+            ])
+        );
+        assert_eq!(function.selected, Some(0));
+        let writes: Vec<Write> = Function::ALL.map(Write::Function).into();
+        assert_eq!(function.writes, writes);
+        assert_eq!(
+            range.rows,
+            rows(&["AUTO", "100 mV", "1 V", "10 V", "100 V", "1000 V"])
+        );
+        assert_eq!(range.selected, Some(3));
+        use Function::DcVoltage;
+        let mut writes = vec![Write::AutoRange(DcVoltage)];
+        writes.extend([0.1, 1.0, 10.0, 100.0, 1000.0].map(|r| Write::Range(DcVoltage, r)));
+        assert_eq!(range.writes, writes);
+        assert_eq!(rate.rows, rows(&["SLOW", "MEDIUM", "FAST"]));
+        assert_eq!(rate.selected, Some(0));
+        let writes: Vec<Write> = Rate::ALL.map(|r| Write::Rate(DcVoltage, r)).into();
+        assert_eq!(rate.writes, writes);
+
+        // Not connected: no list.
+        let off = Bench::multimeter([1440.0, 900.0], &[MultimeterOff, MultimeterUnlocked]);
+        assert!(chips_of(&off).iter().all(|chip| chip.list.is_none()));
+    }
+
+    #[test]
+    fn the_lists_follow_the_function() {
+        use DemoState::*;
+        let list = |bench: &Bench, name: &str| {
+            let chips = chips_of(bench);
+            let chip = chips.into_iter().find(|chip| chip.name == name);
+            chip.and_then(|chip| chip.list)
+        };
+        let ac = Bench::multimeter([1440.0, 900.0], &[MultimeterAc, MultimeterUnlocked]);
+        let range = list(&ac, RANGE).unwrap();
+        assert_eq!(range.rows.last().map(String::as_str), Some("750 V"));
+        assert_eq!(range.selected, Some(5));
+        assert!(!chips_of(&ac).iter().any(|chip| chip.name == RATE));
+        assert_eq!(list(&ac, FUNCTION).unwrap().selected, Some(1));
+
+        let ohm = Bench::multimeter([1440.0, 900.0], &[MultimeterOhm, MultimeterUnlocked]);
+        let range = list(&ohm, RANGE).unwrap();
+        assert_eq!(range.selected, Some(0));
+        assert_eq!(range.rows.last().map(String::as_str), Some("50 MOhm"));
+        assert_eq!(range.rows.len(), 8);
+        assert!(list(&ohm, RATE).is_some());
+
+        let raw = Bench::multimeter([1440.0, 900.0], &[MultimeterRaw, MultimeterUnlocked]);
+        let chips = chips_of(&raw);
+        let names: Vec<&str> = chips.iter().map(|chip| chip.name).collect();
+        assert_eq!(names, [FUNCTION]);
+        assert_eq!(list(&raw, FUNCTION).unwrap().selected, Some(7));
+
+        // A token the model does not know, and no reading: the function list, nothing selected.
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[MultimeterUnlocked]);
+        let reading = Reading {
+            number: "1.0".to_string(),
+            token: "FRES".to_string(),
+            ..demo::readings().remove(0)
+        };
+        bench
+            .multimeter_events
+            .send(Event::Reading(reading))
+            .unwrap();
+        bench.frame();
+        let function = list(&bench, FUNCTION).unwrap();
+        assert_eq!((function.rows.len(), function.selected), (8, None));
+        bench.with_multimeter(|inst, _| inst.reading = None);
+        let function = list(&bench, FUNCTION).unwrap();
+        assert_eq!((function.rows.len(), function.selected), (8, None));
+    }
+
+    #[test]
+    fn a_pick_sends_its_write_and_the_chip_shows_what_the_multimeter_reports() {
+        use Function::*;
+        let unlocked = || Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterUnlocked]);
+        let before = ["DC VOLTAGE", "RANGE 10 V", "RATE SLOW"];
+        let setup = |function: Function, range: Option<f64>| Setup {
+            function,
+            range,
+            auto_range: Some(false),
+            nplc: Some(20.0),
+        };
+
+        let mut bench = unlocked();
+        bench.pick(FUNCTION, 2);
+        let sent = vec![Command::Write(Write::Function(DcCurrent))];
+        assert_eq!(bench.multimeter_sent(), sent);
+        bench.frame();
+        assert_eq!(chip_texts(&bench), before);
+        let reading = Reading {
+            token: "ADC".to_string(),
+            range: Some(1e-4),
+            ..demo::readings().remove(0)
+        };
+        let events = [
+            Event::Setup(Some(setup(DcCurrent, Some(1e-4)))),
+            Event::Reading(reading),
+        ];
+        for event in events {
+            bench.multimeter_events.send(event).unwrap();
+        }
+        bench.frame();
+        assert_eq!(chip_texts(&bench)[0], "DC CURRENT");
+
+        let mut bench = unlocked();
+        bench.pick(RANGE, 4);
+        let sent = vec![Command::Write(Write::Range(DcVoltage, 100.0))];
+        assert_eq!(bench.multimeter_sent(), sent);
+        bench.frame();
+        assert_eq!(chip_texts(&bench), before);
+        let event = Event::Setup(Some(setup(DcVoltage, Some(100.0))));
+        bench.multimeter_events.send(event).unwrap();
+        bench.frame();
+        assert_eq!(chip_texts(&bench)[1], "RANGE 100 V");
+
+        let mut bench = unlocked();
+        bench.pick(RANGE, 0);
+        let sent = vec![Command::Write(Write::AutoRange(DcVoltage))];
+        assert_eq!(bench.multimeter_sent(), sent);
+
+        let mut bench = unlocked();
+        bench.pick(RATE, 2);
+        let sent = vec![Command::Write(Write::Rate(DcVoltage, Rate::Fast))];
+        assert_eq!(bench.multimeter_sent(), sent);
+        bench.frame();
+        assert_eq!(chip_texts(&bench), before);
+
+        // Two picks one after the other: two writes in their order.
+        let mut bench = unlocked();
+        bench.pick(RATE, 2);
+        bench.frame();
+        bench.pick(RANGE, 0);
+        let sent = vec![
+            Command::Write(Write::Rate(DcVoltage, Rate::Fast)),
+            Command::Write(Write::AutoRange(DcVoltage)),
+        ];
+        assert_eq!(bench.multimeter_sent(), sent);
+
+        // Each chip says on hover what it sets.
+        let mut bench = unlocked();
+        for (name, text) in [
+            (FUNCTION, FUNCTION_TIP),
+            (RANGE, RANGE_TIP),
+            (RATE, RATE_TIP),
+        ] {
+            let at = bench.rect(name).center();
+            let added = bench.hover_texts(at);
+            assert!(added.iter().any(|added| added == text), "{name}: {added:?}");
+        }
+        assert_eq!(
+            FUNCTION_TIP,
+            "Sets the multimeter's function. Resistance, continuity and capacitance put its test \
+             current on the leads: connect the leads for the function first."
+        );
+        assert_eq!(RANGE_TIP, "Sets the range of this function, or AUTO");
+        assert_eq!(
+            RATE_TIP,
+            "Sets the integration time: SLOW is 20, MEDIUM 5 and FAST 0.4 power line cycles"
+        );
+        assert_eq!(bench.multimeter_sent(), Vec::<Command>::new());
+    }
+
+    #[test]
+    fn the_widest_notice_fits_at_every_size_and_scale() {
+        use DemoState::*;
+        let notice = "The multimeter did not take RESISTANCE 2-WIRE";
+        for (label, mut bench) in multimeter_benches(&[MultimeterWide, MultimeterUnlocked]) {
+            bench.multimeter_inst_mut().notice = Some(notice.to_string());
+            bench.frame();
+            let mut names = vec![READING];
+            names.extend(chips_of(&bench).iter().map(|chip| chip.name));
+            names.push(NOTICE);
+            assert_region_fits(&mut bench, BAND, &names, &label);
+            assert_eq!(bench.texts_in(bench.rect(NOTICE)), [notice], "{label}");
+            let band = bench.rect(BAND);
+            let second = band.right() - second_reading_width(layout::size(band.width()));
+            let rect = bench.rect(NOTICE);
+            assert!(rect.right() <= second, "{label}: {rect:?}");
+            for chip in chips_of(&bench) {
+                let chip = bench.rect(chip.name);
+                assert!(rect.left() > chip.right(), "{label}: {rect:?} {chip:?}");
+            }
         }
     }
 

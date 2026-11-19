@@ -2,14 +2,11 @@
 //! a range and a rate as the chips say them; and what the band shows of the last reading.
 
 use super::instrument::MultimeterInstrument;
-use crate::devices::rigol_dm858::model::Function;
+use crate::devices::rigol_dm858::model::{Function, Rate};
 
 /// What the statistics and the trend say in place of their empty text while the reading is shown
 /// as sent (`Shown::Raw`), which enters neither.
 pub const NOT_COUNTED: &str = "A reading shown as sent is not counted";
-
-/// The integration times in power line cycles that have a name on the multimeter's panel.
-const RATES: [(f64, &str); 3] = [(20.0, "SLOW"), (5.0, "MEDIUM"), (0.4, "FAST")];
 
 /// What the band shows of the last reading.
 #[derive(Debug, Clone, PartialEq)]
@@ -71,9 +68,8 @@ pub fn range_text(range: f64, function: Function) -> String {
 /// The integration time `nplc` as its chip says it: `SLOW`, `MEDIUM` and `FAST` for the three
 /// the panel names, any other as its number and `PLC`.
 pub fn rate_text(nplc: f64) -> String {
-    let named = RATES.iter().find(|(rate, _)| (nplc - rate).abs() <= 1e-6);
-    match named {
-        Some((_, name)) => name.to_string(),
+    match Rate::of(nplc) {
+        Some(rate) => rate.label().to_string(),
         None => format!("{} PLC", plain(nplc)),
     }
 }
