@@ -442,8 +442,9 @@ A worker that polls takes its interval as a parameter of its loop, so that
 its tests run many polls in little time: `spawn` in
 `src/devices/rigol_dm858/runtime.rs` runs `worker_loop` with
 `POLL_INTERVAL`, its tests with 10 ms through `WorkerHandle::start`. The
-scope's worker has its interval fixed, and its test of the poll waits a
-second for each.
+scope's worker does the same (`polling` in the tests of
+`src/devices/rigol/runtime.rs`); `a_connected_scope_worker_reads_a_snapshot_every_second`
+runs it with `POLL_INTERVAL` and waits a second for each poll.
 
 Before its commit, a new test that runs a worker passes 20 times in a row
 and 3 times while the whole suite runs beside it, as the pins of

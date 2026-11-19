@@ -82,6 +82,8 @@ pub struct Scene {
     pub focus: Option<Vertical>,
     /// In drawing order: the focus channel last.
     pub traces: Vec<Trace>,
+    /// The last waveform fetch failed: the traces are those of an earlier one.
+    pub dimmed: bool,
     /// 0 V of each drawn channel; Screen view only.
     pub ground: Vec<Marker>,
     /// The trigger level, if its channel is drawn.
@@ -213,7 +215,7 @@ fn status(inst: &ScopeInstrument) -> Status {
         WaveformStatus::Ready => {
             let age = inst.waveform_last_fetch.map(|last| {
                 let elapsed = last.elapsed();
-                if elapsed.as_secs() >= 100 {
+                if elapsed.as_secs() >= 1 {
                     format!("{} s", elapsed.as_secs())
                 } else {
                     format!("{} ms", elapsed.as_millis())
@@ -261,6 +263,7 @@ pub(crate) fn scene(inst: &ScopeInstrument, rect: Rect) -> Scene {
         base: None,
         focus: None,
         traces: Vec::new(),
+        dimmed: false,
         ground: Vec::new(),
         trigger: None,
         trigger_x: None,
@@ -276,6 +279,7 @@ pub(crate) fn scene(inst: &ScopeInstrument, rect: Rect) -> Scene {
     if state != PlotState::Traces {
         return scene;
     }
+    scene.dimmed = inst.waveform_status == WaveformStatus::Error;
 
     let focus_channel = inst.waveform_channel;
     // The plot coordinates: the base screen of the time axis, and how each
@@ -713,7 +717,14 @@ fn paint(inst: &ScopeInstrument, ui: &Ui, rect: Rect, scene: &Scene) {
     // Traces.
     for trace in &scene.traces {
         let width = if trace.focus { 2.0 } else { 1.5 };
-        let stroke = Stroke::new(width, channel_color(trace.channel));
+        let color = channel_color(trace.channel);
+        // After a failed fetch, as faint as the trigger level line.
+        let color = if scene.dimmed {
+            color.gamma_multiply(0.45)
+        } else {
+            color
+        };
+        let stroke = Stroke::new(width, color);
         painter.add(Shape::line(trace.points.clone(), stroke));
     }
 
@@ -925,7 +936,7 @@ fn empty(inst: &mut ScopeInstrument, shell: &mut Shell<'_>, ui: &mut Ui, state: 
             centered(ui, &[text.size().y], |ui| text_row(ui, text));
         }
         PlotState::NoChannel => {
-            let text = note(ui, "Switch a channel on and show it in the plot");
+            let text = note(ui, &no_channel_note(inst));
             centered(ui, &[text.size().y], |ui| text_row(ui, text));
         }
         PlotState::NoWaveform => {
@@ -940,6 +951,23 @@ fn empty(inst: &mut ScopeInstrument, shell: &mut Shell<'_>, ui: &mut Ui, state: 
             });
         }
         PlotState::Traces => {}
+    }
+}
+
+/// What the plot says when it shows no channel: how to show the trace of a channel that is on
+/// but hidden, else to switch one on.
+fn no_channel_note(inst: &ScopeInstrument) -> String {
+    let hidden: Vec<String> = (1..=4)
+        .filter(|channel| inst.is_channel_enabled(*channel))
+        .map(|channel| format!("CH{channel}"))
+        .collect();
+    match hidden.as_slice() {
+        [] => "Switch a channel on and show it in the plot".to_string(),
+        [one] => format!("Click the {one} chip to show its trace"),
+        [first @ .., last] => format!(
+            "Click the {} or {last} chip to show its trace",
+            first.join(", ")
+        ),
     }
 }
 
@@ -1168,6 +1196,56 @@ mod tests {
         assert_eq!(
             (status.dot, status.text.as_str()),
             (Dot::Off, "No waveform yet")
+        );
+    }
+
+    #[test]
+    fn the_age_of_the_last_waveform_reads_in_seconds_from_one_second_on() {
+        use std::time::{Duration, Instant};
+
+        let mut bench = demo(&[]);
+        let inst = bench.scope_inst_mut();
+        for (ago_ms, text) in [(1500, "Updated 1 s ago"), (65_000, "Updated 65 s ago")] {
+            inst.waveform_last_fetch = Some(Instant::now() - Duration::from_millis(ago_ms));
+            assert_eq!(scene(inst, RECT).status.text, text);
+        }
+        inst.waveform_last_fetch = Some(Instant::now() - Duration::from_millis(300));
+        let text = scene(inst, RECT).status.text;
+        assert!(text.ends_with(" ms ago"), "{text}");
+    }
+
+    #[test]
+    fn the_traces_are_dimmed_after_a_failed_fetch_until_the_next_good_one() {
+        let drawn = scene(demo(&[]).scope_inst(), RECT);
+        assert!(!drawn.traces.is_empty() && !drawn.dimmed);
+        let mut bench = demo(&[DemoState::WaveError]);
+        let drawn = scene(bench.scope_inst(), RECT);
+        assert!(!drawn.traces.is_empty() && drawn.dimmed);
+        bench.scope_inst_mut().waveform_status = WaveformStatus::Ready;
+        assert!(!scene(bench.scope_inst(), RECT).dimmed);
+    }
+
+    #[test]
+    fn a_plot_without_a_shown_channel_says_how_to_show_one() {
+        let mut bench = demo(&[DemoState::NoChannel]);
+        let note = "Click the CH1 or CH2 chip to show its trace";
+        assert_eq!(no_channel_note(bench.scope_inst()), note);
+        bench.frame();
+        assert!(bench.painted_texts().iter().any(|text| text == note));
+
+        let inst = bench.scope_inst_mut();
+        let snapshot = inst.snapshot.as_mut().unwrap();
+        snapshot.channels[1].enabled = Field::ok(false);
+        assert_eq!(
+            no_channel_note(bench.scope_inst()),
+            "Click the CH1 chip to show its trace"
+        );
+        let inst = bench.scope_inst_mut();
+        let snapshot = inst.snapshot.as_mut().unwrap();
+        snapshot.channels[0].enabled = Field::ok(false);
+        assert_eq!(
+            no_channel_note(bench.scope_inst()),
+            "Switch a channel on and show it in the plot"
         );
     }
 

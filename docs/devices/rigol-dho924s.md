@@ -34,11 +34,11 @@ that comment; the owner adds both later.
 |---|---|---|
 | Link | TCP over LAN; host or IP address entered by hand on the page | `src/ui/console/scope/instrument/mod.rs` (`connect`) |
 | Port | 5555 by default, changeable on the page | `src/core/settings.rs` |
-| Timeout | 3000 ms by default (100 to 20000 ms on the page), for connect, read and write | `src/core/settings.rs`, `src/transport/tcp.rs` |
+| Timeout | 3000 ms by default (100 to 20000 ms on the page), for connect, write and each reply line as a whole | `src/core/settings.rs`, `src/transport/tcp.rs` |
 | Longer timeouts | 20 s for a screenshot, 10 s for waveform data | `src/devices/rigol/driver.rs` |
-| Framing | each command ends with a newline (added when missing); a reply is one line, or an IEEE 488.2 binary block `#<digits><length><data>` | `src/transport/tcp.rs`, `src/protocol/scpi.rs` |
+| Framing | each command ends with a newline (added when missing); a reply is one line of at most 64 KiB (`MAX_LINE`), or an IEEE 488.2 binary block `#<digits><length><data>` of at most 8 MiB for a screenshot and 64000 bytes for waveform data (`MAX_SCREENSHOT_BYTES`, `MAX_WAVEFORM_BYTES`); a longer one is an error before it is read | `src/transport/tcp.rs`, `src/protocol/scpi.rs`, `src/devices/rigol/driver.rs` |
 | Connections | one connection per status query, 5 ms between them; one connection for a waveform fetch of all its channels; one per command | `src/devices/rigol/runtime.rs` |
-| Status polling | a full status read every 1 s while connected | `src/devices/rigol/runtime.rs` |
+| Status polling | while connected, a full status read 1 s after the end of the one before; in that second the worker takes commands, and a read that is due goes before the commands that wait, so live waveforms do not put it off. A read stops and fails at the first query whose connection does not open, and at its first query when that gets no reply within the timeout; it also fails when no query got a reply. Three failed reads in a row end the session with an error, until the next Connect | `src/devices/rigol/runtime.rs` (`POLL_INTERVAL`, `FAILED_POLLS`) |
 | Live waveforms | 2, 4, 8, 12 or 20 fetches per second (4 by default; another value in the settings file becomes 4), only while the oscilloscope page is shown with its Live switch on, never two at once | `src/ui/console/scope/instrument/mod.rs` (`handle_waveform_auto_refresh`), `src/core/settings.rs` |
 
 ## Protocol
@@ -46,7 +46,8 @@ that comment; the owner adds both later.
 Commands the driver sends (`src/devices/rigol/driver.rs`):
 
 - Identity: `*IDN?` on connect; the reply gives maker, model, serial
-  number and firmware.
+  number and firmware. A model that does not start with `DHO9` ends the
+  connect with an error that names it, before any other command.
 - Acquisition: `:RUN`, `:STOP`, `:SINGle`, `:TFORce`, `:AUToset`;
   `:TRIGger:STATus?` for the run state; `:ACQuire:TYPE`, `:ACQuire:MDEPth`
   and `:ACQuire:AVERages` (query and set); `:ACQuire:SRATe?`.
@@ -67,7 +68,8 @@ Commands the driver sends (`src/devices/rigol/driver.rs`):
   `:WAVeform:DATA?`, a binary block with one byte per point. Point `i`
   is at time `x_origin + i * x_increment` and voltage
   `(byte - y_origin - y_reference) * y_increment`.
-- The SCPI console of the page sends a command or a query as typed.
+- The SCPI console of the page sends a command or a query as typed, one
+  line at a time, and only while the scope is connected.
 
 Values the driver sends: numbers in exponent notation with 12 decimals;
 coupling `DC`, `AC`, `GND`; sweep `AUTO`, `NORMal`, `SINGle`; slope
@@ -89,8 +91,16 @@ are read in the short and the long form (`NORM` and `NORMAL`).
   closed connections ("response scrambling").
 - A channel that `:CHANnel<n>:DISPlay?` reports off skips its six other
   queries, which roughly halves the status read with two channels on.
+- A status read takes one connection per query, so it lasts longer than
+  the 5 ms pauses alone; the next read is due 1 s after its end, which
+  leaves the worker that second for the commands. A scope that is gone
+  costs one connect timeout per read, one that takes the connection and
+  stays silent one reply timeout per read.
 - Every set command opens its own connection and, while the scope is
-  connected, is followed by a full status read.
+  connected, is followed by a full status read. After a disconnect, a
+  failed connect or the end of a session, the worker forgets the address
+  and answers every command that would reach the scope with "Rigol is not
+  connected".
 - After a read timeout the client reads and discards whatever still
   arrives for 100 ms.
 - `:WAVeform:POINts?` only echoes `STOP - STARt + 1`, so the driver does

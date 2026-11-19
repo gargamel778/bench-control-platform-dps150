@@ -448,6 +448,31 @@ mod tests {
     }
 
     #[test]
+    fn a_step_not_sent_before_a_disconnect_is_dropped() {
+        use std::time::Instant;
+
+        use crate::core::types::ConnectionState;
+        use crate::devices::rigol::runtime::RigolEvent;
+
+        for state in [
+            ConnectionState::Disconnected,
+            ConnectionState::Error("connection failed".to_string()),
+        ] {
+            let mut bench = bench();
+            let setting = SteppedSetting::TimebaseScale;
+            bench.scope_inst_mut().set_value(setting, 1e-3);
+            // The pause after the step is over, but the scope went away before the frame.
+            bench.scope_inst_mut().pending_steps[0].changed_at =
+                Instant::now() - Duration::from_secs(1);
+            let event = RigolEvent::ConnectionStateChanged(state.clone());
+            bench.scope_events.send(event).unwrap();
+            bench.frames(2);
+            assert_eq!(bench.sent(), [], "{state:?}");
+            assert!(bench.scope_inst().pending_steps.is_empty(), "{state:?}");
+        }
+    }
+
+    #[test]
     fn a_sent_step_without_readback_is_forgotten_after_3_s() {
         use std::time::Instant;
 

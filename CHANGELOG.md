@@ -1,4 +1,41 @@
 # Changelog
+## 2026-11-18
+
+### Oscilloscope: Rigol DHO924S
+
+- A scope that goes away no longer stays "Connected": a status read stops
+  and fails at the first query whose connection does not open, and at its
+  first query when that gets no reply within the timeout; it also fails
+  when no query got a reply. Three failed reads in a row end the session
+  with the error; only the next Connect opens it again. A read that
+  reaches the scope sets the count back to zero.
+- While connected, the status is read again one second after the end of
+  the read before, also while live waveforms run; before, each waveform
+  fetch put the next status read off, so measurements, run state, trigger
+  and timebase stood still. In that second the worker takes the commands,
+  so a slow read does not hold up Disconnect or the app's quit.
+- After Disconnect and after a failed Connect, nothing reaches the scope:
+  the worker forgets its address and answers each command with "Rigol is
+  not connected", stepped values not sent yet are dropped, and the SCPI
+  console's Query, Send and Enter are disabled, with a hover text that
+  says why. The console still opens to read its log.
+- The SCPI console sends one command at a time: a pasted text with a line
+  break stays in the field, and the log says why.
+- A reply line longer than 64 KiB, or one that does not arrive whole
+  within the timeout, is an error; so is a screenshot block longer than
+  8 MiB or a waveform block longer than 64000 bytes, before any of it is
+  read. Before, a peer on the LAN could make the app wait or allocate
+  without a bound. The multimeter shares the line limit and the deadline.
+- An instrument whose `*IDN?` model does not start with `DHO9` ends the
+  connect with an error that names it, and gets no other command.
+- With channels on but none shown, the empty plot names the chips that
+  show them, instead of asking to switch a channel on.
+- After a failed waveform fetch, the traces of the last good one are drawn
+  dimmed until the next good one, and the age of the last waveform reads
+  in seconds from 1 s on, no longer in milliseconds up to 99999.
+- A test of the identity reply uses the made-up serial number of the other
+  tests.
+
 ## 2026-11-17
 
 ### Version 0.11.0

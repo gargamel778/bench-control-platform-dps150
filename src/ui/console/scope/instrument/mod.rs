@@ -351,8 +351,12 @@ impl ScopeInstrument {
     }
 
     /// Send stepped values once stepping has paused; forget sent ones that no
-    /// readback replaced in time.
+    /// readback replaced in time. While the scope is not connected, every one is dropped.
     fn handle_pending_steps(&mut self, ctx: &Context) {
+        if !self.connection.is_connected() {
+            self.pending_steps.clear();
+            return;
+        }
         let mut repaint_in: Option<Duration> = None;
         let mut wake = |after: Duration| {
             repaint_in = Some(repaint_in.map_or(after, |current| current.min(after)));
@@ -786,6 +790,30 @@ mod tests {
     use crate::ui::console::testing::{Bench, HM, IPS};
 
     const SIZE: [f32; 2] = [1440.0, 900.0];
+
+    #[test]
+    fn a_text_with_a_line_break_is_not_sent_and_stays_in_the_field() {
+        let mut bench = Bench::scope(SIZE, &[]);
+        let sends: [fn(&mut ScopeInstrument); 2] =
+            [ScopeInstrument::send_command, ScopeInstrument::send_query];
+        for text in [":RUN\n:STOP", "*IDN?\r\n*IDN?", ":RUN\r"] {
+            for send in sends {
+                let inst = bench.scope_inst_mut();
+                inst.console_input = text.to_string();
+                let logged = inst.console_history.len();
+                send(inst);
+                assert_eq!(bench.sent(), [], "{text:?}");
+                let inst = bench.scope_inst();
+                assert_eq!(inst.console_input, text);
+                assert_eq!(inst.console_history.len(), logged + 1, "{text:?}");
+                let said = inst.console_history.back().unwrap().error.clone();
+                assert!(said.unwrap().contains("one command at a time"), "{text:?}");
+            }
+        }
+        bench.scope_inst_mut().console_input = " :RUN ".to_string();
+        bench.scope_inst_mut().send_command();
+        assert_eq!(bench.sent(), [RigolCommand::SendScpi(":RUN".to_string())]);
+    }
 
     /// The scope's id, which names its settings table.
     const ID: &str = rigol::ENTRY.id;

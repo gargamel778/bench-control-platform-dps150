@@ -38,6 +38,8 @@ const SEND_WIDTH: f32 = 48.0;
 const CLEAR_WIDTH: f32 = 48.0;
 /// Width of `icon_button`.
 const ICON_SIZE: f32 = 26.0;
+/// What the disabled Query and Send say while the scope is not connected.
+const NOT_CONNECTED: &str = "Not connected: connect the scope to send";
 
 /// One entry of the console as the drawer shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -185,6 +187,7 @@ fn log(inst: &ScopeInstrument, ui: &mut Ui, body: Rect) {
 
 /// The command field and the Query and Send buttons. Enter sends a query if
 /// the text ends in "?", else a command, and the field keeps the keyboard.
+/// While the scope is not connected, neither the buttons nor Enter send.
 fn input_row(inst: &mut ScopeInstrument, ui: &mut Ui, row: Rect) {
     let inner = row.shrink2(vec2(PADDING, 0.0));
     let send = Rect::from_min_max(pos2(inner.right() - SEND_WIDTH, inner.top()), inner.max);
@@ -203,21 +206,26 @@ fn input_row(inst: &mut ScopeInstrument, ui: &mut Ui, row: Rect) {
         command_field(inst, ui, field, id);
     }
 
-    slot(ui, query, "drawer.query", true, |ui| {
+    // Nothing goes out while the scope is not connected; the log stays to be read.
+    let connected = inst.connection.is_connected();
+    let off = (!connected).then_some(NOT_CONNECTED);
+    slot(ui, query, "drawer.query", connected, |ui| {
         let button = controls::small_button(ui, "scope.drawer.query", "Query", QUERY_WIDTH);
         hold_keyboard_while_pressed(ui, &button, id);
         if button.clicked() {
             inst.send_query();
             keep_keyboard(ui, id);
         }
+        controls::tip(ui, &[controls::id("scope.drawer.query")], off);
     });
-    slot(ui, send, "drawer.send", true, |ui| {
+    slot(ui, send, "drawer.send", connected, |ui| {
         let button = controls::small_button(ui, "scope.drawer.send", "Send", SEND_WIDTH);
         hold_keyboard_while_pressed(ui, &button, id);
         if button.clicked() {
             inst.send_command();
             keep_keyboard(ui, id);
         }
+        controls::tip(ui, &[controls::id("scope.drawer.send")], off);
     });
 }
 
@@ -259,7 +267,8 @@ fn command_field(inst: &mut ScopeInstrument, ui: &mut Ui, field: Rect, id: egui:
             state.store(ui.ctx(), id);
         }
     }
-    if response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+    let enter = response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+    if enter && inst.connection.is_connected() {
         if inst.console_input.trim().ends_with('?') {
             inst.send_query();
         } else {
@@ -376,6 +385,26 @@ mod tests {
         bench.click("scope.drawer.close");
         bench.frame();
         assert!(!bench.scope_inst().ui.drawer_open && !bench.shown("scope.region.drawer"));
+    }
+
+    #[test]
+    fn the_console_sends_nothing_while_the_scope_is_not_connected() {
+        for state in [DemoState::ScopeOff, DemoState::ScopeFailed] {
+            let mut bench = Bench::scope([1440.0, 900.0], &[state, DemoState::Drawer]);
+            // The log stays to be read.
+            assert_eq!(lines(bench.scope_inst()).len(), 4);
+            type_text(&mut bench, "*IDN?");
+            bench.key(Key::Enter);
+            bench.click("scope.drawer.query");
+            bench.click("scope.drawer.send");
+            assert_eq!(bench.sent(), Vec::<RigolCommand>::new(), "{state:?}");
+            assert_eq!(bench.scope_inst().console_input, "*IDN?");
+            for button in ["scope.drawer.query", "scope.drawer.send"] {
+                let over = bench.rect(button).center();
+                let said = bench.hover_texts(over);
+                assert!(said.iter().any(|text| text == NOT_CONNECTED), "{said:?}");
+            }
+        }
     }
 
     #[test]

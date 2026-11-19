@@ -21,7 +21,9 @@ impl ScopeInstrument {
         }
     }
 
+    /// Disconnects; a stepped value not sent yet is dropped.
     pub(crate) fn disconnect(&mut self) {
+        self.pending_steps.clear();
         self.handle.send(RigolCommand::Disconnect);
     }
 
@@ -152,23 +154,40 @@ impl ScopeInstrument {
     }
 
     pub(crate) fn send_query(&mut self) {
-        let command = self.console_input.trim().to_string();
-        if command.is_empty() {
+        let Some(command) = self.console_command() else {
             return;
-        }
+        };
         self.push_console_cmd(&command);
         self.handle.send(RigolCommand::QueryScpi(command.clone()));
         self.console_input.clear();
     }
 
     pub(crate) fn send_command(&mut self) {
-        let command = self.console_input.trim().to_string();
-        if command.is_empty() {
+        let Some(command) = self.console_command() else {
             return;
-        }
+        };
         self.push_console_cmd(&command);
         self.handle.send(RigolCommand::SendScpi(command.clone()));
         self.console_input.clear();
+    }
+
+    /// The text of the console's field, trimmed, if it may go out: the scope is connected and the
+    /// text is one line. A text with a line break, as a paste of several commands, stays in the
+    /// field, and the console's log says why.
+    fn console_command(&mut self) -> Option<String> {
+        if !self.connection.is_connected() {
+            return None;
+        }
+        let command = self.console_input.trim().to_string();
+        if command.is_empty() {
+            return None;
+        }
+        if self.console_input.contains(['\r', '\n']) {
+            let why = "Not sent: the console sends one command at a time; remove the line breaks";
+            self.push_console_entry(command, None, Some(why.to_string()));
+            return None;
+        }
+        Some(command)
     }
 
     fn push_console_cmd(&mut self, cmd: &str) {

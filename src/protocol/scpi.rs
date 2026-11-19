@@ -54,7 +54,9 @@ impl ScpiClient {
         Ok(response)
     }
 
-    pub fn query_binary_block(&mut self, cmd: &str) -> Result<Vec<u8>> {
+    /// The payload of the binary block that `cmd` asks for; a block whose header names more than
+    /// `max_len` bytes is an error before any of them is read.
+    pub fn query_binary_block(&mut self, cmd: &str, max_len: usize) -> Result<Vec<u8>> {
         let started = Instant::now();
         self.conn.send(cmd.as_bytes())?;
 
@@ -83,6 +85,11 @@ impl ScpiClient {
         let payload_len: usize = len_str.parse().map_err(|error| {
             ScpiError::BinaryParse(format!("invalid length '{len_str}': {error}"))
         })?;
+        if payload_len > max_len {
+            return Err(ScpiError::BinaryParse(format!(
+                "block of {payload_len} bytes, more than the {max_len} expected"
+            )));
+        }
 
         let payload = self.conn.receive_bytes(payload_len)?;
         let _ = self.conn.receive_byte();
@@ -109,5 +116,57 @@ impl ScpiClient {
         let result = f(self);
         self.conn.set_timeout(saved)?;
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::Duration;
+
+    use super::{ScpiClient, ScpiError};
+    use crate::transport::tcp::TcpConnection;
+
+    /// A client on a connection whose peer answers the first line with `reply` and keeps the
+    /// connection until the client closes it.
+    fn connected(reply: &'static [u8]) -> (ScpiClient, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            // No read waits for ever, also when the client under test changes.
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut buf = [0_u8; 64];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(reply);
+            let _ = stream.read(&mut buf);
+        });
+        let connection = TcpConnection::connect("127.0.0.1", port, Duration::from_secs(5)).unwrap();
+        (ScpiClient::new(connection), peer)
+    }
+
+    #[test]
+    fn a_block_longer_than_its_caller_allows_is_an_error_before_it_is_read() {
+        // The header names 100 MB, and no byte of them comes: the client must not wait for them.
+        let (mut client, peer) = connected(b"#9100000000");
+        let block = client.query_binary_block(":DISPlay:DATA? PNG", 1000);
+        assert!(
+            matches!(&block, Err(ScpiError::BinaryParse(text)) if text.contains("100000000")),
+            "{block:?}"
+        );
+        drop(client);
+        peer.join().unwrap();
+
+        let (mut client, peer) = connected(b"#14abcd\n");
+        assert_eq!(
+            client.query_binary_block(":WAVeform:DATA?", 4).unwrap(),
+            b"abcd"
+        );
+        drop(client);
+        peer.join().unwrap();
     }
 }

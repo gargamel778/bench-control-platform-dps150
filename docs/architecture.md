@@ -75,7 +75,9 @@ it; any other instrument takes way 3:
   (`Shell::pick_save_file`, `rfd`) of [the hard rules](../AGENTS.md#hard-rules). The workers write
   the screenshot for "Save screenshot to file", the waveform CSV and the FNB58 recording.
 - How the workers wait (the connections and sessions of each device: its page in `docs/devices/`):
-  - Rigol: for the next command, while connected at most 1 s, then it reads a status snapshot.
+  - Rigol: for the next command; while connected only until the next status read is due, 1 s
+    after the end of the one before, whatever commands come; three failed reads in a row end the
+    session with an error.
   - HM310T and IPS3608: the supply worker (`src/kinds/supply/worker.rs`) keeps the port open, polls
     after 500 ms without a command, drops the driver on a failed poll and reads back every write;
     what the profile engine keeps: [profiles.md](profiles.md#what-the-engine-reads-and-when).

@@ -24,7 +24,7 @@
 //! their detail queries are skipped entirely.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender};
 
@@ -37,10 +37,15 @@ use crate::devices::rigol::model::{
     RigolWaveform, TimebaseSnapshot, TriggerSlope, TriggerSnapshot, TriggerSource, TriggerSweep,
     WaveformPreamble, default_measurement_slots, normalize_measurement_slots,
 };
-use crate::protocol::scpi::ScpiClient;
-use crate::transport::tcp::TcpConnection;
+use crate::protocol::scpi::{ScpiClient, ScpiError};
+use crate::transport::tcp::{TcpConnection, TcpError};
 
+/// How long the worker takes commands while connected after each status read, from its end to the
+/// start of the next read, whatever commands come in that time.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// This many failed status polls in a row end the session.
+const FAILED_POLLS: u32 = 3;
 
 /// Commands sent from the UI thread to the Rigol worker thread.
 #[derive(Debug, Clone, PartialEq)]
@@ -134,21 +139,36 @@ pub type RigolRuntimeHandle = WorkerHandle<RigolCommand, RigolEvent>;
 impl WorkerHandle<RigolCommand, RigolEvent> {
     /// Starts the scope's worker; it calls `wake` after every event.
     pub fn spawn(wake: Wake) -> Self {
-        Self::start(move |command_rx, event_tx| worker_loop(command_rx, event_tx, wake))
+        Self::start(move |command_rx, event_tx| {
+            worker_loop(command_rx, event_tx, wake, POLL_INTERVAL)
+        })
     }
 }
 
-fn worker_loop(receiver: Receiver<RigolCommand>, sender: Sender<RigolEvent>, wake: Wake) {
+fn worker_loop(
+    receiver: Receiver<RigolCommand>,
+    sender: Sender<RigolEvent>,
+    wake: Wake,
+    interval: Duration,
+) {
     let mut state = WorkerState::default();
 
     loop {
-        // When connected, wake up periodically to publish fresh status snapshots.
+        // When connected, take commands for one interval after the end of each status read, then
+        // read the status before any command that waits: a stream of commands, such as live
+        // waveforms, does not put the read off, and a slow read does not put the commands off.
         // When disconnected, block until the UI sends the next command.
         let command = if state.connected {
-            match receiver.recv_timeout(POLL_INTERVAL) {
-                Ok(command) => Some(command),
-                Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
-                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+            let due = state.next_poll.unwrap_or_else(Instant::now);
+            let wait = due.saturating_duration_since(Instant::now());
+            if wait.is_zero() {
+                None
+            } else {
+                match receiver.recv_timeout(wait) {
+                    Ok(command) => Some(command),
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
+                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                }
             }
         } else {
             match receiver.recv() {
@@ -159,15 +179,37 @@ fn worker_loop(receiver: Receiver<RigolCommand>, sender: Sender<RigolEvent>, wak
 
         match command {
             Some(RigolCommand::Shutdown) => break,
-            Some(command) => handle_command(command, &mut state, &sender, &wake),
-            None => {
-                if let Err(error) = emit_snapshot(&state, &sender, &wake) {
-                    emit(
-                        &sender,
-                        &wake,
-                        RigolEvent::Notice(format!("Live refresh failed: {error}")),
-                    );
-                }
+            Some(command) => handle_command(command, &mut state, &sender, &wake, interval),
+            None => poll(&mut state, interval, &sender, &wake),
+        }
+    }
+}
+
+/// The status read that is due; the next is due `interval` after its end. A read that reaches the
+/// scope sets the count of failed polls to zero; a failed one is reported, and the
+/// `FAILED_POLLS`-th in a row ends the session with its error instead.
+fn poll(state: &mut WorkerState, interval: Duration, sender: &Sender<RigolEvent>, wake: &Wake) {
+    let read = emit_snapshot(state, sender, wake);
+    state.next_poll = Some(Instant::now() + interval);
+    match read {
+        Ok(()) => state.failed_polls = 0,
+        Err(error) => {
+            state.failed_polls += 1;
+            if state.failed_polls < FAILED_POLLS {
+                emit(
+                    sender,
+                    wake,
+                    RigolEvent::Notice(format!("Live refresh failed: {error}")),
+                );
+            } else {
+                // The scope is most likely off or its cable out: the session ends, and only the
+                // user's next Connect opens one again.
+                state.end_session();
+                emit(
+                    sender,
+                    wake,
+                    RigolEvent::ConnectionStateChanged(ConnectionState::Error(error.to_string())),
+                );
             }
         }
     }
@@ -175,10 +217,26 @@ fn worker_loop(receiver: Receiver<RigolCommand>, sender: Sender<RigolEvent>, wak
 
 #[derive(Default)]
 struct WorkerState {
+    /// The scope's address while connected; nothing is sent without it.
     config: Option<RigolConfig>,
     identity: Option<InstrumentIdentity>,
     connected: bool,
     measurement_slots: Vec<MeasurementSlotConfig>,
+    /// When the next status read is due while connected.
+    next_poll: Option<Instant>,
+    /// The failed status polls in a row.
+    failed_polls: u32,
+}
+
+impl WorkerState {
+    /// Forgets the scope: no command reaches it until the next Connect.
+    fn end_session(&mut self) {
+        self.config = None;
+        self.identity = None;
+        self.connected = false;
+        self.next_poll = None;
+        self.failed_polls = 0;
+    }
 }
 
 fn emit(sender: &Sender<RigolEvent>, wake: &Wake, event: RigolEvent) {
@@ -191,6 +249,7 @@ fn handle_command(
     state: &mut WorkerState,
     sender: &Sender<RigolEvent>,
     wake: &Wake,
+    interval: Duration,
 ) {
     if state.measurement_slots.is_empty() {
         state.measurement_slots = default_measurement_slots();
@@ -204,7 +263,10 @@ fn handle_command(
                 RigolEvent::ConnectionStateChanged(ConnectionState::Connecting),
             );
 
+            // The scope before is forgotten; a failed Connect leaves none.
+            state.end_session();
             tracing::info!("Connecting to {}:{}", config.host, config.port);
+            // `identify` checks the model before any other command is sent.
             match connect_scope(&config).and_then(|mut scope| scope.identify()) {
                 Ok(identity) => {
                     tracing::info!(%identity, "Identified instrument");
@@ -232,9 +294,9 @@ fn handle_command(
                             )),
                         );
                     }
+                    state.next_poll = Some(Instant::now() + interval);
                 }
                 Err(error) => {
-                    state.connected = false;
                     emit(
                         sender,
                         wake,
@@ -246,8 +308,7 @@ fn handle_command(
             }
         }
         RigolCommand::Disconnect => {
-            state.connected = false;
-            state.identity = None;
+            state.end_session();
             emit(
                 sender,
                 wake,
@@ -591,8 +652,10 @@ fn emit_snapshot(
     wake: &Wake,
 ) -> Result<(), RigolError> {
     if let Some(config) = state.config.as_ref() {
+        let mut read = StatusRead::new(config);
         let snapshot =
-            read_status_snapshot(config, state.identity.clone(), &state.measurement_slots)?;
+            read_status_snapshot(&mut read, state.identity.clone(), &state.measurement_slots);
+        let snapshot = read.result(snapshot)?;
         emit(
             sender,
             wake,
@@ -605,10 +668,10 @@ fn emit_snapshot(
 }
 
 fn read_status_snapshot(
-    config: &RigolConfig,
+    read: &mut StatusRead<'_>,
     identity: Option<InstrumentIdentity>,
     measurement_slots: &[MeasurementSlotConfig],
-) -> Result<RigolSnapshot, RigolError> {
+) -> RigolSnapshot {
     // Each field is read on its own short-lived TCP connection.  The DHO900
     // firmware cannot handle back-to-back SCPI *queries* on a persistent
     // connection — the second query reliably times out.  (Write-only commands
@@ -620,19 +683,19 @@ fn read_status_snapshot(
     tracing::debug!("Starting status snapshot read");
     let started = std::time::Instant::now();
 
-    let run_state = read_field(config, |scope| scope.query_run_state());
-    let acquire_type = read_field(config, |scope| scope.query_acquire_type());
-    let memory_depth = read_field(config, |scope| scope.query_memory_depth());
-    let sample_rate = read_field(config, |scope| scope.query_sample_rate());
-    let averages = read_field(config, |scope| scope.query_averages());
+    let run_state = read.field(|scope| scope.query_run_state());
+    let acquire_type = read.field(|scope| scope.query_acquire_type());
+    let memory_depth = read.field(|scope| scope.query_memory_depth());
+    let sample_rate = read.field(|scope| scope.query_sample_rate());
+    let averages = read.field(|scope| scope.query_averages());
     let timebase = TimebaseSnapshot {
-        scale_seconds: read_field(config, |scope| scope.query_timebase_scale()),
-        offset_seconds: read_field(config, |scope| scope.query_timebase_offset()),
+        scale_seconds: read.field(|scope| scope.query_timebase_scale()),
+        offset_seconds: read.field(|scope| scope.query_timebase_offset()),
     };
 
     let channels = (1..=4)
         .map(|channel| {
-            let enabled = read_field(config, |scope| scope.query_channel_enabled(channel));
+            let enabled = read.field(|scope| scope.query_channel_enabled(channel));
             let is_enabled = enabled.value.unwrap_or(false);
 
             // Skip the remaining per-channel queries when the channel is off.
@@ -643,14 +706,13 @@ fn read_status_snapshot(
                 ChannelSnapshot {
                     channel,
                     enabled,
-                    scale_volts: read_field(config, |scope| scope.query_channel_scale(channel)),
-                    offset_volts: read_field(config, |scope| scope.query_channel_offset(channel)),
-                    coupling: read_field(config, |scope| scope.query_channel_coupling(channel)),
-                    probe_ratio: read_field(config, |scope| scope.query_channel_probe(channel)),
-                    bandwidth_limit: read_field(config, |scope| {
-                        scope.query_channel_bandwidth_limit(channel)
-                    }),
-                    inverted: read_field(config, |scope| scope.query_channel_inverted(channel)),
+                    scale_volts: read.field(|scope| scope.query_channel_scale(channel)),
+                    offset_volts: read.field(|scope| scope.query_channel_offset(channel)),
+                    coupling: read.field(|scope| scope.query_channel_coupling(channel)),
+                    probe_ratio: read.field(|scope| scope.query_channel_probe(channel)),
+                    bandwidth_limit: read
+                        .field(|scope| scope.query_channel_bandwidth_limit(channel)),
+                    inverted: read.field(|scope| scope.query_channel_inverted(channel)),
                 }
             } else {
                 ChannelSnapshot {
@@ -668,19 +730,18 @@ fn read_status_snapshot(
         .collect();
 
     let trigger = TriggerSnapshot {
-        source: read_field(config, |scope| scope.query_trigger_source()),
-        level_volts: read_field(config, |scope| scope.query_trigger_level()),
-        sweep_mode: read_field(config, |scope| scope.query_trigger_sweep()),
-        slope: read_field(config, |scope| scope.query_trigger_slope()),
+        source: read.field(|scope| scope.query_trigger_source()),
+        level_volts: read.field(|scope| scope.query_trigger_level()),
+        sweep_mode: read.field(|scope| scope.query_trigger_sweep()),
+        slope: read.field(|scope| scope.query_trigger_slope()),
     };
 
     let measurements = measurement_slots
         .iter()
         .map(|config_slot| MeasurementSlotResult {
             config: config_slot.clone(),
-            result: read_field(config, |scope| {
-                scope.query_measurement(config_slot.kind, config_slot.channel)
-            }),
+            result: read
+                .field(|scope| scope.query_measurement(config_slot.kind, config_slot.channel)),
         })
         .collect();
 
@@ -689,7 +750,7 @@ fn read_status_snapshot(
         "Snapshot read complete"
     );
 
-    Ok(RigolSnapshot {
+    RigolSnapshot {
         identity,
         run_state,
         acquire_type,
@@ -700,7 +761,7 @@ fn read_status_snapshot(
         channels,
         trigger,
         measurements,
-    })
+    }
 }
 
 /// Delay between per-field TCP connections.  The DHO900 firmware needs a brief
@@ -708,14 +769,87 @@ fn read_status_snapshot(
 /// sockets ("response scrambling").
 const INTER_QUERY_DELAY: Duration = Duration::from_millis(5);
 
-fn read_field<T, F>(config: &RigolConfig, f: F) -> Field<T>
-where
-    F: FnOnce(&mut Dho900) -> Result<T, RigolError>,
-{
-    std::thread::sleep(INTER_QUERY_DELAY);
-    match connect_scope(config).and_then(|mut scope| f(&mut scope)) {
-        Ok(value) => Field::ok(value),
-        Err(error) => Field::err(error.to_string()),
+/// One status read, a field on a connection of its own. A field whose connection does not open
+/// ends the read: no field after it is tried, and the read fails; so does a first field whose
+/// reply does not come within the timeout. A later field that gets no reply, or whose connection
+/// breaks, fails alone, unless no field of the read got a reply at all.
+struct StatusRead<'a> {
+    config: &'a RigolConfig,
+    /// The connections it opened or tried to open.
+    tried: usize,
+    /// Why a connection did not open, or the first field got no reply in time; then the scope is
+    /// out of reach.
+    unreachable: Option<RigolError>,
+    /// Whether a field got a reply, a value or one the driver refused.
+    answered: bool,
+    /// The error of the last field that got no reply.
+    lost: Option<RigolError>,
+}
+
+impl<'a> StatusRead<'a> {
+    fn new(config: &'a RigolConfig) -> Self {
+        Self {
+            config,
+            tried: 0,
+            unreachable: None,
+            answered: false,
+            lost: None,
+        }
+    }
+
+    fn field<T, F>(&mut self, f: F) -> Field<T>
+    where
+        F: FnOnce(&mut Dho900) -> Result<T, RigolError>,
+    {
+        if let Some(error) = &self.unreachable {
+            return Field::err(error.to_string());
+        }
+        std::thread::sleep(INTER_QUERY_DELAY);
+        self.tried += 1;
+        let mut scope = match connect_scope(self.config) {
+            Ok(scope) => scope,
+            Err(error) => {
+                let text = error.to_string();
+                self.unreachable = Some(error);
+                return Field::err(text);
+            }
+        };
+        match f(&mut scope) {
+            Ok(value) => {
+                self.answered = true;
+                Field::ok(value)
+            }
+            Err(error) => {
+                let text = error.to_string();
+                let timed_out = matches!(
+                    error,
+                    RigolError::Transport(TcpError::Timeout(_))
+                        | RigolError::Scpi(ScpiError::Transport(TcpError::Timeout(_)))
+                );
+                if timed_out && self.tried == 1 {
+                    self.unreachable = Some(error);
+                } else if matches!(
+                    error,
+                    RigolError::Transport(_) | RigolError::Scpi(ScpiError::Transport(_))
+                ) {
+                    self.lost = Some(error);
+                } else {
+                    self.answered = true;
+                }
+                Field::err(text)
+            }
+        }
+    }
+
+    /// `snapshot`, or why the read did not reach the scope.
+    fn result(&mut self, snapshot: RigolSnapshot) -> Result<RigolSnapshot, RigolError> {
+        if let Some(error) = self.unreachable.take() {
+            return Err(error);
+        }
+        match self.lost.take() {
+            Some(error) if !self.answered => Err(error),
+            _ => Ok(snapshot),
+        }
     }
 }
 
@@ -773,11 +907,16 @@ mod tests {
     use std::net::TcpStream;
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
-    use super::{RigolCommand, RigolEvent, RigolRuntimeHandle, build_waveform_csv};
-    use crate::core::types::Wake;
+    use std::net::TcpListener;
+
+    use super::{
+        RigolCommand, RigolEvent, RigolRuntimeHandle, StatusRead, build_waveform_csv,
+        read_status_snapshot, worker_loop,
+    };
+    use crate::core::types::{ConnectionState, Wake};
     use crate::devices::rigol::fake::{Answer, FakeScope, demo_answer};
     use crate::devices::rigol::model::{
         AcquireType, BandwidthLimit, ChannelCoupling, MemoryDepth, RigolConfig, RigolSnapshot,
@@ -896,7 +1035,7 @@ mod tests {
             ],
         ),
         ("Disconnect", &[]),
-        ("Run", &[":RUN"]),
+        ("Run", &[]),
     ];
 
     /// The notices and the console results (`command -> response`) of the same test, in order.
@@ -925,7 +1064,7 @@ mod tests {
         ":CHANnel1:DISPlay ON -> OK",
         "*IDN? -> RIGOL TECHNOLOGIES,DHO924S,DHO9S254400123,00.01.04",
         "Rigol disconnected",
-        "Acquisition running",
+        "Rigol is not connected",
     ];
 
     /// The events of a Connect that finds the scope: the last is its status read.
@@ -1210,11 +1349,12 @@ mod tests {
                 &["file Rigol CH1 waveform CSV", "snapshot"],
             ),
             (RigolCommand::Disconnect, &["state Disconnected", "notice"]),
-            // The worker keeps the address after a disconnect, so a write still connects.
+            // The worker forgets the address at a disconnect: a write sends nothing.
             (RigolCommand::Run, &["notice"]),
         ];
         let fake = FakeScope::start(demo_answer);
-        let runtime = RigolRuntimeHandle::spawn(Arc::new(|| {}));
+        // No poll comes between the commands: the status reads are those the commands make.
+        let runtime = polling(Duration::from_secs(3600));
         let mut events = exchange(
             &runtime,
             RigolCommand::Connect(config(fake.port())),
@@ -1326,6 +1466,257 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// How long a test watches for an event that must not come.
+    const QUIET: Duration = Duration::from_millis(300);
+
+    /// A worker that reads the status every `interval` while connected.
+    fn polling(interval: Duration) -> RigolRuntimeHandle {
+        RigolRuntimeHandle::start(move |commands, events| {
+            worker_loop(commands, events, Arc::new(|| {}), interval)
+        })
+    }
+
+    /// The next event that is no status read; panics when none comes within `EVENT_WAIT`.
+    fn next_other(runtime: &RigolRuntimeHandle) -> RigolEvent {
+        let deadline = Instant::now() + EVENT_WAIT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match runtime.receiver().recv_timeout(left) {
+                Ok(RigolEvent::SnapshotUpdated(_)) => {}
+                Ok(event) => return event,
+                Err(_) => panic!("no event within {EVENT_WAIT:?}"),
+            }
+        }
+    }
+
+    /// Answers `*IDN?` as a DM858 multimeter does, and nothing else.
+    fn multimeter_answer(line: &str) -> Answer {
+        match line {
+            "*IDN?" => Answer::Line("Rigol Technologies,DM858,DM8A000000000,00.01.00.00.22".into()),
+            _ => Answer::Silent,
+        }
+    }
+
+    #[test]
+    fn three_failed_polls_in_a_row_end_the_session_until_the_next_connect() {
+        let fake = FakeScope::start(demo_answer);
+        let runtime = polling(Duration::from_millis(20));
+        exchange(
+            &runtime,
+            RigolCommand::Connect(config(fake.port())),
+            CONNECT,
+        );
+        // The scope goes away: every connection to it is refused from now on.
+        drop(fake);
+        for poll in 1..=2 {
+            let event = next_other(&runtime);
+            let text = notice(&event).unwrap_or_else(|| panic!("poll {poll}: {event:?}"));
+            assert!(
+                text.starts_with("Live refresh failed: connection failed"),
+                "poll {poll}: {text}"
+            );
+        }
+        match next_other(&runtime) {
+            RigolEvent::ConnectionStateChanged(ConnectionState::Error(error)) => {
+                assert!(error.starts_with("connection failed"), "{error}");
+            }
+            other => panic!("expected the end of the session, got {other:?}"),
+        }
+        // No poll after the end, and a write finds no scope.
+        let quiet = runtime.receiver().recv_timeout(QUIET);
+        assert!(quiet.is_err(), "{quiet:?}");
+        let events = exchange(&runtime, RigolCommand::Run, &["notice"]);
+        assert_eq!(notice(&events[0]).unwrap(), "Rigol is not connected");
+
+        // The user's next Connect opens a session again.
+        let fake = FakeScope::start(demo_answer);
+        exchange(
+            &runtime,
+            RigolCommand::Connect(config(fake.port())),
+            CONNECT,
+        );
+    }
+
+    #[test]
+    fn a_status_read_tries_no_field_after_one_that_could_not_connect() {
+        // A port that nothing listens on any more.
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let config = config(port);
+        let mut read = StatusRead::new(&config);
+        let snapshot = read_status_snapshot(&mut read, None, &default_measurement_slots());
+        let result = read.result(snapshot);
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(read.tried, 1);
+    }
+
+    /// Answers as `demo_answer`, each status query after 20 ms: a status read of the demo scope,
+    /// 31 queries, takes more than 600 ms.
+    fn slow_answer(line: &str) -> Answer {
+        if line != "*IDN?" {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        demo_answer(line)
+    }
+
+    /// Answers nothing, as a peer that takes the connection and stays silent.
+    fn silent_answer(_line: &str) -> Answer {
+        Answer::Silent
+    }
+
+    #[test]
+    fn a_command_sent_during_a_slow_status_read_is_taken_before_the_next_read() {
+        // A status read takes three times the interval. The worker is made before the fake, so
+        // that on a failure the fake goes first: the worker's reads then fail, its session ends
+        // and it takes its Shutdown, and the drop of the worker does not wait for ever.
+        let runtime = polling(Duration::from_millis(200));
+        let fake = FakeScope::start(slow_answer);
+        exchange(
+            &runtime,
+            RigolCommand::Connect(config(fake.port())),
+            CONNECT,
+        );
+        // Wait until the first timed read has opened its first connection.
+        let connect = 1 + SNAPSHOT_QUERIES.len();
+        let deadline = Instant::now() + EVENT_WAIT;
+        while fake.accepted().len() <= connect {
+            assert!(Instant::now() < deadline, "no status read began");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        exchange(
+            &runtime,
+            RigolCommand::Disconnect,
+            &["snapshot", "state Disconnected", "notice"],
+        );
+        drop(runtime);
+        // The read of the Connect and the one the Disconnect came during, no other.
+        let connections = connections(&fake);
+        assert_eq!(connections.len(), 1 + 2 * SNAPSHOT_QUERIES.len());
+    }
+
+    #[test]
+    fn a_status_read_whose_first_field_gets_no_reply_tries_no_other() {
+        let fake = FakeScope::start(silent_answer);
+        let config = RigolConfig {
+            timeout_ms: 200,
+            ..config(fake.port())
+        };
+        let mut read = StatusRead::new(&config);
+        let snapshot = read_status_snapshot(&mut read, None, &default_measurement_slots());
+        let result = read.result(snapshot);
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(read.tried, 1);
+    }
+
+    #[test]
+    fn a_status_read_without_any_reply_fails() {
+        // The scope takes each connection and closes it without a reply. With every channel
+        // read as off, a status read opens 19 connections.
+        const FIELDS: usize = 19;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        // The scope takes connections until the test is done or `EVENT_WAIT` has passed.
+        let done = Arc::new(AtomicBool::new(false));
+        let scope = {
+            let done = Arc::clone(&done);
+            std::thread::spawn(move || {
+                let deadline = Instant::now() + EVENT_WAIT;
+                while !done.load(Ordering::SeqCst) && Instant::now() < deadline {
+                    match listener.accept() {
+                        Ok((stream, _)) => drop(stream),
+                        Err(_) => std::thread::sleep(Duration::from_millis(1)),
+                    }
+                }
+            })
+        };
+        // Each close comes at once; the long timeout keeps a slow accept on a loaded machine from
+        // reading as a first field without a reply, which would end the read there.
+        let config = RigolConfig {
+            timeout_ms: 8000,
+            ..config(port)
+        };
+        let mut read = StatusRead::new(&config);
+        let snapshot = read_status_snapshot(&mut read, None, &default_measurement_slots());
+        let result = read.result(snapshot);
+        done.store(true, Ordering::SeqCst);
+        scope.join().unwrap();
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(read.tried, FIELDS, "{result:?}");
+    }
+
+    #[test]
+    fn the_status_is_read_every_interval_while_live_waveforms_run() {
+        let fake = FakeScope::start(demo_answer);
+        let runtime = polling(Duration::from_millis(200));
+        exchange(
+            &runtime,
+            RigolCommand::Connect(config(fake.port())),
+            CONNECT,
+        );
+        // Each fetch is followed 20 ms later by the next one, as live waveforms at a high rate:
+        // ten commands within each interval. Not at once: thousands of short connections in a
+        // few seconds use up the local ports of a machine that runs this test over and over.
+        let fetch = || RigolCommand::RefreshWaveforms {
+            channels: vec![1, 2],
+        };
+        runtime.send(fetch());
+        let deadline = Instant::now() + EVENT_WAIT;
+        let (mut reads, mut fetches) = (0, 0);
+        while reads < 2 {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match runtime.receiver().recv_timeout(left) {
+                Ok(RigolEvent::WaveformsUpdated(_)) => {
+                    fetches += 1;
+                    std::thread::sleep(Duration::from_millis(20));
+                    runtime.send(fetch());
+                }
+                Ok(RigolEvent::SnapshotUpdated(snapshot)) => {
+                    assert_all_read(&snapshot);
+                    reads += 1;
+                }
+                Ok(other) => panic!("unexpected event: {other:?}"),
+                Err(_) => panic!("{reads} status reads in {fetches} waveform fetches"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_connect_to_another_instrument_fails_and_forgets_the_scope_before_it() {
+        let scope = FakeScope::start(demo_answer);
+        let multimeter = FakeScope::start(multimeter_answer);
+        let runtime = polling(Duration::from_secs(3600));
+        exchange(
+            &runtime,
+            RigolCommand::Connect(config(scope.port())),
+            CONNECT,
+        );
+        let events = exchange(
+            &runtime,
+            RigolCommand::Connect(config(multimeter.port())),
+            &[
+                "state Connecting",
+                "state Error(\"the instrument names itself 'DM858', not a DHO900\")",
+            ],
+        );
+        assert_eq!(events.len(), 2);
+        // Neither the scope before nor the multimeter gets a command.
+        exchange(&runtime, RigolCommand::Run, &["notice"]);
+        exchange(
+            &runtime,
+            RigolCommand::SendScpi(":RUN".to_string()),
+            &["console"],
+        );
+        drop(runtime);
+        assert_eq!(connections(&multimeter), [IDENTIFY]);
+        let mut expected = vec![IDENTIFY.iter().map(ToString::to_string).collect::<Vec<_>>()];
+        expected.extend(one_per_connection(SNAPSHOT_QUERIES));
+        assert_eq!(connections(&scope), expected);
     }
 
     #[test]
