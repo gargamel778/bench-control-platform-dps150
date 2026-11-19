@@ -1,13 +1,13 @@
-//! The side column of the multimeter page: the connection with its fields and Connect /
-//! Disconnect, what the multimeter says of itself, and the block `Control` with Unlock and what
+//! The side column of the multimeter page: the connection with its fields, Connect /
+//! Disconnect and Remote, what the multimeter says of itself, and the block `Control` with Unlock and what
 //! the lock means.
 
 use eframe::egui::{
     self, Align, DragValue, Rangef, Rect, Sense, TextEdit, Ui, UiBuilder, pos2, vec2,
 };
 
-use super::connect_click;
 use super::instrument::{Control, MultimeterInstrument};
+use super::{connect_click, remote_click};
 use crate::app::instrument::Shell;
 use crate::core::types::ConnectionState;
 use crate::devices::rigol_dm858::model::{Identity, TIMEOUT_MS_MAX, TIMEOUT_MS_MIN};
@@ -38,6 +38,9 @@ const BUTTON_GAP: f32 = 6.0;
 /// The height of `controls::button`.
 const BUTTON_HEIGHT: f32 = 26.0;
 const CONNECT_WIDTH: f32 = 96.0;
+/// Remote, right of Connect / Disconnect.
+const REMOTE_WIDTH: f32 = 76.0;
+const REMOTE_GAP: f32 = 8.0;
 const HINT_ROW: f32 = 24.0;
 /// A row of a label and a value.
 const KV_ROW: f32 = 24.0;
@@ -56,13 +59,14 @@ const LOCKED_NOTE: [&str; 5] = [
     "multimeter or Disconnect frees them, and",
     "the page follows what is set there.",
 ];
-/// The lines of the block while control is unlocked or free: what the page sets, and that after
-/// Local both the panel and the page set the multimeter.
-const UNLOCKED_NOTE: [&str; 4] = [
+/// The lines of the block while control is unlocked or free: what the page sets, that after
+/// Local both the panel and the page set the multimeter, and that Remote locks its keys again.
+const UNLOCKED_NOTE: [&str; 5] = [
     "This page sets the function, the range",
     "and the rate. Local at the multimeter",
     "frees its keys; then its panel and this",
-    "page both set it.",
+    "page both set it. Remote locks the keys",
+    "again.",
 ];
 /// The lines the block has room for, in every state.
 const NOTE_LINES: usize = 5;
@@ -76,11 +80,16 @@ const UNLOCK_ARMED_TIP: &str = "Click again within 3 s to unlock control.\nNobod
                                 yet that the app sets this multimeter right: check each setting \
                                 on its display.";
 const UNLOCKED_TIP: &str = "Control is unlocked: check each setting on the multimeter's display.";
+/// The hover text of Remote while it is enabled.
+const REMOTE_TIP: &str = "Closes the connection and opens it again: the multimeter's keys are \
+                          locked again after Local. Its display shows \"unlocked\" for a moment. \
+                          Statistics and trend stay.";
 
 const CHIP: &str = "multimeter.connection.chip";
 const HOST: &str = "multimeter.connection.host";
 const ERROR: &str = "multimeter.connection.error";
 const CONNECT: &str = "multimeter.connect";
+const REMOTE: &str = "multimeter.remote";
 const MODEL: &str = "multimeter.device.model";
 const SERIAL: &str = "multimeter.device.serial";
 const FIRMWARE: &str = "multimeter.device.firmware";
@@ -151,6 +160,22 @@ fn connection_section(
         &[controls::id(CONNECT)],
         connecting.then_some("Connecting..."),
     );
+    let remote = Rect::from_min_size(
+        pos2(button.right() + REMOTE_GAP, row.top()),
+        vec2(REMOTE_WIDTH, BUTTON_HEIGHT),
+    );
+    slot(ui, remote, "multimeter.side.remote", connected, |ui| {
+        let clicked = controls::button(ui, REMOTE, "Remote", REMOTE_WIDTH, Look::Plain).clicked();
+        if clicked && connected {
+            remote_click(inst, now);
+        }
+    });
+    let text = if connected {
+        REMOTE_TIP
+    } else {
+        widgets::NOT_CONNECTED
+    };
+    tip(ui, &[controls::id(REMOTE)], Some(text));
 
     // The hint, or in its place the error of the last connect: its cause first, cut at its end,
     // and the whole text on hover.
@@ -361,7 +386,9 @@ mod tests {
 
     /// The named controls of the column; the error's line while the connection failed.
     fn column_controls(bench: &Bench) -> Vec<&'static str> {
-        let mut names = vec![CHIP, HOST, CONNECT, MODEL, SERIAL, FIRMWARE, NOTE_NAME];
+        let mut names = vec![
+            CHIP, HOST, CONNECT, REMOTE, MODEL, SERIAL, FIRMWARE, NOTE_NAME,
+        ];
         if bench.multimeter_inst().control != Control::Free {
             names.push(UNLOCK);
         }
@@ -492,6 +519,13 @@ mod tests {
         // A second click 0.2 s after the first arms anew.
         let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
         let at = bench.rect(UNLOCK).center();
+        // The bench's pointer jumps onto Unlock in one `PointerMoved`: egui sees no velocity, so
+        // `last_move_time` stays at minus infinity, the pointer counts as still and the hover
+        // text's `tooltip_delay` as long over, and the hover text opens in that frame. A tooltip's
+        // first frame is a sizing pass placed for a guessed 64 x 32, whose invisible area covers
+        // Unlock here; the press in the next frame hits that `Order::Tooltip` area, not the
+        // button. After one hover the tooltip knows its size and opens below Unlock. A real
+        // pointer moves onto the button, and egui repaints right after the sizing pass.
         bench.hover_texts(at);
         bench.click(UNLOCK);
         let first = bench.multimeter_inst().ui.unlock_armed;
@@ -526,6 +560,49 @@ mod tests {
     }
 
     #[test]
+    fn remote_sits_right_of_disconnect_and_works_while_locked() {
+        // Its first click in a fresh bench, without a hover before it, counts.
+        let mut bench = Bench::multimeter([1200.0, 740.0], &[]);
+        assert_eq!(bench.multimeter_inst().control, Control::Locked);
+        let (connect, remote) = (bench.rect(CONNECT), bench.rect(REMOTE));
+        assert_eq!(remote.y_range(), connect.y_range());
+        assert_eq!(remote.left(), connect.right() + 8.0);
+        assert_eq!(remote.width(), 76.0);
+        assert!(bench.rect(SIDE).contains_rect(remote), "{remote:?}");
+        assert_eq!(bench.texts_in(remote), ["Remote"]);
+        assert!(enabled(&bench), "locked and connected");
+        bench.click(REMOTE);
+        assert_eq!(bench.multimeter_sent(), [Command::Reconnect]);
+        assert_eq!(bench.multimeter_inst().control, Control::Locked);
+        let added = bench.hover_texts(bench.rect(REMOTE).center());
+        assert!(added.iter().any(|text| text == REMOTE_TIP), "{added:?}");
+
+        // Not connected or connecting: disabled, and it says why.
+        let mut bench = Bench::multimeter([1200.0, 740.0], &[DemoState::MultimeterOff]);
+        assert!(!enabled(&bench), "off");
+        bench.click(REMOTE);
+        assert_eq!(bench.multimeter_sent(), Vec::<Command>::new());
+        let added = bench.hover_texts(bench.rect(REMOTE).center());
+        assert!(
+            added.iter().any(|text| text == widgets::NOT_CONNECTED),
+            "{added:?}"
+        );
+        let connecting = Event::ConnectionStateChanged(ConnectionState::Connecting);
+        bench.multimeter_events.send(connecting).unwrap();
+        bench.frame();
+        assert!(!enabled(&bench), "connecting");
+        bench.wait(1.0);
+        bench.click(REMOTE);
+        assert_eq!(bench.multimeter_sent(), Vec::<Command>::new());
+    }
+
+    /// Whether Remote was enabled in the last frame.
+    fn enabled(bench: &Bench) -> bool {
+        let response = bench.ctx().read_response(controls::id(REMOTE));
+        response.is_some_and(|response| response.enabled())
+    }
+
+    #[test]
     fn the_block_says_what_the_lock_means_and_nothing_moves() {
         let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
         let side = bench.texts_in(bench.rect(SIDE));
@@ -546,7 +623,8 @@ mod tests {
                 "This page sets the function, the range",
                 "and the rate. Local at the multimeter",
                 "frees its keys; then its panel and this",
-                "page both set it.",
+                "page both set it. Remote locks the keys",
+                "again.",
             ]
         );
         let after: Vec<Rect> = names.iter().map(|name| bench.rect(name)).collect();

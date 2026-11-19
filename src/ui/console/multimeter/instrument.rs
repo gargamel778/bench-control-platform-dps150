@@ -188,6 +188,17 @@ impl MultimeterInstrument {
         shell.mark_settings_changed();
     }
 
+    /// Remote: the worker closes the connection and opens it again, which locks the multimeter's
+    /// keys after Local; also while control is locked, since it sends nothing Connect does not.
+    /// Drops the notice. Nothing without a connection.
+    pub(crate) fn remote(&mut self) {
+        if self.connection != ConnectionState::Connected {
+            return;
+        }
+        self.notice = None;
+        self.handle.send(Command::Reconnect);
+    }
+
     /// Closes the connection, which frees the multimeter's keys.
     pub(crate) fn disconnect(&mut self) {
         self.handle.send(Command::Disconnect);
@@ -1015,6 +1026,19 @@ mod tests {
                 "Remote: the connection was closed and opened again"
             )]
         );
+
+        // Remote sends the reconnect, also while locked, and drops the notice.
+        let not_taken = Event::NotTaken(Write::Function(Function::DcCurrent));
+        deliver(&mut bench, [not_taken]);
+        assert!(bench.multimeter_inst().notice.is_some());
+        assert_eq!(bench.multimeter_inst().control, Control::Locked);
+        bench.with_multimeter(|multimeter, _| multimeter.remote());
+        assert_eq!(bench.multimeter_inst().notice, None);
+        assert_eq!(bench.multimeter_sent(), [Command::Reconnect]);
+        // Without a connection nothing.
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterOff]);
+        bench.with_multimeter(|multimeter, _| multimeter.remote());
+        assert_eq!(bench.multimeter_sent(), Vec::<Command>::new());
     }
 
     #[test]

@@ -39,10 +39,6 @@ pub enum Command {
     /// Closes the connection and opens a new one to the same multimeter, which locks its keys
     /// again after Local; the readings' times go on from the first connection. Nothing without a
     /// connection.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the page sends it once it has Remote")
-    )]
     Reconnect,
     /// Sends a line of the console as a command between two polls, then the proof that the
     /// replies are in step; answered with `Event::Console`, also without a connection.

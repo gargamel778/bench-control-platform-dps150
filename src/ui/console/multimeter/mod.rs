@@ -29,6 +29,8 @@ pub struct MultimeterUi {
     pub shown_in: Option<u64>,
     /// egui time of the last click on Connect / Disconnect, also of one that did nothing.
     pub connect_clicked: Option<f64>,
+    /// egui time of the last click on Remote, also of one that did nothing.
+    pub remote_clicked: Option<f64>,
     /// egui time of the click that armed Reset.
     pub reset_armed: Option<f64>,
     /// egui time of the click that armed Unlock.
@@ -144,6 +146,16 @@ pub(crate) fn connect_click(inst: &mut MultimeterInstrument, shell: &mut Shell<'
         ConnectionState::Connecting => {}
         ConnectionState::Disconnected | ConnectionState::Error(_) => inst.connect(shell),
     }
+}
+
+/// A click on Remote at `now`: nothing if `arming::too_soon(remote_clicked, now)`; else
+/// `remote()`. `remote_clicked = Some(now)` in every case.
+pub(crate) fn remote_click(inst: &mut MultimeterInstrument, now: f64) {
+    let last = inst.ui.remote_clicked.replace(now);
+    if arming::too_soon(last, now) {
+        return;
+    }
+    inst.remote();
 }
 
 /// A click on Reset at `now`: nothing unless connected; else `arming::arm_click` on `reset_armed`
@@ -284,6 +296,7 @@ mod tests {
             "multimeter.connection.chip",
             "multimeter.connection.host",
             "multimeter.connect",
+            "multimeter.remote",
             "multimeter.device.model",
             "multimeter.device.serial",
             "multimeter.device.firmware",
@@ -436,6 +449,31 @@ mod tests {
         assert!(matches!(&sent[..], [Command::Connect(_)]), "{sent:?}");
     }
 
+    #[test]
+    fn remote_holds_a_double_click() {
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        bench.click("multimeter.remote");
+        bench.wait(0.15);
+        bench.click("multimeter.remote");
+        assert_eq!(bench.multimeter_sent(), [Command::Reconnect]);
+        bench.wait(1.0);
+        bench.click("multimeter.remote");
+        assert_eq!(bench.multimeter_sent(), [Command::Reconnect]);
+
+        // The rule itself, beside Connect's.
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        bench.with_multimeter(|multimeter, _| {
+            remote_click(multimeter, 10.0);
+            remote_click(multimeter, 10.15);
+            remote_click(multimeter, 10.7);
+        });
+        assert_eq!(
+            bench.multimeter_sent(),
+            [Command::Reconnect, Command::Reconnect]
+        );
+        assert_eq!(bench.multimeter_inst().ui.remote_clicked, Some(10.7));
+    }
+
     /// Where a test clicks: the centre of every region and of every named control of
     /// `page_controls`, for the window each of its segments (`Some(index)`).
     fn targets(bench: &Bench) -> Vec<(&'static str, Option<usize>)> {
@@ -497,7 +535,10 @@ mod tests {
         let only_connect = |bench: &mut Bench, what: &str| {
             for command in bench.multimeter_sent() {
                 assert!(
-                    matches!(command, Command::Connect(_) | Command::Disconnect),
+                    matches!(
+                        command,
+                        Command::Connect(_) | Command::Disconnect | Command::Reconnect
+                    ),
                     "{what}: {command:?}"
                 );
             }
