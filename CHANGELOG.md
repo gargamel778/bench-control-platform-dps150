@@ -1,6 +1,59 @@
 # Changelog
 ## 2026-11-19
 
+### Version 0.12.0
+
+- The version is 0.12.0, was 0.11.0.
+
+### The multimeter: control of the Rigol DM858
+
+- The chips of the multimeter's function, range and rate are lists while
+  control is unlocked: the eight functions; `AUTO` and the function's
+  ranges; SLOW, MEDIUM and FAST, 20, 5 and 0.4 power line cycles, in DC
+  voltage, DC current and resistance. A pick sends `FUNCtion "<name>"`,
+  `<node>:RANGe:AUTO ON`, `<node>:RANGe <value>` or `<node>:NPLC <cycles>`
+  at once, between two polls, and the app reads the setup back right
+  after it; the chip shows what the multimeter reports and is never
+  amber. A setting the multimeter did not take is a line after the chips,
+  `The multimeter did not take ...`, and a warning on the Logs page. A
+  test pins the 60 lines the page can send.
+- Every write and every line of the console waits behind a lock of the
+  multimeter's own while the DM858 is `experimental`: the page starts
+  locked and only reads, and Unlock in the block Control, which replaces
+  Read only, unlocks it with two clicks. The settings keep the unlock in
+  `[devices.rigol-dm858]` as `unlocked = "revision 1"` until
+  `WRITES_REVISION` changes. A test shows that no write and no console
+  line leaves while it is locked.
+- Remote, right of Connect and Disconnect, closes the connection and opens
+  it again, which locks the multimeter's keys after Local: no command
+  does that, since the firmware does not know `SYSTem:REMote`. It works
+  while locked, keeps the statistics and the trend, and a second click
+  within 0.5 s does nothing.
+- Console, at the right of the trend's head, opens a SCPI console under
+  the trend: Query, Send and Enter, the lines sent on Up and Down, and a
+  log of each line with its reply, its late replies and its error. It
+  refuses a line break, a question mark with Send and `SYSTem:REMote`.
+  After each line the app asks `*IDN?` and reads until the multimeter's
+  identity comes, dropping late replies, so that no reply of the console
+  is taken for a reading; without the identity the connection ends.
+- Three demo states: `multimeter-unlocked`, `multimeter-list` with the
+  function chip's list open and `multimeter-console` with the console's
+  drawer and four entries. The demo's page itself is locked.
+- At the bench on 2026-11-19 a script that polled as the app does sent the
+  multimeter `FUNCtion "VOLTage:DC"`, `VOLTage:DC:RANGe:AUTO ON`,
+  `VOLTage:DC:NPLC 0.4` and `20`, besides `CONFigure` writes that the app
+  does not send; each was taken, showed on the display and left no error.
+  Never sent at the bench: every `<node>:RANGe <value>`, `FUNCtion` with
+  the seven other names, `RANGe:AUTO ON` and `NPLC` on the other
+  functions, and 5 PLC. The app itself has not written to the multimeter
+  yet.
+- The DM858 stays `experimental`. Its device page and the manual describe
+  the control, the console and what the bench has not confirmed.
+- The shared controls gain `chip_menu`, a chip that opens a list; the
+  scope's console and the multimeter's share the two keyboard helpers of
+  `widgets.rs`; `ScpiClient` reads a line without a send (`read_line`)
+  and drops what arrives within 100 ms (`drain`).
+
 ### Oscilloscope: Rigol DHO924S
 
 - +Duty, -Duty, Overshoot and Preshoot show in percent: the scope answers
