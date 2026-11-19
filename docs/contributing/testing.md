@@ -369,6 +369,13 @@ state goes to every active device of its kind: `supply-wide` to every
 supply. A new kind of instrument adds its states there, one with every
 value at its widest among them, as `wide`, `supply-wide`, `meter-wide` and
 `multimeter-wide` are ([Text that fits](ui-rules.md#text-that-fits)).
+A kind that writes adds a state for its unlocked page and one for each
+part that opens over or beside it, as the multimeter's
+`multimeter-unlocked`, `multimeter-list` (the function chip's list open)
+and `multimeter-console` (the console's drawer open with entries), and its
+fit test runs each of them alone and with the widest state
+(`the_whole_multimeter_page_fits_in_every_state_at_every_size` in
+`src/ui/console/multimeter/mod.rs`).
 
 A new supply needs no state of its own: the states show its demo
 (`SupplyDemo` in `src/kinds/supply/demo.rs`), which `SupplyEntry::demo`

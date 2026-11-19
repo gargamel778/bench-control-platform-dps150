@@ -32,10 +32,11 @@ Rules that live elsewhere:
 - A page is a set of regions that never overlap. Each page's `layout.rs`
   computes them from the page's rect, in a pure function without a `Ui`:
   `regions` in `src/ui/console/{scope,supply,meter,multimeter}/layout.rs`
-  (the scope's also takes whether its drawer is open), with the sizes and
-  the breakpoints as constants there (the meter's `HEADER`, `SIDE`,
-  `READOUTS_LARGE`, `LARGE_FROM`; the multimeter's `BAND_LARGE`,
-  `BAND_SMALL`, `STATS`, `SIDE`, `LARGE_FROM`). In a page too small for all of it each
+  (the scope's and the multimeter's also take whether their drawer is
+  open; the multimeter's console takes its room from the trend), with the
+  sizes and the breakpoints as constants there (the meter's `HEADER`,
+  `SIDE`, `READOUTS_LARGE`, `LARGE_FROM`; the multimeter's `BAND_LARGE`,
+  `BAND_SMALL`, `STATS`, `SIDE`, `CONSOLE`, `MIN_TREND`, `LARGE_FROM`). In a page too small for all of it each
   size is cut to what is left. The tests in the same file check the
   regions at given window sizes and that none overlaps another or leaves
   the page (`regions_never_overlap_or_leave_the_page` in
@@ -70,7 +71,7 @@ Each colour has one job:
 | Colour | Tokens | Means | Where the code uses it |
 |---|---|---|---|
 | Green | `ok`, `ok_bg`, `ok_ink` | running, connected, regulating, an output that is on | `Dot::Ok`, `ChipKind::Ok`, `ChipKind::OkSolid` (`src/ui/console/widgets.rs`); RUN, AUTO and CV chips; a switch that is on |
-| Amber | `warn`, `warn_bg` | limited, busy, not confirmed, armed for a second click | CC, `Dot::Busy` (connecting), SINGLE; a value not confirmed (`ValueSpec::pending` in `src/ui/console/controls.rs`); `Look::Armed`, an armed memory tile |
+| Amber | `warn`, `warn_bg` | limited, busy, not confirmed, armed for a second click | CC, `Dot::Busy` (connecting), SINGLE; a value not confirmed (`ValueSpec::pending` in `src/ui/console/controls.rs`); `Look::Armed`, an armed memory tile; the multimeter's notice of a write it did not take (`show` in `src/ui/console/multimeter/band.rs`) and a late reply in its console's log (`log` in `src/ui/console/multimeter/drawer.rs`), never its chips |
 | Red | `bad`, `bad_bg`, `bad_line` | a fault, a stopped acquisition, a recording, a button that ends something, a reading out of range | a trip, `Dot::Error`, STOP, `ChipKind::Rec`, `Look::Danger` ("Stop recording"), typed text that does not parse, the multimeter's OVERLOAD and OPEN (`reading_color` in `src/ui/console/multimeter/band.rs`) |
 | Grey | `text2`, `text3`, `bg3`, `bg4` | off, unknown, not connected; `text3` also labels and units | `ChipKind::Neutral` (OFF, an unknown mode), `Dot::Off`, a switch that is off; the label of `kv_row`, the unit of `digits_and_unit` |
 | Selection | `sel_bg`, `sel_line`, `sel_text` | what is selected or on | `Look::Selected`, the selected segment of `segmented`, a toggle that is on, the selected menu row |
@@ -198,7 +199,10 @@ the pages use:
     `STEP_READBACK_TIMEOUT` (3 s), without a log line
     (`handle_pending_steps`).
 - Switches, segmented controls, dropdowns and toggles that set the
-  instrument are never amber: they show what it reports and change with its
+  instrument are never amber, and neither are the lists of the
+  multimeter's chips (`chip_menu` in `show` of
+  `src/ui/console/multimeter/band.rs`), which, as the scope's dropdowns,
+  send a pick at once: they show what it reports and change with its
   next report. Those that set only what the page shows or fetches show the
   page's own state (`scope.live`, `scope.view`, the trends' windows and
   modes). A click sends the state wanted, taken from the report, never a
@@ -223,7 +227,9 @@ the pages use:
   `src/ui/console/widgets.rs`. egui's own widgets remain in the tab bar
   (Connect, Logs, All outputs off), on the Logs page (Clear, Copy
   All), in the connection fields of the scope, supply and multimeter pages
-  and in the SCPI input. The multimeter's fields are a copy of the
+  and in the two SCPI inputs, the scope's and the multimeter's (`TextEdit`
+  in `src/ui/console/scope/drawer.rs` and
+  `src/ui/console/multimeter/drawer.rs`). The multimeter's fields are a copy of the
   scope's (`connection_fields` in `src/ui/console/scope/mod.rs` and in
   `src/ui/console/multimeter/side.rs`): the scope's takes the scope's
   instrument, so a page for another instrument on the network copies it
@@ -271,12 +277,14 @@ the pages use:
   (`src/ui/console/multimeter/trend.rs`) fills the trend with the widest
   labels instead.
 - A note of more than one line is drawn as fixed lines, each with
-  `fitted` in a row of its own (`NOTE` in
+  `fitted` in a row of its own (`LOCKED_NOTE` and `UNLOCKED_NOTE` in
   `src/ui/console/multimeter/side.rs`), not wrapped.
 - Free text that may be longer, such as an error, an unknown state, a
   port or a file name, is drawn with `controls::cut`, which is not
   recorded, and the whole text goes on hover with `controls::tip`:
-  `widgets::cut_row` and `widgets::connection_box` do both.
+  `widgets::cut_row` and `widgets::connection_box` do both, and so does
+  the multimeter's console drawer for each row of its log (`log` in
+  `src/ui/console/multimeter/drawer.rs`).
 - The scope's inspector and drawer still draw some text with egui's own
   `Label` and its `truncate` or `wrap` (`src/ui/console/scope/inspector.rs`,
   `src/ui/console/scope/drawer.rs`); a new page does not copy that.
@@ -332,11 +340,12 @@ The click rules are in `src/ui/console/arming.rs`.
 
 - Click hold (`too_soon`): a click that comes less than `CLICK_HOLD`
   (0.5 s) after the previous click on the same control, acted on or not,
-  does nothing, so that a double click counts once. Four controls hold
+  does nothing, so that a double click counts once. Five controls hold
   today: the meter's Connect and Disconnect and its Record and Stop
   recording (`connect_click` and `record_click` in
   `src/ui/console/meter/mod.rs`), the multimeter's Connect and Disconnect
-  (`connect_click` in `src/ui/console/multimeter/mod.rs`) and the supply's
+  and its Remote (`connect_click` and `remote_click` in
+  `src/ui/console/multimeter/mod.rs`) and the supply's
   output switch (`output_click` in `src/ui/console/supply/readouts.rs`). The supply's
   Connect and Disconnect (`connect_or_disconnect` in
   `src/ui/console/supply/mod.rs`) and the scope's Run and Stop
@@ -347,10 +356,11 @@ The click rules are in `src/ui/console/arming.rs`.
   and at most 3 s later acts; a sooner one arms it anew, so a burst of
   clicks never acts. The page repaints just after the arming ends
   (`repaint_after_end`) and drops the arming when its instrument
-  disconnects. Four actions arm today: the meter's Reset of the session
+  disconnects. Five actions arm today: the meter's Reset of the session
   totals (`reset_click` in `src/ui/console/meter/mod.rs`), the multimeter's
   Reset of its statistics and trend (`reset_click` in
-  `src/ui/console/multimeter/mod.rs`), the supply's Unlock (`unlock_button` in `src/ui/console/supply/side.rs`), and a
+  `src/ui/console/multimeter/mod.rs`) and its Unlock (`unlock_button` in
+  `src/ui/console/multimeter/side.rs`), the supply's Unlock (`unlock_button` in `src/ui/console/supply/side.rs`), and a
   memory recall while the output is on or was switched on by the page less
   than `ON_SETTLE` (2 s) ago (`recall_click` and `counts_as_on` in
   `src/ui/console/supply/memory.rs`).
@@ -359,7 +369,8 @@ The click rules are in `src/ui/console/arming.rs`.
   Logs page (`src/ui/console/logs.rs`), Store of a memory tile, the output
   switch, the apply of a setpoint (`apply_field` in
   `src/ui/console/supply/mod.rs`), "All outputs off", a recall while the
-  output is off.
+  output is off, a pick in a list of the multimeter's chips, also of a
+  function that puts its test current on the leads.
 - Which controls of a new kind hold and which of its actions arm is part
   of its page design (below).
 

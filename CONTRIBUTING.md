@@ -68,9 +68,14 @@ cannot carry. The files each way adds or changes, and no others:
 - A supply with the status `experimental` starts in readings only: the app
   reads it and sends it no write until the user unlocks control on its
   page, at the bench. The unlock is kept until the profile's values or the
-  driver's `revision` change.
+  driver's `revision` change. The multimeter, while `experimental`, starts
+  locked in the same way: no write and no line of its console leaves the
+  app until the user unlocks control on its page, and the unlock is kept
+  until `WRITES_REVISION` changes.
 - The author of a change to the writes of a supply's driver raises the
-  `revision` in its `ENTRY`, which starts at 1.
+  `revision` in its `ENTRY`, which starts at 1; the author of a change to
+  the multimeter's writes raises `WRITES_REVISION` in
+  `src/devices/rigol_dm858/model.rs`, which starts at 1 too.
 - Every `verified` driver has at least one test built from bytes captured
   from its instrument, but the oscilloscope's (`src/devices/rigol/`),
   which has none yet. The example is `accepts_info_report_captured_from_fnb58`

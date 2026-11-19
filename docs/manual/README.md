@@ -209,7 +209,15 @@ It has no older keys. A value missing in the table, or of the wrong type,
 is its default (no host, port 5025, 1000 ms), and so is a port outside 1
 to 65535; a `timeout_ms` outside 200 to 5000 is brought to the nearer end.
 Every save while the multimeter is active writes the table and keeps its
-other keys.
+other keys. The multimeter is `experimental`, so its page starts locked:
+no write and no line of its console leaves the app. It is unlocked only
+while its table holds the key `unlocked` with the mark of the writes this
+build sends, `revision` and a number, for example
+`unlocked = "revision 1"`. Unlock on its page (see
+[Multimeter page](multimeter.md)) unlocks it, and the app writes the key
+while it is unlocked. A mark that does not match, because the writes
+changed, starts it locked again and stays in the table until the next
+unlock writes the new one.
 
 A supply whose device nobody has confirmed on the instrument
 (`experimental`; no supply of the list is one) starts in readings only: the

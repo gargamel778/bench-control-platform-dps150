@@ -7,15 +7,18 @@
 | Rigol | DM858 | bench multimeter | `experimental` | LAN, SCPI over TCP |
 
 Bench multimeter over LAN with SCPI, the first instrument of the kind
-multimeter. The app only reads from it. Its instrument is
-`MultimeterInstrument` in `src/ui/console/multimeter/instrument.rs`, next
-to its page; the functions and the readings as the multimeter sends them
-are in `src/devices/rigol_dm858/model.rs`. The driver, `RigolDm858` in
-`src/devices/rigol_dm858/driver.rs`, sends the queries and reads the
+multimeter. The app reads it, and its page sets the function, the range
+and the rate and has a SCPI console, each behind an unlock of the
+multimeter's own. Its instrument is `MultimeterInstrument` in
+`src/ui/console/multimeter/instrument.rs`, next to its page; the functions,
+the readings as the multimeter sends them, the typed writes and what the
+console refuses are in `src/devices/rigol_dm858/model.rs`. The driver,
+`RigolDm858` in `src/devices/rigol_dm858/driver.rs`, sends the queries,
+the lines of the typed writes and the console's lines, and reads the
 replies. The worker in `src/devices/rigol_dm858/runtime.rs` runs the
 driver on a thread of its own: it holds one connection from Connect to
-Disconnect and polls the multimeter over it twice a second. The
-[manual](../manual/multimeter.md) describes its page.
+Disconnect, a new one after Remote, and polls the multimeter over it twice
+a second. The [manual](../manual/multimeter.md) describes its page.
 
 ## Status
 
@@ -24,8 +27,12 @@ captured from one DM858 with firmware 00.01.00.00.22. Its hardware test
 passed there, and the page of the app was compared with that DM858's
 display in ten settings, which matched (see "What was tested").
 The cable pulled while connected behaved as intended (see "What was
-tested"); not tried yet: the app closed while connected. The app only
-reads.
+tested"); not tried yet: the app closed while connected. The page sets
+the function, the range and the rate and sends the lines of its console;
+while the device is `experimental`, none of them leaves the app until the
+user unlocks control on the page. The app's writes have not been sent to
+the multimeter yet; a script sent some of their forms (see "What was
+tested").
 
 ## What was tested
 
@@ -57,6 +64,31 @@ On 2026-11-19, Local at the multimeter freed the keys while the app
 stayed connected, and the page followed a function and a range changed
 at the panel (see "Quirks and timing").
 
+At the bench on 2026-11-19 a script held one connection to the same
+DM858, nothing on the leads, polled it as the app does (`CONFigure?`,
+`DATA:LAST?`, `CONFigure?` twice a second) and sent it, one at a time,
+`CONFigure:VOLTage:DC 10`, `VOLTage:DC:RANGe:AUTO ON`,
+`CONFigure:RESistance`, `FUNCtion "VOLTage:DC"`, `VOLTage:DC:NPLC 0.4`
+and `VOLTage:DC:NPLC 20`, and after Local `CONFigure:VOLTage:DC 1`. Each
+was taken, showed on the display and left no error. Of the lines the app
+sends (see "Protocol"), that run sent `FUNCtion "VOLTage:DC"`,
+`VOLTage:DC:RANGe:AUTO ON`, `VOLTage:DC:NPLC 0.4` and
+`VOLTage:DC:NPLC 20`, and nothing else. Never sent to the multimeter at
+all: every `<node>:RANGe <value>`, since
+the script set its fixed ranges with `CONFigure`, which the app does not
+send; `FUNCtion` with any of the seven names other than `VOLTage:DC`;
+`RANGe:AUTO ON` and `NPLC` on any function other than DC voltage; and 5
+PLC, the rate MEDIUM. The app itself has sent no write, no line of its
+console and no `*IDN?` of the proof to the multimeter yet, and Remote has
+not been clicked at it.
+
+| Write | Value | Read at the instrument |
+|---|---|---|
+| Function | `FUNCtion "<name>"`, each of the eight names | not compared yet |
+| Auto range | `<node>:RANGe:AUTO ON`, each of the six nodes | not compared yet |
+| Range | `<node>:RANGe <value>`, each range of the table under "Protocol" | not compared yet |
+| Rate | `<node>:NPLC 0.4`, `5` and `20`, each of the three nodes with a rate | not compared yet |
+
 These tests are built from the replies:
 
 - `every_token_names_its_function_captured_from_dm858` and
@@ -84,6 +116,12 @@ These tests are built from the replies:
   `CONFigure?` before and after each `DATA:LAST?`, the range switch and the
   rate read at the first poll, after ten polls and at each other
   `CONFigure?` reply, and each line is one of `QUERIES`;
+- `the_settable_fake_takes_the_writes_captured_from_dm858` in
+  `src/devices/rigol_dm858/fake.rs`: the steps of the script of
+  2026-11-19 and the multimeter's replies to them, against `settable()`,
+  the fake multimeter that keeps its settings and takes the writes as the
+  multimeter took them. Tests of the writes and of the console, the
+  driver's and the worker's, run against it;
 - `a_command_and_the_newline_it_gets_leave_in_one_write` in
   `src/transport/tcp.rs`: a query and its line feed leave in one write. A
   read-only script showed at one DM858 that the multimeter beeps at each
@@ -102,15 +140,21 @@ These tests are built from the replies:
 | Polling | every 500 ms, counted from the start of the poll before, `CONFigure?`, `DATA:LAST?` and `CONFigure?` again on the one connection; the first poll follows the identity at once. The reading is dropped when the two `CONFigure?` replies differ, or when the function of the reading's token and the function of their word are both known and differ: the range or the function moved between the queries, the poll sends no reading and is no failed poll, and the next poll reads again. When both are known and the same, the reading carries the range; when either is unknown, it comes without a range and is shown as sent | `POLL_INTERVAL` in `src/devices/rigol_dm858/runtime.rs`, `RigolDm858::read` in `src/devices/rigol_dm858/driver.rs` |
 | Setup | the queries that the second `CONFigure?` reply calls for, the range switch and the rate, without a further `CONFigure?`: at the first poll, when the reply is not the one of the poll before, and when ten polls have passed since they were last read, also when that read failed. The page gets the setup each time they are read, so the range chip follows auto range within one poll. A failed setup read is a failed poll; after one at the first poll or a change of function the page shows the function without range and rate until the next setup read, after one at the tenth poll the range and rate read before. A reading where the setup was asked closes the connection at once (see "Quirks and timing") | `SETUP_EVERY` in `src/devices/rigol_dm858/runtime.rs` |
 | Failed polls | a poll whose query gets no reply in time, or a reply the driver does not read, fails, and the page greys the last reading; a poll without an error starts the count anew; the third failed poll in a row closes the connection with its error, and only the next Connect opens one again. A reply in the form of another query's reply closes the connection at once (`Error::OutOfStep` in `src/devices/rigol_dm858/driver.rs`) | `FAILED_POLLS` in `src/devices/rigol_dm858/runtime.rs` |
-| Writes | none: the worker takes only Connect, Disconnect and Shutdown, and sends only the texts of `QUERIES` | `Command` in `src/devices/rigol_dm858/runtime.rs` |
+| Writes | each from a pick in a list of the page's band, only while connected and control is not locked: the worker sends the line of `line` between two polls, then at once `CONFigure?` and the setup queries of its reply, the range switch and the rate where the function has them. The page gets the setup; a setup that does not show the write is `NotTaken`, a notice on the page and a warning on the Logs page. A write or its read-back that fails counts as a failed poll. The next poll stays when it was due | `Write` and `WRITES_REVISION` in `src/devices/rigol_dm858/model.rs`; `line`, `RigolDm858::write` and `RigolDm858::read_setup` in `src/devices/rigol_dm858/driver.rs`; `Command::Write` and `Event::NotTaken` in `src/devices/rigol_dm858/runtime.rs` |
+| Console and the proof | a line typed into the page's console, only while connected and control is not locked, sent between two polls as a command (Send) or as a query (Query), which waits for one line of reply within the reply deadline. After every line that left, with or without a reply, the worker asks `*IDN?` and reads lines until the connected multimeter's identity comes, within the reply deadline: each line before it is a late reply, shown in the console as late and dropped, and what arrives within 100 ms after the identity is dropped too. Without the identity in time the connection closes with an error that asks to connect again, and an error of the connection during the proof closes it with that error. A console line leaves the count of failed polls as it was, and the next poll stays when it was due | `Command::Send`, `Command::Query` and `Event::Console` in `src/devices/rigol_dm858/runtime.rs`; `RigolDm858::send`, `RigolDm858::ask` and `RigolDm858::prove_in_step` in `src/devices/rigol_dm858/driver.rs` |
+| Remote | only while connected, also while control is locked: the worker closes the connection, opens a new one to the same host and port, asks `*IDN?` and polls at once. The readings' times go on from the first connection, and the page keeps its statistics and its trend. Another identity, or a connection that does not open, ends the connection with its error; only the next Connect opens one again | `Command::Reconnect` and `Event::Reconnected` in `src/devices/rigol_dm858/runtime.rs` |
 
 Host, port and reply deadline are kept in the settings table
-`[devices.rigol-dm858]` under `host`, `port` and `timeout_ms`.
+`[devices.rigol-dm858]` under `host`, `port` and `timeout_ms`, and an
+unlock of control under `unlocked` as `revision` and the number of
+`WRITES_REVISION`, `unlocked = "revision 1"`.
 
 ## Protocol
 
-The app sends the multimeter twelve queries and nothing else. Each only
-reads; none changes a setting. They are the list `QUERIES` in
+On its own the app sends the multimeter twelve queries. Each only reads;
+none changes a setting. A typed write leaves only on a pick in a list of
+the page, and a line of the console only when the user sends it; both are
+described after the readings. The queries are the list `QUERIES` in
 `src/devices/rigol_dm858/driver.rs`, which a test pins, and `RigolDm858`
 sends them through one method that refuses any other text: it stops the
 worker with a panic before such a text is sent.
@@ -200,6 +244,42 @@ a range not in the table above are shown as sent, number and token, and
 enter neither the statistics nor the trend. What the page shows for a
 reading without a value is under "Quirks and timing".
 
+A pick in a list of the page's band sends one line of `line` in
+`src/devices/rigol_dm858/driver.rs`, which formats every typed write
+(`Write` in `src/devices/rigol_dm858/model.rs`); a test pins the 60 lines
+it gives (`every_typed_write_is_one_of_the_pinned_lines`). None of them
+gets a reply. A number is written as Rust writes the value of the range
+table above, in the base unit and without an exponent: `0.1`, `750`,
+`0.0001`, `100000000`, `0.000000001`, `0.4`, `20`.
+
+| Write | Line | Names, nodes and values |
+|---|---|---|
+| Function | `FUNCtion "<name>"` | the eight names `VOLTage:DC`, `VOLTage:AC`, `CURRent:DC`, `CURRent:AC`, `RESistance`, `CONTinuity`, `CAPacitance` and `FREQuency` |
+| Auto range | `<node>:RANGe:AUTO ON` | the six nodes `VOLTage:DC`, `VOLTage:AC`, `CURRent:DC`, `CURRent:AC`, `RESistance` and `CAPacitance` |
+| Range | `<node>:RANGe <value>` | the six nodes, each with the ranges of its function in the table of factors, such as `VOLTage:DC:RANGe 10` and `RESistance:RANGe 100000000` for 50 MOhm |
+| Rate | `<node>:NPLC <cycles>` | the nodes `VOLTage:DC`, `CURRent:DC` and `RESistance`, with 20 (SLOW), 5 (MEDIUM) and 0.4 (FAST) |
+
+Continuity and frequency have no range the driver reads, so the page
+writes none there; the AC functions and capacitance have no rate. `line`
+gives no line for a range not in the table, and `RigolDm858::write` then
+sends nothing. After each write the worker reads the setup back at once
+(see "Transport parameters"), and `Write::shown_by` decides whether it
+shows the write. A change to a line of `line` raises `WRITES_REVISION`
+by hand, which voids every stored unlock.
+
+The console sends the line the user typed, trimmed, as a command with
+Send or as a query with Query; Enter sends a line with a question mark as
+a query and any other as a command. It refuses, and sends nothing, a line
+with a line break, a line with a question mark sent with Send, whose
+reply would be read as the next query's, and, with Send and with Query, a
+line with the header `SYSTem:REMote` in any of its spellings, also as one
+of several commands between `;` (`console_refusal` in
+`src/devices/rigol_dm858/model.rs`). The proof follows every line that
+left (see "Transport parameters"). The app never sends `SYSTem:REMote`,
+`SYSTem:LOCal`, `SYSTem:ERRor?`, `*RST`, `*CLS` or anything of
+`SYSTem:COMMunicate`, `LXI` or `MMEMory` on its own; all but
+`SYSTem:REMote` can be typed into the console.
+
 ## Quirks and timing
 
 - While a connection is open, the multimeter locks its keys and shows its
@@ -208,6 +288,22 @@ reading without a value is under "Quirks and timing".
   the multimeter while the app was connected freed the keys: the app
   stayed connected and went on reading, and the page followed a function
   and a range changed at the panel afterwards.
+- At the bench on 2026-11-19, after Local the multimeter stayed local for
+  the rest of that connection: polls did not lock the keys again, a write
+  was taken and did not lock them, and both the panel and the script set
+  it, a change at the panel showing in the next poll. No command took
+  control back: `SYSTem:REMote`, which the programming guide does not
+  have, is not known to firmware 00.01.00.00.22 and made it report
+  `-295,"Invalid memory access; null pointer"`, then
+  `-100,"Command error"`. `SYSTem:LOCal` was not tried. A new connection brought remote
+  and the key lock back, which is what Remote does; the console refuses
+  `SYSTem:REMote`.
+- `SYSTem:ERRor?` removes what it reads from the multimeter's error queue,
+  so the app never sends it on its own and confirms a write by reading the
+  setup back instead. Before the script of 2026-11-19 the queue held four
+  `-108,"Parameter not allowed"`, whose origin is not known.
+- `FUNCtion "<name>"` changed the function and kept that function's range
+  setting; `CONFigure:<function>` without a range gave auto range.
 - The multimeter beeps, as at a faulty remote command, at every query
   whose line feed arrives in a packet of its own. `TcpConnection::send` in
   `src/transport/tcp.rs` sends a query and its line feed in one write, so
@@ -226,8 +322,9 @@ reading without a value is under "Quirks and timing".
   on the multimeter's display.
 - The multimeter answers `9.90000000E+37` in three cases, and the reply
   does not say which: no reading yet after a change of function (seen for
-  up to seven polls), no reading while the range moves (seen in AC voltage
-  between two values), and a value out of range (resistance and continuity
+  up to seven polls) or of the range (the first reading after the range
+  was set on 2026-11-19), no reading while the range moves (seen in AC
+  voltage between two values), and a value out of range (resistance and continuity
   with open leads, at every poll). So the page shows dashes for at most ten
   polls after a connect or a change of function, until the first value
   (`WAIT_POLLS` in `src/devices/rigol_dm858/model.rs`); after that, and at
@@ -250,19 +347,46 @@ reading without a value is under "Quirks and timing".
   the next poll too, whose `DATA:LAST?` then reads a setup reply. A late
   reply to a range switch or a rate fails the next poll, whose
   `CONFigure?` refuses it, and shows at the poll after. Any other reply the
-  driver does not read stays an ordinary failed poll.
+  driver does not read stays an ordinary failed poll. A line of the
+  console can get a reply of any form, and late, which these checks do not
+  catch; so after every line that left, the proof asks `*IDN?` and reads
+  until the connected multimeter's identity comes, dropping each line
+  before it as a late reply, and without the identity in time the
+  connection closes (see "Transport parameters";
+  `a_late_console_reply_is_shown_as_late_and_dropped` and
+  `a_console_query_without_a_reply_is_reported_and_the_next_poll_is_in_step`
+  in `src/devices/rigol_dm858/runtime.rs`).
 
 ## Limits
 
-The app writes nothing to the multimeter, so it has no limit of its own to
-keep. The instrument's input limits are in Rigol's user guide
-(UGC11104-1110, section 1.3).
+The app writes the function, the range and the rate only, each as one of
+the lines under "Protocol", and so clamps nothing: a range leaves only as
+one of its function's ranges in the table of factors, the ranges measured
+at the bench, and a rate only as 0.4, 5 or 20 power line cycles. The
+instrument's input limits are in Rigol's user guide (UGC11104-1110,
+section 1.3).
 
 ## Not supported or not confirmed
 
-- Every write: no control of the app changes the multimeter.
+- The app's writes: none has been compared at the multimeter. Never sent
+  at the bench at all: every `<node>:RANGe <value>`, `FUNCtion` with the
+  seven names other than `VOLTage:DC`, `RANGe:AUTO ON` and `NPLC` on
+  functions other than DC voltage, and 5 PLC. Whether `<node>:RANGe`
+  takes a number on each function, and what the display calls 5 PLC, are
+  not known.
+- What a write does while the reading is on hold or relative is on.
+- Whether the `*IDN?` of the proof, in the middle of a session, changes
+  anything at the multimeter, such as a beep or local and remote.
+- Typed controls for relative, the second reading, the multimeter's own
+  statistics and limits, dB and dBm, trigger and sample count, the
+  screenshot, saved states and the beeper: none. Each can be reached
+  through the console.
+- A range control for frequency and continuity: the driver reads no
+  range there, so a range written there could not be read back.
+- A Local button: Local is pressed at the multimeter.
+- Which side has control, the app or the panel: the page does not show
+  it, and no reply that says it is known.
 - USB: the app reaches the multimeter over LAN only.
-- The second reading.
 - 4-wire resistance, diode, period and temperature: not seen at the
   instrument; a reading in one of them is shown as sent.
 - What `DATA:LAST?` answers in hold and with relative on.
@@ -270,8 +394,7 @@ keep. The instrument's input limits are in Rigol's user guide
   no reply says which. The value is shown as sent.
 - A reading on a range not in the table of "Protocol": shown as sent.
 - Local mode while the app is connected: the keys pressed for it are
-  recorded only as "Local" (the user guide gives Shift, then Single), and
-  how long the keys stay free while the app polls on is not recorded.
+  recorded only as "Local" (the user guide gives Shift, then Single).
 - The DM858E: not seen.
 
 ## Sources and licenses
@@ -288,3 +411,6 @@ keep. The instrument's input limits are in Rigol's user guide
 - Bytes captured from the same DM858 on 2026-11-18, with known sources:
   the unit of the number on each range, the frequency replies, the range
   that `CONFigure?` answers on auto range and the 50 MOhm range.
+- Lines sent to the same DM858 by a script on 2026-11-19, and its
+  replies: the writes it took, Local and a new connection, the reply to
+  `SYSTem:REMote` and the error queue.

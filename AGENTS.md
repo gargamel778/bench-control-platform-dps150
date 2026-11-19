@@ -57,8 +57,8 @@ the kinds and the threads: [docs/architecture.md](docs/architecture.md); what ea
 - Protocol details (frames, registers, SCPI commands) stay in `src/protocol/`, `src/devices/`,
   `profiles/` and the profile engine in `src/kinds/supply/profile/`. `src/app/`, `src/ui/` and
   `src/core/` import nothing from `crate::protocol`: they send typed commands (`RigolCommand`,
-  `SupplyCommand`, `Fnb58Command`, the multimeter's `Command`), and the SCPI console sends the
-  text the user typed.
+  `SupplyCommand`, `Fnb58Command`, the multimeter's `Command`), and the two SCPI consoles, the
+  scope's and the multimeter's, send the text the user typed.
 - Pages draw from their instrument, which `drain` fills from its worker's events, and write its
   fields directly (settings, inputs, view flags). Only an instrument sends to its worker; the
   scope's, the meter's and the multimeter's handle is private: their pages call the instrument.
@@ -70,6 +70,9 @@ the kinds and the threads: [docs/architecture.md](docs/architecture.md); what ea
 - Nothing switches an output without a user action. `Write::Output` is sent only by a click on a
   supply's output switch and by "All outputs off"; a memory recall sets voltage and current only.
   No write leaves the app for a supply in readings only; "All outputs off" skips it and names it.
+  No write and no console line leaves the app for the multimeter while its control is locked, as
+  it starts while `experimental`; a write to it comes only from a click on its page or a line
+  typed into its console.
 - Hardware tests are `#[ignore]` (four today) and only read or restore what they change: the
   IPS3608 test refuses to run with the output on and restores the voltage it nudges; the two FNB58
   tests only read from the meter, and the DM858's only reads from the multimeter. Never run

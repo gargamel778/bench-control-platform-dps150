@@ -164,7 +164,7 @@ pub struct DeviceEntry {
         expect(dead_code, reason = "nothing shows the transport yet")
     )]
     pub transport: &'static str,
-    /// An experimental supply starts in readings only.
+    /// An experimental supply starts in readings only, an experimental multimeter locked.
     pub status: Status,
     /// `None` for a device that came with the list or after it.
     pub legacy: Option<Legacy>,

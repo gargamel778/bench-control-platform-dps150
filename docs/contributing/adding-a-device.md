@@ -699,7 +699,12 @@ until then ([Comments and doc comments](code-style.md#comments-and-doc-comments)
   `src/ui/console/supply/instrument.rs`), and brings a test that no write
   leaves while it is locked, as
   `a_locked_supply_disables_every_control_that_writes` (`src/app/mod.rs`);
-  the supplies' lock does not reach another kind. Check: the maintainer's
+  the supplies' lock does not reach another kind. The multimeter is the
+  kind that writes so far: `Control` in
+  `src/ui/console/multimeter/instrument.rs`, kept in its settings for
+  `WRITES_REVISION`, and
+  `a_locked_multimeter_sends_no_write_and_no_console_line`
+  (`src/ui/console/multimeter/mod.rs`). Check: the maintainer's
   answer in the issue. Without one, for your own bench or in a fork, you
   decide each point of K1, and the design goes into the issue or the
   merge request's description.
@@ -721,9 +726,11 @@ until then ([Comments and doc comments](code-style.md#comments-and-doc-comments)
     form of its reply, and a reply that names another model ends the
     connect as an error, as D3 says for a supply (`RigolDm858::identify`
     and `Error::OtherModel` in `src/devices/rigol_dm858/driver.rs`). A
-    driver that only reads keeps every text it may send in one list that
-    a test pins, and sends through one method that refuses any other
-    (`QUERIES` and `query` there). Over `ScpiClient`, `query_text` drops
+    driver keeps every text it sends on its own in one list that a test
+    pins, and sends through one method that refuses any other (`QUERIES`
+    and `query` there). A driver that writes formats every typed write in
+    one function whose every line a test pins, beside that list (`line`
+    and `every_typed_write_is_one_of_the_pinned_lines` there). Over `ScpiClient`, `query_text` drops
     what arrives within its short wait after a deadline, and a reply that
     comes later still is read as the next query's
     ([Protocol clients](reuse-catalog.md#protocol-clients)), so every reply

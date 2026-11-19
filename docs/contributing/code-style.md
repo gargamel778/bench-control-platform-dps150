@@ -199,7 +199,8 @@ request does not change ([AGENTS.md](../../AGENTS.md#you-want-to-add-a-device)).
   `LogLevel::Error` is for a failure reported as a typed error: a
   connection's, `ConnectionState::Error`, in all four instruments; the
   scope worker's `WaveformError`, `ScreenshotError` and a `ConsoleResult`
-  with an error; the supply worker's `PollFailed` (`"Poll failed: {error}"`
+  with an error, and the multimeter worker's `Console` with an error
+  (`"{line}: {error}"`; a reply goes at `Info`, as the scope's); the supply worker's `PollFailed` (`"Poll failed: {error}"`
   in `src/ui/console/supply/instrument.rs`); the multimeter worker's
   `PollFailed`
   (`"Reading failed: {error}"` in
@@ -209,7 +210,9 @@ request does not change ([AGENTS.md](../../AGENTS.md#you-want-to-add-a-device)).
   an instrument's own line on what the user has to act on or what did not
   take effect (`"Choose a serial port for the {} first."` and a value the
   supply did not confirm within 3 s, in
-  `src/ui/console/supply/instrument.rs`). A new kind's worker reports a
+  `src/ui/console/supply/instrument.rs`; the multimeter worker's
+  `NotTaken`, `"The multimeter did not take {what}"`, and a late reply
+  its console dropped, in `src/ui/console/multimeter/instrument.rs`). A new kind's worker reports a
   failure the user has to see as a typed error event, logged at `Error`, as
   the scope's `WaveformError` and the multimeter's `PollFailed`.
 - The terminal's log is `tracing`, filtered by `RUST_LOG`. A driver traces

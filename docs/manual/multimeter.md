@@ -8,7 +8,10 @@
   twice a second: the reading with its function, range and rate
 - Minimum, maximum, average and the number of samples, kept by the app
 - Trend of the readings over the last 1, 5 or 15 minutes
-- Read only: no control of the page changes the multimeter
+- Function, range and rate set from the page, behind an unlock of control
+  while the DM858 is `experimental`
+- Remote: the app locks the multimeter's keys again after Local
+- A SCPI console for everything else, behind the same unlock
 
 The multimeter is not among the devices the app starts with. It gets a tab
 when `BCP_DEVICES` or `active_devices` in the settings names
@@ -19,13 +22,13 @@ when `BCP_DEVICES` or `active_devices` in the settings names
 
 Multimeter page: a band across the top with the reading in large digits
 and, under it, the chips of its function, range and rate; a row of
-statistics with Reset; the trend; and a column with Connection, Device and
-Read only. The right part of the band, the place of a second reading,
-stays empty.
+statistics with Reset; the trend, with the console's drawer under it when
+it is open; and a column with Connection, Device and Control. The right
+part of the band, the place of a second reading, stays empty.
 
 - Connection: Host, Port (5025 by default) and Timeout, the reply deadline
-  of each query (1000 ms by default, 200 to 5000 ms), and Connect or
-  Disconnect. The values are kept in the table `[devices.rigol-dm858]` of
+  of each query (1000 ms by default, 200 to 5000 ms), Connect or
+  Disconnect, and Remote. The values are kept in the table `[devices.rigol-dm858]` of
   the settings (see [Settings](README.md#settings-and-local-state)).
   Without a host Connect sends nothing and the Logs page says so. A failed
   connect shows the cause of its error under the button, as a tab does,
@@ -33,11 +36,12 @@ stays empty.
   does not start with `DM858` ends the connect as an error that names it.
   Device shows the model, the serial number and the firmware the
   multimeter names.
-- The page only reads. While the app is connected, the multimeter locks
-  its keys and shows its remote icon. Local at the multimeter frees them
-  while the app stays connected and reads on, and the page follows a
-  function or a range changed at the multimeter. Disconnect frees them
-  too.
+- While the app is connected, the multimeter locks its keys and shows its
+  remote icon. Local at the multimeter frees them while the app stays
+  connected and reads on, and the page follows a function or a range
+  changed at the multimeter. After Local the multimeter stays local for
+  the rest of the connection: then its panel and the page both set it.
+  Disconnect frees the keys too.
 - The reading has six significant digits in the unit of its magnitude: mV
   or V in DC and AC voltage, uA, mA or A in DC and AC current, Ohm, kOhm
   or MOhm in resistance, Ohm in continuity, nF, uF or mF in capacitance.
@@ -84,6 +88,61 @@ stays empty.
   with the first poll, at a new function or range and every ten polls, so
   a change of them alone shows within 5 s. Until they are read for the
   function shown, its chip stands alone.
+- Control: the DM858 is `experimental`, so its page starts locked and
+  only reads. The block Control says so, and its chips open no list.
+  Unlock at the right of its header, enabled while connected, unlocks
+  control with two clicks: the first arms it ("Click again") for 3 s, a
+  second click at least 0.5 s and at most 3 s later unlocks; it then reads
+  "Unlocked", disabled. Its hover text asks to check each setting on the
+  multimeter's display, since nobody has confirmed yet that the app sets
+  this multimeter right. The Logs page gets `Control unlocked`, and the
+  settings keep the unlock for this version of the writes (see
+  [Settings](README.md#settings-and-local-state)); a version whose writes
+  changed starts locked again. While control is locked, no write and no
+  line of the console leaves the app.
+- Unlocked, the chips of function, range and rate are lists: the eight
+  functions; `AUTO` and the ranges of the function; SLOW, MEDIUM and
+  FAST, the rate's 20, 5 and 0.4 power line cycles. The row in use is
+  marked. A pick sends its setting at once, the list closes, and the chip
+  goes on showing what the multimeter reports: the app reads the setup
+  back right after the write. Without a reading only the function chip
+  has a list, and the range and rate chips have one only where the
+  function has a range or a rate. Resistance, continuity and capacitance
+  put the multimeter's test current on the leads, and the function list's
+  hover text says to connect the leads for the function first.
+- A setting the multimeter did not take, as read back, is a line in amber
+  after the chips, such as `The multimeter did not take the range 10 V`,
+  and a warning on the Logs page. It stays until the next pick, a change
+  of the connection or Remote.
+- Remote, right of Connect or Disconnect and enabled while connected, also
+  while control is locked: the app closes the connection and opens it
+  again, which locks the multimeter's keys after Local; its display shows
+  "unlocked" for a moment. The page stays connected and keeps its
+  statistics and its trend, and the Logs page gets `Remote: the
+  connection was closed and opened again`. If the new connection does not
+  open, or another instrument answers, the connection ends with its error.
+  A click on Remote less than 0.5 s after the previous click on it does
+  nothing.
+- Console, at the right of the trend's head, opens the console's drawer
+  under the trend, also while locked or not connected, to read its log;
+  it stays closed in a window that leaves the trend less than 200 points.
+  Type a line into the field and send it with Query, which waits for one
+  line of reply, or with Send, for a command without a reply; Enter sends
+  a line with a question mark as a query and any other as a command. Up
+  and Down step through the lines sent. Query, Send and Enter send only
+  while connected and control is unlocked. The log shows each line with
+  its time, its reply, a reply that came late as `late: <text>`, and an
+  error in red, such as `no reply within 1000 ms`; the Logs page gets the
+  reply and the errors too. The console refuses, and sends nothing, a
+  line with a line break, a line with a question mark sent with Send (use
+  Query, so that its reply is read), and `SYSTem:REMote`, which the
+  multimeter's firmware does not know (Remote reconnects instead). After
+  every line it sends, the app asks the multimeter `*IDN?` and reads until
+  its identity comes, so that a late reply is never taken for a reading;
+  without the identity the connection ends, and Connect opens it again.
+  The console is your own tool: a LAN setting sent there can cut the
+  connection, `*RST` resets the multimeter, and `SYSTem:ERRor?` empties
+  its error queue.
 - Stats: minimum, maximum and average of the values, and Samples, kept by
   the app, not the multimeter's own statistics. A sample is one poll's
   answer, two a second: the app cannot tell whether the multimeter has
@@ -91,8 +150,8 @@ stays empty.
   once, and the average is an average over time at that pace. Replies out
   of range are counted apart, named in the hover text of Samples, and
   enter neither minimum, maximum nor average. The statistics restart at a
-  new function, at a new connection and on Reset. They stay after
-  Disconnect or a lost connection, grey.
+  new function, at a new connection and on Reset, but not at Remote.
+  They stay after Disconnect or a lost connection, grey.
 - Reset needs a connection and two clicks. The first arms it ("Click
   again") for 3 s; a second click at least 0.5 s and at most 3 s after the
   previous click on it restarts the statistics and the trend. A click less
@@ -117,7 +176,10 @@ stays empty.
 
 In demo mode the multimeter is connected to `192.168.1.60` and has five
 minutes of a DC voltage near 10 V on the fixed 10 V range, rate SLOW;
-with `BCP_DEMO=mixed` its connect failed. Its states for `BCP_STATE`
+with `BCP_DEMO=mixed` its connect failed. Its page is locked, as the
+DM858 is `experimental`. Demo mode reaches no multimeter, so a pick in a
+list of the demo's page sends nothing and shows nothing new. Its states
+for `BCP_STATE`
 ([Demo mode](README.md#demo-mode)):
 
 - `multimeter-off`: disconnected; reading, setup and identity are gone,
@@ -136,4 +198,5 @@ with `BCP_DEMO=mixed` its connect failed. Its states for `BCP_STATE`
 - `multimeter-list`: control unlocked and the list of the function chip
   open.
 - `multimeter-console`: control unlocked and the console's drawer open
-  with four entries.
+  with four entries: two queries with their replies, a command, and
+  `SYSTem:REMote` refused.
