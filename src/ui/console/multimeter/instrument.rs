@@ -276,6 +276,23 @@ impl Instrument for MultimeterInstrument {
                     LogLevel::Info,
                     "Remote: the connection was closed and opened again",
                 ),
+                Event::Console {
+                    line,
+                    reply,
+                    late,
+                    error,
+                } => {
+                    if let Some(reply) = reply {
+                        shell.record(source, LogLevel::Info, format!("{line} -> {reply}"));
+                    }
+                    if let Some(error) = error {
+                        shell.record(source, LogLevel::Error, format!("{line}: {error}"));
+                    }
+                    for text in late {
+                        let message = format!("{line}: late reply dropped: {text}");
+                        shell.record(source, LogLevel::Warn, message);
+                    }
+                }
             }
         }
     }
@@ -780,6 +797,46 @@ mod tests {
                 "Remote: the connection was closed and opened again"
             )]
         );
+    }
+
+    #[test]
+    fn a_console_result_is_logged() {
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let result =
+            |line: &str, reply: Option<&str>, late: &[&str], error: Option<&str>| Event::Console {
+                line: line.to_string(),
+                reply: reply.map(str::to_string),
+                late: late.iter().map(|text| text.to_string()).collect(),
+                error: error.map(str::to_string),
+            };
+        for (event, logged) in [
+            (
+                result("FUNCtion?", Some("\"VOLT\""), &[], None),
+                vec![(LogLevel::Info, "FUNCtion? -> \"VOLT\"")],
+            ),
+            (result("VOLTage:DC:NPLC 0.4", None, &[], None), Vec::new()),
+            (
+                result(
+                    "FUNCtion?",
+                    None,
+                    &["\"VOLT\"", "1"],
+                    Some("no reply within 1000 ms"),
+                ),
+                vec![
+                    (LogLevel::Error, "FUNCtion?: no reply within 1000 ms"),
+                    (LogLevel::Warn, "FUNCtion?: late reply dropped: \"VOLT\""),
+                    (LogLevel::Warn, "FUNCtion?: late reply dropped: 1"),
+                ],
+            ),
+        ] {
+            let before = bench.app.logs.entries().len();
+            deliver(&mut bench, [event.clone()]);
+            let expected: Vec<(&str, LogLevel, &str)> = logged
+                .into_iter()
+                .map(|(level, text)| (SOURCE, level, text))
+                .collect();
+            assert_eq!(lines_since(&bench, before), expected, "{event:?}");
+        }
     }
 
     #[test]

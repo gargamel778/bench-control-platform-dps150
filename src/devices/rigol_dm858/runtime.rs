@@ -2,7 +2,8 @@
 //! them, and the thread that holds one connection from Connect to Disconnect, a new one after
 //! Remote, and polls over it. It sends the multimeter only what the driver's methods send: on its
 //! own the texts of `QUERIES`, and on a page's command a typed write, one of the lines of `line`,
-//! between two polls.
+//! or a line of the console followed by the proof that the replies are in step, each between two
+//! polls.
 
 use std::time::{Duration, Instant};
 
@@ -47,6 +48,21 @@ pub enum Command {
         expect(dead_code, reason = "the page sends it once it has Remote")
     )]
     Reconnect,
+    /// Sends a line of the console as a command between two polls, then the proof that the
+    /// replies are in step; answered with `Event::Console`, also without a connection.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the page sends it once its console has a field")
+    )]
+    Send(String),
+    /// Sends a line of the console as a query between two polls and reads its reply, then the
+    /// proof that the replies are in step; answered with `Event::Console`, also without a
+    /// connection.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the page sends it once its console has a field")
+    )]
+    Query(String),
     /// Ends the worker; the handle sends it when it is dropped.
     Shutdown,
 }
@@ -76,6 +92,15 @@ pub enum Event {
     /// The connection was closed and the same multimeter answered on a new one; the polls go on
     /// and the session keeps its clock. No `ConnectionStateChanged` or `Identity` comes with it.
     Reconnected,
+    /// The result of a line of the console: its reply, the late replies the proof read before the
+    /// identity, and what went wrong: a refusal, no reply in time, an I/O error or no connection.
+    /// A failed proof follows it with the error state.
+    Console {
+        line: String,
+        reply: Option<String>,
+        late: Vec<String>,
+        error: Option<String>,
+    },
 }
 
 /// The app's end of the multimeter's worker.
@@ -277,7 +302,65 @@ fn worker_loop(receiver: Receiver<Command>, sender: Sender<Event>, wake: Wake, i
                     }
                 }
             }
+            Some(Command::Send(line)) => console(&mut session, line, false, &sender, &wake),
+            Some(Command::Query(line)) => console(&mut session, line, true, &sender, &wake),
             None => poll(&mut session, interval, &sender, &wake),
+        }
+    }
+}
+
+/// Sends a line of the console, as a query or as a command, on the session in `slot`, then the
+/// proof that the replies are in step, and reports both in one `Event::Console`. A refused line
+/// leaves nothing and needs no proof; a failed proof ends the session with its error. The next
+/// poll stays when it was due.
+fn console(
+    slot: &mut Option<Session>,
+    line: String,
+    query: bool,
+    sender: &Sender<Event>,
+    wake: &Wake,
+) {
+    let result = |line, reply, late, error: Option<String>| Event::Console {
+        line,
+        reply,
+        late,
+        error,
+    };
+    let Some(session) = slot.as_mut() else {
+        let error = Some("Not connected".to_string());
+        emit(sender, wake, result(line, None, Vec::new(), error));
+        return;
+    };
+    let outcome = if query {
+        session.multimeter.ask(&line)
+    } else {
+        session.multimeter.send(&line).map(|()| None)
+    };
+    let (reply, error) = match outcome {
+        Err(Error::Refused(text)) => {
+            emit(
+                sender,
+                wake,
+                result(line, None, Vec::new(), Some(text.into())),
+            );
+            return;
+        }
+        Ok(None) if query => {
+            let timeout = session.config.timeout_ms;
+            (None, Some(format!("no reply within {timeout} ms")))
+        }
+        Ok(reply) => (reply, None),
+        Err(error) => (None, Some(error.to_string())),
+    };
+    match session.multimeter.prove_in_step(&session.identity) {
+        Ok(late) => emit(sender, wake, result(line, reply, late, error)),
+        Err(proof) => {
+            emit(sender, wake, result(line, reply, Vec::new(), error));
+            // A reply of the line may still come and be read as a poll's: the connection closes,
+            // and only the user's next Connect opens one again.
+            *slot = None;
+            let failed = ConnectionState::Error(proof.to_string());
+            emit(sender, wake, Event::ConnectionStateChanged(failed));
         }
     }
 }
@@ -342,7 +425,9 @@ mod tests {
     use crate::core::types::{ConnectionState, Wake};
     use crate::devices::rigol_dm858::driver::QUERIES;
     use crate::devices::rigol_dm858::fake::{Answer, FakeMultimeter, IDENTITY, session, settable};
-    use crate::devices::rigol_dm858::model::{Config, Function, Identity, Rate, Setup, Write};
+    use crate::devices::rigol_dm858::model::{
+        Config, Function, Identity, REFUSED_QUERY_AS_SEND, REFUSED_REMOTE, Rate, Setup, Write,
+    };
 
     /// How long a test waits for the next event of the worker; only a failed run waits that long.
     const EVENT_WAIT: Duration = Duration::from_secs(10);
@@ -499,6 +584,7 @@ mod tests {
             Event::PollFailed(text) => format!("PollFailed {text}"),
             Event::NotTaken(write) => format!("NotTaken {write:?}"),
             Event::Reconnected => "Reconnected".to_string(),
+            Event::Console { line, .. } => format!("Console {line}"),
         }
     }
 
@@ -1376,6 +1462,237 @@ mod tests {
         assert_eq!(
             worker.receiver().recv_timeout(QUIET),
             Err(RecvTimeoutError::Timeout)
+        );
+        drop(worker);
+        assert_eq!(fake.connections(), 0);
+    }
+
+    /// The console's result of `line`, as the worker reports it.
+    fn console(line: &str, reply: Option<&str>, late: &[&str], error: Option<&str>) -> Event {
+        Event::Console {
+            line: line.to_string(),
+            reply: reply.map(str::to_string),
+            late: late.iter().map(|text| text.to_string()).collect(),
+            error: error.map(str::to_string),
+        }
+    }
+
+    /// The next console result of `worker`: the events before it are those of polls.
+    fn console_result(worker: &MultimeterHandle) -> Event {
+        let event = after_polls(worker);
+        assert!(matches!(event, Event::Console { .. }), "{event:?}");
+        event
+    }
+
+    /// Whether `event` is a reading.
+    fn is_reading(event: &Event) -> bool {
+        matches!(event, Event::Reading(_))
+    }
+
+    /// A fake over `settable` that answers `asked` with `answer` each time.
+    fn answering(
+        asked: &'static str,
+        answer: impl Fn() -> Answer + Send + 'static,
+    ) -> FakeMultimeter {
+        let mut multimeter = settable();
+        FakeMultimeter::start(move |line| {
+            if line == asked {
+                answer()
+            } else {
+                multimeter(line)
+            }
+        })
+    }
+
+    #[test]
+    fn a_console_query_gets_its_reply_and_the_proof_follows() {
+        let fake = FakeMultimeter::start(settable());
+        let worker = worker();
+        connect(&worker, config(&fake, 2000));
+        worker.send(Command::Query("FUNCtion?".to_string()));
+        assert_eq!(
+            console_result(&worker),
+            console("FUNCtion?", Some("\"VOLT\""), &[], None)
+        );
+        wait_for(&worker, is_reading);
+        drop(worker);
+
+        let lines = sent_lines(&fake);
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let at = once(&lines, "FUNCtion?");
+        assert_eq!(lines.get(at + 1), Some(&"*IDN?"), "{lines:?}");
+        assert_eq!(lines[0], "*IDN?");
+        assert!(whole_polls(&lines[1..at]), "{lines:?}");
+        assert!(whole_polls(&lines[at + 2..]), "{lines:?}");
+    }
+
+    #[test]
+    fn a_console_command_changes_the_multimeter_and_the_page_follows() {
+        let fake = FakeMultimeter::start(settable());
+        let worker = worker();
+        connect(&worker, config(&fake, 2000));
+        worker.send(Command::Send("VOLTage:DC:NPLC 0.4".to_string()));
+        assert_eq!(
+            console_result(&worker),
+            console("VOLTage:DC:NPLC 0.4", None, &[], None)
+        );
+        // The next poll's `CONFigure?` reply is another one, so the poll reads the setup.
+        let setup = wait_for(&worker, |event| matches!(event, Event::Setup(_)));
+        let fast = Setup {
+            nplc: Some(0.4),
+            ..dc_voltage()
+        };
+        assert_eq!(setup, Event::Setup(Some(fast)));
+        drop(worker);
+        let lines = sent_lines(&fake);
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let at = once(&lines, "VOLTage:DC:NPLC 0.4");
+        assert_eq!(lines.get(at + 1), Some(&"*IDN?"), "{lines:?}");
+        assert!(whole_polls(&lines[at + 2..]), "{lines:?}");
+    }
+
+    #[test]
+    fn a_console_query_without_a_reply_is_reported_and_the_next_poll_is_in_step() {
+        let fake = FakeMultimeter::start(settable());
+        let worker = worker();
+        connect(&worker, config(&fake, 200));
+        worker.send(Command::Query("FETCh?".to_string()));
+        assert_eq!(
+            console_result(&worker),
+            console("FETCh?", None, &[], Some("no reply within 200 ms"))
+        );
+        let events = until(&worker, is_reading);
+        let failed = failures(&events);
+        assert!(failed.is_empty(), "{failed:?}");
+        drop(worker);
+        let lines = sent_lines(&fake);
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let at = once(&lines, "FETCh?");
+        assert_eq!(lines.get(at + 1), Some(&"*IDN?"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_late_console_reply_is_shown_as_late_and_dropped() {
+        // The reply comes after its deadline and the client's short wait, and before the proof's
+        // deadline: the proof reads it before the identity.
+        let fake = answering("FUNCtion?", || Answer::Late(LATE, "\"VOLT\"".to_string()));
+        let worker = worker();
+        connect(&worker, config(&fake, LATE_DEADLINE_MS));
+        worker.send(Command::Query("FUNCtion?".to_string()));
+        assert_eq!(
+            console_result(&worker),
+            console(
+                "FUNCtion?",
+                None,
+                &["\"VOLT\""],
+                Some("no reply within 1000 ms")
+            )
+        );
+        let events = until(&worker, is_reading);
+        let failed = failures(&events);
+        assert!(failed.is_empty(), "{failed:?}");
+        drop(worker);
+        assert_eq!(fake.connections(), 1);
+    }
+
+    #[test]
+    fn a_reply_too_long_for_a_line_is_an_error_and_the_polls_stay_in_step() {
+        let fake = answering("HCOPy:SDUMp:DATA?", || Answer::Line("x".repeat(70_000)));
+        let worker = worker();
+        connect(&worker, config(&fake, 2000));
+        worker.send(Command::Query("HCOPy:SDUMp:DATA?".to_string()));
+        let Event::Console { error, reply, .. } = console_result(&worker) else {
+            unreachable!("`console_result` gives a console result");
+        };
+        assert!(error.is_some(), "{reply:?}");
+        assert_eq!(reply, None);
+        // Either the proof found the identity behind the rest of the line and the polls go on,
+        // or the session ends with the proof's error; never a reading of another reply.
+        let events = until(&worker, |event| {
+            is_reading(event)
+                || matches!(
+                    event,
+                    Event::ConnectionStateChanged(ConnectionState::Error(_))
+                )
+        });
+        for event in &events {
+            if let Event::Reading(reading) = event {
+                let sent = (reading.number.as_str(), reading.token.as_str());
+                assert_eq!(sent, ("7.50817322E+01", "VDC"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_console_line_whose_proof_fails_ends_the_session() {
+        let fake = second_identity(Answer::Silent);
+        let worker = worker();
+        connect(&worker, config(&fake, 200));
+        worker.send(Command::Query("FUNCtion?".to_string()));
+        assert_eq!(
+            console_result(&worker),
+            console("FUNCtion?", Some("\"VOLT\""), &[], None)
+        );
+        let unproven = super::Error::Unproven.to_string();
+        assert_eq!(label(&next(&worker)), format!("Error {unproven}"));
+        assert_eq!(
+            worker.receiver().recv_timeout(QUIET),
+            Err(RecvTimeoutError::Timeout)
+        );
+        drop(worker);
+        assert_eq!(fake.connections(), 1);
+    }
+
+    #[test]
+    fn the_worker_never_sends_what_the_console_refuses() {
+        let fake = FakeMultimeter::start(settable());
+        let worker = worker();
+        connect(&worker, config(&fake, 2000));
+        let refused = [
+            (Command::Send("SYSTem:REMote".to_string()), REFUSED_REMOTE),
+            (Command::Send("syst:rem".to_string()), REFUSED_REMOTE),
+            (Command::Query(":SYSTEM:REMOTE".to_string()), REFUSED_REMOTE),
+            (Command::Send("*CLS;SYST:REM".to_string()), REFUSED_REMOTE),
+            (Command::Send("*IDN?".to_string()), REFUSED_QUERY_AS_SEND),
+        ];
+        for (command, text) in refused {
+            let (Command::Send(line) | Command::Query(line)) = command.clone() else {
+                unreachable!("a console line");
+            };
+            worker.send(command);
+            assert_eq!(
+                console_result(&worker),
+                console(&line, None, &[], Some(text))
+            );
+        }
+        drop(worker);
+        let lines = sent_lines(&fake);
+        for line in [
+            "SYSTem:REMote",
+            "syst:rem",
+            ":SYSTEM:REMOTE",
+            "*CLS;SYST:REM",
+        ] {
+            assert!(!lines.iter().any(|sent| sent == line), "{line}");
+        }
+        // The one `*IDN?` of the connect: no proof follows a line that did not leave.
+        let identities = lines.iter().filter(|sent| *sent == "*IDN?").count();
+        assert_eq!(identities, 1, "{lines:?}");
+    }
+
+    #[test]
+    fn a_console_line_without_a_connection_is_answered_as_not_connected() {
+        let fake = FakeMultimeter::start(settable());
+        let worker = worker();
+        worker.send(Command::Query("FUNCtion?".to_string()));
+        assert_eq!(
+            next(&worker),
+            console("FUNCtion?", None, &[], Some("Not connected"))
+        );
+        worker.send(Command::Send("VOLTage:DC:NPLC 0.4".to_string()));
+        assert_eq!(
+            next(&worker),
+            console("VOLTage:DC:NPLC 0.4", None, &[], Some("Not connected"))
         );
         drop(worker);
         assert_eq!(fake.connections(), 0);

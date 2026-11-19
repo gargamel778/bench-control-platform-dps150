@@ -54,6 +54,18 @@ impl ScpiClient {
         Ok(response)
     }
 
+    /// The next line, without a send: a reply that arrives after the one `query_text` read,
+    /// within the connection's timeout.
+    pub fn read_line(&mut self) -> Result<String> {
+        Ok(self.conn.receive_line()?)
+    }
+
+    /// Drops what arrives within 100 ms (`TcpConnection::drain`), as `query_text` does after a
+    /// deadline.
+    pub fn drain(&mut self) -> Result<()> {
+        Ok(self.conn.drain()?)
+    }
+
     /// The payload of the binary block that `cmd` asks for; a block whose header names more than
     /// `max_len` bytes is an error before any of them is read.
     pub fn query_binary_block(&mut self, cmd: &str, max_len: usize) -> Result<Vec<u8>> {
@@ -124,10 +136,10 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use super::{ScpiClient, ScpiError};
-    use crate::transport::tcp::TcpConnection;
+    use crate::transport::tcp::{TcpConnection, TcpError};
 
     /// A client on a connection whose peer answers the first line with `reply` and keeps the
     /// connection until the client closes it.
@@ -166,6 +178,26 @@ mod tests {
             client.query_binary_block(":WAVeform:DATA?", 4).unwrap(),
             b"abcd"
         );
+        drop(client);
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn a_line_is_read_without_a_send_and_the_rest_is_drained() {
+        // A late reply, then the one the caller waits for, then a line nobody asked for, all in
+        // one write.
+        let (mut client, peer) = connected(b"late\nidentity\ntail\n");
+        assert_eq!(client.query_text("*IDN?").unwrap(), "late");
+        assert_eq!(client.read_line().unwrap(), "identity");
+        client.drain().unwrap();
+        let started = Instant::now();
+        let short = Duration::from_millis(300);
+        let after = client.with_timeout(short, |client| client.read_line());
+        assert!(
+            matches!(&after, Err(ScpiError::Transport(TcpError::Timeout(_)))),
+            "{after:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(3), "{after:?}");
         drop(client);
         peer.join().unwrap();
     }

@@ -727,11 +727,13 @@ until then ([Comments and doc comments](code-style.md#comments-and-doc-comments)
     what arrives within its short wait after a deadline, and a reply that
     comes later still is read as the next query's
     ([Protocol clients](reuse-catalog.md#protocol-clients)), so every reply
-    after it is one behind. A driver that polls checks each refused reply
-    for the form of another query's reply and ends the session on it with
-    an error that asks to connect again, as `in_step` and
-    `Error::OutOfStep` there do; its device page says under "Quirks and
-    timing" what a late reply does to a session;
+    after it is one behind, unless the driver reads lines with `read_line`
+    until the one it waits for and drops the rest with `drain`, as
+    `prove_in_step` there does after a line of the console. A driver that
+    polls checks each refused reply for the form of another query's reply
+    and ends the session on it with an error that asks to connect again,
+    as `in_step` and `Error::OutOfStep` there do; its device page says
+    under "Quirks and timing" what a late reply does to a session;
   - `runtime.rs`: its worker on `WorkerHandle` (`src/core/worker.rs`): a
     command enum with a `Shutdown` command (`impl Shutdown`), an event
     enum with `ConnectionStateChanged(ConnectionState)` and a typed error

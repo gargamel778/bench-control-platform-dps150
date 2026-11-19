@@ -1,5 +1,6 @@
 //! The multimeter's values: how to reach it, the functions it names by their tokens, the unit of
-//! its numbers on each range, a reading as it sent it, and the settings a page can write. No I/O.
+//! its numbers on each range, a reading as it sent it, the settings a page can write, and what the
+//! console refuses to send. No I/O.
 
 use std::time::Duration;
 
@@ -337,6 +338,47 @@ impl Write {
     }
 }
 
+/// The console's refusal of a line with a line break: a line is one command.
+pub const REFUSED_LINE_BREAK: &str =
+    "Not sent: the console sends one command at a time; remove the line breaks";
+
+/// The console's refusal of a line with a question mark sent as a command: its reply would be
+/// read as the reply of the next query.
+pub const REFUSED_QUERY_AS_SEND: &str =
+    "Not sent: a line with a question mark is a query; use Query, so that its reply is read";
+
+/// The console's refusal of `SYSTem:REMote`, which the firmware does not know: at the bench on
+/// 2026-11-19 it reported an internal fault and gave no control back.
+pub const REFUSED_REMOTE: &str = "Not sent: the multimeter's firmware does not know SYSTem:REMote \
+                                  and reported an internal fault when it got it; Remote \
+                                  reconnects instead";
+
+/// Why the console does not send `line`, as a command (`send`) or as a query: a line break, a
+/// question mark in a command, or a part between `;` whose header is `SYSTem:REMote` in any
+/// spelling. `None` for every other line.
+pub fn console_refusal(line: &str, send: bool) -> Option<&'static str> {
+    if line.contains(['\r', '\n']) {
+        Some(REFUSED_LINE_BREAK)
+    } else if line.split(';').any(is_remote) {
+        Some(REFUSED_REMOTE)
+    } else if send && line.contains('?') {
+        Some(REFUSED_QUERY_AS_SEND)
+    } else {
+        None
+    }
+}
+
+/// Whether `part`, one command of a line, has the header `SYSTem:REMote`: trimmed, without a
+/// leading `:`, in any case, up to the first blank or `?`, each word in its short or long form.
+fn is_remote(part: &str) -> bool {
+    let part = part.trim();
+    let part = part.strip_prefix(':').unwrap_or(part);
+    let header = part.split([' ', '\t', '?']).next().unwrap_or_default();
+    let header = header.to_ascii_uppercase();
+    let words: Vec<&str> = header.split(':').collect();
+    matches!(words.as_slice(), ["SYST" | "SYSTEM", "REM" | "REMOTE"])
+}
+
 /// One reading, as the multimeter sent it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
@@ -407,7 +449,10 @@ impl Settling {
 
 #[cfg(test)]
 mod tests {
-    use super::{Function, Rate, Reading, Settling, Setup, Write};
+    use super::{
+        Function, REFUSED_LINE_BREAK, REFUSED_QUERY_AS_SEND, REFUSED_REMOTE, Rate, Reading,
+        Settling, Setup, Write, console_refusal,
+    };
 
     fn reading(number: &str, token: &str) -> Reading {
         Reading {
@@ -641,5 +686,55 @@ mod tests {
         for (index, write) in all.iter().enumerate() {
             assert!(!all[..index].contains(write), "{write:?} is there twice");
         }
+    }
+
+    #[test]
+    fn the_console_refuses_what_must_not_leave() {
+        let both = |line: &str| (console_refusal(line, true), console_refusal(line, false));
+        // A line break first, also in a line with a question mark.
+        let line_break = Some(REFUSED_LINE_BREAK);
+        assert_eq!(both("*IDN?\nCONF?"), (line_break, line_break));
+        assert_eq!(both("CONF\r"), (line_break, line_break));
+        // A query sent with Send.
+        for line in ["*IDN?", "VOLT:DC:RANG? MAX"] {
+            assert_eq!(both(line), (Some(REFUSED_QUERY_AS_SEND), None), "{line}");
+        }
+        // The header the firmware does not know, in each of its spellings and in a compound line.
+        for line in [
+            "SYSTem:REMote",
+            "syst:rem",
+            ":SYSTEM:REMOTE",
+            "  SYST:REMote  ",
+            "SYSTem:REMote?",
+            "*CLS;SYST:REM",
+            "SYST:REM;*IDN?",
+        ] {
+            let remote = Some(REFUSED_REMOTE);
+            assert_eq!(both(line), (remote, remote), "{line}");
+        }
+        for line in [
+            "SYSTem:BEEPer",
+            "SYSTem:REMoteX",
+            "CONFigure:VOLTage:DC 10",
+            "FUNCtion \"RESistance\"",
+        ] {
+            assert_eq!(both(line), (None, None), "{line}");
+        }
+        for line in ["FETCh?", "CONFigure:RESistance"] {
+            assert_eq!(console_refusal(line, false), None, "{line}");
+        }
+        assert_eq!(
+            REFUSED_LINE_BREAK,
+            "Not sent: the console sends one command at a time; remove the line breaks"
+        );
+        assert_eq!(
+            REFUSED_QUERY_AS_SEND,
+            "Not sent: a line with a question mark is a query; use Query, so that its reply is read"
+        );
+        assert_eq!(
+            REFUSED_REMOTE,
+            "Not sent: the multimeter's firmware does not know SYSTem:REMote and reported an \
+             internal fault when it got it; Remote reconnects instead"
+        );
     }
 }

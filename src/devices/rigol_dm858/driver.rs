@@ -1,11 +1,14 @@
 //! The DM858's operations over SCPI on its TCP socket: the twelve queries the app sends on its
-//! own, the parsers of their replies, and the lines of the typed writes a page sends.
+//! own, the parsers of their replies, the lines of the typed writes a page sends, and the lines
+//! of the console with the proof after each that the replies are in step.
+
+use std::time::{Duration, Instant};
 
 use thiserror::Error;
 
-use super::model::{Config, Function, Identity, Reading, Setup, Write};
+use super::model::{Config, Function, Identity, Reading, Setup, Write, console_refusal};
 use crate::protocol::scpi::{ScpiClient, ScpiError};
-use crate::transport::tcp::TcpConnection;
+use crate::transport::tcp::{TcpConnection, TcpError};
 
 /// Every text the app sends the multimeter on its own: each one a query that only reads. `query`
 /// refuses any other text in every build, and the tests pin the list. A typed write, sent only
@@ -53,6 +56,16 @@ pub enum Error {
     /// before; the worker keeps no connection to it.
     #[error("the instrument that answered after Remote is not the multimeter that was connected")]
     NotTheSame,
+    /// A console line the console does not send, with the reason; nothing was sent.
+    #[error("{0}")]
+    Refused(&'static str),
+    /// After a console line, `*IDN?` got no reply of the connected multimeter within the
+    /// timeout: a reply of the line may still come and be read as a poll's.
+    #[error(
+        "the multimeter did not answer *IDN? as itself after the console's line, so its replies \
+         may be out of step; connect again"
+    )]
+    Unproven,
 }
 
 /// The line of `write`: `FUNCtion "<name>"`, `<node>:RANGe:AUTO ON`, `<node>:RANGe <range>` or
@@ -168,6 +181,8 @@ impl Configuration {
 /// A DM858 on one open connection. While the connection is open, the multimeter locks its keys.
 pub struct RigolDm858 {
     client: ScpiClient,
+    /// The reply deadline of its `Config`, which also bounds the proof after a console line.
+    timeout: Duration,
 }
 
 impl RigolDm858 {
@@ -177,6 +192,7 @@ impl RigolDm858 {
             .map_err(ScpiError::from)?;
         Ok(Self {
             client: ScpiClient::new(connection),
+            timeout: config.timeout(),
         })
     }
 
@@ -241,6 +257,60 @@ impl RigolDm858 {
         let configuration = self.configuration()?;
         let setup = self.setup(&configuration)?;
         Ok((configuration, setup))
+    }
+
+    /// Sends a console line as a command, which gets no reply; `Error::Refused`, and nothing
+    /// sent, for a line the console refuses as a command.
+    pub fn send(&mut self, line: &str) -> Result<(), Error> {
+        if let Some(text) = console_refusal(line, true) {
+            return Err(Error::Refused(text));
+        }
+        Ok(self.client.command(line)?)
+    }
+
+    /// Sends a console line as a query and reads one line of reply; `None` without a reply within
+    /// the timeout. `Error::Refused`, and nothing sent, for a line the console refuses.
+    pub fn ask(&mut self, line: &str) -> Result<Option<String>, Error> {
+        if let Some(text) = console_refusal(line, false) {
+            return Err(Error::Refused(text));
+        }
+        match self.client.query_text(line) {
+            Ok(reply) => Ok(Some(reply)),
+            Err(ScpiError::Transport(TcpError::Timeout(_))) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// The proof after a console line that the replies are in step: asks `*IDN?` and reads lines
+    /// until one is `identity`, the connected multimeter's, within the timeout counted from the
+    /// query; then drops what arrives within the client's short wait. Gives the lines before the
+    /// identity, late replies of the console's line. `Error::Unproven` without the identity in
+    /// time.
+    pub fn prove_in_step(&mut self, identity: &Identity) -> Result<Vec<String>, Error> {
+        let asked = Instant::now();
+        let mut late = Vec::new();
+        let mut line = self.query("*IDN?");
+        loop {
+            match line {
+                Ok(text) if parse_identity(&text).is_ok_and(|found| found == *identity) => {
+                    self.client.drain()?;
+                    return Ok(late);
+                }
+                Ok(text) => late.push(text),
+                Err(Error::Scpi(ScpiError::Transport(TcpError::Timeout(_)))) => {
+                    return Err(Error::Unproven);
+                }
+                Err(error) => return Err(error),
+            }
+            let left = self.timeout.saturating_sub(asked.elapsed());
+            if left.is_zero() {
+                return Err(Error::Unproven);
+            }
+            line = self
+                .client
+                .with_timeout(left, ScpiClient::read_line)
+                .map_err(Error::from);
+        }
     }
 
     /// The `CONFigure?` reply.
@@ -434,7 +504,7 @@ mod tests {
         Configuration, Error, QUERIES, RigolDm858, in_step, line, parse_configure, parse_identity,
         parse_number, parse_reading, parse_switch, taken,
     };
-    use crate::devices::rigol_dm858::fake::{Answer, FakeMultimeter, session, settable};
+    use crate::devices::rigol_dm858::fake::{Answer, FakeMultimeter, IDENTITY, session, settable};
     use crate::devices::rigol_dm858::model::{
         Config, DEFAULT_PORT, DEFAULT_TIMEOUT_MS, Function, Identity, NO_VALUE, Rate, Reading,
         Setup, Write,
@@ -1292,6 +1362,58 @@ mod tests {
             Error::NoCommand.to_string(),
             "the function has no such setting"
         );
+    }
+
+    /// A fake over `settable` that answers each `*IDN?` with `answer`.
+    fn identity_answered(answer: impl Fn() -> Answer + Send + 'static) -> FakeMultimeter {
+        let mut multimeter = settable();
+        FakeMultimeter::start(move |line| match line {
+            "*IDN?" => answer(),
+            _ => multimeter(line),
+        })
+    }
+
+    #[test]
+    fn the_proof_drops_late_lines_until_the_identity() {
+        // A late reply to the console's query arrives before the identity, in the same write.
+        let fake = identity_answered(|| Answer::Line(format!("\"VOLT\"\n{IDENTITY}")));
+        let mut meter = connect(&fake, 500);
+        let identity = parse_identity(IDENTITY).unwrap();
+        assert_eq!(meter.prove_in_step(&identity).unwrap(), ["\"VOLT\""]);
+        // The replies are in step again.
+        let reading = meter.read(0.0).unwrap().1.unwrap();
+        assert_eq!(reading.number, "7.50817322E+01");
+        drop(meter);
+        assert_eq!(
+            lines(&fake),
+            ["*IDN?", "CONFigure?", "DATA:LAST?", "CONFigure?"]
+        );
+    }
+
+    #[test]
+    fn the_proof_fails_without_the_identity_in_time() {
+        let identity = parse_identity(IDENTITY).unwrap();
+        let other = "Rigol Technologies,DM858,DM8A000000001,00.01.00.00.22";
+        let silent = identity_answered(|| Answer::Silent);
+        let another = identity_answered(move || Answer::Line(other.to_string()));
+        for fake in [silent, another] {
+            let mut meter = connect(&fake, 200);
+            let started = Instant::now();
+            let proof = meter.prove_in_step(&identity);
+            let took = started.elapsed();
+            assert!(matches!(proof, Err(Error::Unproven)), "{proof:?}");
+            // The timeout, and the short wait of the client after it.
+            assert!(
+                (Duration::from_millis(200)..Duration::from_secs(2)).contains(&took),
+                "{took:?}"
+            );
+        }
+        assert_eq!(
+            Error::Unproven.to_string(),
+            "the multimeter did not answer *IDN? as itself after the console's line, so its \
+             replies may be out of step; connect again"
+        );
+        assert_eq!(Error::Refused("Not sent").to_string(), "Not sent");
     }
 
     /// Reads once from a DM858 and prints what it read; it sends only texts of `QUERIES`, and the
