@@ -49,6 +49,10 @@ pub enum Error {
     /// not measured at the bench. Nothing was sent.
     #[error("the function has no such setting")]
     NoCommand,
+    /// After Remote, the new connection reached another instrument than the one connected
+    /// before; the worker keeps no connection to it.
+    #[error("the instrument that answered after Remote is not the multimeter that was connected")]
+    NotTheSame,
 }
 
 /// The line of `write`: `FUNCtion "<name>"`, `<node>:RANGe:AUTO ON`, `<node>:RANGe <range>` or

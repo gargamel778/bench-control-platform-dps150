@@ -269,6 +269,13 @@ impl Instrument for MultimeterInstrument {
                     shell.record(source, LogLevel::Error, message);
                 }
                 Event::NotTaken(write) => shell.record(source, LogLevel::Warn, not_taken(write)),
+                // The same multimeter on a new connection: the statistics, the trend, the
+                // reading, the setup and the identity stay.
+                Event::Reconnected => shell.record(
+                    source,
+                    LogLevel::Info,
+                    "Remote: the connection was closed and opened again",
+                ),
             }
         }
     }
@@ -745,6 +752,34 @@ mod tests {
                 "{write:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_reconnect_keeps_the_statistics_and_the_trend() {
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let before = bench.multimeter_inst();
+        let (reading, setup, identity) = (
+            before.reading.clone(),
+            before.setup,
+            before.identity.clone(),
+        );
+        let logged = bench.app.logs.entries().len();
+        deliver(&mut bench, [Event::Reconnected]);
+        let inst = bench.multimeter_inst();
+        assert_eq!((inst.stats.samples, inst.history.len()), (600, 600));
+        assert_eq!(inst.connection, ConnectionState::Connected);
+        assert_eq!(
+            (&inst.reading, &inst.setup, &inst.identity),
+            (&reading, &setup, &identity)
+        );
+        assert_eq!(
+            lines_since(&bench, logged),
+            [(
+                SOURCE,
+                LogLevel::Info,
+                "Remote: the connection was closed and opened again"
+            )]
+        );
     }
 
     #[test]

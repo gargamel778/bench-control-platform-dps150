@@ -1,8 +1,8 @@
 //! The multimeter's worker: the commands it takes, the events it sends, the handle that joins
-//! them, and the thread that holds one connection from Connect to Disconnect and polls over it.
-//! It sends the multimeter only what the driver's methods send: on its own the texts of
-//! `QUERIES`, and on a page's command a typed write, one of the lines of `line`, between two
-//! polls.
+//! them, and the thread that holds one connection from Connect to Disconnect, a new one after
+//! Remote, and polls over it. It sends the multimeter only what the driver's methods send: on its
+//! own the texts of `QUERIES`, and on a page's command a typed write, one of the lines of `line`,
+//! between two polls.
 
 use std::time::{Duration, Instant};
 
@@ -39,6 +39,14 @@ pub enum Command {
         expect(dead_code, reason = "the page sends it once its chips are lists")
     )]
     Write(Write),
+    /// Closes the connection and opens a new one to the same multimeter, which locks its keys
+    /// again after Local; the readings' times go on from the first connection. Nothing without a
+    /// connection.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the page sends it once it has Remote")
+    )]
+    Reconnect,
     /// Ends the worker; the handle sends it when it is dropped.
     Shutdown,
 }
@@ -65,6 +73,9 @@ pub enum Event {
     /// The setup read after a typed write does not show it; the `Setup` event before it has what
     /// the multimeter reports.
     NotTaken(Write),
+    /// The connection was closed and the same multimeter answered on a new one; the polls go on
+    /// and the session keeps its clock. No `ConnectionStateChanged` or `Identity` comes with it.
+    Reconnected,
 }
 
 /// The app's end of the multimeter's worker.
@@ -78,11 +89,17 @@ impl WorkerHandle<Command, Event> {
     }
 }
 
-/// One connection to the multimeter, from Connect to Disconnect, and what its polls keep.
-/// Dropping it closes the connection, which frees the multimeter's keys.
+/// The connection to the multimeter, from Connect to Disconnect, and what its polls keep; Remote
+/// gives it a new connection to the same multimeter. Dropping it closes the connection, which
+/// frees the multimeter's keys.
 struct Session {
     multimeter: RigolDm858,
-    /// When the connection opened: the readings' times count from it.
+    /// Where it was reached, for a reconnect.
+    config: Config,
+    /// What the multimeter said of itself at Connect; a reconnect has to reach the same one.
+    identity: Identity,
+    /// When the first connection of the session opened: the readings' times count from it, also
+    /// after a reconnect.
     opened: Instant,
     /// When the next poll is due.
     next_poll: Instant,
@@ -102,6 +119,8 @@ impl Session {
         let identity = multimeter.identify()?;
         let session = Self {
             multimeter,
+            config: config.clone(),
+            identity: identity.clone(),
             opened,
             next_poll: opened,
             configuration: None,
@@ -109,6 +128,35 @@ impl Session {
             failed: 0,
         };
         Ok((session, identity))
+    }
+
+    /// Closes the connection first, then opens a new one with the same settings and asks the
+    /// multimeter what it is: the session goes on if it is the same multimeter, with its clock
+    /// and nothing else, and polls at once, as after Connect. Another instrument is
+    /// `Error::NotTheSame`, and its connection closes.
+    fn reopen(self) -> Result<Self, Error> {
+        let Self {
+            multimeter,
+            config,
+            identity,
+            opened,
+            ..
+        } = self;
+        drop(multimeter);
+        let mut multimeter = RigolDm858::connect(&config)?;
+        if multimeter.identify()? != identity {
+            return Err(Error::NotTheSame);
+        }
+        Ok(Self {
+            multimeter,
+            config,
+            identity,
+            opened,
+            next_poll: Instant::now(),
+            configuration: None,
+            since_setup: 0,
+            failed: 0,
+        })
     }
 
     /// One poll: the reading with its setup (`RigolDm858::read`), sent at once if the poll took
@@ -211,6 +259,22 @@ fn worker_loop(receiver: Receiver<Command>, sender: Sender<Event>, wake: Wake, i
                 if let Some(open) = session.as_mut() {
                     let result = open.write(write, &sender, &wake);
                     settle(&mut session, result, &sender, &wake);
+                }
+            }
+            Some(Command::Reconnect) => {
+                if let Some(open) = session.take() {
+                    match open.reopen() {
+                        Ok(reopened) => {
+                            emit(&sender, &wake, Event::Reconnected);
+                            session = Some(reopened);
+                            poll(&mut session, interval, &sender, &wake);
+                        }
+                        Err(error) => {
+                            // No connection is left, and only the user's next Connect opens one.
+                            let failed = ConnectionState::Error(error.to_string());
+                            emit(&sender, &wake, Event::ConnectionStateChanged(failed));
+                        }
+                    }
                 }
             }
             None => poll(&mut session, interval, &sender, &wake),
@@ -434,6 +498,7 @@ mod tests {
             Event::Reading(reading) => format!("Reading {} {}", reading.number, reading.token),
             Event::PollFailed(text) => format!("PollFailed {text}"),
             Event::NotTaken(write) => format!("NotTaken {write:?}"),
+            Event::Reconnected => "Reconnected".to_string(),
         }
     }
 
@@ -1188,6 +1253,132 @@ mod tests {
             Err(RecvTimeoutError::Timeout)
         );
         assert_eq!(fake.connections(), 1);
+    }
+
+    /// The lines of connection `number` among the lines `fake` read.
+    fn lines_of(fake: &FakeMultimeter, number: usize) -> Vec<String> {
+        let lines = fake.lines().into_iter();
+        let of = lines.filter(|(on, _)| *on == number);
+        of.map(|(_, line)| line).collect()
+    }
+
+    /// A fake over `settable` that answers the second `*IDN?`, the one after Remote, with
+    /// `answer`.
+    fn second_identity(answer: Answer) -> FakeMultimeter {
+        let mut multimeter = settable();
+        let mut asked = 0;
+        let mut answer = Some(answer);
+        FakeMultimeter::start(move |line| {
+            if line == "*IDN?" {
+                asked += 1;
+                if asked == 2
+                    && let Some(answer) = answer.take()
+                {
+                    return answer;
+                }
+            }
+            multimeter(line)
+        })
+    }
+
+    #[test]
+    fn remote_closes_the_connection_and_opens_a_new_one() {
+        let fake = FakeMultimeter::start(settable());
+        let worker = worker();
+        let events = connect(&worker, config(&fake, 2000));
+        let Event::Reading(first) = &events[3] else {
+            panic!("no first reading: {events:?}");
+        };
+        let before = first.t;
+        worker.send(Command::Reconnect);
+        let events = until(&worker, |event| *event == Event::Reconnected);
+        // The page keeps its connection: no state and no identity between.
+        let announced: Vec<&Event> = events
+            .iter()
+            .filter(|event| matches!(event, Event::ConnectionStateChanged(_) | Event::Identity(_)))
+            .collect();
+        assert!(announced.is_empty(), "{announced:?}");
+        // The new connection keeps the session's clock, and its first poll reads the setup.
+        let after = until(&worker, |event| matches!(event, Event::Setup(_)));
+        let readings: Vec<f64> = after
+            .iter()
+            .filter_map(|event| match event {
+                Event::Reading(reading) => Some(reading.t),
+                _ => None,
+            })
+            .collect();
+        assert!(!readings.is_empty(), "{after:?}");
+        assert!(
+            readings.iter().all(|&t| t > before),
+            "{before} {readings:?}"
+        );
+        assert_eq!(
+            after.last(),
+            Some(&Event::Setup(Some(dc_voltage()))),
+            "{after:?}"
+        );
+        drop(worker);
+
+        assert_eq!(fake.connections(), 2);
+        let lines = fake.lines();
+        let second = lines.iter().position(|(number, _)| *number == 1);
+        let second = second.expect("a line on the second connection");
+        assert!(lines[..second].iter().all(|(number, _)| *number == 0));
+        assert!(lines[second..].iter().all(|(number, _)| *number == 1));
+        // As after Connect: the identity, then the first poll with its setup.
+        let first_poll: Vec<String> = FIRST_POLL.iter().map(|line| line.to_string()).collect();
+        let on_second = lines_of(&fake, 1);
+        assert_eq!(on_second.get(..first_poll.len()), Some(&first_poll[..]));
+    }
+
+    #[test]
+    fn remote_that_finds_another_multimeter_ends_the_connection() {
+        let other = "Rigol Technologies,DM858,DM8A000000001,00.01.00.00.22";
+        let fake = second_identity(Answer::Line(other.to_string()));
+        let worker = worker();
+        connect(&worker, config(&fake, 2000));
+        worker.send(Command::Reconnect);
+        let text = "the instrument that answered after Remote is not the multimeter that was \
+                    connected";
+        assert_eq!(super::Error::NotTheSame.to_string(), text);
+        assert_eq!(label(&after_polls(&worker)), format!("Error {text}"));
+        assert_eq!(
+            worker.receiver().recv_timeout(QUIET),
+            Err(RecvTimeoutError::Timeout)
+        );
+        drop(worker);
+        assert_eq!(fake.connections(), 2);
+        assert_eq!(lines_of(&fake, 1), ["*IDN?"]);
+    }
+
+    #[test]
+    fn remote_whose_new_connection_fails_ends_the_connection() {
+        let fake = second_identity(Answer::Close);
+        let worker = worker();
+        connect(&worker, config(&fake, 200));
+        worker.send(Command::Reconnect);
+        assert_eq!(kinds(&[after_polls(&worker)]), ["Error"]);
+        // The worker opens no third connection by itself.
+        assert_eq!(
+            worker.receiver().recv_timeout(QUIET),
+            Err(RecvTimeoutError::Timeout)
+        );
+        drop(worker);
+        assert_eq!(fake.connections(), 2);
+        assert_eq!(lines_of(&fake, 1), ["*IDN?"]);
+    }
+
+    #[test]
+    fn remote_without_a_connection_does_nothing() {
+        let fake = FakeMultimeter::start(settable());
+        let worker = worker();
+        worker.send(Command::Reconnect);
+        assert_eq!(
+            worker.receiver().recv_timeout(QUIET),
+            Err(RecvTimeoutError::Timeout)
+        );
+        drop(worker);
+        assert_eq!(fake.connections(), 0);
     }
 
     #[test]
