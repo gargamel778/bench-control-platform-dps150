@@ -159,8 +159,9 @@ request does not change ([AGENTS.md](../../AGENTS.md#you-want-to-add-a-device)).
   `accepts_info_report_captured_from_fnb58` (`src/protocol/fnb58.rs`) and
   `decodes_dump_captured_from_ips3608` (`src/devices/fnirsi/model.rs`).
   `_as_<source>_documents`: bytes written from a protocol document, where
-  `<source>` names it, for example `the_manual`; no test in the tree has
-  this form yet. Bytes that no source gives, such as malformed input a
+  `<source>` names it, for example `the_manual`, as in
+  `takes_the_short_spelling_of_no_value_as_the_programming_guide_documents`
+  (`src/devices/rigol_dm858/driver.rs`). Bytes that no source gives, such as malformed input a
   test makes up, take no suffix, and the test's name says what it feeds:
   `resyncs_after_bad_checksum` (`src/protocol/fnirsi.rs`),
   `rejects_short_dump` (`src/devices/fnirsi/model.rs`). Which of the two

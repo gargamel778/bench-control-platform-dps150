@@ -139,8 +139,10 @@ the instruments that have a tab.
 - macOS: where the app is used and tested with the instruments.
 - Linux: `sudo apt-get install pkg-config libudev-dev` (Debian names), and
   a C compiler such as `build-essential`, since `hidapi` compiles C code.
-  Tried on 2026-11-14 at version 0.6.0: the build and the tests in the
-  `rust:1.94.1` container (aarch64).
+  Tried by hand on 2026-11-14 at version 0.6.0: the build and the tests
+  in the `rust:1.94.1` container (aarch64). The pipeline runs the
+  [four checks](docs/contributing/testing.md#the-four-checks) in that
+  Debian image at every push.
   Not tried: a system without a C compiler, starting the app on a Linux
   desktop, and the instruments, which need permissions for serial ports
   (the group `dialout`) and the FNB58 (a udev rule). Details:

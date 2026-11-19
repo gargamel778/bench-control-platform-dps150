@@ -1,6 +1,8 @@
 # License check of the dependencies. The pipeline job `licenses` runs
 #   cargo deny check licenses
-# and fails when a dependency has a license that is not listed here.
+# and fails when a dependency has a license that is not listed here. The job `advisories` runs
+#   cargo deny check advisories bans sources
+# with cargo-deny's defaults for those three; it is allowed to fail.
 
 [graph]
 # The platforms the app is built for.

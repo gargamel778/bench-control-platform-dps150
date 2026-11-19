@@ -3,7 +3,7 @@
 The steps for adding your own instrument, from the choice of the way to
 the checks before a merge request. Each step names its file, what to copy,
 what to reuse and the check that proves it. Every command here is one an
-agent may run: the app starts in demo mode only (`BCP_DEMO=`), and no
+agent may run: the app starts in demo mode only (`BCP_DEMO=1`), and no
 hardware test runs.
 
 Rules that live elsewhere, each linked where a step needs it:
@@ -32,10 +32,16 @@ Rules that live elsewhere, each linked where a step needs it:
    ([what a profile can say](../profiles.md#what-a-profile-can-say-and-what-it-cannot)):
    a supply whose sources say it refuses `0x06` needs what format 1 does
    not have, and one whose sources do not say is a profile whose page
-   names it (P3).
+   names it (P3). A required key whose value the sources do not settle,
+   such as the output's register or the baud rate, is asked of you, or the
+   work stops there. A supply that needs what
+   [format 1 does not have](../profiles.md#what-format-1-does-not-have) is
+   a driver over `ModbusClient`
+   ([Protocol clients](reuse-catalog.md#protocol-clients)), way 2, and the
+   gap goes into an issue for the format.
 2. A power supply with a protocol of its own (text commands, binary
    frames), or with timing a profile cannot say (a session to open at
-   connect, a wait, a sequence of steps, a poll of its own), is a driver:
+   connect, a wait, a sequence of steps, a keep-alive: D3), is a driver:
    [way 2](#way-2-a-driver). It runs behind the supply contract, on the one
    supply worker and the one supply page.
 3. Every other instrument is an instrument of its own:
@@ -156,27 +162,35 @@ example in a maker's document is no reference. Two devices show why:
   the app read it back at the same assumed scale. A trip test showed that
   it did not act, and OPP was removed.
 
-With the instrument at hand, the bench comes before the design, before
-the device page, the profile or the driver:
+With the instrument at hand, the bench comes first:
 
-- every value the page will show is read with a known source, at least
-  once on every range or setting that can change its scale or unit, and
-  the log holds the display's value and unit next to the reply;
-- every value the app writes is checked at the instrument itself, on its
-  display or in its own menu, not read back through the app, which uses
-  the same assumed scale.
+- before the design, the device page, the profile or the driver, every
+  value the page will show is read with a known source, at least once on
+  every range or setting that can change its scale or unit, and the log
+  holds the display's value and unit next to the reply; the design then
+  uses the queries and reads that were tried, and the page names under
+  "Not supported or not confirmed" each one it uses that was not;
+- once the code exists, every value the app writes is checked at the
+  instrument itself, on its display or in its own menu, not read back
+  through the app, which uses the same assumed scale. You start the app
+  for that in a normal start, as
+  [docs/profiles.md](../profiles.md#from-experimental-to-verified)
+  describes for a profile, and the same for a driver or an instrument of
+  its own; the agent never starts it outside demo mode.
 
-You and your agent take the readings this way:
+Before the code exists, the agent reads with a throwaway script of its
+own under `target/`, outside the tracked tree and never committed. You and
+your agent take the readings this way:
 
-1. Only reads, and only the queries or reads the device will use; anything
-   else, a write too, needs your yes for that one query or write.
+1. The script only reads, and sends each query or read only after you
+   agreed to that one.
 2. One setting per step: the agent names the source, the jacks, the
    function and the range; you set it and say go; the agent takes one
-   short reading and says what came.
+   short reading with the script and says what came.
 3. One connection per step where an open connection locks the
    instrument's panel, as the DM858's does.
-4. A log of every step: the setting, the source, what the display showed
-   and the reply.
+4. A log of every step: the setting, the source, what the display showed,
+   what the script sent and what it got.
 5. Your safety first: the agent names the jack each lead goes into when
    the function changes, and asks for a load's power rating before a step
    that puts power into it (a 100 Ohm resistor at 2.5 W overheated in one
@@ -240,7 +254,8 @@ the comparison goes:
    `experimental` too. Its "What was tested" has the table, with the
    hardware tests, and under it "The app has not been tried on the
    instrument.", what was captured and when, and the tests built from the
-   captured replies, as on the [DM858's page](../devices/rigol-dm858.md).
+   captured replies, as the [DM858's page](../devices/rigol-dm858.md) did
+   until the app was first connected to it.
 
 The skeleton, with `<...>` to replace and each section's line to replace
 by its content. For a device written without the instrument, the Status
@@ -327,9 +342,12 @@ A profile is one TOML file that the build checks and the profile engine
 runs. Every key, the reads and the writes are in
 [docs/profiles.md](../profiles.md).
 
-- **P1. Copy the HM310T's profile.** Copy `profiles/hanmatek-hm310t.toml`
-  to `profiles/<id>.toml` and set `id` to `<id>`, the file name without
-  `.toml`. Rewrite every comment of the copy for your supply: the first
+- **P1. Copy the HM310T's profile.** With the supply at hand,
+  [the bench](#values-against-a-reference) comes first, and the page
+  starts from the skeleton of [Before code](#before-code-the-device-page),
+  not from the `verified` HM310T's page. Copy
+  `profiles/hanmatek-hm310t.toml` to `profiles/<id>.toml` and set `id` to
+  `<id>`, the file name without `.toml`. Rewrite every comment of the copy for your supply: the first
   lines name the supply, its link and the source of its register map with
   that source's license, as the HM310T's name theirs. Check: P5.
 - **P2. Set the status.** `status = "experimental"`: the copy says
@@ -412,7 +430,10 @@ their names: [A device's files](code-style.md#a-devices-files) and
 `-` and `<Type>` the maker and the model in CamelCase: the id `acme-ps2405`
 has the folder `acme_ps2405` and the driver type `AcmePs2405`.
 
-- **D1. Copy the simulated supply.** Copy `src/devices/sim_psu/` to
+- **D1. Copy the simulated supply.** With the supply at hand,
+  [the bench](#values-against-a-reference) comes first, and the page
+  starts from the skeleton of [Before code](#before-code-the-device-page),
+  not from a `verified` device's page. Copy `src/devices/sim_psu/` to
   `src/devices/<folder>/`. In the copy, replace `sim_psu` by `<folder>` in
   every path and in the name of the test in `mod.rs`, which becomes
   `<folder>_runs_end_to_end_through_the_worker`, and rewrite the `//!` of
@@ -497,6 +518,11 @@ has the folder `acme_ps2405` and the driver type `AcmePs2405`.
     time the sources give, else 50 ms, the value of `WRITE_GAP` in
     `src/devices/fnirsi/driver.rs`; the page names a wait the sources do
     not give under "Quirks and timing" as not confirmed;
+  - a keep-alive is sent inside the driver's `read`, which the one supply
+    worker calls at each poll, every 500 ms (`POLL_INTERVAL` in
+    `src/kinds/supply/worker.rs`), and the page names that dependency
+    under "Quirks and timing"; a rate that poll cannot meet is a question
+    for an issue, not a thread in the driver;
   - the baud rate and each wait the protocol needs are named constants
     (`BAUD`, `WRITE_GAP`, `SESSION_SETTLE`), each frame sent is traced at
     debug, and the driver's error type turns into `SupplyError` with
@@ -650,7 +676,9 @@ until then ([Comments and doc comments](code-style.md#comments-and-doc-comments)
   the maintainer there about that design and, besides it:
   - the kind's name, named by what the instrument is and not by the
     device (it stands in the shell: K5 to K7), its `label` (the Kind cell
-    of the head table) and its `role` (the word in its tab);
+    of the head table) and its `role` (the word in its tab); for a second
+    oscilloscope, USB power meter or bench multimeter, a name that tells
+    it from the kind there is, decided here, before K4 uses it;
   - the `BCP_STATE` token of each of its demo states, one with every value
     at its widest among them
     ([Text that fits](ui-rules.md#text-that-fits)), and what the mixed
@@ -661,14 +689,20 @@ until then ([Comments and doc comments](code-style.md#comments-and-doc-comments)
     to the connection, and what reading does to the instrument (a remote
     mode, a locked front panel), settled in the issue from its documents,
     or else asked there as a question for the person at the bench;
-  - whether it writes to its instrument while `experimental`: with a lock
-    of its own, as the supplies' readings only, or with no write in its
-    first version. The supplies' lock does not reach another kind;
   - a transport or a client that the catalog lists as
     [missing](reuse-catalog.md#missing-welcome-as-a-contribution-of-its-own):
     that comes first, as a merge request of its own.
 
-  Check: the maintainer's answer in the issue.
+  The first version of a new kind writes nothing to its instrument. A
+  kind that writes keeps every write behind an unlock of its own, modelled
+  on the supply's readings only (`Control` in
+  `src/ui/console/supply/instrument.rs`), and brings a test that no write
+  leaves while it is locked, as
+  `a_locked_supply_disables_every_control_that_writes` (`src/app/mod.rs`);
+  the supplies' lock does not reach another kind. Check: the maintainer's
+  answer in the issue. Without one, for your own bench or in a fork, you
+  decide each point of K1, and the design goes into the issue or the
+  merge request's description.
 - **K2. The device page** `docs/devices/<id>.md`, from the skeleton, with
   the kind's `label` in the head table.
 - **K3. The device folder** `src/devices/<folder>/`, the folder named as
@@ -901,14 +935,14 @@ until then ([Comments and doc comments](code-style.md#comments-and-doc-comments)
   hold a click and the actions that arm ("Clicks"), and the trends' series
   colours and the values kept after a disconnect ("Colours").
 
-  Check: this search lists every line of these places that names the
-  meter's or the multimeter's parts or counts the kinds. Each hit that
-  names them as kinds, or counts the kinds, names the new kind beside
-  them; a hit about one of them alone, as an example or a fact of the
-  FNB58 or the DM858, stays as it is:
+  Check: this search lists the lines of these places, but this recipe,
+  that name the multimeter, the kind added last, which every list of the
+  kinds names, or that count the kinds. Each hit that names the kinds, or
+  counts them, names the new kind beside them; a hit about the multimeter
+  alone, as an example or a fact of the DM858, stays as it is:
 
   ```bash
-  rg -n -i '\bmeter|multimeter|fnb58|all four|four there are|two pages' README.md CONTRIBUTING.md Cargo.toml src/app/instrument.rs AGENTS.md docs/architecture.md docs/contributing/ docs/manual/README.md src/ui/console/AGENTS.md
+  rg -n -i 'multimeter|all four|four there are|two pages' --glob '!adding-a-device.md' README.md CONTRIBUTING.md Cargo.toml src/app/instrument.rs AGENTS.md docs/architecture.md docs/contributing/ docs/manual/README.md src/ui/console/AGENTS.md
   ```
 
   Then `cargo test --locked every_doc_link_resolves` and
@@ -918,9 +952,9 @@ until then ([Comments and doc comments](code-style.md#comments-and-doc-comments)
 
 ## From experimental to verified
 
-- The person with the instrument makes a device `verified`, in its merge
-  request, with everything the template
-  `.gitlab/merge_request_templates/Device.md` asks for
+- The person with the instrument brings, in the device's merge request,
+  everything the template `.gitlab/merge_request_templates/Device.md`
+  asks for, and the status is set to `verified` in review
   ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices)). An agent cannot:
   [AGENTS.md](../../AGENTS.md#what-an-agent-cannot-do).
 - Its page's "What was tested" holds the comparison of

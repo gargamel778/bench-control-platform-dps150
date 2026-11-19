@@ -38,9 +38,11 @@ does not have yet is [at the end](#what-format-1-does-not-have).
 
 ## Add a supply with a profile
 
-Copy `profiles/hanmatek-hm310t.toml` to `profiles/<id>.toml`. Every step
-from there, from the register table to the device's page, its capture and
-the checks, is in
+Every step, from
+[the bench](contributing/adding-a-device.md#values-against-a-reference)
+and the device's page to the copy of `profiles/hanmatek-hm310t.toml` as
+`profiles/<id>.toml`, the register table, its capture and the checks, is
+in
 [the recipe for adding a device](contributing/adding-a-device.md#way-1-a-profile),
 with the two files a profile's merge request has and the tests it runs
 through without one of its own.

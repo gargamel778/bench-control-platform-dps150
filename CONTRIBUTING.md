@@ -72,7 +72,8 @@ cannot carry. The files each way adds or changes, and no others:
 - The author of a change to the writes of a supply's driver raises the
   `revision` in its `ENTRY`, which starts at 1.
 - Every `verified` driver has at least one test built from bytes captured
-  from its instrument. The example is `accepts_info_report_captured_from_fnb58`
+  from its instrument, but the oscilloscope's (`src/devices/rigol/`),
+  which has none yet. The example is `accepts_info_report_captured_from_fnb58`
   in `src/protocol/fnb58.rs`. An `experimental` driver written without the
   instrument tests the bytes its protocol document gives and says so in its
   tests' names ([Names](docs/contributing/code-style.md#names)).

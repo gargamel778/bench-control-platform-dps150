@@ -22,7 +22,7 @@ Rules that live elsewhere:
 
 ## The four checks
 
-The pipeline (`.gitlab-ci.yml`) runs four jobs, and each has to pass. Run
+The pipeline (`.gitlab-ci.yml`) runs the four as jobs, and each has to pass. Run
 them before every commit, in this form:
 
 ```bash
@@ -36,7 +36,9 @@ The pipeline builds in the image `rust:1.94.1` and installs `pkg-config`
 and `libudev-dev` for clippy and the tests. `cargo deny` is a tool of its
 own (`cargo install cargo-deny --locked`); the pipeline's is 0.20.2.
 `cargo test --locked` runs every test but the
-[hardware tests](#hardware-tests).
+[hardware tests](#hardware-tests). A fifth job, `advisories`, runs
+`cargo deny check advisories bans sources` and is allowed to fail: it shows
+an advisory in a dependency and does not block a merge request.
 
 One test, or a few: `cargo test --locked` and a part of the test's name.
 The name starts with its module path, so a folder's path runs every test in

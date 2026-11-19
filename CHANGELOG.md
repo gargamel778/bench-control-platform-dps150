@@ -1,5 +1,5 @@
 # Changelog
-## 2026-11-18
+## 2026-11-19
 
 ### Oscilloscope: Rigol DHO924S
 
@@ -100,6 +100,90 @@
   "No readings yet", as the meter's and the multimeter's; a narrow scope
   channel tile labels the offset "Ofs", no longer "Off".
 
+### Guides, docs and the pipeline
+
+- The recipe (`docs/contributing/adding-a-device.md`) says with what the
+  agent reads at the bench before the code exists: a throwaway script of
+  its own under `target/`, never committed, that only reads and sends each
+  query only after you agreed to it. The reads come before the design;
+  the writes are checked once the code exists, by you in a normal start.
+  Way 1 and way 2 start with the bench and the device page's skeleton.
+- The recipe also says what happens to a Modbus supply that format 1
+  cannot describe, where a keep-alive goes in a supply driver, who decides
+  the design of a new kind without a maintainer's answer, that the first
+  version of a new kind writes nothing and how a kind that writes locks
+  its writes, and who names the kind of a second oscilloscope, meter or
+  multimeter. Its search of the places that name each kind is narrower.
+- Sentences that were no longer true were fixed: the recipe's demo start
+  (`BCP_DEMO=1`), the DM858 page it cites and who sets the status
+  `verified`; the code style's `_as_<source>_documents` form, which a
+  DM858 test has; `CONTRIBUTING.md` on captured bytes, which the
+  oscilloscope's driver has none of yet.
+- `docs/platforms.md` and the README say that the pipeline runs the four
+  checks on Linux at every push, and `docs/platforms.md` says which run
+  gave the 401 tests of 0.6.0 and which the 394.
+- The `Bug` template asks to mask serial numbers, hosts and port names in
+  the log lines.
+- The pipeline has a fifth job, `advisories`, which runs
+  `cargo deny check advisories bans sources` and is allowed to fail: it
+  shows an advisory in a dependency without blocking a merge request.
+- This changelog files the changes of 2026-11-18 under that date, no
+  longer under version 0.11.0 of 2026-11-17.
+
+## 2026-11-18
+
+### The multimeter's units per range
+
+- The multimeter's reading is in its base unit on every range. The DM858
+  sends the number in the unit its display uses on the current range, not
+  in V, A, Ohm or F: 45 mV on the 100 mV range came as `4.51280214E+01 VDC`
+  and the page showed 45 V. Each poll now asks `CONFigure?`, `DATA:LAST?`
+  and `CONFigure?` again. It drops the reading when the two setups differ,
+  or when the function of the reading's token and the function of the
+  setup are both known and differ; it scales the reading by the unit of
+  the range when both are known and the same, measured at one DM858 for
+  every range of DC and AC voltage, DC and AC current, resistance and
+  capacitance; when either is unknown, it shows the reading as sent. A
+  poll that drops its reading shows nothing new and is no failed poll. A
+  range the bench did not measure is shown as sent.
+- Capacitance is shown in nF, uF or mF and enters the statistics and the
+  trend. A frequency is shown as sent, without a unit, and enters neither:
+  the multimeter sends it in the unit of its display, Hz or kHz, and no
+  reply says which.
+  Its hover text says to read the unit there. `multimeter-raw` shows a
+  frequency.
+- The range chip follows auto range within one poll, and the largest
+  resistance range reads `50 MOhm`, as the panel names it; `CONFigure?`
+  answers it as `1.00000000E+08`. A reply that comes so late that the
+  replies are out of step now ends the connection at the next poll, or
+  the one after for a late reply to a range switch or a rate, not within
+  ten polls.
+- The DM858 stays `experimental`. The owner connected the app to it, its
+  hardware test, `dm858_hardware_reads`, passed there, and the owner
+  compared the page with its display in ten settings, which matched; a
+  cable pulled while connected behaved as intended; a closed app while
+  connected is not tried yet.
+
+### The HM310T without OPP
+
+- The HM310T no longer offers OPP: its OPP row reads "not available", the
+  power readout's bar goes up to 300 W, and the app neither reads nor
+  writes registers `0x0022` and `0x0023`, which pyHM310T names as OPP. At
+  the bench, OPP set from the app to 2.00 W did not trip the supply at a
+  load of 2.55 W; the supply's own menu has no OPP setting to compare.
+  Whether the registers act at another scale is not known. OVP and OCP set
+  from the app showed the same values in the supply's menu.
+
+### Values against a reference
+
+- The recipe (`docs/contributing/adding-a-device.md`) says how a value is
+  confirmed: against the instrument's display or menu or a source whose
+  value is known, on every range or setting that can change its scale or
+  unit, with the steps you and your agent take at the bench. A `verified`
+  device's page holds that comparison; `CONTRIBUTING.md`,
+  `docs/profiles.md`, the `Device` template and the agent guides ask for
+  it. The DM858's units per range and the HM310T's OPP are its two cases.
+
 ## 2026-11-17
 
 ### Version 0.11.0
@@ -129,17 +213,14 @@
 - The page names eight functions: DC and AC voltage, DC and AC current,
   2-wire resistance, continuity, capacitance and frequency. A reading in
   any other function is shown as the multimeter sent it, number and token,
-  and so is a frequency (see below); neither enters the statistics or the
-  trend. The multimeter's value for no reading shows `--` for up to ten
-  polls after Connect or a change of function, then OVERLOAD, or OPEN in
-  continuity.
+  and so is a capacitance, whose scale is not confirmed; neither enters
+  the statistics or the trend. The multimeter's value for no reading shows
+  `--` for up to ten polls after Connect or a change of function, then
+  OVERLOAD, or OPEN in continuity.
 - The DM858 is `experimental`: written from Rigol's programming guide and
-  from replies a script captured from one DM858; the owner connected the
-  app to it, its hardware test, `dm858_hardware_reads`, passed there, and
-  the owner compared the page with its display in ten settings, which
-  matched; a cable pulled while connected behaved as intended; a closed
-  app while connected is not tried yet. The test only reads and is ignored
-  by default; the manual gives its command.
+  from replies a script captured from one DM858; nobody has tried the app
+  on the instrument yet. Its hardware test, `dm858_hardware_reads`, only
+  reads and is ignored by default; the manual gives its command.
 - The multimeter is not among the devices the app starts with and has no
   row in the README's table: it gets a tab when `BCP_DEVICES` or
   `active_devices` in the settings names `rigol-dm858`, for example
@@ -167,49 +248,6 @@
 - Over LAN, a command and the line feed the app adds to it leave in one
   write, for the oscilloscope as for the multimeter: the DM858 beeped at
   every query whose line feed arrived in a packet of its own.
-- The multimeter's reading is in its base unit on every range. The DM858
-  sends the number in the unit its display uses on the current range, not
-  in V, A, Ohm or F: 45 mV on the 100 mV range came as `4.51280214E+01 VDC`
-  and the page showed 45 V. Each poll now asks `CONFigure?`, `DATA:LAST?`
-  and `CONFigure?` again. It drops the reading when the two setups differ,
-  or when the function of the reading's token and the function of the
-  setup are both known and differ; it scales the reading by the unit of
-  the range when both are known and the same, measured at one DM858 for
-  every range of DC and AC voltage, DC and AC current, resistance and
-  capacitance; when either is unknown, it shows the reading as sent. A
-  poll that drops its reading shows nothing new and is no failed poll. A
-  range the bench did not measure is shown as sent.
-- Capacitance is shown in nF, uF or mF and enters the statistics and the
-  trend. A frequency is shown as sent, without a unit: the multimeter
-  sends it in the unit of its display, Hz or kHz, and no reply says which.
-  Its hover text says to read the unit there. `multimeter-raw` shows a
-  frequency.
-- The range chip follows auto range within one poll, and the largest
-  resistance range reads `50 MOhm`, as the panel names it; `CONFigure?`
-  answers it as `1.00000000E+08`. A reply that comes so late that the
-  replies are out of step now ends the connection at the next poll, or
-  the one after for a late reply to a range switch or a rate, not within
-  ten polls.
-
-### The HM310T without OPP
-
-- The HM310T no longer offers OPP: its OPP row reads "not available", the
-  power readout's bar goes up to 300 W, and the app neither reads nor
-  writes registers `0x0022` and `0x0023`, which pyHM310T names as OPP. At
-  the bench, OPP set from the app to 2.00 W did not trip the supply at a
-  load of 2.55 W; the supply's own menu has no OPP setting to compare.
-  Whether the registers act at another scale is not known. OVP and OCP set
-  from the app showed the same values in the supply's menu.
-
-### Values against a reference
-
-- The recipe (`docs/contributing/adding-a-device.md`) says how a value is
-  confirmed: against the instrument's display or menu or a source whose
-  value is known, on every range or setting that can change its scale or
-  unit, with the steps you and your agent take at the bench. A `verified`
-  device's page holds that comparison; `CONTRIBUTING.md`,
-  `docs/profiles.md`, the `Device` template and the agent guides ask for
-  it. The DM858's units per range and the HM310T's OPP are its two cases.
 
 ## 2026-11-16
 
