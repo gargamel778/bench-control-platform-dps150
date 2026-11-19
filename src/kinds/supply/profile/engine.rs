@@ -9,7 +9,8 @@ use std::time::Duration;
 use super::Profile;
 use super::format::{Presets, ProfileFile, Protection, SetValue};
 use crate::kinds::supply::{
-    Depth, SupplyData, SupplyDriver, SupplyError, SupplyField, Write, Written,
+    Depth, SupplyData, SupplyDriver, SupplyError, SupplyField, Write, Written, recall_cut_short,
+    recall_order,
 };
 use crate::protocol::modbus::{ModbusClient, ModbusError};
 use crate::transport::serial::Transport;
@@ -121,17 +122,29 @@ impl<T: Transport + Send> SupplyDriver for ProfileSupply<T> {
                 self.send(&encode_preset(profile, slot, voltage, current)?)?;
                 Written::Done
             }
-            Write::Recall(slot) => {
-                let presets = slots(profile, slot)?;
-                let slot = usize::from(slot);
+            // The slot, then the present current setpoint, read now: it decides which of the two
+            // goes out first (`recall_order`).
+            Write::Recall(number) => {
+                let presets = slots(profile, number)?;
+                let slot = usize::from(number);
                 let (address, count) = slot_request(presets, slot);
                 let words = self.client.read_holding_registers(address, count)?;
                 let word = |register: u16| u32::from(words[usize::from(register - address)]);
                 let (voltage_register, current_register) = slot_registers(presets, slot);
                 let voltage = scaled(word(voltage_register), presets.voltage.scale);
                 let current = scaled(word(current_register), presets.current.scale);
-                self.set(SupplyField::Voltage, voltage)?;
-                self.set(SupplyField::Current, current)?;
+                // A set value is one register: the format refuses two.
+                let set = &file.set.current;
+                let present = self.client.read_holding_register(set.register)?;
+                let present = scaled(u32::from(present), set.scale);
+                let [first, second] = recall_order(current, present);
+                let value = |field| match field {
+                    SupplyField::Voltage => voltage,
+                    _ => current,
+                };
+                let written = self.set(first, value(first))?;
+                self.set(second, value(second))
+                    .map_err(|error| recall_cut_short(number, first, written, &error))?;
                 Written::Preset { voltage, current }
             }
             Write::Buzzer(on) => {
@@ -382,7 +395,7 @@ pub(crate) mod tests {
 
     use super::{ProfileSupply, decode, encode, requests};
     use crate::kinds::supply::profile::Profile;
-    use crate::kinds::supply::profile::tests::{ACME_PS3005, ACME_PS6010, edited};
+    use crate::kinds::supply::profile::tests::{ACME_PS3005, ACME_PS6010};
     use crate::kinds::supply::{
         Depth, Limits, SupplyData, SupplyDriver, SupplyError, SupplyField, Write, Written,
     };
@@ -422,8 +435,7 @@ pub(crate) mod tests {
         (0x0121, 2_000),  // set current 2.000 A
         (0x0122, 2_600),  // OVP 26.00 V
         (0x0123, 2_500),  // OCP 2.500 A
-        (0x0124, 0),      // OPP, high word
-        (0x0125, 1_000),  // OPP, low word: 100.0 W
+        (0x0124, 1_000),  // OPP 100.0 W
         (0x0200, 500),    // M1 5.00 V
         (0x0202, 1_000),  // M1 1.000 A
         (0x0204, 1_200),  // M2 12.00 V
@@ -446,7 +458,7 @@ pub(crate) mod tests {
         (0x0101, 1),
         (0x0122, 1),
         (0x0123, 1),
-        (0x0124, 2),
+        (0x0124, 1),
     ];
 
     /// The full read: the info rows, the buzzer, the four slots, then the fast read.
@@ -643,7 +655,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn two_words_are_read_together_and_written_high_first() {
+    fn two_words_are_read_together_high_first() {
         let (mut supply, log) = connected();
         // 0x0001_86A0 is 100000: 100.000 V.
         let voltage = [(0x0110, 0x0001), (0x0111, 0x86A0)];
@@ -652,19 +664,10 @@ pub(crate) mod tests {
         assert_eq!(data.voltage, f64::from(100_000_f32 / 1_000_f32));
         assert!(taken(&log).contains(&read(0x0110, 2)));
 
-        // Clamped to the power limit, 600 W: 6000 = 0x1770.
+        // A set value is one register, one write: OPP clamped to the power limit, 600 W, 6000.
         let written = supply.write(Write::Set(SupplyField::Opp, 6553.6)).unwrap();
         assert_eq!(written, Written::Value(600.0));
-        assert_eq!(taken(&log), [write(0x0124, 0x0000), write(0x0125, 0x1770)]);
-
-        // With a high word that is not 0: 600 W at scale 1000 is 600000 = 0x0009_27C0.
-        let text = edited(
-            "opp = { register = 0x0124, scale = 10,",
-            "opp = { register = 0x0124, scale = 1000,",
-        );
-        let profile = Profile::load("acme-ps6010", &text).unwrap();
-        let writes = encode(profile, SupplyField::Opp, 600.0).unwrap();
-        assert_eq!(writes, [(0x0124, 0x0009), (0x0125, 0x27C0)]);
+        assert_eq!(taken(&log), [write(0x0124, 6_000)]);
     }
 
     #[test]
@@ -718,13 +721,19 @@ pub(crate) mod tests {
         assert_eq!(supply.write(store).unwrap(), Written::Done);
         assert_eq!(taken(&log), [write(0x0200, 6_000), write(0x0202, 10_000)]);
 
+        // M3 holds the present current, 2.000 A: the voltage first.
         let written = supply.write(Write::Recall(2)).unwrap();
         let preset = Written::Preset {
             voltage: 24.0,
             current: 2.0,
         };
         assert_eq!(written, preset);
-        let recall = [read(0x0208, 3), write(0x0120, 2_400), write(0x0121, 2_000)];
+        let recall = [
+            read(0x0208, 3),
+            read(0x0121, 1),
+            write(0x0120, 2_400),
+            write(0x0121, 2_000),
+        ];
         assert_eq!(taken(&log), recall);
 
         // A value a slot does not take, and a slot the profile does not have: nothing is sent.
@@ -760,6 +769,61 @@ pub(crate) mod tests {
             assert_eq!(error, SupplyError(text.to_string()), "{write:?}");
         }
         assert!(taken(&log).is_empty());
+    }
+
+    /// A recall that lowers the current writes it first, so that the new voltage never comes out
+    /// under the old, higher limit; one that raises or keeps it writes the voltage first.
+    #[test]
+    fn a_recall_writes_the_current_first_when_it_lowers_it() {
+        let (mut supply, log) = connected();
+        // The present current setpoint: 2.000 A. M1 5.00 V / 1.000 A lowers it.
+        supply.write(Write::Recall(0)).unwrap();
+        let recall = [
+            read(0x0200, 3),
+            read(0x0121, 1),
+            write(0x0121, 1_000),
+            write(0x0120, 500),
+        ];
+        assert_eq!(taken(&log), recall);
+        // Now 1.000 A: M2 12.00 V / 2.000 A raises it.
+        supply.write(Write::Recall(1)).unwrap();
+        let recall = [
+            read(0x0204, 3),
+            read(0x0121, 1),
+            write(0x0120, 1_200),
+            write(0x0121, 2_000),
+        ];
+        assert_eq!(taken(&log), recall);
+        // The output is never written.
+        assert_eq!(device(&mut supply).registers.get(&0x0100), Some(&1));
+    }
+
+    #[test]
+    fn a_recall_whose_second_write_fails_says_which_was_written() {
+        let (mut supply, log) = connected();
+        refuse(&mut supply, &[0x0120]);
+        // M1 lowers the current: the current goes out, the voltage is refused.
+        let error = supply.write(Write::Recall(0)).unwrap_err();
+        let text = "Preset M1: current limit 1.000 A written, voltage setpoint not: Modbus \
+                    exception 0x02: illegal data address";
+        assert_eq!(error, SupplyError(text.to_string()));
+        let recall = [
+            read(0x0200, 3),
+            read(0x0121, 1),
+            write(0x0121, 1_000),
+            write(0x0120, 500),
+        ];
+        assert_eq!(taken(&log), recall);
+
+        // Now 1.000 A: M2 raises it, so the voltage goes first. A first write that fails leaves
+        // the second unsent, and its error as it is.
+        let error = supply.write(Write::Recall(1)).unwrap_err();
+        let text = "Modbus exception 0x02: illegal data address";
+        assert_eq!(error, SupplyError(text.to_string()));
+        assert_eq!(
+            taken(&log),
+            [read(0x0204, 3), read(0x0121, 1), write(0x0120, 1_200)]
+        );
     }
 
     #[test]

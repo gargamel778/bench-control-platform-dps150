@@ -8,7 +8,12 @@ the connection, state and key values of every active instrument (see
 instrument that is not connected, and has "All outputs off" for the
 supplies; it skips a supply in readings only (see
 [Settings](#settings-and-local-state)) and names it in its hover text and
-its log line. The status bar shows the latest log entry, and there is a Logs
+its log line. While no connected supply it can switch has its output on,
+the button is disabled, and its hover text names the supplies in readings
+only with their output on and those whose connection ended while their
+output was last reported on: switch these off at the supply itself. The
+tab of a connected supply in readings only carries the chip `R/O`. The
+status bar shows the latest log entry, and there is a Logs
 page: each entry with its time, level, source and message. A device's
 entries have its device id as the source, such as `fnirsi-ips3608` (each
 device's id names its page in [docs/devices/](../devices/)), the app's own
@@ -135,14 +140,16 @@ The app reads each value from the table first. A value missing there, or one
 of the wrong type, comes from the older keys (`hanmatek_port`,
 `hanmatek_baud`, `hanmatek_slave`, `hanmatek_timeout_ms`, `fnirsi_port`,
 `fnirsi_timeout_ms`), else from its default, so a file without tables loads
-with all its values. On every save the app writes the tables of the active
-supplies and the older keys with the same values, so a build before 0.7.0
-keeps working with the file: it reads the older keys and ignores the tables.
-A value an older key cannot hold, such as `slave = 300`, stays in the table
-only. Tables with other names, and keys in a supply's table that the app does
-not use, are kept as they are. A build before 0.7.0 drops all the tables at
-its next save, and with them every value that no older key holds, such as
-`slave = 300`, the keys the app does not use and the tables with other names.
+with all its values. A number outside the range of its field on the page is
+brought to the nearer end of it, such as `slave = 0` to 1 and
+`timeout_ms = 0` to 100 on the HM310T (Baud 1200 to 115200, Slave 1 to
+247, Timeout 100 to 5000 ms; on the IPS3608 Timeout 200 to 5000 ms). On
+every save the app writes the tables of the active supplies and the older
+keys with the same values, so a build before 0.7.0 keeps working with the
+file: it reads the older keys and ignores the tables. Tables with other
+names, and keys in a supply's table that the app does not use, are kept as
+they are. A build before 0.7.0 drops all the tables at its next save, and
+with them the keys the app does not use and the tables with other names.
 
 The oscilloscope keeps its settings in the same way, in the table
 `[devices.rigol-dho924s]`:
@@ -162,7 +169,9 @@ kind = "Frequency"
 The table holds four `measurement_slots`, one shown here. Each value comes
 from the table; one missing there, or of the wrong type, from the older keys
 (`rigol_host`, `rigol_port`, `rigol_timeout_ms`, `rigol_measurement_slots`,
-`rigol_waveform_rate_hz`), else from its default. Every save while the
+`rigol_waveform_rate_hz`), else from its default; a port of 0 is its
+default, and a `timeout_ms` outside 100 to 20000 is brought to the nearer
+end. Every save while the
 oscilloscope is active writes the table and the older keys with the same
 values; while it is not active, both stay in the file as they are and may
 disagree. A slot list with fewer than four slots or a channel other than 1

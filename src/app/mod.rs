@@ -331,11 +331,20 @@ impl BenchControlApp {
         });
     }
 
-    /// Whether "All outputs off" has anything to switch off.
+    /// Whether "All outputs off" has anything to switch off: an instrument whose output is live
+    /// and that is not in readings only.
     pub(crate) fn any_output_live(&self) -> bool {
         self.instruments
             .iter()
-            .any(|instrument| instrument.output_live())
+            .any(|instrument| instrument.output_live() && !instrument.readings_only())
+    }
+
+    /// The names of the instruments whose connection ended while their output was last reported
+    /// on: "All outputs off" cannot reach them.
+    pub(crate) fn outputs_left_on(&self) -> Vec<&'static str> {
+        let left = self.instruments.iter();
+        let left = left.filter(|instrument| instrument.output_left_on());
+        left.map(|instrument| instrument.entry().name).collect()
     }
 
     /// The names of the instruments "All outputs off" would skip now: those in readings only
@@ -865,8 +874,9 @@ mod tests {
         for supply in REAL_SUPPLIES {
             bench.report_output(supply, false);
         }
-        // The locked supply's output keeps the button enabled.
-        assert!(bench.app.any_output_live());
+        // The locked supply's output alone leaves the button disabled; the click it cannot get
+        // would switch nothing and say so.
+        assert!(!bench.app.any_output_live());
         let logged = bench.app.logs.entries().len();
         bench.app.all_outputs_off();
         for supply in REAL_SUPPLIES.into_iter().chain([id]) {
@@ -1484,6 +1494,7 @@ port = "/dev/cu.usbserial-88"
                         detected: Some("/dev/cu.usbmodem7".to_string()),
                     },
                     SupplyEvent::Notice("Output set ON".to_string()),
+                    SupplyEvent::PollFailed("no answer from the supply".to_string()),
                 ]);
                 for event in events {
                     // An event or a state this test does not know fails to compile here.
@@ -1497,6 +1508,7 @@ port = "/dev/cu.usbserial-88"
                         SupplyEvent::DataUpdated(_) => "DataUpdated",
                         SupplyEvent::PortsUpdated { .. } => "PortsUpdated",
                         SupplyEvent::Notice(_) => "Notice",
+                        SupplyEvent::PollFailed(_) => "PollFailed",
                     };
                     bench.deliver(id, event);
                     bench.frames(2);

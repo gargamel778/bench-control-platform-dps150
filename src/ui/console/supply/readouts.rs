@@ -55,7 +55,7 @@ pub struct Readout {
     pub unit: &'static str,
     /// Characters the slot is made for: 6 (voltage, current), 7 (power).
     pub slot_chars: usize,
-    /// The supply is not live: last values in `text3`.
+    /// The supply is not live, or its last poll failed: last values in `text3`.
     pub dim: bool,
     /// A supply with a regulation mode only: ("CV" or "CC", lit).
     pub lamp: Option<(&'static str, bool)>,
@@ -82,8 +82,9 @@ pub struct ReadoutsModel {
     pub output: &'static str,
     /// Solid green: live and reported on, also in readings only.
     pub output_lit: bool,
-    /// What a click does: "click to switch off" or "click to switch on"; "not connected" while
-    /// the supply is not live, "readings only" while it is live and locked.
+    /// What a click does: "click to switch off" or "click to switch on"; while the supply is not
+    /// live "last reported state" under the state it reported before, else "not connected";
+    /// "readings only" while it is live and locked.
     pub caption: &'static str,
 }
 
@@ -118,7 +119,7 @@ pub(crate) fn model(supply: &SupplyInstrument) -> ReadoutsModel {
             digits: "--".to_string(),
             unit: measure.unit,
             slot_chars: measure.slot_chars,
-            dim: !live,
+            dim: !live || supply.stale,
             lamp,
             fill: 0.0,
             tick: None,
@@ -209,7 +210,8 @@ pub(crate) fn model(supply: &SupplyInstrument) -> ReadoutsModel {
         // no output that is on now.
         output_lit: live && on == Some(true),
         caption: match (live, supply.writable(), on) {
-            (false, _, _) => "not connected",
+            (false, _, Some(_)) => "last reported state",
+            (false, _, None) => "not connected",
             (true, false, _) => "readings only",
             (true, true, Some(true)) => "click to switch off",
             (true, true, _) => "click to switch on",
@@ -555,6 +557,8 @@ fn output_switch(
 mod tests {
     use super::*;
     use crate::app::capture::DemoState;
+    use crate::core::logging::LogLevel;
+    use crate::kinds::supply::worker::SupplyEvent;
     use crate::ui::console::supply::layout;
     use crate::ui::console::testing::{
         Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PROFILE, TEST_PSU,
@@ -679,7 +683,8 @@ mod tests {
             assert_eq!(bar_colors(&demo.voltage), (p.text2, p.text), "{id}");
             assert_eq!(off.output, "ON", "{id}");
             assert!(!off.output_lit, "{id}");
-            assert_eq!(off.caption, "not connected", "{id}");
+            // The state is the one reported before the connection ended.
+            assert_eq!(off.caption, "last reported state", "{id}");
             if id == IPS {
                 assert_eq!(off.voltage.lamp, Some(("CV", false)));
                 assert_eq!(off.current.lamp, Some(("CC", false)));
@@ -695,6 +700,7 @@ mod tests {
                 assert_eq!(readout.fill, 0.0, "{id}");
             }
             assert_eq!(none.output, "--", "{id}");
+            assert_eq!(none.caption, "not connected", "{id}");
         }
 
         let mut bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
@@ -894,6 +900,39 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_poll_dims_the_readings_until_the_next_data() {
+        for id in REAL_SUPPLIES {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            let logged = bench.app.logs.entries().len();
+            let failed = "no answer from the supply".to_string();
+            bench.deliver(id, SupplyEvent::PollFailed(failed));
+            bench.frames(2);
+            // Still connected, with the readings of the last good poll, dimmed.
+            assert!(bench.inst(id).live(), "{id}");
+            let stale = model(bench.inst(id));
+            assert_eq!(digits(&stale), digits(&model_of(id, &[])), "{id}");
+            assert!(
+                stale.voltage.dim && stale.current.dim && stale.power.dim,
+                "{id}"
+            );
+            let entries = bench.app.logs.entries().iter().skip(logged);
+            let lines: Vec<(&str, LogLevel, &str)> = entries
+                .map(|entry| (entry.source.as_str(), entry.level, entry.message.as_str()))
+                .collect();
+            let line = "Poll failed: no answer from the supply";
+            assert_eq!(lines, [(id, LogLevel::Error, line)], "{id}");
+
+            bench.deliver_same_data(id);
+            bench.frames(2);
+            let fresh = model(bench.inst(id));
+            assert!(
+                !fresh.voltage.dim && !fresh.current.dim && !fresh.power.dim,
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
     fn the_output_switch_does_nothing_while_the_supply_is_not_live() {
         for id in supply_ids() {
             let mut bench = Bench::supply(id, [1440.0, 900.0], &[DemoState::SupplyOff]);
@@ -932,10 +971,10 @@ mod tests {
         bench.report_output(id, true);
         assert_eq!(model(bench.inst(id)).caption, "click to switch off");
 
-        // Not live, locked: "not connected", as every supply that is not live.
+        // Not live, locked: "last reported state", as every supply that is not live.
         let off = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[DemoState::SupplyOff]);
         let off = model(off.inst(id));
-        assert_eq!((off.output, off.caption), ("ON", "not connected"));
+        assert_eq!((off.output, off.caption), ("ON", "last reported state"));
         assert!(!off.output_lit);
     }
 

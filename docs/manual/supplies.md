@@ -74,6 +74,12 @@ with Protection, Connection and Device.
 - A click on the output switch sends the opposite of what the supply
   reports. A click less than 0.5 s after the previous click on the switch
   is ignored, so a double click counts once.
+- A recall writes the preset's voltage and current setpoints and never
+  switches the output. When the preset's current is below the current
+  setpoint, the current goes first, so the new voltage never comes out
+  under the old, higher limit; else the voltage goes first. If the second
+  write fails, the log says which of the two the supply got, for example
+  `Preset M1: current limit 1.000 A written, voltage setpoint not: ...`.
 - One click on a memory tile recalls it, unless the output is on or the
   page switched it on less than 2 s ago. Then the first click arms the
   tile ("Click again") for 3 s, and a second click recalls if it comes at
@@ -84,7 +90,14 @@ with Protection, Connection and Device.
   that slot, with one click.
 - The trend shows voltage and current, or power, over the last 1, 5 or 15
   minutes. It draws no line across more than 5 s without a sample.
-- While a supply is not connected its last values are dimmed. Until it is
+- A poll that fails writes `Poll failed: <error>` to the log and dims the
+  readings of the last good poll; the supply stays connected, and the next
+  poll that succeeds shows them as usual again. The third failed poll in a
+  row ends the connection with its error.
+- While a supply is not connected its last values are dimmed, and the
+  output switch shows the state it last reported with the caption
+  `last reported state`: switch the output off at the supply itself if it
+  may still be on. Until it is
   connected and has reported since, only these controls work: Connect or
   Disconnect in the header and in the Connection section (Connect is off
   while connecting), the Connection section's fields and Scan ports, the
@@ -100,7 +113,8 @@ with Protection, Connection and Device.
   OVP, OCP and OPP, the memory tiles and their store buttons, and the
   buzzer; Enter applies nothing and no value becomes pending. Refresh,
   Connect, Disconnect, Scan ports, the connection fields and the trend
-  work. "All outputs off" skips such a supply and names it.
+  work. "All outputs off" skips such a supply and names it. Its tab carries
+  the chip `R/O` while it is connected.
 - Unlock, right of Connect, works while such a supply is connected and has
   reported. The first click arms it (`Click again`) for 3 s; a second click
   at least 0.5 s after the previous one unlocks control: the button reads

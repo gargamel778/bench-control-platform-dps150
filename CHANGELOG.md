@@ -36,6 +36,38 @@
 - A test of the identity reply uses the made-up serial number of the other
   tests.
 
+### Supplies: Hanmatek HM310T, FNIRSI IPS3608 and every profile
+
+- "All outputs off" is disabled while every supply with its output on is
+  in readings only; its hover text names them and says to switch them off
+  at the supply itself. While no connected supply has its output on, the
+  hover says so and names each supply whose connection ended while its
+  output was last reported on. The tab of a connected supply in readings
+  only carries the chip `R/O`.
+- One failed poll no longer ends a supply's connection: it is logged as
+  `Poll failed: <error>` and the page dims the readings of the last good
+  poll; the third failed poll in a row ends the connection with its error.
+  The IPS3608's driver drops what is left of a failed read, in the port and
+  in its parser, before the next request, so a reply that arrives after
+  its deadline is no longer taken for the next read and every later
+  reading stays in step.
+- The output switch of a supply that is not connected reads
+  `last reported state` under the state it showed last.
+- A memory recall writes the current first when the preset's current is
+  below the present current setpoint, so the new voltage never comes out
+  under the old, higher limit; else the voltage first. A profile reads the
+  current setpoint for that. If the second write fails, the log says which
+  of the two the supply got.
+- A profile refuses `words = 2` on a value of `[set]`: two single-register
+  writes would leave the supply between them with a mix of the old and the
+  new value. `[measured]` keeps two words.
+- The HM310T's profile expects model 3010 in its Model row, the model the
+  supply at the bench showed on 2026-11-18: connect refuses another.
+- A connection number from `settings.toml` outside the range of its field
+  loads as the nearer end of it, for the supplies (slave 0, the Modbus
+  broadcast address, loads as 1) and the scope's timeout; the scope's port
+  0 loads as its default.
+
 ## 2026-11-17
 
 ### Version 0.11.0

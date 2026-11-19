@@ -21,6 +21,9 @@ pub type Connector =
 /// While connected, the worker reads the supply at least this often.
 pub const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
+/// This many failed polls in a row end the connection.
+pub const FAILED_POLLS: u32 = 3;
+
 /// What the app asks of a supply's worker.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SupplyCommand {
@@ -43,6 +46,9 @@ pub enum SupplyEvent {
         detected: Option<String>,
     },
     DataUpdated(Box<SupplyData>),
+    /// A poll failed and the connection stays: the error's text. The `FAILED_POLLS`-th failed
+    /// poll in a row ends the connection with `ConnectionStateChanged(Error)` instead.
+    PollFailed(String),
     Notice(String),
 }
 
@@ -71,6 +77,7 @@ impl WorkerHandle<SupplyCommand, SupplyEvent> {
                     wake,
                 },
                 driver: None,
+                failed_polls: 0,
             };
             worker.run(&command_rx);
         })
@@ -170,6 +177,8 @@ struct Worker {
     out: Out,
     /// While connected. Dropping it ends the connection.
     driver: Option<Box<dyn SupplyDriver>>,
+    /// The failed polls in a row of this connection.
+    failed_polls: u32,
 }
 
 impl Worker {
@@ -197,15 +206,27 @@ impl Worker {
         // Returning drops the driver, which ends the connection.
     }
 
+    /// A poll that succeeds sets the count of failed polls to zero; a failed one is reported and
+    /// the connection stays, so that a single late or garbled reply does not take the supply out
+    /// of reach. The `FAILED_POLLS`-th in a row ends the connection with its error instead. The
+    /// driver drops what is left of a failed exchange before its next request.
     fn poll(&mut self) {
         let Some(driver) = self.driver.as_mut() else {
             return;
         };
         match driver.read(Depth::Fast) {
-            Ok(data) => self.out.data(data),
+            Ok(data) => {
+                self.failed_polls = 0;
+                self.out.data(data);
+            }
             Err(error) => {
-                self.driver = None;
-                self.out.state(ConnectionState::Error(error.to_string()));
+                self.failed_polls += 1;
+                if self.failed_polls < FAILED_POLLS {
+                    self.out.send(SupplyEvent::PollFailed(error.to_string()));
+                } else {
+                    self.driver = None;
+                    self.out.state(ConnectionState::Error(error.to_string()));
+                }
             }
         }
     }
@@ -237,6 +258,7 @@ impl Worker {
     /// The previous driver goes first, so that its port is closed before it opens again.
     fn connect(&mut self, values: &ConnectionValues) {
         self.driver = None;
+        self.failed_polls = 0;
         self.out.state(ConnectionState::Connecting);
         let connected = (self.connect)(values).and_then(|mut driver| {
             let data = driver.read(Depth::Full)?;
@@ -402,11 +424,13 @@ mod tests {
         Dropped(String),
     }
 
-    /// Errors given once: the next connect, read or write fails with the text.
+    /// Errors given once: the next connect or write fails with the text, and the next
+    /// `read_times` reads.
     #[derive(Default)]
     struct Faults {
         connect: Option<String>,
         read: Option<String>,
+        read_times: usize,
         write: Option<String>,
     }
 
@@ -431,7 +455,23 @@ mod tests {
         }
 
         fn fail_read(&self, text: &str) {
-            self.faults.lock().unwrap().read = Some(text.to_string());
+            self.fail_reads(text, 1);
+        }
+
+        /// The next `times` reads fail with `text`.
+        fn fail_reads(&self, text: &str, times: usize) {
+            let mut faults = self.faults.lock().unwrap();
+            faults.read = Some(text.to_string());
+            faults.read_times = times;
+        }
+
+        fn take_read_fault(&self) -> Option<String> {
+            let mut faults = self.faults.lock().unwrap();
+            if faults.read_times == 0 {
+                return None;
+            }
+            faults.read_times -= 1;
+            faults.read.clone()
         }
 
         fn fail_write(&self, text: &str) {
@@ -452,7 +492,7 @@ mod tests {
     impl SupplyDriver for FakeSupply {
         fn read(&mut self, depth: Depth) -> Result<SupplyData, SupplyError> {
             self.shared.push(Call::Read(depth));
-            match self.shared.take_fault(|faults| &mut faults.read) {
+            match self.shared.take_read_fault() {
                 Some(text) => Err(SupplyError(text)),
                 None => Ok(data()),
             }
@@ -688,18 +728,24 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_poll_drops_the_driver_and_reports_the_error() {
+    fn a_failed_poll_is_reported_and_the_third_in_a_row_ends_the_connection() {
         let rig = rig(&OCP_2);
         rig.connect(PORT);
-        rig.shared.fail_read("no answer from the supply");
-        let error = ConnectionState::Error("no answer from the supply".into());
-        assert_eq!(rig.next(), state(error));
-        let calls = [
-            Call::Connect(PORT.into()),
-            Call::Read(Depth::Full),
-            Call::Read(Depth::Fast),
-            Call::Dropped(PORT.into()),
-        ];
+        let text = "no answer from the supply";
+        let failed = SupplyEvent::PollFailed(text.to_string());
+        // Two failed polls keep the connection; the poll that succeeds after them sets the count
+        // to zero.
+        rig.shared.fail_reads(text, 2);
+        assert_eq!(rig.next(), failed);
+        assert_eq!(rig.next(), failed);
+        assert_eq!(rig.next(), updated());
+        rig.shared.fail_reads(text, 3);
+        assert_eq!(rig.next(), failed);
+        assert_eq!(rig.next(), failed);
+        assert_eq!(rig.next(), state(ConnectionState::Error(text.into())));
+        let mut calls = vec![Call::Connect(PORT.into()), Call::Read(Depth::Full)];
+        calls.extend(std::iter::repeat_n(Call::Read(Depth::Fast), 6));
+        calls.push(Call::Dropped(PORT.into()));
         assert_eq!(rig.shared.calls(), calls);
 
         // Without a driver: every write and Refresh are refused; Disconnect is reported.
@@ -710,6 +756,23 @@ mod tests {
         rig.send(SupplyCommand::Disconnect);
         assert_eq!(rig.next(), state(ConnectionState::Disconnected));
         assert_eq!(rig.shared.calls(), calls);
+    }
+
+    #[test]
+    fn a_connect_sets_the_count_of_failed_polls_to_zero() {
+        let rig = rig(&OCP_2);
+        rig.connect(PORT);
+        let text = "no answer";
+        let failed = SupplyEvent::PollFailed(text.to_string());
+        rig.shared.fail_reads(text, 2);
+        assert_eq!(rig.next(), failed);
+        assert_eq!(rig.next(), failed);
+        // A new connection starts with none failed: two more failed polls keep it.
+        rig.connect(PORT);
+        rig.shared.fail_reads(text, 2);
+        assert_eq!(rig.next(), failed);
+        assert_eq!(rig.next(), failed);
+        assert_eq!(rig.next(), updated());
     }
 
     #[test]

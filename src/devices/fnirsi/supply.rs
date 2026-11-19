@@ -10,6 +10,7 @@ use crate::devices::fnirsi::model::{FnirsiSnapshot, MemoryPreset, PRESET_COUNT, 
 use crate::kinds::supply::{
     ConnectionValues, Depth, FieldFormat, InfoRow, Limits, Param, ParamKind, Regulation,
     SupplyData, SupplyDriver, SupplyError, SupplyField, SupplyInfo, Totals, Write, Written,
+    recall_cut_short, recall_order,
 };
 
 const fn format(resolution: f64, step: f64, decimals: usize) -> FieldFormat {
@@ -135,10 +136,20 @@ impl<P: io::Read + io::Write + Send> SupplyDriver for FnirsiIps3608<P> {
                 Written::Done
             }
             Write::Recall(slot) => {
-                // The presets come from a state dump.
-                let preset = self.read_snapshot()?.presets[usize::from(slot)];
-                self.set_voltage_setpoint(preset.voltage)?;
-                self.set_current_setpoint(preset.current)?;
+                // The presets and the present current setpoint come from a state dump; that
+                // decides which of the two goes out first (`recall_order`).
+                let snapshot = self.read_snapshot()?;
+                let preset = snapshot.presets[usize::from(slot)];
+                let present = f64::from(snapshot.current_setpoint);
+                let [first, second] = recall_order(f64::from(preset.current), present);
+                let set = |device: &mut Self, field| match field {
+                    SupplyField::Voltage => device.set_voltage_setpoint(preset.voltage),
+                    _ => device.set_current_setpoint(preset.current),
+                };
+                let written = set(self, first)?;
+                set(self, second).map_err(|error| {
+                    recall_cut_short(slot, first, f64::from(written), &error.into())
+                })?;
                 Written::Preset {
                     voltage: f64::from(preset.voltage),
                     current: f64::from(preset.current),
@@ -402,6 +413,52 @@ mod contract {
                 notice("Preset M4 saved: 12.00 V / 2.000 A"),
             ]
         );
+    }
+
+    /// A recall that lowers the current writes it first, so that the new voltage never comes out
+    /// under the old, higher limit; a second write that fails says which one went out.
+    #[test]
+    fn a_recall_writes_the_current_first_when_it_lowers_it() {
+        use crate::devices::fnirsi::fake::device_frame;
+        use crate::devices::fnirsi::model::sample_dump_bytes;
+
+        // The present current setpoint at byte 8 of the dump, M3 at byte 44: voltage, current.
+        let dump = |present: f32, current: f32| {
+            let mut dump = sample_dump_bytes();
+            dump[8..12].copy_from_slice(&present.to_le_bytes());
+            dump[44..48].copy_from_slice(&9.0_f32.to_le_bytes());
+            dump[48..52].copy_from_slice(&current.to_le_bytes());
+            device_frame(0xFF, &dump)
+        };
+        let read_dump = [0xF1, 0xA1, 0xFF, 0x01, 0x00, 0x00];
+        let voltage = [0xF1, 0xB1, 0xC1, 0x04, 0x00, 0x00, 0x10, 0x41, 0x16]; // 9.0 V
+        let current = [0xF1, 0xB1, 0xC2, 0x04, 0x00, 0x00, 0x00, 0x40, 0x06]; // 2.0 A
+        for (present, first, second) in [(3.0, &current, &voltage), (1.0, &voltage, &current)] {
+            let (device, written) = fake_device(dump(present, 2.0));
+            let mut supply: Box<dyn SupplyDriver> = Box::new(device);
+            let recalled = supply.write(Write::Recall(2)).unwrap();
+            let preset = Written::Preset {
+                voltage: 9.0,
+                current: 2.0,
+            };
+            assert_eq!(recalled, preset, "{present} A before");
+            let bytes = written.lock().clone();
+            assert_eq!(
+                bytes,
+                [&read_dump[..], first, second].concat(),
+                "{present} A before"
+            );
+        }
+
+        // A current the driver refuses, after the voltage went out.
+        let (device, written) = fake_device(dump(1.0, f32::NAN));
+        let mut supply: Box<dyn SupplyDriver> = Box::new(device);
+        let error = supply.write(Write::Recall(2)).unwrap_err();
+        let text = "Preset M3: voltage setpoint 9.00 V written, current limit not: invalid current \
+                    value NaN: expected a finite, non-negative number";
+        assert_eq!(error.to_string(), text);
+        let bytes = written.lock().clone();
+        assert_eq!(bytes, [&read_dump[..], &voltage].concat());
     }
 
     /// The writes the sequence of `ips3608_frames_are_pinned` leaves out: the output on and off,

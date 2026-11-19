@@ -20,8 +20,9 @@ maker, transport and status of the file.
 ## What a profile can say, and what it cannot
 
 A profile says which register switches the output; which registers hold
-the measured voltage, current and power and the set voltage, current, OVP,
-OCP and OPP, each in one register or two, at a scale; the protection
+the measured voltage, current and power, each in one register or two, and
+the set voltage, current, OVP, OCP and OPP, each in one register, at a
+scale; the protection
 status as a bit field; the memory presets as slots at a fixed distance; a
 buzzer; up to six registers that the Device section shows as numbers, one
 of which can be an identity the supply has to report at connect; the
@@ -133,7 +134,7 @@ current and OCP, the power limit for the power and OPP.
 | `[set]` `ovp`, `ocp`, `opp` | set value | none: the supply lacks it | |
 | value: `register` | register | required | |
 | value: `scale` | integer | required | a scale |
-| value: `words` | integer | `1` | `1` or `2`; `2`: the high word at `register`, the low word at `register + 1` |
+| value: `words` | integer | `1` | `1` or `2`; `2`: the high word at `register`, the low word at `register + 1`; a set value only `1`, since two single-register writes would leave the supply between them with a mix of the old and the new value, which can lie above the limit (`set.<key>.words: 2 is not 1: ...`) |
 | set value: `step` | float | `10 / scale` | the step of its stepper: finite, at least `1 / scale`, at most its limit |
 | every value and set value | | | its limit times its scale fits its words (65535 or 4294967295) |
 | every set value | | | its limit as its field shows it, rounded to its scale and written with its decimals, at most 7 characters: the voltage limit in the set voltage and OVP, the current limit in the set current and OCP, the power limit in OPP; below 10000 at scale 100 (`9999.99`), below 100 at scale 10000 (`99.9999`); a problem names the limit |
@@ -200,8 +201,12 @@ higher), then the fast read.
 The engine keeps what a full read got: a fast read shows the info rows,
 the buzzer and the presets of the last full read, and before the first
 full read a fast read reads fully. A read keeps its answers only when every
-request of it succeeded; a failed request fails the read, and a failed poll
-ends the connection with its error. The one exception is the buzzer: when
+request of it succeeded; a failed request fails the read. A failed poll is
+written to the log and the page dims the readings of the last good poll;
+the connection stays, and the third failed poll in a row ends it with its
+error. Before each request the serial port drops what is left in it, so a
+late reply of a failed exchange is not taken for the next one. The one
+exception is the buzzer: when
 its read fails, because the supply does not answer or refuses it, the
 buzzer shows as "not available", and the read goes on.
 
@@ -219,8 +224,8 @@ What the registers mean:
 
 ## How it writes
 
-Every write is a single-register write (`0x06`); a value of two words is
-two writes, the high word first. The engine writes only what the app asks
+Every write is a single-register write (`0x06`), and every set value is
+one register. The engine writes only what the app asks
 for, the app asks only on a user action, and a supply in readings only
 gets nothing.
 
@@ -235,8 +240,13 @@ gets nothing.
 - A store into a slot: the slot's voltage register, then its current
   register, each refused and clamped as a set value and scaled with the
   slot's scales (`preset_voltage` and `preset_current` in the error text).
-- A recall of a slot: one read of the slot, then its voltage and its
-  current written as the set voltage and the set current, voltage first.
+- A recall of a slot: one read of the slot and one of the set current,
+  then the slot's voltage and current written as the set voltage and the
+  set current. The current goes first when the slot's is below the set
+  current, so that the new voltage never comes out under the old, higher
+  limit; else the voltage goes first. If the second write fails, the
+  notice says which of the two was written, for example
+  `Preset M1: current limit 1.000 A written, voltage setpoint not: <error>`.
   A recall never touches the output.
 - The buzzer: 1 on, 0 off, into the buzzer register.
 - A slot or a buzzer the profile lacks is refused with
@@ -339,10 +349,12 @@ current = { offset = 1, scale = 1000 }
 [buzzer]
 register = 0x8804
 
-# Shown as numbers, nothing checked.
+# Shown as numbers. Connect reads the model and refuses another: the HM310T at the bench showed
+# 3010 on 2026-11-18.
 [[info]]
 label = "Model"
 register = 0x0003
+expect = 3010
 
 [[info]]
 label = "Comm address"
@@ -368,15 +380,17 @@ What follows from it:
 - Its full read is eighteen: `0x0003` (Model), `0x9999` (Comm address),
   `0x8804` (buzzer), the six slots at `0x1000`, `0x1010` up to `0x1050`
   with two registers each, then the nine of the poll.
-- No info row has `expect`, so connect sends nothing and the full read is
-  the first exchange.
+- The Model row has `expect = 3010`, the model the HM310T at the bench
+  showed on 2026-11-18: connect reads `0x0003` once, and a supply that
+  reports another model is refused with
+  `HM310T: Model is <value>, the profile expects 3010`. Then the full read
+  follows.
 - OCP has scale 100 and step 0.01: it steps by 0.01 A, as the supply keeps
   it. The current setpoint, scale 1000, has the resolution 0.001 A and the
   default step 10 / 1000 = 0.01 A.
 - The measured power has two words at `0x0012` and `0x0013` in 0.001 W:
-  one request of two registers, the high word at `0x0012`. A set value of
-  two words is written the same way round, as two single-register writes,
-  the high word first; the HM310T has none.
+  one request of two registers, the high word at `0x0012`. A set value has
+  one register.
 - It has no OPP: pyHM310T names `0x0022` and `0x0023` as OPP, but 2.00 W
   written there in steps of 0.01 W did not trip the supply at 2.55 W. Its
   OPP row reads "not available", a write of OPP is refused with
@@ -396,6 +410,8 @@ Each comes with the first profile that needs it:
 - a regulation register, for the CV and CC lamps;
 - input registers (function `0x04`);
 - writes of several registers in one request (function `0x10`);
+- a set value in two registers, until the format can write both in one
+  request;
 - a value of two words with the low word first;
 - signed values;
 - scales that are not powers of ten;

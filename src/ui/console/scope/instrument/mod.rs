@@ -111,6 +111,10 @@ const TIMEOUT_MS: &str = "timeout_ms";
 const MEASUREMENT_SLOTS: &str = "measurement_slots";
 const WAVEFORM_RATE_HZ: &str = "waveform_rate_hz";
 
+/// The range of the Connection section's Timeout field; a loaded value outside it goes in as the
+/// nearer bound.
+pub(crate) const TIMEOUT_MS_RANGE: std::ops::RangeInclusive<u64> = 100..=20_000;
+
 /// The scope's settings, saved with the settings file.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ScopeSettings {
@@ -635,12 +639,16 @@ impl Instrument for ScopeInstrument {
         let slots = self.setting(settings, MEASUREMENT_SLOTS);
         let slots: Vec<MeasurementSlotConfig> = slots.unwrap_or(defaults.measurement_slots);
         let rate = self.setting(settings, WAVEFORM_RATE_HZ);
+        // Port 0 loads as the default, a timeout outside the range of its field as the nearer
+        // bound.
+        let port = self.setting(settings, PORT).filter(|&port| port != 0);
+        let timeout_ms = self.setting(settings, TIMEOUT_MS);
+        let (least, most) = TIMEOUT_MS_RANGE.into_inner();
+        let timeout_ms = timeout_ms.map(|ms: u64| ms.clamp(least, most));
         self.settings = ScopeSettings {
             host: self.setting(settings, HOST).unwrap_or(defaults.host),
-            port: self.setting(settings, PORT).unwrap_or(defaults.port),
-            timeout_ms: self
-                .setting(settings, TIMEOUT_MS)
-                .unwrap_or(defaults.timeout_ms),
+            port: port.unwrap_or(defaults.port),
+            timeout_ms: timeout_ms.unwrap_or(defaults.timeout_ms),
             measurement_slots: normalize_measurement_slots(&slots),
             waveform_rate_hz: rate.unwrap_or(defaults.waveform_rate_hz),
         };
@@ -902,6 +910,25 @@ mod tests {
         // Besides its table it gives back the flat keys it took.
         assert!(written.devices.remove(ID).is_some(), "{written:?}");
         assert_eq!(written, flat);
+    }
+
+    /// Port 0 loads as the default, as the multimeter's does; a timeout outside the range of its
+    /// field as the nearer bound, 100 or 20000 ms.
+    #[test]
+    fn connection_numbers_out_of_range_load_as_defaults_or_bounds() {
+        let mut scope = ScopeInstrument::new(&rigol::ENTRY, None);
+        let mut load = |table: &str| {
+            let mut settings = AppSettings::default();
+            settings
+                .devices
+                .insert(ID.to_string(), table.parse().unwrap());
+            scope.load_settings(&settings);
+            (scope.settings.port, scope.settings.timeout_ms)
+        };
+        let defaults = ScopeSettings::default();
+        assert_eq!(load("port = 0\ntimeout_ms = 0"), (defaults.port, 100));
+        assert_eq!(load("port = 5555\ntimeout_ms = 60000"), (5555, 20_000));
+        assert_eq!(load("port = 1\ntimeout_ms = 2800"), (1, 2800));
     }
 
     /// The slot list `slots` as the settings keep it.

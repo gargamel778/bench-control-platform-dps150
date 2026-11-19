@@ -205,10 +205,20 @@ fn output_chip(enabled: bool) -> Chip {
     }
 }
 
-/// A supply's chips (its trips, its regulation mode if it reports one, the output) and its
-/// readings with `decimals` (voltage, current, power).
-fn supply_values(data: &SupplyData, decimals: [usize; 3]) -> (Vec<Chip>, Vec<String>) {
+/// The chip of a supply in readings only: the page's Unlock unlocks it.
+const LOCKED_CHIP: &str = "R/O";
+
+/// A supply's chips (R/O in readings only, its trips, its regulation mode if it reports one,
+/// the output) and its readings with `decimals` (voltage, current, power).
+fn supply_values(
+    data: &SupplyData,
+    decimals: [usize; 3],
+    readings_only: bool,
+) -> (Vec<Chip>, Vec<String>) {
     let mut chips = Vec::new();
+    if readings_only {
+        chips.push(chip(LOCKED_CHIP, ChipKind::Neutral));
+    }
     if !data.trips.is_empty() {
         chips.push(chip(&data.trips.join(" | "), ChipKind::Bad));
     }
@@ -231,20 +241,21 @@ fn supply_values(data: &SupplyData, decimals: [usize; 3]) -> (Vec<Chip>, Vec<Str
     )
 }
 
-/// The tab of the supply `entry`: its trips, regulation mode and output, and its readings with
-/// the decimals of `info`.
+/// The tab of the supply `entry`: R/O while it is in readings only (`readings_only`), its
+/// trips, regulation mode and output, and its readings with the decimals of `info`.
 pub fn summary(
     entry: &'static DeviceEntry,
     info: &SupplyInfo,
     connection: &ConnectionState,
     data: Option<&SupplyData>,
+    readings_only: bool,
 ) -> TabSummary {
     let decimals = info.readout_decimals;
     tab_bar::summary(
         entry,
         connection,
         tab_bar::NOT_CONNECTED,
-        data.map(|data| supply_values(data, decimals)),
+        data.map(|data| supply_values(data, decimals, readings_only)),
     )
 }
 

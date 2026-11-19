@@ -86,7 +86,9 @@ Each colour has one job:
 - State colours show what a connected instrument reports now. A reading
   kept from before a disconnect is drawn in `text3` (`dim` in
   `src/ui/console/supply/readouts.rs` and
-  `src/ui/console/meter/readouts.rs`), and so are the values a page
+  `src/ui/console/meter/readouts.rs`), and so is a supply's reading kept
+  after a failed poll (`stale` in `src/ui/console/supply/instrument.rs`),
+  and so are the values a page
   derives from a session that ended, such as the meter's totals
   (`src/ui/console/meter/side.rs`) and the multimeter's statistics
   (`show` in `src/ui/console/multimeter/stats.rs`), and a reading kept

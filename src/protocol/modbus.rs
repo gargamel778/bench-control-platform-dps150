@@ -304,8 +304,8 @@ impl Transport for FakeTransport {
 /// A Modbus RTU slave over a register map. It answers reads of holding
 /// registers and single-register writes to its address, keeps what is
 /// written, reads a register it does not hold as 0 and records every request
-/// in `log`. A read that touches a register of `refusing` gets exception 0x02.
-/// Any other request gets no answer (a timeout).
+/// in `log`. A read or a write that touches a register of `refusing` gets
+/// exception 0x02. Any other request gets no answer (a timeout).
 #[cfg(test)]
 pub struct FakeModbusDevice {
     slave: u8,
@@ -325,9 +325,9 @@ impl FakeModbusDevice {
         }
     }
 
-    /// The same device, which answers a read that touches one of `registers`
-    /// with exception 0x02 (illegal data address), as a slave does for a
-    /// register it lacks.
+    /// The same device, which answers a read or a write that touches one of
+    /// `registers` with exception 0x02 (illegal data address), as a slave does
+    /// for a register it lacks.
     pub fn refusing(mut self, registers: &[u16]) -> Self {
         self.refused.extend_from_slice(registers);
         self
@@ -370,6 +370,11 @@ impl Transport for FakeModbusDevice {
                 Ok(response)
             }
             FN_WRITE_SINGLE_REGISTER => {
+                if self.refused.contains(&address) {
+                    let mut response = vec![self.slave, FN_WRITE_SINGLE_REGISTER | 0x80, 0x02];
+                    append_crc(&mut response);
+                    return Ok(response);
+                }
                 self.registers.insert(address, value);
                 Ok(request.to_vec())
             }

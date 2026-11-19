@@ -172,8 +172,9 @@ request does not change ([AGENTS.md](../../AGENTS.md#you-want-to-add-a-device)).
 - A supply driver's error is `SupplyError(pub String)`
   (`src/kinds/supply/mod.rs`), and its text is what the user reads: a failed
   write's text becomes the device's line on the Logs page, a failed
-  connect's or poll's text its connection state, which is logged as an
-  error (`src/kinds/supply/worker.rs`). Write it for the person at the bench:
+  poll's text a `SupplyEvent::PollFailed`, logged as an error, and a
+  failed connect's or the third failed poll's in a row its connection
+  state, which is logged as an error (`src/kinds/supply/worker.rs`). Write it for the person at the bench:
   what failed, with the value or the part. Examples in
   `src/devices/sim_psu/driver.rs`: `"The Sim PSU has no buzzer"` and
   `"invalid {what} value {value}: expected a finite, non-negative number"`.
@@ -197,7 +198,9 @@ request does not change ([AGENTS.md](../../AGENTS.md#you-want-to-add-a-device)).
   `LogLevel::Error` is for a failure reported as a typed error: a
   connection's, `ConnectionState::Error`, in all four instruments; the
   scope worker's `WaveformError`, `ScreenshotError` and a `ConsoleResult`
-  with an error; the multimeter worker's `PollFailed`
+  with an error; the supply worker's `PollFailed` (`"Poll failed: {error}"`
+  in `src/ui/console/supply/instrument.rs`); the multimeter worker's
+  `PollFailed`
   (`"Reading failed: {error}"` in
   `src/ui/console/multimeter/instrument.rs`); and the scope instrument's
   own failed decode or save of a screenshot

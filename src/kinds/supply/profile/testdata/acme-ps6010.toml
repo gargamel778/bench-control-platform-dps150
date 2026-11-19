@@ -31,7 +31,7 @@ voltage = { register = 0x0120, scale = 100 }
 current = { register = 0x0121, scale = 1000 }
 ovp = { register = 0x0122, scale = 100, step = 0.5 }
 ocp = { register = 0x0123, scale = 1000 }
-opp = { register = 0x0124, scale = 10, words = 2, step = 10.0 }
+opp = { register = 0x0124, scale = 10, step = 10.0 }
 
 [protection]
 register = 0x0101

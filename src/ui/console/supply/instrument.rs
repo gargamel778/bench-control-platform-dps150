@@ -53,6 +53,8 @@ pub(crate) struct SupplyInstrument {
     /// Data arrived since the supply last connected; until then `data` is the previous
     /// connection's.
     pub(crate) fresh: bool,
+    /// The last poll failed and the connection stays: `data` is the last good poll's.
+    pub(crate) stale: bool,
     /// The last 15 minutes of readings, oldest first, for the trend.
     pub(crate) history: VecDeque<SupplySample>,
     /// The session state of its page. Not saved.
@@ -86,6 +88,7 @@ impl SupplyInstrument {
             ports: Vec::new(),
             data: None,
             fresh: false,
+            stale: false,
             history: VecDeque::new(),
             ui: SupplyUi::default(),
             values: supply.info.defaults(),
@@ -247,7 +250,8 @@ fn supply_of(entry: &'static DeviceEntry) -> &'static SupplyEntry {
 }
 
 /// Puts `value` into `values` as the value of `param` if it has the param's type: a text for the
-/// port, a whole number from 0 for a number. Returns whether it did.
+/// port, a whole number from 0 for a number, which goes in as the nearer bound of the param's
+/// range if it lies outside. Returns whether it did.
 fn take(values: &mut ConnectionValues, param: &Param, value: &toml::Value) -> bool {
     match param.kind {
         ParamKind::Port => {
@@ -256,12 +260,12 @@ fn take(values: &mut ConnectionValues, param: &Param, value: &toml::Value) -> bo
             };
             values.port = port.to_string();
         }
-        ParamKind::Number { .. } => {
+        ParamKind::Number { min, max, .. } => {
             let number = value.as_integer().and_then(|n| u64::try_from(n).ok());
             let Some(number) = number else {
                 return false;
             };
-            values.numbers.insert(param.key, number);
+            values.numbers.insert(param.key, number.clamp(min, max));
         }
     }
     true
@@ -303,6 +307,7 @@ impl Instrument for SupplyInstrument {
                         }
                     }
                     self.connection = state;
+                    self.stale = false;
                 }
                 SupplyEvent::PortsUpdated { ports, detected } => {
                     self.ports = ports;
@@ -318,7 +323,13 @@ impl Instrument for SupplyInstrument {
                 SupplyEvent::DataUpdated(data) => {
                     self.data = Some(*data);
                     self.fresh = true;
+                    self.stale = false;
                     sampled = true;
+                }
+                SupplyEvent::PollFailed(error) => {
+                    self.stale = true;
+                    let message = format!("Poll failed: {error}");
+                    shell.record(source, LogLevel::Error, message);
                 }
                 SupplyEvent::Notice(message) => {
                     shell.record(source, LogLevel::Info, message);
@@ -380,6 +391,7 @@ impl Instrument for SupplyInstrument {
             self.info(),
             &self.connection,
             self.data.as_ref(),
+            self.control == Control::Locked,
         )
     }
 
@@ -525,6 +537,11 @@ impl Instrument for SupplyInstrument {
     fn output_live(&self) -> bool {
         let output = self.data.as_ref().map(|data| data.output_on);
         output_is_live(&self.connection, output)
+    }
+
+    fn output_left_on(&self) -> bool {
+        let output = self.data.as_ref().map(|data| data.output_on);
+        !self.connection.is_connected() && output == Some(true)
     }
 
     fn readings_only(&self) -> bool {
@@ -1193,6 +1210,47 @@ mod tests {
         assert_eq!(stored, settings);
     }
 
+    /// A number outside the range its parameter declares loads as the nearer bound: slave 0 is
+    /// the Modbus broadcast address, a timeout of 0 fails every read.
+    #[test]
+    fn connection_numbers_out_of_range_load_as_their_bounds() {
+        for (id, table, numbers) in [
+            (
+                HM,
+                "slave = 0\ntimeout_ms = 0\nbaud = 1000000",
+                vec![("baud", 115_200), ("slave", 1), ("timeout_ms", 100)],
+            ),
+            (
+                HM,
+                "slave = 300\ntimeout_ms = 60000\nbaud = 300",
+                vec![("baud", 1_200), ("slave", 247), ("timeout_ms", 5_000)],
+            ),
+            (IPS, "timeout_ms = 0", vec![("timeout_ms", 200)]),
+            (IPS, "timeout_ms = 60000", vec![("timeout_ms", 5_000)]),
+        ] {
+            let mut settings = AppSettings::default();
+            settings
+                .devices
+                .insert(id.to_string(), table.parse().unwrap());
+            let mut inst = SupplyInstrument::new(find(id).unwrap(), None);
+            inst.load_settings(&settings);
+            let numbers: BTreeMap<&str, u64> = numbers.into_iter().collect();
+            assert_eq!(inst.values.numbers, numbers, "{id}: {table}");
+        }
+        // The flat keys of today too.
+        let settings = AppSettings {
+            hanmatek_slave: 0,
+            hanmatek_timeout_ms: 0,
+            ..AppSettings::default()
+        };
+        let mut inst = SupplyInstrument::new(find(HM).unwrap(), None);
+        inst.load_settings(&settings);
+        let numbers = [("slave", 1), ("timeout_ms", 100)];
+        for (key, value) in numbers {
+            assert_eq!(inst.values.number(key), Some(value), "{key}");
+        }
+    }
+
     /// What a build of `20a0397` writes (its `serialize_settings`, `toml::to_string_pretty`) for
     /// `settings_of_today()`: every key with a value other than its default.
     const FILE_OF_TODAY: &str = r#"rigol_host = "192.0.2.10"
@@ -1503,8 +1561,10 @@ parity = "none"
     fn a_value_that_does_not_fit_the_flat_key_leaves_it() {
         let text = format!("{FILE_OF_TODAY}\n[devices.hanmatek-hm310t]\nslave = 300\n");
         let mut settings = deserialize_settings(&text).unwrap();
-        let hm = loaded(HM, &settings);
-        assert_eq!(hm.values.number("slave"), Some(300));
+        let mut hm = loaded(HM, &settings);
+        // A load keeps a number to its range; a value from elsewhere may lie outside it.
+        assert_eq!(hm.values.number("slave"), Some(247));
+        hm.values.numbers.insert("slave", 300);
         hm.store_settings(&mut settings);
         assert_eq!(settings.hanmatek_slave, 7);
         let written: toml::Table = serialize_settings(&settings).unwrap().parse().unwrap();

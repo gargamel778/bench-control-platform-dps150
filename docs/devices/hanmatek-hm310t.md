@@ -50,12 +50,12 @@ supply's display digit by digit that evening.
 |---|---|---|
 | Link | serial port, chosen from a scan of all ports or entered by hand | `scan` in `src/kinds/supply/worker.rs` |
 | Protocol | Modbus RTU | `src/protocol/modbus.rs` |
-| Baud rate | 9600 by default (1200 to 115200 on the page) | `[serial] baud` of the profile, `src/core/settings.rs` |
-| Slave address | 1 by default (1 to 247 on the page) | `[serial] slave` of the profile, `src/core/settings.rs` |
+| Baud rate | 9600 by default (1200 to 115200 on the page; a value outside loads as the nearer bound) | `[serial] baud` of the profile, `src/core/settings.rs` |
+| Slave address | 1 by default (1 to 247 on the page; a value outside loads as the nearer bound) | `[serial] slave` of the profile, `src/core/settings.rs` |
 | Line | 8N1, no flow control | `open_port` in `src/transport/serial.rs` |
-| Timeout | 400 ms by default (100 to 5000 ms on the page), for each exchange | `[serial] timeout_ms` of the profile, `src/core/settings.rs` |
+| Timeout | 400 ms by default (100 to 5000 ms on the page; a value outside loads as the nearer bound), for each exchange | `[serial] timeout_ms` of the profile, `src/core/settings.rs` |
 | Exchange | clear both buffers, write, read until the expected length or the timeout; a timeout after some bytes ends the frame, and the CRC decides | `src/transport/serial.rs` |
-| Connect check | none: `Profile::open` opens the port, then `ProfileSupply::connect` sends nothing (no info row has `expect`); the first exchange is the full read | `Profile::open` in `src/kinds/supply/profile/mod.rs`, `ProfileSupply::connect` in `src/kinds/supply/profile/engine.rs` |
+| Connect check | `Profile::open` opens the port, then `ProfileSupply::connect` reads the model id `0x0003` once (the Model row has `expect = 3010`) and refuses another value with `HM310T: Model is <value>, the profile expects 3010`; then the full read | `Profile::open` in `src/kinds/supply/profile/mod.rs`, `ProfileSupply::connect` in `src/kinds/supply/profile/engine.rs` |
 | Polling | after 500 ms without a command while connected, by the shared supply worker | `src/kinds/supply/worker.rs` |
 
 ## Protocol
@@ -97,7 +97,9 @@ model id and the comm address, the buzzer, M1 to M6 (one request of two
 registers each), then the nine reads of a poll. The engine keeps model, comm
 address, buzzer and presets for the polls. The comm address is shown as the
 number it reads, also above 255. A recall reads the preset's two registers
-and writes them as the voltage and current setpoints.
+and the current setpoint, and writes the preset as the voltage and current
+setpoints: the current first when the preset's is below the current
+setpoint, else the voltage first.
 
 ## Quirks and timing
 
@@ -112,8 +114,11 @@ and writes them as the voltage and current setpoints.
   available instead of the read failing.
 - OCP is read and written in steps of 0.01 A, the current setpoint in
   steps of 0.001 A, as the profile's register map has them.
-- A failed poll ends the connection with an error. Connect closes the
-  port of an earlier connection before it opens the new one.
+- A failed poll is logged and the page dims the readings of the last good
+  poll; the third failed poll in a row ends the connection with an error.
+  Each exchange clears the port's buffers first, so a late reply is not
+  taken for the next request. Connect closes the port of an earlier
+  connection before it opens the new one.
 
 ## Limits
 

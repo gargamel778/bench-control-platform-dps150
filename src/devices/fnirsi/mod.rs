@@ -40,9 +40,12 @@ pub(crate) mod fake {
     use crate::devices::fnirsi::driver::FnirsiIps3608;
     use crate::protocol::fnirsi::{DEVICE_HEADER, TYPE_READ, checksum};
 
-    /// Serves pre-recorded device bytes and records everything written.
+    /// Serves pre-recorded device bytes and records everything written. Each write also moves
+    /// the next of `answers`, if any, behind `incoming`: a reply that arrives only after its
+    /// request.
     pub(crate) struct FakePort {
         pub(crate) incoming: VecDeque<u8>,
+        pub(crate) answers: VecDeque<Vec<u8>>,
         pub(crate) written: Written,
     }
 
@@ -73,6 +76,9 @@ pub(crate) mod fake {
     impl Write for FakePort {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
             self.written.lock().extend_from_slice(buf);
+            if let Some(answer) = self.answers.pop_front() {
+                self.incoming.extend(answer);
+            }
             Ok(buf.len())
         }
 
@@ -92,6 +98,7 @@ pub(crate) mod fake {
         let written = Written::default();
         let port = FakePort {
             incoming: incoming.into(),
+            answers: VecDeque::new(),
             written: written.clone(),
         };
         (FnirsiIps3608::new(port, Duration::from_millis(50)), written)

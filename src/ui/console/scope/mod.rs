@@ -221,7 +221,7 @@ pub(super) fn connection_fields(
                 ui.max_rect().size(),
                 DragValue::new(&mut inst.settings.timeout_ms)
                     .speed(10)
-                    .range(100..=20_000)
+                    .range(instrument::TIMEOUT_MS_RANGE)
                     .suffix(" ms"),
             )
         },

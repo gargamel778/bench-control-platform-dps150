@@ -3,9 +3,12 @@
 //! driver did before the profile replaced it, pinned here in constants and literal values: what
 //! it is, every write byte for byte, the reads with the differences the profile accepts, the
 //! pinned sequence through the supply worker, what the page gets, every value the page can send,
-//! and the demo. The one difference in what it does is OPP: the profile has none. At the bench on
-//! 2026-11-18 an OPP of 2.00 W, written as the driver wrote it, did not trip the supply at a load of
-//! 2.55 W, so the page no longer offers it and nothing reads or writes `0x0022` and `0x0023`.
+//! and the demo. The differences in what it does: OPP, which the profile has none of (at the bench
+//! on 2026-11-18 an OPP of 2.00 W, written as the driver wrote it, did not trip the supply at a load
+//! of 2.55 W, so the page no longer offers it and nothing reads or writes `0x0022` and `0x0023`);
+//! the connect, which reads the model and refuses another than 3010, the one the HM310T showed at
+//! the bench that day; and a recall, which reads the current setpoint and writes the current first
+//! when the preset lowers it.
 
 #[cfg(test)]
 mod tests {
@@ -389,8 +392,8 @@ mod tests {
         std::mem::take(&mut *log.lock().unwrap())
     }
 
-    /// The profile's supply over `device`, connected (which sends nothing: no info row has
-    /// `expect`), and the log of its requests.
+    /// The profile's supply over `device`, connected (which reads the model once: its info row
+    /// has `expect`), and the log of its requests.
     fn by_profile(device: FakeModbusDevice) -> (Box<dyn SupplyDriver>, Log) {
         let log = Arc::clone(&device.log);
         let supply = ProfileSupply::connect(profile(), device, SLAVE, TIMEOUT).unwrap();
@@ -452,20 +455,30 @@ mod tests {
         requests.collect()
     }
 
-    /// `requests`, the driver's requests of the pinned sequence, as the profile sends them:
-    /// without the first, the probe of the driver's connect (a read of the output); without the
-    /// read of the comm address in each fast part; with that read right after each read of the
-    /// model, the first info row of a full read; and without every request that reaches OPP, its
-    /// read in each fast part and the two words of its write, since the profile has no OPP.
+    /// `requests`, the driver's requests of the pinned sequence, as the profile sends them: with
+    /// the read of the model in place of the first, the probe of the driver's connect (a read of
+    /// the output); without the read of the comm address in each fast part; with that read right
+    /// after each read of the model, the first info row of a full read; without every request
+    /// that reaches OPP, its read in each fast part and the two words of its write, since the
+    /// profile has no OPP; and in the recall of M3, whose 1.000 A is below the present 2.000 A,
+    /// a read of the current setpoint, then the current written before the voltage.
     fn accepted(requests: &[&[u8]]) -> Vec<Vec<u8>> {
         let probe = build_read_request(SLAVE, 0x0001, 1);
         let model = build_read_request(SLAVE, 0x0003, 1);
         let comm_address = build_read_request(SLAVE, 0x9999, 1);
+        let recall = write_requests(&[(0x0030, 900), (0x0031, 1_000)]);
         let (&first, rest) = requests.split_first().expect("no requests");
         assert_eq!(first, probe, "the first request is the probe");
-        let mut accepted = Vec::new();
-        for &request in rest {
+        let mut accepted = vec![model.clone()];
+        let mut rest = rest.iter().peekable();
+        while let Some(&request) = rest.next() {
             if request == comm_address || reaches_the_opp_registers(request) {
+                continue;
+            }
+            if request == recall[0] && rest.peek().is_some_and(|next| **next == recall[1]) {
+                rest.next();
+                accepted.push(build_read_request(SLAVE, 0x0031, 1));
+                accepted.extend([recall[1].clone(), recall[0].clone()]);
                 continue;
             }
             accepted.push(request.to_vec());
@@ -588,6 +601,21 @@ mod tests {
         }
     }
 
+    /// The HM310T at the bench on 2026-11-18 showed model 3010: connect reads the model once and
+    /// refuses another, before any other request.
+    #[test]
+    fn connect_refuses_another_model_than_3010() {
+        let (_, log) = by_profile(FakeModbusDevice::new(SLAVE, DEMO_REGISTERS));
+        assert_eq!(taken(&log), [build_read_request(SLAVE, 0x0003, 1)]);
+
+        let device = FakeModbusDevice::new(SLAVE, &registers(&[(0x0003, 3011)]));
+        let log = Arc::clone(&device.log);
+        let refused = ProfileSupply::connect(profile(), device, SLAVE, TIMEOUT).err();
+        let text = "HM310T: Model is 3011, the profile expects 3010";
+        assert_eq!(refused, Some(SupplyError(text.to_string())));
+        assert_eq!(taken(&log), [build_read_request(SLAVE, 0x0003, 1)]);
+    }
+
     #[test]
     fn every_write_is_the_drivers_byte_for_byte() {
         let today = writes(HM310T_REQUESTS);
@@ -597,10 +625,22 @@ mod tests {
             .into_iter()
             .partition(|request| reaches_the_opp_registers(request));
         assert_eq!(opp, write_requests(&[(0x0022, 0), (0x0023, 6_100)]));
+        // The recall of M3 lowers the current from 2.000 A to 1.000 A: the profile writes it
+        // before the voltage, the driver wrote it after.
+        let recall = write_requests(&[(0x0030, 900), (0x0031, 1_000)]);
+        let at = kept
+            .iter()
+            .position(|request| *request == recall[0])
+            .unwrap();
+        assert_eq!(kept[at + 1], recall[1]);
+        let mut kept = kept;
+        kept.swap(at, at + 1);
         assert_eq!(writes(&profile_requests()), kept);
 
         // The five writes the sequence leaves out.
         let (mut supply, log) = by_profile(FakeModbusDevice::new(SLAVE, DEMO_REGISTERS));
+        // The read of the model at connect.
+        taken(&log);
         for write in [
             Write::Output(true),
             Write::Output(false),
@@ -631,7 +671,8 @@ mod tests {
         assert_eq!(count(&opp), 7);
 
         let accepted = accepted(HM310T_REQUESTS);
-        assert_eq!(accepted.len(), 119 - 1 - 7 + 4 - 7 - 2);
+        // The probe becomes the read of the model; the recall reads the current setpoint.
+        assert_eq!(accepted.len(), 119 - 7 + 4 - 7 - 2 + 1);
         assert_eq!(profile_requests(), accepted);
     }
 
@@ -676,7 +717,7 @@ mod tests {
         drop(handle);
 
         let requests = log.lock().unwrap().clone();
-        assert_eq!(requests.len(), 106);
+        assert_eq!(requests.len(), 108);
         assert_eq!(requests, accepted(HM310T_REQUESTS));
         let notice = |text: &str| SupplyEvent::Notice(text.to_string());
         let notices: Vec<_> = notices
@@ -821,6 +862,8 @@ mod tests {
     #[test]
     fn every_value_the_page_can_send_encodes_as_before() {
         let (mut supply, log) = by_profile(FakeModbusDevice::new(SLAVE, DEMO_REGISTERS));
+        // The read of the model at connect.
+        taken(&log);
 
         // Each field: its register, the driver's limit and scale, the resolution the page steps
         // in, and the number of values swept.

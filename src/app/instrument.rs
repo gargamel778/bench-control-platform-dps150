@@ -134,6 +134,11 @@ pub(crate) trait Instrument: Any {
     fn output_live(&self) -> bool {
         false
     }
+    /// Its connection ended while its output was last reported on: "All outputs off" cannot reach
+    /// it, and its hover names it.
+    fn output_left_on(&self) -> bool {
+        false
+    }
     /// It takes readings only and refuses every write: "All outputs off" skips it.
     fn readings_only(&self) -> bool {
         false

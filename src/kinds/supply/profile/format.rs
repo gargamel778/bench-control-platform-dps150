@@ -581,8 +581,8 @@ impl Problems {
         }
     }
 
-    /// The scale and words of every value and set value, that its limit times its scale fits
-    /// its words, and the step of every set value.
+    /// The scale and words of every value and set value (a set value one word), that its limit
+    /// times its scale fits its words, and the step of every set value.
     fn values(&mut self, file: &ProfileFile) {
         let measured = file.measured.values().into_iter();
         let measured = measured.filter_map(|(key, value)| {
@@ -612,6 +612,12 @@ impl Problems {
             let scale_known = self.scale(&format!("{path}.scale"), scale);
             if !matches!(words, 1 | 2) {
                 self.add(&format!("{path}.words"), format!("{words} is not 1 or 2"));
+            } else if words == 2 && set_value.is_some() {
+                // Format 1 writes a register at a time: two writes would leave the supply between
+                // them with a mix of the old and the new value.
+                let why = "a set value in two registers would be written in two requests, and \
+                           between them the supply would hold a mix of the old and the new value";
+                self.add(&format!("{path}.words"), format!("2 is not 1: {why}"));
             } else if scale_known && usable(limit) {
                 let (most, holds) = match words {
                     1 => (f64::from(u16::MAX), "one register (65535)"),

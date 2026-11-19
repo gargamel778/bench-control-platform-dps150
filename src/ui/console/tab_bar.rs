@@ -420,11 +420,13 @@ fn tools(ui: &mut Ui, rect: Rect, app: &mut BenchControlApp) -> Option<Click> {
         .fill(p.bad_bg)
         .stroke(Stroke::new(1.0, p.bad_line))
         .sense(Sense::CLICK);
-        let hover = all_off_hover(&app.outputs_off_skips());
+        let skips = app.outputs_off_skips();
+        let hover = all_off_hover(&skips);
+        let disabled_hover = all_off_disabled_hover(&skips, &app.outputs_left_on());
         if ui
             .add_enabled(app.any_output_live(), all_off)
             .on_hover_text(hover)
-            .on_disabled_hover_text("No supply has its output on")
+            .on_disabled_hover_text(disabled_hover)
             .clicked()
         {
             app.all_outputs_off();
@@ -441,6 +443,25 @@ fn all_off_hover(skips: &[&str]) -> String {
         return text.to_string();
     }
     format!("{text}\nSkips {}: {READINGS_ONLY}", skips.join(", "))
+}
+
+/// The hover text of "All outputs off" while it is disabled: why, and the names of the supplies
+/// whose output it cannot reach, those in readings only with the output on (`locked`) and those
+/// whose connection ended while their output was last reported on (`ended`).
+fn all_off_disabled_hover(locked: &[&str], ended: &[&str]) -> String {
+    let mut lines = vec![if locked.is_empty() {
+        "No connected supply has its output on".to_string()
+    } else {
+        format!("In readings only with the output on: {}", locked.join(", "))
+    }];
+    if !ended.is_empty() {
+        let names = ended.join(", ");
+        lines.push(format!("Connection ended with the output on: {names}"));
+    }
+    if !locked.is_empty() || !ended.is_empty() {
+        lines.push("Switch these off at the supply itself".to_string());
+    }
+    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -470,12 +491,49 @@ mod tests {
     /// The tab of the HM310T for `connection` and `data`.
     fn hm_summary(connection: &ConnectionState, data: Option<&SupplyData>) -> TabSummary {
         let entry = find(HM).expect("the HM310T is in the list");
-        supply::summary(entry, supply_entry(HM).info, connection, data)
+        supply::summary(entry, supply_entry(HM).info, connection, data, false)
     }
 
     /// The tab of the IPS3608 for `connection` and `data`.
     fn ips_summary(connection: &ConnectionState, data: Option<&SupplyData>) -> TabSummary {
-        supply::summary(&fnirsi::ENTRY, &fnirsi::INFO, connection, data)
+        supply::summary(&fnirsi::ENTRY, &fnirsi::INFO, connection, data, false)
+    }
+
+    #[test]
+    fn the_tab_of_a_supply_in_readings_only_says_so() {
+        use crate::ui::console::testing::{Bench, TEST_PROFILE};
+
+        let entry = find(HM).expect("the HM310T is in the list");
+        let info = supply_entry(HM).info;
+        let data = supply_entry(HM).demo().data;
+        let locked = supply::summary(entry, info, &ON, Some(&data), true);
+        assert_eq!(
+            locked.chips,
+            [
+                chip("R/O", ChipKind::Neutral),
+                chip("ON", ChipKind::OkSolid)
+            ]
+        );
+        // Only while connected: a tab without a connection has no chips.
+        let off = ConnectionState::Disconnected;
+        assert!(
+            supply::summary(entry, info, &off, Some(&data), true)
+                .chips
+                .is_empty()
+        );
+
+        // The tab of the bench's locked test profile, until the user unlocks it.
+        let id = TEST_PROFILE.id;
+        let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
+        let chips = |bench: &Bench| entry_summary(&bench.app, &TEST_PROFILE).unwrap().chips;
+        assert_eq!(chips(&bench)[0], chip("R/O", ChipKind::Neutral));
+        let painted = bench.painted_rects();
+        let drawn = painted
+            .iter()
+            .any(|(text, rect)| text == "R/O" && rect.max.y <= TAB_BAR_HEIGHT);
+        assert!(drawn, "{painted:?}");
+        bench.with_supply(id, |inst, shell| inst.unlock(shell));
+        assert!(!chips(&bench).iter().any(|chip| chip.text == "R/O"));
     }
 
     #[test]
@@ -752,7 +810,7 @@ mod tests {
         const SLACK: f32 = 0.5;
         let width = 1200.0;
         let w = (width - TOOLS_WIDTH) / MAX_ACTIVE_DEVICES as f32;
-        let states: [&[DemoState]; 3] = [
+        let states: [&[DemoState]; 4] = [
             &[],
             &[DemoState::SupplyTrip],
             &[
@@ -760,6 +818,8 @@ mod tests {
                 DemoState::SupplyOff,
                 DemoState::MeterOff,
             ],
+            // Every supply in readings only, its tab with the chip that says so.
+            &[DemoState::SupplyLocked],
         ];
         for states in states {
             let what = format!("{states:?}");
@@ -860,9 +920,29 @@ mod tests {
         assert_eq!(bench.app.active.len(), MAX_ACTIVE_DEVICES);
     }
 
+    /// The texts painted while the pointer rests on "All outputs off" for 2 s, its hover text
+    /// among them.
+    fn all_off_hover_texts(bench: &mut crate::ui::console::testing::Bench) -> Vec<String> {
+        use crate::ui::console::testing::Driver;
+
+        let button = bench
+            .painted_rects()
+            .into_iter()
+            .find(|(text, rect)| rect.max.y <= TAB_BAR_HEIGHT && text.ends_with("All outputs off"));
+        let over = button.expect("the button is drawn").1.center();
+        bench.step(vec![egui::Event::PointerMoved(over)], 1.0 / 60.0);
+        for _ in 0..20 {
+            bench.step(vec![], 0.1);
+        }
+        let texts = bench.painted_texts();
+        bench.step(vec![egui::Event::PointerGone], 1.0 / 60.0);
+        bench.frames(2);
+        texts
+    }
+
     #[test]
     fn the_all_off_hover_names_the_skipped_supplies() {
-        use crate::ui::console::testing::{Bench, Driver, TEST_PROFILE};
+        use crate::ui::console::testing::{Bench, TEST_PROFILE};
 
         let plain = "Switch off the output of every connected supply";
         let skipping = format!("{plain}\nSkips PS3005: readings only");
@@ -872,33 +952,70 @@ mod tests {
             format!("{plain}\nSkips PS3005, PS6010: readings only")
         );
 
-        // The pointer rests on the button for 2 s: its hover text is painted.
-        let hover = |bench: &mut Bench| {
-            let button = bench.painted_rects().into_iter().find(|(text, rect)| {
-                rect.max.y <= TAB_BAR_HEIGHT && text.ends_with("All outputs off")
-            });
-            let over = button.expect("the button is drawn").1.center();
-            bench.step(vec![egui::Event::PointerMoved(over)], 1.0 / 60.0);
-            for _ in 0..20 {
-                bench.step(vec![], 0.1);
-            }
-            let texts = bench.painted_texts();
-            bench.step(vec![egui::Event::PointerGone], 1.0 / 60.0);
-            bench.frames(2);
-            texts
-        };
-        // A locked supply with its output on.
+        // A locked supply with its output on, beside the others.
         let id = TEST_PROFILE.id;
         let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
         assert_eq!(all_off_hover(&bench.app.outputs_off_skips()), skipping);
-        let texts = hover(&mut bench);
+        let texts = all_off_hover_texts(&mut bench);
         assert!(texts.contains(&skipping), "{texts:?}");
         // Unlocked, it is switched off like the others.
         bench.with_supply(id, |inst, shell| inst.unlock(shell));
         assert_eq!(all_off_hover(&bench.app.outputs_off_skips()), plain);
-        let texts = hover(&mut bench);
+        let texts = all_off_hover_texts(&mut bench);
         assert!(texts.iter().any(|text| text == plain), "{texts:?}");
         assert!(!texts.contains(&skipping), "{texts:?}");
+    }
+
+    #[test]
+    fn the_disabled_all_off_hover_says_why_and_names_the_supplies() {
+        use crate::ui::console::testing::{Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_PROFILE};
+
+        let none = "No connected supply has its output on";
+        let at_the_supply = "Switch these off at the supply itself";
+        let locked = format!("In readings only with the output on: PS3005\n{at_the_supply}");
+        let ended = format!(
+            "{none}\nConnection ended with the output on: HM310T, IPS3608\n{at_the_supply}"
+        );
+        assert_eq!(all_off_disabled_hover(&[], &[]), none);
+        assert_eq!(all_off_disabled_hover(&["PS3005"], &[]), locked);
+        assert_eq!(all_off_disabled_hover(&[], &["HM310T", "IPS3608"]), ended);
+        assert_eq!(
+            all_off_disabled_hover(&["PS3005"], &["IPS3608"]),
+            format!(
+                "In readings only with the output on: PS3005\nConnection ended with the output \
+                 on: IPS3608\n{at_the_supply}"
+            )
+        );
+
+        // Only the locked supply has its output on: the button is disabled and says why.
+        let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
+        for supply in REAL_SUPPLIES {
+            bench.report_output(supply, false);
+        }
+        assert!(!bench.app.any_output_live());
+        let texts = all_off_hover_texts(&mut bench);
+        assert!(texts.contains(&locked), "{texts:?}");
+
+        // No supply has its output on, and none lost its connection with it on.
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        for supply in REAL_SUPPLIES {
+            bench.report_output(supply, false);
+        }
+        assert!(!bench.app.any_output_live());
+        assert_eq!(bench.app.outputs_left_on(), Vec::<&str>::new());
+        let texts = all_off_hover_texts(&mut bench);
+        assert!(texts.iter().any(|text| text == none), "{texts:?}");
+
+        // Both connections ended while their outputs were last reported on.
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        bench.deliver_connection(HM, ConnectionState::Disconnected);
+        let failed = ConnectionState::Error("no answer from the supply".into());
+        bench.deliver_connection(IPS, failed);
+        bench.frame();
+        assert!(!bench.app.any_output_live());
+        assert_eq!(bench.app.outputs_left_on(), ["HM310T", "IPS3608"]);
+        let texts = all_off_hover_texts(&mut bench);
+        assert!(texts.contains(&ended), "{texts:?}");
     }
 
     #[test]

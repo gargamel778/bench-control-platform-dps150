@@ -40,11 +40,11 @@ later.
 | USB ID | `2E3C:5740`, the Artery AT32 CDC bridge in the IPS3608 (shared with the DPS-150); a port scan detects the supply by it and prefers the `/dev/cu.*` port that macOS lists next to `/dev/tty.*` | `INFO` in `src/devices/fnirsi/supply.rs`, `scan` in `src/kinds/supply/worker.rs` |
 | Line | 9600 baud, 8N1; CDC ignores the rate, 9600 matches the vendor software | `BAUD` in `src/devices/fnirsi/driver.rs`, `open_port` in `src/transport/serial.rs` |
 | Reads | in slices of at most 20 ms | `READ_SLICE` in `src/devices/fnirsi/driver.rs` |
-| Reply timeout | 1000 ms by default (200 to 5000 ms on the page) | `INFO.connection` in `src/devices/fnirsi/supply.rs` |
+| Reply timeout | 1000 ms by default (200 to 5000 ms on the page; a value outside loads as the nearer bound) | `INFO.connection` in `src/devices/fnirsi/supply.rs` |
 | Session | opened on connect, then 100 ms pause and a read of the model name | `open_session` in `src/devices/fnirsi/driver.rs` |
 | Polling | the state dump of register `0xFF` after 500 ms without a command while connected, by the shared supply worker | `src/kinds/supply/worker.rs` |
 | Writes | 50 ms pause after each write | `WRITE_GAP` in `src/devices/fnirsi/driver.rs` |
-| End | the session is closed on disconnect, after a failed poll, before a new connect and when the worker stops | `Drop` in `src/devices/fnirsi/driver.rs`, `src/kinds/supply/worker.rs` |
+| End | the session is closed on disconnect, after the third failed poll in a row, before a new connect and when the worker stops | `Drop` in `src/devices/fnirsi/driver.rs`, `src/kinds/supply/worker.rs` |
 
 ## Protocol
 
@@ -92,8 +92,9 @@ bytes is refused. Protection codes as decoded: 0 OK, 1 OVP, 2 OCP, 3 OPP,
 4 OTP, 5 LVP, 6 REP, others as "code N". Regulation mode: 0 CC, 1 CV,
 others as "mode N".
 
-A recall reads the preset from the state dump and writes it as the
-voltage and current setpoints.
+A recall reads the preset and the current setpoint from the state dump and
+writes the preset as the voltage and current setpoints: the current first
+when the preset's is below the current setpoint, else the voltage first.
 
 ## Quirks and timing
 
@@ -110,7 +111,11 @@ voltage and current setpoints.
   state dump back, so the page shows any clamping by the supply; a command
   restarts the 500 ms wait for the next poll.
 - The factory OPP setting is 295.2 W, 36 V x 8.2 A.
-- A failed poll ends the connection with an error.
+- A failed poll is logged and the page dims the readings of the last good
+  poll; the third failed poll in a row ends the connection with an error.
+  After a read that failed, the driver drops the bytes the port holds and
+  what its parser kept before its next request, so a reply that came after
+  its deadline is not taken for the next one.
 
 ## Limits
 

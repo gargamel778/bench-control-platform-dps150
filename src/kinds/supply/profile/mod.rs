@@ -253,8 +253,8 @@ pub(crate) mod tests {
     pub(crate) const ACME_PS0305: &str = include_str!("testdata/acme-ps0305.toml");
 
     /// `ACME_PS6010` at the bounds of the format, as `acme-ps9999`: the longest name and maker,
-    /// 99.99 V, 99.99 A (the currents at scale 100, so that it fits one register) and 99999.9 W,
-    /// the seven characters of the OPP's field at its scale 10.
+    /// 99.99 V, 99.99 A (the currents at scale 100, so that it fits one register) and 6553.5 W,
+    /// the most the OPP's one register holds at its scale 10.
     pub(crate) fn acme_at_the_bounds() -> String {
         ACME_PS6010
             .replacen("id = \"acme-ps6010\"", "id = \"acme-ps9999\"", 1)
@@ -262,7 +262,7 @@ pub(crate) mod tests {
             .replacen("maker = \"Acme\"", "maker = \"Acme Devices\"", 1)
             .replacen("voltage = 60.0", "voltage = 99.99", 1)
             .replacen("current = 10.0", "current = 99.99", 1)
-            .replacen("power = 600.0", "power = 99999.9", 1)
+            .replacen("power = 600.0", "power = 6553.5", 1)
             .replace("scale = 1000 }", "scale = 100 }")
     }
 
@@ -460,24 +460,27 @@ pub(crate) mod tests {
                  below 100: {rule}"
             )]
         );
+        // A set value has one register, which cannot hold eight characters either.
         assert_eq!(
             problems(&edited("power = 600.0", "power = 100000.0")),
             [
                 "limits.power: 100000 shows as 100000.0 at the scale 10 of set.opp, 8 characters: \
-                 the page's value slots show at most 7"
+                 the page's value slots show at most 7",
+                "set.opp: the limit 100000 times the scale 10 does not fit one register (65535)"
             ]
         );
         // Without a power limit, voltage times current.
         let text = edited("power = 600.0\n", "").replacen(
-            "scale = 10, words = 2, step = 10.0 }",
-            "scale = 10000, words = 2, step = 10.0 }",
+            "scale = 10, step = 10.0 }",
+            "scale = 10000, step = 10.0 }",
             1,
         );
         assert_eq!(
             problems(&text),
             [
                 "limits.power: 600 (voltage times current) shows as 600.0000 at the scale 10000 of \
-                 set.opp, 8 characters: the page's value slots show at most 7"
+                 set.opp, 8 characters: the page's value slots show at most 7",
+                "set.opp: the limit 600 times the scale 10000 does not fit one register (65535)"
             ]
         );
         assert_eq!(
@@ -498,13 +501,10 @@ pub(crate) mod tests {
             ("0x0121, scale = 1000 }", "0x0121, scale = 100 }"),
             ("0x0123, scale = 1000 }", "0x0123, scale = 100 }"),
         ];
-        let fine = "register = 0x0130, scale = 10000, words = 2";
+        let fine = "register = 0x0130, scale = 10000";
         for (edits, path, field) in [
             (
-                vec![
-                    voltage,
-                    ("0x0122, scale = 100,", "0x0130, scale = 10000, words = 2,"),
-                ],
+                vec![voltage, ("0x0122, scale = 100,", "0x0130, scale = 10000,")],
                 "limits.voltage",
                 "set.ovp",
             ),
@@ -527,7 +527,11 @@ pub(crate) mod tests {
             let line = format!(
                 "{path}: 99.99999 shows as 100.0000 at the scale 10000 of {field}, {seven}"
             );
-            assert_eq!(problems(&without_slots(&edits)), [line]);
+            // Nor does the one register of a set value hold it.
+            let register = format!(
+                "{field}: the limit 99.99999 times the scale 10000 does not fit one register (65535)"
+            );
+            assert_eq!(problems(&without_slots(&edits)), [line, register]);
         }
     }
 
@@ -543,6 +547,25 @@ pub(crate) mod tests {
             text = text.replacen(from, to, 1);
         }
         text
+    }
+
+    /// Two single-register writes would leave the supply between them with a mix of the old and
+    /// the new value, which can lie above the profile's limit: a set value has one register, a
+    /// measured value may have two.
+    #[test]
+    fn a_set_value_in_two_registers_is_refused() {
+        let one = "opp = { register = 0x0124, scale = 10, step";
+        let two = "opp = { register = 0x0124, scale = 10, words = 2, step";
+        let why = "a set value in two registers would be written in two requests, and between them \
+                   the supply would hold a mix of the old and the new value";
+        let problems = read("acme-ps6010", &edited(one, two)).unwrap_err();
+        assert_eq!(problems, [format!("set.opp.words: 2 is not 1: {why}")]);
+        // The full test profile reads its measured voltage and power in two registers each.
+        let full = read("acme-ps6010", ACME_PS6010).unwrap();
+        assert_eq!(
+            (full.measured.voltage.words, full.set.voltage.words),
+            (2, 1)
+        );
     }
 
     #[test]
@@ -760,7 +783,7 @@ pub(crate) mod tests {
         assert!(hex.len() == 16 && hex.bytes().all(lower_hex), "{base}");
         // Pinned: an update of the toml crate that wrote a table otherwise would change the mark
         // of every profile.
-        assert_eq!(base, "profile 97ae91df0652e9f6");
+        assert_eq!(base, "profile 9cfcd432778a2270");
 
         // Comments, blank lines and the order of keys do not count.
         assert_eq!(mark(&format!("# Another comment.\n{ACME_PS6010}")), base);
@@ -885,11 +908,13 @@ pub(crate) mod tests {
             let writes = encode_preset(profile, 0, voltage, current).unwrap();
             let data = write(store, &notice, writes);
 
-            // The recall sets the voltage and the current of slot 0, as the slot holds them.
+            // The recall sets the voltage and the current of slot 0, as the slot holds them: a
+            // quarter of the current limit, below the half set above, so the current first.
             let (voltage, current) = data.presets[0];
+            assert!(current < data.value(SupplyField::Current), "{id}");
             let notice = format!("Preset M1 recalled: {voltage:.2} V / {current:.3} A");
-            let mut writes = encode(profile, SupplyField::Voltage, voltage).unwrap();
-            writes.extend(encode(profile, SupplyField::Current, current).unwrap());
+            let mut writes = encode(profile, SupplyField::Current, current).unwrap();
+            writes.extend(encode(profile, SupplyField::Voltage, voltage).unwrap());
             write(Write::Recall(0), &notice, writes);
         }
 

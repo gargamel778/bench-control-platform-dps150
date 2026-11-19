@@ -1742,8 +1742,8 @@ mod tests {
     }
 
     /// The largest limits the format allows cut no text: 99.99 V and 99.99 A in the memory tiles,
-    /// the seven characters 99999.9 W in the OPP's field at its scale 10. The name and the maker
-    /// line, at the longest the format allows, are cut with their hover.
+    /// 6553.5 W in the OPP's field, the most its one register holds at its scale 10. The name and
+    /// the maker line, at the longest the format allows, are cut with their hover.
     #[test]
     fn a_profile_at_the_bounds_of_the_format_fits_every_size_and_scale() {
         let profile = Profile::load("acme-ps9999", &acme_at_the_bounds());
@@ -1766,7 +1766,7 @@ mod tests {
                     // The widest texts of the bounds are on the page: the tiles and the OPP.
                     if states == wide {
                         let painted = bench.painted_texts();
-                        for text in ["99.99 V", "99.990 A", "99999.9 W"] {
+                        for text in ["99.99 V", "99.990 A", "6553.5 W"] {
                             let shown = painted.iter().any(|painted| painted == text);
                             assert!(shown, "{what}: {text} is not painted");
                         }

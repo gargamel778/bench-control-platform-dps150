@@ -202,6 +202,40 @@ pub fn push_sample(history: &mut VecDeque<SupplySample>, sample: SupplySample) {
     }
 }
 
+/// The order of a recall's two writes, so that the new voltage never comes out under the old,
+/// higher current limit: the current first when the preset's is below the present current
+/// setpoint, else the voltage first.
+pub fn recall_order(preset_current: f64, present_current: f64) -> [SupplyField; 2] {
+    if preset_current < present_current {
+        [SupplyField::Current, SupplyField::Voltage]
+    } else {
+        [SupplyField::Voltage, SupplyField::Current]
+    }
+}
+
+/// The error of a recall of preset `slot` (from 0) whose second write failed with `error` after
+/// the first, of `written` at `value`, went out: the supply holds the one, not the other.
+pub fn recall_cut_short(
+    slot: u8,
+    written: SupplyField,
+    value: f64,
+    error: &super::SupplyError,
+) -> super::SupplyError {
+    let number = u32::from(slot) + 1;
+    let other = match written {
+        SupplyField::Voltage => SupplyField::Current,
+        _ => SupplyField::Voltage,
+    };
+    let value = match written {
+        SupplyField::Voltage => format!("{value:.2} V"),
+        _ => format!("{value:.3} A"),
+    };
+    let (written, other) = (written.label(), other.label());
+    super::SupplyError(format!(
+        "Preset M{number}: {written} {value} written, {other} not: {error}"
+    ))
+}
+
 /// How a field of a supply is rounded, stepped and shown.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FieldFormat {

@@ -59,6 +59,9 @@ pub struct FnirsiIps3608<P: Read + Write> {
     parser: FrameParser,
     timeout: Duration,
     model: String,
+    /// The last read failed: what is left of it, in the port and in the parser, goes before the
+    /// next request, so that a late reply is never taken for that request's.
+    failed: bool,
 }
 
 impl FnirsiIps3608<Box<dyn SerialPort>> {
@@ -77,6 +80,7 @@ impl<P: Read + Write> FnirsiIps3608<P> {
             parser: FrameParser::default(),
             timeout,
             model: String::new(),
+            failed: false,
         }
     }
 
@@ -166,8 +170,41 @@ impl<P: Read + Write> FnirsiIps3608<P> {
     }
 
     /// Requests one register and waits for its reply, discarding the
-    /// telemetry frames the device pushes in between.
+    /// telemetry frames the device pushes in between. After a failed read it
+    /// first drops what is left of that one.
     fn read_register(&mut self, register: u8) -> Result<Frame, DeviceError> {
+        if self.failed {
+            self.drop_leftovers()?;
+        }
+        let read = self.exchange(register);
+        self.failed = read.is_err();
+        read
+    }
+
+    /// The bytes the port holds now and the parser's bytes and frames: nothing
+    /// in them answers a request still to be sent. Reads until the port has
+    /// nothing within `READ_SLICE`, or for at most the reply timeout while the
+    /// device keeps pushing.
+    fn drop_leftovers(&mut self) -> Result<(), DeviceError> {
+        self.parser = FrameParser::default();
+        let deadline = Instant::now() + self.timeout;
+        let mut scratch = [0_u8; 512];
+        while Instant::now() < deadline {
+            match self.port.read(&mut scratch) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) =>
+                {
+                    break;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    }
+
+    fn exchange(&mut self, register: u8) -> Result<Frame, DeviceError> {
         self.send(&fnirsi::read_request(register))?;
         let deadline = Instant::now() + self.timeout;
         let mut scratch = [0_u8; 512];
@@ -237,6 +274,30 @@ mod tests {
         let (mut device, _) = fake_device(device_frame(0xC3, &[0; 12]));
         let err = device.read_snapshot().unwrap_err();
         assert!(matches!(err, DeviceError::Timeout { register: 0xFF, .. }));
+    }
+
+    /// A dump that arrives after its deadline is dropped before the next request: the next read
+    /// gets its own reply, and every later one too.
+    #[test]
+    fn a_reply_after_its_deadline_is_not_taken_for_the_next_one() {
+        let dump = |voltage: f32| {
+            let mut dump = sample_dump_bytes();
+            // The voltage setpoint at byte 4 of the dump (`DUMP_VOLTAGE_SETPOINT` in model.rs).
+            dump[4..8].copy_from_slice(&voltage.to_le_bytes());
+            device_frame(0xFF, &dump)
+        };
+        let (mut device, _) = fake_device(Vec::new());
+        assert!(matches!(
+            device.read_snapshot(),
+            Err(DeviceError::Timeout { register: 0xFF, .. })
+        ));
+        // The late reply arrives, half a frame of the next push after it; then each request gets
+        // its own reply.
+        device.port.incoming.extend(dump(1.0));
+        device.port.incoming.extend(&dump(9.9)[..5]);
+        device.port.answers.extend([dump(2.0), dump(3.0)]);
+        assert_eq!(device.read_snapshot().unwrap().voltage_setpoint, 2.0);
+        assert_eq!(device.read_snapshot().unwrap().voltage_setpoint, 3.0);
     }
 
     #[test]
