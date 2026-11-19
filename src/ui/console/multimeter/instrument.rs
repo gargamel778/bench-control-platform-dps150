@@ -16,13 +16,13 @@ use crate::app::instrument::{Instrument, Shell};
 use crate::core::logging::LogLevel;
 use crate::core::settings::AppSettings;
 use crate::core::types::{ConnectionState, Wake};
-use crate::devices::DeviceEntry;
 use crate::devices::rigol_dm858::demo;
 use crate::devices::rigol_dm858::model::{
     Config, DEFAULT_PORT, DEFAULT_TIMEOUT_MS, Identity, Reading, Settling, Setup, TIMEOUT_MS_MAX,
-    TIMEOUT_MS_MIN, Write,
+    TIMEOUT_MS_MIN, WRITES_REVISION, Write,
 };
 use crate::devices::rigol_dm858::runtime::{Command, Event, MultimeterHandle};
+use crate::devices::{DeviceEntry, Status};
 use crate::ui::console::tab_bar::{TabAction, TabSummary};
 
 /// The samples the trend keeps: 1000 s of the two polls a second, more than its longest window.
@@ -32,6 +32,29 @@ pub const MAX_HISTORY: usize = 2_000;
 const HOST: &str = "host";
 const PORT: &str = "port";
 const TIMEOUT_MS: &str = "timeout_ms";
+
+/// Whether the app writes to the multimeter. A multimeter whose device nobody confirmed on the
+/// instrument starts locked: no write and no line of the console leaves the app for it until the
+/// user unlocks control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Control {
+    /// Verified: the app writes to it.
+    Free,
+    /// Experimental: the page only reads.
+    Locked,
+    /// Experimental, and the user unlocked control for the revision of the writes this build
+    /// sends (`WRITES_REVISION`).
+    Unlocked,
+}
+
+/// The key of the multimeter's settings table that keeps the user's unlock: the mark of the
+/// revision of the writes it vouched for, `revision <n>`.
+pub(crate) const UNLOCK_KEY: &str = "unlocked";
+
+/// The mark an unlock is kept for: the revision of the writes of this build.
+fn unlock_mark() -> String {
+    format!("revision {WRITES_REVISION}")
+}
 
 /// The multimeter's settings, saved with the settings file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +118,9 @@ pub(crate) struct MultimeterInstrument {
     pub(crate) ui: MultimeterUi,
     /// Which replies without a value count as waiting; new with each connection.
     settling: Settling,
+    /// Whether the app writes to it; nothing that writes or sends a line of the console leaves
+    /// while it is locked.
+    pub(crate) control: Control,
 }
 
 impl MultimeterInstrument {
@@ -105,6 +131,11 @@ impl MultimeterInstrument {
         let handle = match wake {
             Some(wake) => MultimeterHandle::spawn(wake),
             None => MultimeterHandle::idle(),
+        };
+        let control = if entry.status == Status::Experimental {
+            Control::Locked
+        } else {
+            Control::Free
         };
         Self {
             entry,
@@ -121,7 +152,19 @@ impl MultimeterInstrument {
             settings: MultimeterSettings::default(),
             ui: MultimeterUi::default(),
             settling: Settling::default(),
+            control,
         }
+    }
+
+    /// The user unlocks locked control: the app may write to the multimeter from now on, and the
+    /// next save keeps the unlock with the revision of the writes. Nothing unless locked.
+    pub(crate) fn unlock(&mut self, shell: &mut Shell<'_>) {
+        if self.control != Control::Locked {
+            return;
+        }
+        self.control = Control::Unlocked;
+        shell.record(self.entry.id, LogLevel::Info, "Control unlocked");
+        shell.mark_settings_changed();
     }
 
     /// Closes the connection, which frees the multimeter's keys.
@@ -333,7 +376,8 @@ impl Instrument for MultimeterInstrument {
 
     /// Each value from its table `[devices.<id>]`; one missing or of the wrong type there is its
     /// default, as is a port outside 1 to 65535. A reply deadline outside its range is brought to
-    /// the nearer end.
+    /// the nearer end. Control that is not free is unlocked if the table's `unlocked` is the mark
+    /// of this build's writes, else locked.
     fn load_settings(&mut self, settings: &AppSettings) {
         let table = settings.devices.get(self.entry.id);
         let value = |key: &str| table.and_then(|table| table.get(key));
@@ -351,14 +395,26 @@ impl Instrument for MultimeterInstrument {
                 ms.clamp(TIMEOUT_MS_MIN, TIMEOUT_MS_MAX)
             }),
         };
+        if self.control != Control::Free {
+            let stored = value(UNLOCK_KEY).and_then(toml::Value::as_str);
+            self.control = if stored == Some(unlock_mark().as_str()) {
+                Control::Unlocked
+            } else {
+                Control::Locked
+            };
+        }
     }
 
-    /// Each value into its table `[devices.<id>]`, whose other keys stay.
+    /// Each value into its table `[devices.<id>]`, whose other keys stay. Unlocked control also
+    /// writes its mark as `unlocked`; locked or free control leaves what is there.
     fn store_settings(&self, settings: &mut AppSettings) {
         let table = settings.devices.entry(self.entry.id.to_string());
         let table = table.or_default();
         for (key, value) in self.settings.values() {
             table.insert(key.to_string(), value);
+        }
+        if self.control == Control::Unlocked {
+            table.insert(UNLOCK_KEY.to_string(), toml::Value::String(unlock_mark()));
         }
     }
 
@@ -386,7 +442,7 @@ impl Instrument for MultimeterInstrument {
 
     /// Off as after Disconnect, which keeps the statistics and the trend; a reading with its
     /// setup of a rarer view, which restarts them with a new function; the widest texts; Reset
-    /// armed at time 0.
+    /// armed at time 0; control unlocked, as after Unlock, without a log line.
     fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) {
         match state {
             DemoState::MultimeterOff => {
@@ -406,6 +462,7 @@ impl Instrument for MultimeterInstrument {
                 self.settings.host = demo::WIDE_HOST.to_string();
             }
             DemoState::MultimeterArmed => self.ui.reset_armed = Some(0.0),
+            DemoState::MultimeterUnlocked => self.control = Control::Unlocked,
             _ => {}
         }
     }
@@ -420,7 +477,7 @@ impl Instrument for MultimeterInstrument {
 mod tests {
     use std::sync::Arc;
 
-    use super::{MAX_HISTORY, MultimeterInstrument, MultimeterSettings};
+    use super::{Control, MAX_HISTORY, MultimeterInstrument, MultimeterSettings, UNLOCK_KEY};
     use crate::app::capture::DemoState;
     use crate::app::instrument::Instrument;
     use crate::core::logging::LogLevel;
@@ -429,6 +486,7 @@ mod tests {
     use crate::devices::rigol_dm858::model::{Function, Rate, Reading, Write};
     use crate::devices::rigol_dm858::runtime::{Command, Event};
     use crate::devices::rigol_dm858::{self, demo};
+    use crate::devices::{DeviceEntry, Status};
     use crate::ui::console::multimeter::stats::Stats;
     use crate::ui::console::multimeter::trend::Sample;
     use crate::ui::console::multimeter::values::{self, Shown};
@@ -737,6 +795,95 @@ mod tests {
                 .unwrap();
         assert_eq!(settings.devices[SOURCE], expected);
         assert_eq!(settings.devices.len(), 1, "no other table");
+    }
+
+    #[test]
+    fn an_experimental_multimeter_starts_locked() {
+        let made = MultimeterInstrument::new(&rigol_dm858::ENTRY, None);
+        assert_eq!(made.control, Control::Locked);
+        static VERIFIED: DeviceEntry = DeviceEntry {
+            status: Status::Verified,
+            ..rigol_dm858::ENTRY
+        };
+        let verified = MultimeterInstrument::new(&VERIFIED, None);
+        assert_eq!(verified.control, Control::Free);
+
+        let bench = Bench::multimeter([1440.0, 900.0], &[]);
+        assert_eq!(bench.multimeter_inst().control, Control::Locked);
+        let bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterUnlocked]);
+        assert_eq!(bench.multimeter_inst().control, Control::Unlocked);
+    }
+
+    #[test]
+    fn the_unlock_is_kept_with_its_revision() {
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let logged = bench.app.logs.entries().len();
+        bench.with_multimeter(|multimeter, shell| multimeter.unlock(shell));
+        assert_eq!(bench.multimeter_inst().control, Control::Unlocked);
+        let unlocked = [(SOURCE, LogLevel::Info, "Control unlocked")];
+        assert_eq!(lines_since(&bench, logged), unlocked);
+        // A second unlock logs nothing.
+        bench.with_multimeter(|multimeter, shell| multimeter.unlock(shell));
+        assert_eq!(lines_since(&bench, logged), unlocked);
+
+        // Stored beside the connection's settings.
+        let mut settings = AppSettings::default();
+        bench.multimeter_inst().store_settings(&mut settings);
+        let table = &settings.devices[SOURCE];
+        assert_eq!(table[UNLOCK_KEY].as_str(), Some("revision 1"));
+        for key in ["host", "port", "timeout_ms"] {
+            assert!(table.contains_key(key), "{key}");
+        }
+        // Loaded from them: unlocked.
+        let mut loaded = MultimeterInstrument::new(&rigol_dm858::ENTRY, None);
+        loaded.load_settings(&settings);
+        assert_eq!(loaded.control, Control::Unlocked);
+
+        // Another revision, a number, a flag or no key: locked, and the key stays as it was.
+        let with = |value: &str| {
+            let mut settings = AppSettings::default();
+            let table: toml::Table = format!("host = \"x\"\n{value}").parse().unwrap();
+            settings.devices.insert(SOURCE.to_string(), table);
+            settings
+        };
+        for value in [
+            "unlocked = \"revision 0\"",
+            "unlocked = \"revision 2\"",
+            "unlocked = 1",
+            "unlocked = true",
+            "",
+        ] {
+            let mut settings = with(value);
+            let before = settings.devices[SOURCE].get(UNLOCK_KEY).cloned();
+            let mut inst = MultimeterInstrument::new(&rigol_dm858::ENTRY, None);
+            inst.load_settings(&settings);
+            assert_eq!(inst.control, Control::Locked, "{value}");
+            inst.store_settings(&mut settings);
+            let after = settings.devices[SOURCE].get(UNLOCK_KEY).cloned();
+            assert_eq!(after, before, "{value}");
+        }
+        // A locked one loaded after an unlocked one is locked again.
+        let mut inst = MultimeterInstrument::new(&rigol_dm858::ENTRY, None);
+        inst.load_settings(&settings);
+        inst.load_settings(&with("unlocked = \"revision 0\""));
+        assert_eq!(inst.control, Control::Locked);
+
+        // A free multimeter stays free with any value there and writes no key.
+        static VERIFIED: DeviceEntry = DeviceEntry {
+            status: Status::Verified,
+            ..rigol_dm858::ENTRY
+        };
+        for value in ["unlocked = \"revision 1\"", "unlocked = 1", ""] {
+            let mut free = MultimeterInstrument::new(&VERIFIED, None);
+            free.load_settings(&with(value));
+            assert_eq!(free.control, Control::Free, "{value}");
+            let mut settings = AppSettings::default();
+            free.store_settings(&mut settings);
+            assert!(
+                !settings.devices[SOURCE].contains_key(UNLOCK_KEY),
+                "{value}"
+            );
+        }
     }
 
     #[test]

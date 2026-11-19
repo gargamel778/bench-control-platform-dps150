@@ -132,3 +132,4 @@ with `BCP_DEMO=mixed` its connect failed. Its states for `BCP_STATE`
 - `multimeter-wide`: the widest texts of the page: reading, chips, host
   and model.
 - `multimeter-armed`: Reset armed.
+- `multimeter-unlocked`: control unlocked, as after Unlock.

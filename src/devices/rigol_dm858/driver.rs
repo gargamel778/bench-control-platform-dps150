@@ -507,7 +507,7 @@ mod tests {
     use crate::devices::rigol_dm858::fake::{Answer, FakeMultimeter, IDENTITY, session, settable};
     use crate::devices::rigol_dm858::model::{
         Config, DEFAULT_PORT, DEFAULT_TIMEOUT_MS, Function, Identity, NO_VALUE, Rate, Reading,
-        Setup, Write,
+        Setup, WRITES_REVISION, Write,
     };
 
     /// The driver on a new connection to `fake`, with a reply deadline of `timeout_ms`.
@@ -1210,6 +1210,7 @@ mod tests {
     fn every_typed_write_is_one_of_the_pinned_lines() {
         // Every line a page can send the multimeter, in the order of `Write::all`. A changed line
         // changes what an unlock of control vouches for.
+        assert_eq!(WRITES_REVISION, 1);
         let pinned = [
             "FUNCtion \"VOLTage:DC\"",
             "FUNCtion \"VOLTage:AC\"",

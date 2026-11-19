@@ -1,15 +1,17 @@
 //! The side column of the multimeter page: the connection with its fields and Connect /
-//! Disconnect, what the multimeter says of itself, and the note that the page only reads.
+//! Disconnect, what the multimeter says of itself, and the block `Control` with Unlock and what
+//! the lock means.
 
 use eframe::egui::{
     self, Align, DragValue, Rangef, Rect, Sense, TextEdit, Ui, UiBuilder, pos2, vec2,
 };
 
 use super::connect_click;
-use super::instrument::MultimeterInstrument;
+use super::instrument::{Control, MultimeterInstrument};
 use crate::app::instrument::Shell;
 use crate::core::types::ConnectionState;
 use crate::devices::rigol_dm858::model::{Identity, TIMEOUT_MS_MAX, TIMEOUT_MS_MIN};
+use crate::ui::console::arming;
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::theme::{self, MONO, UI, palette};
 use crate::ui::console::widgets::{
@@ -44,15 +46,36 @@ const NOTE_LINE: f32 = 16.0;
 
 const NO_DATA: &str = "--";
 const HINT: &str = "Polled twice a second.";
-/// The note, a line each: the page reads only, a connection locks the multimeter's keys, Local
-/// at the multimeter or Disconnect frees them, and the page follows what is set at its panel.
-const NOTE: [&str; 5] = [
-    "The page only reads the multimeter.",
-    "Its keys are locked while the app is",
-    "connected. Local at the multimeter or",
-    "Disconnect frees them, and the page",
-    "follows the function and range set there.",
+/// The lines of the block `Control` while control is locked, a line each: the page only reads
+/// until it is unlocked, a connection locks the multimeter's keys, Local at the multimeter or
+/// Disconnect frees them, and the page follows what is set at its panel.
+const LOCKED_NOTE: [&str; 5] = [
+    "The page only reads the multimeter until",
+    "control is unlocked. Its keys are locked",
+    "while the app is connected; Local at the",
+    "multimeter or Disconnect frees them, and",
+    "the page follows what is set there.",
 ];
+/// The lines of the block while control is unlocked or free: what the page sets, and that after
+/// Local both the panel and the page set the multimeter.
+const UNLOCKED_NOTE: [&str; 4] = [
+    "This page sets the function, the range",
+    "and the rate. Local at the multimeter",
+    "frees its keys; then its panel and this",
+    "page both set it.",
+];
+/// The lines the block has room for, in every state.
+const NOTE_LINES: usize = 5;
+/// The width of Unlock.
+const UNLOCK_WIDTH: f32 = 92.0;
+/// The hover texts of Unlock: locked, armed and unlocked.
+const UNLOCK_TIP: &str = "Click twice to let the app set the multimeter: its function, range and \
+                          rate, and the lines of the console.\nNobody has confirmed yet that the \
+                          app sets this multimeter right: check each setting on its display.";
+const UNLOCK_ARMED_TIP: &str = "Click again within 3 s to unlock control.\nNobody has confirmed \
+                                yet that the app sets this multimeter right: check each setting \
+                                on its display.";
+const UNLOCKED_TIP: &str = "Control is unlocked: check each setting on the multimeter's display.";
 
 const CHIP: &str = "multimeter.connection.chip";
 const HOST: &str = "multimeter.connection.host";
@@ -62,8 +85,9 @@ const MODEL: &str = "multimeter.device.model";
 const SERIAL: &str = "multimeter.device.serial";
 const FIRMWARE: &str = "multimeter.device.firmware";
 const NOTE_NAME: &str = "multimeter.note";
+const UNLOCK: &str = "multimeter.unlock";
 
-/// The column in `ui.max_rect()`: Connection, Device and Read only, one below the other.
+/// The column in `ui.max_rect()`: Connection, Device and Control, one below the other.
 pub(crate) fn show(inst: &mut MultimeterInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
     let area = ui.max_rect();
     let mut rows = Rows {
@@ -74,7 +98,7 @@ pub(crate) fn show(inst: &mut MultimeterInstrument, shell: &mut Shell<'_>, ui: &
     widgets::separator(ui, area.x_range(), rows.y);
     device_section(inst, ui, &mut rows);
     widgets::separator(ui, area.x_range(), rows.y);
-    note_section(ui, &mut rows);
+    control_section(inst, shell, ui, &mut rows);
 }
 
 /// The chip of the connection's state.
@@ -242,17 +266,77 @@ fn device_section(inst: &MultimeterInstrument, ui: &mut Ui, rows: &mut Rows) {
     rows.next(SECTION_END);
 }
 
-/// The note that the page only reads, a line each of `NOTE`.
-fn note_section(ui: &mut Ui, rows: &mut Rows) {
-    section_header(ui, rows.next(HEADER_ROW), "Read only", None);
-    let note = rows.next(NOTE_LINE * NOTE.len() as f32);
+/// The block `Control`: its header with Unlock at the right, absent while control is free, and
+/// under it the lines of what the lock means, `LOCKED_NOTE` while locked, else `UNLOCKED_NOTE`, in
+/// room for `NOTE_LINES` lines in every state, so that nothing moves on unlock.
+fn control_section(
+    inst: &mut MultimeterInstrument,
+    shell: &mut Shell<'_>,
+    ui: &mut Ui,
+    rows: &mut Rows,
+) {
+    let header = rows.next(HEADER_ROW);
+    section_header(ui, header, "Control", None);
+    if inst.control != Control::Free {
+        let top = header.center().y - BUTTON_HEIGHT / 2.0;
+        let button = Rect::from_min_size(
+            pos2(header.right() - UNLOCK_WIDTH, top),
+            vec2(UNLOCK_WIDTH, BUTTON_HEIGHT),
+        );
+        unlock_button(inst, shell, ui, button);
+    }
+    let lines: &[&str] = match inst.control {
+        Control::Locked => &LOCKED_NOTE,
+        Control::Free | Control::Unlocked => &UNLOCKED_NOTE,
+    };
+    let note = rows.next(NOTE_LINE * NOTE_LINES as f32);
     ui.interact(note, controls::id(NOTE_NAME), Sense::hover());
-    for (index, line) in NOTE.iter().enumerate() {
+    for (index, line) in lines.iter().enumerate() {
         let top = note.top() + index as f32 * NOTE_LINE;
         let rect = Rect::from_x_y_ranges(note.x_range(), Rangef::new(top, top + NOTE_LINE));
         hint(ui, rect, line);
     }
     rows.next(SECTION_END);
+}
+
+/// Unlock in `rect`, `multimeter.unlock`, enabled while the multimeter is connected and control
+/// is locked: a first click arms it ("Click again"), a second one 0.5 to 3 s later
+/// (`arming::arm_click`) unlocks; after that it reads "Unlocked", disabled. A lost connection
+/// drops the arming. Its hover text says what it allows and to check each setting.
+fn unlock_button(inst: &mut MultimeterInstrument, shell: &mut Shell<'_>, ui: &mut Ui, rect: Rect) {
+    let now = ui.input(|input| input.time);
+    let locked = inst.control == Control::Locked;
+    let connected = inst.connection == ConnectionState::Connected;
+    let enabled = locked && connected;
+    let state = &mut inst.ui;
+    state.unlock_armed = arming::still_armed(state.unlock_armed, now).filter(|_| enabled);
+    if let Some(at) = state.unlock_armed {
+        ui.ctx()
+            .request_repaint_after(arming::repaint_after_end(at, now));
+    }
+    let (label, look) = match (locked, state.unlock_armed) {
+        (false, _) => ("Unlocked", Look::Plain),
+        (true, Some(_)) => ("Click again", Look::Armed),
+        (true, None) => ("Unlock", Look::Plain),
+    };
+    slot(ui, rect, "multimeter.side.unlock", enabled, |ui| {
+        let clicked = controls::button(ui, UNLOCK, label, UNLOCK_WIDTH, look).clicked();
+        if !clicked || !enabled {
+            return;
+        }
+        let (armed, act) = arming::arm_click(inst.ui.unlock_armed, now);
+        inst.ui.unlock_armed = armed;
+        if act {
+            inst.unlock(shell);
+        }
+    });
+    let text = match (locked, connected, inst.ui.unlock_armed) {
+        (false, _, _) => UNLOCKED_TIP,
+        (true, false, _) => widgets::NOT_CONNECTED,
+        (true, true, Some(_)) => UNLOCK_ARMED_TIP,
+        (true, true, None) => UNLOCK_TIP,
+    };
+    tip(ui, &[controls::id(UNLOCK)], Some(text));
 }
 
 /// A hint of the column in `rect`: `UI` 11 in `text3`.
@@ -268,7 +352,7 @@ mod tests {
     use crate::app::capture::DemoState;
     use crate::core::logging::LogLevel;
     use crate::devices::rigol_dm858::demo;
-    use crate::devices::rigol_dm858::runtime::Event;
+    use crate::devices::rigol_dm858::runtime::{Command, Event};
     use crate::ui::console::testing::{
         Bench, Driver, SIZES, assert_region_fits, multimeter_benches,
     };
@@ -278,6 +362,9 @@ mod tests {
     /// The named controls of the column; the error's line while the connection failed.
     fn column_controls(bench: &Bench) -> Vec<&'static str> {
         let mut names = vec![CHIP, HOST, CONNECT, MODEL, SERIAL, FIRMWARE, NOTE_NAME];
+        if bench.multimeter_inst().control != Control::Free {
+            names.push(UNLOCK);
+        }
         if matches!(
             bench.multimeter_inst().connection,
             ConnectionState::Error(_)
@@ -366,6 +453,124 @@ mod tests {
             .collect();
         let line = "DM858, serial DM8A000000000, firmware 00.01.00.00.22";
         assert_eq!(lines, [(LogLevel::Info, line)]);
+    }
+
+    #[test]
+    fn unlock_takes_two_clicks_and_needs_a_connection() {
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        assert_eq!(bench.multimeter_inst().control, Control::Locked);
+        // Its hover text says what it allows.
+        let at = bench.rect(UNLOCK).center();
+        let added = bench.hover_texts(at);
+        assert!(added.iter().any(|text| text == UNLOCK_TIP), "{added:?}");
+        bench.click(UNLOCK);
+        bench.frame();
+        assert!(bench.multimeter_inst().ui.unlock_armed.is_some());
+        assert!(
+            bench
+                .painted_texts()
+                .iter()
+                .any(|text| text == "Click again")
+        );
+        assert_eq!(bench.multimeter_inst().control, Control::Locked);
+        bench.wait(1.0);
+        bench.click(UNLOCK);
+        assert_eq!(bench.multimeter_inst().control, Control::Unlocked);
+        assert_eq!(bench.multimeter_inst().ui.unlock_armed, None);
+        bench.frame();
+        let texts = bench.texts_in(bench.rect(UNLOCK));
+        assert_eq!(texts, ["Unlocked"]);
+        // A click on it does nothing.
+        let logged = bench.app.logs.entries().len();
+        bench.wait(1.0);
+        bench.click(UNLOCK);
+        assert_eq!(bench.multimeter_inst().control, Control::Unlocked);
+        assert_eq!(bench.multimeter_inst().ui.unlock_armed, None);
+        assert_eq!(bench.app.logs.entries().len(), logged);
+        assert_eq!(bench.multimeter_sent(), Vec::<Command>::new());
+
+        // A second click 0.2 s after the first arms anew.
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let at = bench.rect(UNLOCK).center();
+        bench.hover_texts(at);
+        bench.click(UNLOCK);
+        let first = bench.multimeter_inst().ui.unlock_armed;
+        assert!(first.is_some());
+        bench.wait(0.15);
+        bench.click(UNLOCK);
+        assert_eq!(bench.multimeter_inst().control, Control::Locked);
+        let second = bench.multimeter_inst().ui.unlock_armed;
+        assert!(second > first, "{first:?} {second:?}");
+
+        // A lost connection drops the arming.
+        let lost = Event::ConnectionStateChanged(ConnectionState::Error("x".into()));
+        bench.multimeter_events.send(lost).unwrap();
+        bench.frame();
+        assert_eq!(bench.multimeter_inst().ui.unlock_armed, None);
+
+        // Not connected: disabled, and it says why.
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterOff]);
+        let at = bench.rect(UNLOCK).center();
+        let added = bench.hover_texts(at);
+        assert!(
+            added.iter().any(|text| text == widgets::NOT_CONNECTED),
+            "{added:?}"
+        );
+        for _ in 0..2 {
+            bench.click(UNLOCK);
+            bench.wait(1.0);
+        }
+        assert_eq!(bench.multimeter_inst().control, Control::Locked);
+        assert_eq!(bench.multimeter_inst().ui.unlock_armed, None);
+        assert_eq!(bench.texts_in(bench.rect(UNLOCK)), ["Unlock"]);
+    }
+
+    #[test]
+    fn the_block_says_what_the_lock_means_and_nothing_moves() {
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let side = bench.texts_in(bench.rect(SIDE));
+        assert!(side.iter().any(|text| text == "CONTROL"), "{side:?}");
+        let note = bench.texts_in(bench.rect(NOTE_NAME));
+        assert_eq!(note, LOCKED_NOTE);
+        let names = column_controls(&bench);
+        let before: Vec<Rect> = names.iter().map(|name| bench.rect(name)).collect();
+        let page = page_rects(&bench);
+
+        bench.with_multimeter(|multimeter, shell| multimeter.unlock(shell));
+        bench.frame();
+        let note = bench.texts_in(bench.rect(NOTE_NAME));
+        assert_eq!(note, UNLOCKED_NOTE);
+        assert_eq!(
+            UNLOCKED_NOTE,
+            [
+                "This page sets the function, the range",
+                "and the rate. Local at the multimeter",
+                "frees its keys; then its panel and this",
+                "page both set it.",
+            ]
+        );
+        let after: Vec<Rect> = names.iter().map(|name| bench.rect(name)).collect();
+        assert_eq!(after, before);
+        assert_eq!(page_rects(&bench), page);
+    }
+
+    /// The rects of the named controls of the page outside the side column.
+    fn page_rects(bench: &Bench) -> Vec<Rect> {
+        [
+            "multimeter.region.band",
+            "multimeter.region.stats",
+            "multimeter.region.trend",
+            "multimeter.band.reading",
+            "multimeter.band.function",
+            "multimeter.band.range",
+            "multimeter.band.rate",
+            "multimeter.stats.reset",
+            "multimeter.trend.window",
+            "multimeter.trend.plot",
+        ]
+        .iter()
+        .map(|name| bench.rect(name))
+        .collect()
     }
 
     #[test]

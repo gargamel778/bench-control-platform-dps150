@@ -92,11 +92,13 @@ pub enum DemoState {
     MultimeterWide,
     /// Reset of the multimeter's statistics is armed at time 0.
     MultimeterArmed,
+    /// Control of the multimeter is unlocked, as after Unlock.
+    MultimeterUnlocked,
 }
 
 impl DemoState {
     /// The `BCP_STATE` token of every state.
-    pub const ALL: [(&'static str, DemoState); 31] = [
+    pub const ALL: [(&'static str, DemoState); 32] = [
         ("scope-off", DemoState::ScopeOff),
         ("scope-failed", DemoState::ScopeFailed),
         ("no-channel", DemoState::NoChannel),
@@ -128,6 +130,7 @@ impl DemoState {
         ("multimeter-waiting", DemoState::MultimeterWaiting),
         ("multimeter-wide", DemoState::MultimeterWide),
         ("multimeter-armed", DemoState::MultimeterArmed),
+        ("multimeter-unlocked", DemoState::MultimeterUnlocked),
     ];
 
     /// The `BCP_STATE` token of this state.
@@ -169,7 +172,8 @@ impl DemoState {
             | Self::MultimeterRaw
             | Self::MultimeterWaiting
             | Self::MultimeterWide
-            | Self::MultimeterArmed => kind.is_multimeter(),
+            | Self::MultimeterArmed
+            | Self::MultimeterUnlocked => kind.is_multimeter(),
         }
     }
 }
@@ -769,6 +773,7 @@ mod tests {
             ("fnirsi-fnb58", "meter-off"),
             ("rigol-dm858", "multimeter-off"),
             ("rigol-dm858", "multimeter-wide"),
+            ("rigol-dm858", "multimeter-unlocked"),
         ] {
             let pairs = [
                 ("BCP_DEMO", "1"),
@@ -781,6 +786,7 @@ mod tests {
             ("fnirsi-fnb58", "armed"),
             ("rigol-dho924s", "meter-armed"),
             ("fnirsi-fnb58", "multimeter-off"),
+            ("fnirsi-fnb58", "multimeter-unlocked"),
         ] {
             let pairs = [
                 ("BCP_DEMO", "1"),

@@ -268,6 +268,11 @@ impl Rate {
     }
 }
 
+/// The revision of the lines the driver's `line` gives for the typed writes, the mark an unlock
+/// of control is kept for. Raised by hand whenever a line of `line` changes, so that a stored
+/// unlock no longer holds.
+pub const WRITES_REVISION: u32 = 1;
+
 /// A setting a page writes to the multimeter: the driver's `line` gives its line.
 #[cfg_attr(
     not(test),

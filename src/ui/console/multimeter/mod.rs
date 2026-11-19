@@ -31,12 +31,16 @@ pub struct MultimeterUi {
     pub connect_clicked: Option<f64>,
     /// egui time of the click that armed Reset.
     pub reset_armed: Option<f64>,
+    /// egui time of the click that armed Unlock.
+    pub unlock_armed: Option<f64>,
 }
 
 impl MultimeterUi {
-    /// The page was not shown: disarm Reset. The click time stays: it is no pending input.
+    /// The page was not shown: disarm Reset and Unlock. The click time stays: it is no pending
+    /// input.
     pub fn leave(&mut self) {
         self.reset_armed = None;
+        self.unlock_armed = None;
     }
 
     /// The page is drawn in the pass `pass`. If it was not drawn in the pass before, it was left:
@@ -279,6 +283,9 @@ mod tests {
             "multimeter.device.firmware",
             "multimeter.note",
         ];
+        if inst.control != instrument::Control::Free {
+            side_names.push("multimeter.unlock");
+        }
         if matches!(inst.connection, ConnectionState::Error(_)) {
             side_names.push("multimeter.connection.error");
         }
@@ -350,7 +357,7 @@ mod tests {
     #[test]
     fn the_whole_multimeter_page_fits_in_every_state_at_every_size() {
         use DemoState::*;
-        let state_sets: [&[DemoState]; 11] = [
+        let state_sets: [&[DemoState]; 14] = [
             &[],
             &[MultimeterOff],
             &[MultimeterOverload],
@@ -362,6 +369,9 @@ mod tests {
             &[MultimeterWide, MultimeterOff],
             &[MultimeterArmed],
             &[MultimeterWide, MultimeterArmed],
+            &[MultimeterUnlocked],
+            &[MultimeterWide, MultimeterUnlocked],
+            &[MultimeterOff, MultimeterUnlocked],
         ];
         for states in state_sets {
             for (label, mut bench) in multimeter_benches(states) {
@@ -378,6 +388,17 @@ mod tests {
             let mut bench = Bench::multimeter_mixed(size);
             let what = format!("DM858 mixed at {}x{}", size[0], size[1]);
             assert_page_fits(&mut bench, &what);
+        }
+    }
+
+    #[test]
+    fn the_armed_unlock_fits() {
+        for (label, mut bench) in multimeter_benches(&[]) {
+            bench.multimeter_inst_mut().ui.unlock_armed = Some(0.0);
+            assert_page_fits(&mut bench, &label);
+            // The frame `clipped` ran drew the armed Unlock.
+            let painted = bench.painted_texts();
+            assert!(painted.iter().any(|text| text == "Click again"), "{label}");
         }
     }
 
