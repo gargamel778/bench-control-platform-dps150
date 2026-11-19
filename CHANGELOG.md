@@ -114,6 +114,11 @@
   read on the multimeter's display. While such a reading is shown and
   nothing was counted, Samples reads `not counted` and the trend `A
   reading shown as sent is not counted`.
+- The multimeter's note under "Read only" says that Local at the
+  multimeter or Disconnect frees its keys, and that the page follows the
+  function and range set there; before, it said to set them before
+  Connect. At the bench on 2026-11-19, Local freed the keys while the app
+  stayed connected and read on.
 - One form for one thing: the FNB58's tab writes the recording's time as
   its header does (`REC 00:03:12`, `REC 123:45:59`); the IPS3608's Device
   section writes its limits as its header does (`36 V / 8 A`); while no

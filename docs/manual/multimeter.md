@@ -34,9 +34,10 @@ stays empty.
   Device shows the model, the serial number and the firmware the
   multimeter names.
 - The page only reads. While the app is connected, the multimeter locks
-  its keys and shows its remote icon; Disconnect frees them. Set the
-  function and the range at the multimeter before Connect, or change them
-  after Disconnect.
+  its keys and shows its remote icon. Local at the multimeter frees them
+  while the app stays connected and reads on, and the page follows a
+  function or a range changed at the multimeter. Disconnect frees them
+  too.
 - The reading has six significant digits in the unit of its magnitude: mV
   or V in DC and AC voltage, uA, mA or A in DC and AC current, Ohm, kOhm
   or MOhm in resistance, Ohm in continuity, nF, uF or mF in capacitance.

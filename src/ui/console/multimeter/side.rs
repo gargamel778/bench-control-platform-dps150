@@ -44,13 +44,14 @@ const NOTE_LINE: f32 = 16.0;
 
 const NO_DATA: &str = "--";
 const HINT: &str = "Polled twice a second.";
-/// The note, a line each: the page reads only, and a connection locks the multimeter's keys.
+/// The note, a line each: the page reads only, a connection locks the multimeter's keys, Local
+/// at the multimeter or Disconnect frees them, and the page follows what is set at its panel.
 const NOTE: [&str; 5] = [
     "The page only reads the multimeter.",
     "Its keys are locked while the app is",
-    "connected. Disconnect frees them.",
-    "Set function and range at the",
-    "multimeter before you connect.",
+    "connected. Local at the multimeter or",
+    "Disconnect frees them, and the page",
+    "follows the function and range set there.",
 ];
 
 const CHIP: &str = "multimeter.connection.chip";

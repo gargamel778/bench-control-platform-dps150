@@ -53,6 +53,9 @@ and 1 kHz, and a frequency of 1 kHz, which the page shows as sent. All
 matched, and Disconnect freed the keys. The same day the person with the
 instrument pulled the cable while connected and found that the app
 behaved as intended (the failed polls of "Transport parameters").
+On 2026-11-19, Local at the multimeter freed the keys while the app
+stayed connected, and the page followed a function and a range changed
+at the panel (see "Quirks and timing").
 
 These tests are built from the replies:
 
@@ -201,7 +204,10 @@ reading without a value is under "Quirks and timing".
 
 - While a connection is open, the multimeter locks its keys and shows its
   remote icon. When the connection closes, the keys work again and the
-  display shows "unlocked".
+  display shows "unlocked". At the bench on 2026-11-19, Local pressed at
+  the multimeter while the app was connected freed the keys: the app
+  stayed connected and went on reading, and the page followed a function
+  and a range changed at the panel afterwards.
 - The multimeter beeps, as at a faulty remote command, at every query
   whose line feed arrives in a packet of its own. `TcpConnection::send` in
   `src/transport/tcp.rs` sends a query and its line feed in one write, so
@@ -263,8 +269,9 @@ keep. The instrument's input limits are in Rigol's user guide
 - The unit of a frequency reading: Hz or kHz, as the display shows it, and
   no reply says which. The value is shown as sent.
 - A reading on a range not in the table of "Protocol": shown as sent.
-- Whether Shift, then Single, which the user guide gives for local mode,
-  frees the keys while the app is connected: not tried.
+- Local mode while the app is connected: the keys pressed for it are
+  recorded only as "Local" (the user guide gives Shift, then Single), and
+  how long the keys stay free while the app polls on is not recorded.
 - The DM858E: not seen.
 
 ## Sources and licenses
