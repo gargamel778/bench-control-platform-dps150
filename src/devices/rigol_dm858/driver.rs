@@ -1,14 +1,15 @@
-//! The DM858's operations over SCPI on its TCP socket: the twelve queries the app may send, and
-//! the parsers of their replies. Nothing here changes the multimeter.
+//! The DM858's operations over SCPI on its TCP socket: the twelve queries the app sends on its
+//! own, the parsers of their replies, and the lines of the typed writes a page sends.
 
 use thiserror::Error;
 
-use super::model::{Config, Function, Identity, Reading, Setup};
+use super::model::{Config, Function, Identity, Reading, Setup, Write};
 use crate::protocol::scpi::{ScpiClient, ScpiError};
 use crate::transport::tcp::TcpConnection;
 
-/// Every text the app sends the multimeter, and nothing else is ever sent: each one a query that
-/// only reads. `query` refuses any other text in every build, and the tests pin the list.
+/// Every text the app sends the multimeter on its own: each one a query that only reads. `query`
+/// refuses any other text in every build, and the tests pin the list. A typed write, sent only
+/// on a click on the page, is one of the lines of `line`.
 pub const QUERIES: [&str; 12] = [
     "*IDN?",
     "DATA:LAST?",
@@ -44,6 +45,31 @@ pub enum Error {
          query; connect again"
     )]
     OutOfStep { query: &'static str, reply: String },
+    /// A typed write that has no line: the function has no such node or rate, or the range was
+    /// not measured at the bench. Nothing was sent.
+    #[error("the function has no such setting")]
+    NoCommand,
+}
+
+/// The line of `write`: `FUNCtion "<name>"`, `<node>:RANGe:AUTO ON`, `<node>:RANGe <range>` or
+/// `<node>:NPLC <cycles>`, each number as Rust writes the value of the model's table, without an
+/// exponent. None where the function has no node or no rate, and for a range that is not one of
+/// its `ranges`, so that no range leaves that was not measured at the bench.
+pub fn line(write: Write) -> Option<String> {
+    match write {
+        Write::Function(function) => Some(format!("FUNCtion \"{}\"", function.scpi_name())),
+        Write::AutoRange(function) => Some(format!("{}:RANGe:AUTO ON", function.node()?)),
+        Write::Range(function, range) => {
+            let node = function.node()?;
+            let mut ranges = function.ranges().into_iter();
+            let range = ranges.find(|of| (range - of).abs() <= of * 1e-6)?;
+            Some(format!("{node}:RANGe {range}"))
+        }
+        Write::Rate(function, rate) => {
+            let node = function.node().filter(|_| function.has_rate())?;
+            Some(format!("{node}:NPLC {}", rate.nplc()))
+        }
+    }
 }
 
 /// A function the driver reads the setup of: the first word of its `CONFigure?` reply, and the
@@ -199,13 +225,27 @@ impl RigolDm858 {
         }))
     }
 
+    /// Sends the line of `write`, which gets no reply; `Error::NoCommand`, and nothing sent,
+    /// where it has none.
+    pub fn write(&mut self, write: Write) -> Result<(), Error> {
+        let line = line(write).ok_or(Error::NoCommand)?;
+        Ok(self.client.command(&line)?)
+    }
+
+    /// The setup as set at the multimeter: the `CONFigure?` reply and `setup` of it.
+    pub fn read_setup(&mut self) -> Result<(Configuration, Option<Setup>), Error> {
+        let configuration = self.configuration()?;
+        let setup = self.setup(&configuration)?;
+        Ok((configuration, setup))
+    }
+
     /// The `CONFigure?` reply.
     fn configuration(&mut self) -> Result<Configuration, Error> {
         let reply = self.query("CONFigure?")?;
         in_step("CONFigure?", &reply, parse_configure(&reply))
     }
 
-    /// The one place that sends: a text of `QUERIES` and its reply.
+    /// The one place that sends a query: a text of `QUERIES` and its reply.
     fn query(&mut self, text: &'static str) -> Result<String, Error> {
         assert!(QUERIES.contains(&text), "'{text}' is not in QUERIES");
         Ok(self.client.query_text(text)?)
@@ -387,12 +427,13 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        Configuration, Error, QUERIES, RigolDm858, in_step, parse_configure, parse_identity,
+        Configuration, Error, QUERIES, RigolDm858, in_step, line, parse_configure, parse_identity,
         parse_number, parse_reading, parse_switch, taken,
     };
-    use crate::devices::rigol_dm858::fake::{Answer, FakeMultimeter, session};
+    use crate::devices::rigol_dm858::fake::{Answer, FakeMultimeter, session, settable};
     use crate::devices::rigol_dm858::model::{
-        Config, DEFAULT_PORT, DEFAULT_TIMEOUT_MS, Function, Identity, NO_VALUE, Reading, Setup,
+        Config, DEFAULT_PORT, DEFAULT_TIMEOUT_MS, Function, Identity, NO_VALUE, Rate, Reading,
+        Setup, Write,
     };
 
     /// The driver on a new connection to `fake`, with a reply deadline of `timeout_ms`.
@@ -1089,6 +1130,164 @@ mod tests {
             // The range itself comes with `CONFigure?`; only its switch is asked.
             assert!(!query.ends_with(":RANGE?"), "{query}");
         }
+    }
+
+    #[test]
+    fn every_typed_write_is_one_of_the_pinned_lines() {
+        // Every line a page can send the multimeter, in the order of `Write::all`. A changed line
+        // changes what an unlock of control vouches for.
+        let pinned = [
+            "FUNCtion \"VOLTage:DC\"",
+            "FUNCtion \"VOLTage:AC\"",
+            "FUNCtion \"CURRent:DC\"",
+            "FUNCtion \"CURRent:AC\"",
+            "FUNCtion \"RESistance\"",
+            "FUNCtion \"CONTinuity\"",
+            "FUNCtion \"CAPacitance\"",
+            "FUNCtion \"FREQuency\"",
+            "VOLTage:DC:RANGe:AUTO ON",
+            "VOLTage:DC:RANGe 0.1",
+            "VOLTage:DC:RANGe 1",
+            "VOLTage:DC:RANGe 10",
+            "VOLTage:DC:RANGe 100",
+            "VOLTage:DC:RANGe 1000",
+            "VOLTage:AC:RANGe:AUTO ON",
+            "VOLTage:AC:RANGe 0.1",
+            "VOLTage:AC:RANGe 1",
+            "VOLTage:AC:RANGe 10",
+            "VOLTage:AC:RANGe 100",
+            "VOLTage:AC:RANGe 750",
+            "CURRent:DC:RANGe:AUTO ON",
+            "CURRent:DC:RANGe 0.0001",
+            "CURRent:DC:RANGe 0.001",
+            "CURRent:DC:RANGe 0.01",
+            "CURRent:DC:RANGe 0.1",
+            "CURRent:DC:RANGe 1",
+            "CURRent:DC:RANGe 10",
+            "CURRent:AC:RANGe:AUTO ON",
+            "CURRent:AC:RANGe 0.0001",
+            "CURRent:AC:RANGe 0.001",
+            "CURRent:AC:RANGe 0.01",
+            "CURRent:AC:RANGe 0.1",
+            "CURRent:AC:RANGe 1",
+            "CURRent:AC:RANGe 10",
+            "RESistance:RANGe:AUTO ON",
+            "RESistance:RANGe 100",
+            "RESistance:RANGe 1000",
+            "RESistance:RANGe 10000",
+            "RESistance:RANGe 100000",
+            "RESistance:RANGe 1000000",
+            "RESistance:RANGe 10000000",
+            "RESistance:RANGe 100000000",
+            "CAPacitance:RANGe:AUTO ON",
+            "CAPacitance:RANGe 0.000000001",
+            "CAPacitance:RANGe 0.00000001",
+            "CAPacitance:RANGe 0.0000001",
+            "CAPacitance:RANGe 0.000001",
+            "CAPacitance:RANGe 0.00001",
+            "CAPacitance:RANGe 0.0001",
+            "CAPacitance:RANGe 0.001",
+            "CAPacitance:RANGe 0.01",
+            "VOLTage:DC:NPLC 20",
+            "VOLTage:DC:NPLC 5",
+            "VOLTage:DC:NPLC 0.4",
+            "CURRent:DC:NPLC 20",
+            "CURRent:DC:NPLC 5",
+            "CURRent:DC:NPLC 0.4",
+            "RESistance:NPLC 20",
+            "RESistance:NPLC 5",
+            "RESistance:NPLC 0.4",
+        ];
+        let lines: Vec<Option<String>> = Write::all().into_iter().map(line).collect();
+        let expected: Vec<Option<String>> =
+            pinned.iter().map(|text| Some(text.to_string())).collect();
+        assert_eq!(lines, expected);
+        for text in pinned {
+            assert!(!text.ends_with('?'), "{text}");
+            assert!(!QUERIES.contains(&text), "{text}");
+        }
+    }
+
+    #[test]
+    fn each_kind_of_write_shows_in_the_setup_read_after_it() {
+        use Function::*;
+        let fake = FakeMultimeter::start(settable());
+        let mut meter = connect(&fake, 500);
+        let mut setup_after = |write: Write| {
+            meter.write(write).unwrap();
+            meter.read_setup().unwrap().1
+        };
+        let setup = |function, range: f64, auto_range: bool, nplc: f64| {
+            Some(Setup {
+                function,
+                range: Some(range),
+                auto_range: Some(auto_range),
+                nplc: Some(nplc),
+            })
+        };
+        let resistance = setup(Resistance, 1e8, true, 20.0);
+        assert_eq!(setup_after(Write::Function(Resistance)), resistance);
+        // A range of another function than the multimeter's leaves its setup as it is.
+        assert_eq!(setup_after(Write::Range(DcVoltage, 10.0)), resistance);
+        let ten_volt = setup(DcVoltage, 10.0, false, 20.0);
+        assert_eq!(setup_after(Write::Function(DcVoltage)), ten_volt);
+        let auto = setup(DcVoltage, 0.1, true, 20.0);
+        assert_eq!(setup_after(Write::AutoRange(DcVoltage)), auto);
+        let fast = setup(DcVoltage, 0.1, true, 0.4);
+        assert_eq!(setup_after(Write::Rate(DcVoltage, Rate::Fast)), fast);
+        drop(meter);
+
+        let read_back = |function: &'static str| {
+            [
+                "CONFigure?".to_string(),
+                format!("{function}:RANGe:AUTO?"),
+                format!("{function}:NPLC?"),
+            ]
+        };
+        let mut expected = Vec::new();
+        for (written, function) in [
+            ("FUNCtion \"RESistance\"", "RESistance"),
+            ("VOLTage:DC:RANGe 10", "RESistance"),
+            ("FUNCtion \"VOLTage:DC\"", "VOLTage:DC"),
+            ("VOLTage:DC:RANGe:AUTO ON", "VOLTage:DC"),
+            ("VOLTage:DC:NPLC 0.4", "VOLTage:DC"),
+        ] {
+            expected.push(written.to_string());
+            expected.extend(read_back(function));
+        }
+        assert_eq!(lines(&fake), expected);
+    }
+
+    #[test]
+    fn a_write_the_function_has_no_command_for_sends_nothing() {
+        use Function::*;
+        let fake = FakeMultimeter::start(settable());
+        let mut meter = connect(&fake, 500);
+        for write in [
+            Write::Range(Continuity, 1.0),
+            Write::AutoRange(Frequency),
+            Write::Rate(AcVoltage, Rate::Fast),
+            // A range the bench did not measure.
+            Write::Range(DcVoltage, 2.0),
+        ] {
+            let refused = meter.write(write);
+            assert!(
+                matches!(refused, Err(Error::NoCommand)),
+                "{write:?}: {refused:?}"
+            );
+        }
+        drop(meter);
+        // Once the fake has taken the connection, `lines` waits for its end.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while fake.connections() == 0 && Instant::now() < deadline {
+            thread::yield_now();
+        }
+        assert_eq!(fake.connections(), 1);
+        assert_eq!(lines(&fake), Vec::<String>::new());
+        assert_eq!(
+            Error::NoCommand.to_string(),
+            "the function has no such setting"
+        );
     }
 
     /// Reads once from a DM858 and prints what it read; it sends only texts of `QUERIES`, and the

@@ -20,7 +20,7 @@ use crate::devices::DeviceEntry;
 use crate::devices::rigol_dm858::demo;
 use crate::devices::rigol_dm858::model::{
     Config, DEFAULT_PORT, DEFAULT_TIMEOUT_MS, Identity, Reading, Settling, Setup, TIMEOUT_MS_MAX,
-    TIMEOUT_MS_MIN,
+    TIMEOUT_MS_MIN, Write,
 };
 use crate::devices::rigol_dm858::runtime::{Command, Event, MultimeterHandle};
 use crate::ui::console::tab_bar::{TabAction, TabSummary};
@@ -197,6 +197,19 @@ impl MultimeterInstrument {
     }
 }
 
+/// The notice of a typed write that the setup read after it does not show.
+fn not_taken(write: Write) -> String {
+    let what = match write {
+        Write::Function(function) => function.label().to_string(),
+        Write::AutoRange(_) => "auto range".to_string(),
+        Write::Range(function, range) => {
+            format!("the range {}", values::range_text(range, function))
+        }
+        Write::Rate(_, rate) => format!("the rate {}", rate.label()),
+    };
+    format!("The multimeter did not take {what}")
+}
+
 impl Instrument for MultimeterInstrument {
     fn entry(&self) -> &'static DeviceEntry {
         self.entry
@@ -255,6 +268,7 @@ impl Instrument for MultimeterInstrument {
                     let message = format!("Reading failed: {error}");
                     shell.record(source, LogLevel::Error, message);
                 }
+                Event::NotTaken(write) => shell.record(source, LogLevel::Warn, not_taken(write)),
             }
         }
     }
@@ -388,7 +402,7 @@ mod tests {
     use crate::core::logging::LogLevel;
     use crate::core::settings::AppSettings;
     use crate::core::types::ConnectionState;
-    use crate::devices::rigol_dm858::model::{Function, Reading};
+    use crate::devices::rigol_dm858::model::{Function, Rate, Reading, Write};
     use crate::devices::rigol_dm858::runtime::{Command, Event};
     use crate::devices::rigol_dm858::{self, demo};
     use crate::ui::console::multimeter::stats::Stats;
@@ -699,6 +713,38 @@ mod tests {
                 .unwrap();
         assert_eq!(settings.devices[SOURCE], expected);
         assert_eq!(settings.devices.len(), 1, "no other table");
+    }
+
+    #[test]
+    fn a_write_not_taken_is_logged_as_a_warning() {
+        use Function::*;
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        for (write, text) in [
+            (
+                Write::Function(DcCurrent),
+                "The multimeter did not take DC CURRENT",
+            ),
+            (
+                Write::AutoRange(DcVoltage),
+                "The multimeter did not take auto range",
+            ),
+            (
+                Write::Range(DcVoltage, 10.0),
+                "The multimeter did not take the range 10 V",
+            ),
+            (
+                Write::Rate(DcVoltage, Rate::Fast),
+                "The multimeter did not take the rate FAST",
+            ),
+        ] {
+            deliver(&mut bench, [Event::NotTaken(write)]);
+            let last = bench.app.logs.entries().len() - 1;
+            assert_eq!(
+                lines_since(&bench, last),
+                [(SOURCE, LogLevel::Warn, text)],
+                "{write:?}"
+            );
+        }
     }
 
     #[test]

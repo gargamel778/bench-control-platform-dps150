@@ -1,13 +1,15 @@
 //! The multimeter's worker: the commands it takes, the events it sends, the handle that joins
 //! them, and the thread that holds one connection from Connect to Disconnect and polls over it.
-//! It sends the multimeter only what the driver's methods send, the texts of `QUERIES`.
+//! It sends the multimeter only what the driver's methods send: on its own the texts of
+//! `QUERIES`, and on a page's command a typed write, one of the lines of `line`, between two
+//! polls.
 
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
 use super::driver::{Configuration, Error, RigolDm858};
-use super::model::{Config, Identity, Reading, Setup};
+use super::model::{Config, Identity, Reading, Setup, Write};
 use crate::core::types::{ConnectionState, Wake};
 use crate::core::worker::{Shutdown, WorkerHandle};
 
@@ -30,6 +32,13 @@ pub enum Command {
     Connect(Config),
     /// Closes the connection, which frees the multimeter's keys.
     Disconnect,
+    /// Sends the line of a typed write between two polls and reads the setup back at once;
+    /// nothing without a connection.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the page sends it once its chips are lists")
+    )]
+    Write(Write),
     /// Ends the worker; the handle sends it when it is dropped.
     Shutdown,
 }
@@ -50,8 +59,12 @@ pub enum Event {
     /// The reading of a poll, with the range it was taken on; a poll whose range or function
     /// moved between its queries sends none.
     Reading(Reading),
-    /// A poll that failed, with what went wrong.
+    /// A poll that failed, with what went wrong; a typed write or its read-back that failed
+    /// counts as one.
     PollFailed(String),
+    /// The setup read after a typed write does not show it; the `Setup` event before it has what
+    /// the multimeter reports.
+    NotTaken(Write),
 }
 
 /// The app's end of the multimeter's worker.
@@ -124,6 +137,22 @@ impl Session {
         }
         Ok(())
     }
+
+    /// Sends the line of `write`, then reads the setup back at once, sends it, and sends
+    /// `NotTaken` if it does not show the write. The setup read keeps its `CONFigure?` reply as
+    /// the last poll's and starts the count of polls since the setup anew; the next poll stays
+    /// when it was due.
+    fn write(&mut self, write: Write, sender: &Sender<Event>, wake: &Wake) -> Result<(), Error> {
+        self.multimeter.write(write)?;
+        let (configuration, setup) = self.multimeter.read_setup()?;
+        self.since_setup = 0;
+        self.configuration = Some(configuration);
+        emit(sender, wake, Event::Setup(setup));
+        if !write.shown_by(setup.as_ref()) {
+            emit(sender, wake, Event::NotTaken(write));
+        }
+        Ok(())
+    }
 }
 
 /// Takes the commands until `Shutdown` or until the app's end of the channel is gone. Without a
@@ -178,19 +207,39 @@ fn worker_loop(receiver: Receiver<Command>, sender: Sender<Event>, wake: Wake, i
                     Event::ConnectionStateChanged(ConnectionState::Disconnected),
                 );
             }
+            Some(Command::Write(write)) => {
+                if let Some(open) = session.as_mut() {
+                    let result = open.write(write, &sender, &wake);
+                    settle(&mut session, result, &sender, &wake);
+                }
+            }
             None => poll(&mut session, interval, &sender, &wake),
         }
     }
 }
 
-/// Polls the session in `slot`, if there is one. A poll without an error sets the count of failed
-/// polls to zero; a failed one is reported, and the `FAILED_POLLS`-th in a row, or a reply out of
-/// step, ends the session with its error instead.
+/// Polls the session in `slot`, if there is one, and settles its result.
 fn poll(slot: &mut Option<Session>, interval: Duration, sender: &Sender<Event>, wake: &Wake) {
     let Some(session) = slot.as_mut() else {
         return;
     };
-    match session.poll(interval, sender, wake) {
+    let result = session.poll(interval, sender, wake);
+    settle(slot, result, sender, wake);
+}
+
+/// Takes the result of a poll or a typed write on the session in `slot`. One without an error
+/// sets the count of failed polls to zero; a failed one is reported, and the `FAILED_POLLS`-th in
+/// a row, or a reply out of step, ends the session with its error instead.
+fn settle(
+    slot: &mut Option<Session>,
+    result: Result<(), Error>,
+    sender: &Sender<Event>,
+    wake: &Wake,
+) {
+    let Some(session) = slot.as_mut() else {
+        return;
+    };
+    match result {
         Ok(()) => session.failed = 0,
         Err(error) => {
             session.failed += 1;
@@ -221,15 +270,15 @@ fn emit(sender: &Sender<Event>, wake: &Wake, event: Event) {
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use crossbeam_channel::RecvTimeoutError;
 
     use super::{Command, Event, MultimeterHandle, worker_loop};
     use crate::core::types::{ConnectionState, Wake};
     use crate::devices::rigol_dm858::driver::QUERIES;
-    use crate::devices::rigol_dm858::fake::{Answer, FakeMultimeter, IDENTITY, session};
-    use crate::devices::rigol_dm858::model::{Config, Function, Identity, Setup};
+    use crate::devices::rigol_dm858::fake::{Answer, FakeMultimeter, IDENTITY, session, settable};
+    use crate::devices::rigol_dm858::model::{Config, Function, Identity, Rate, Setup, Write};
 
     /// How long a test waits for the next event of the worker; only a failed run waits that long.
     const EVENT_WAIT: Duration = Duration::from_secs(10);
@@ -384,6 +433,7 @@ mod tests {
             Event::Setup(setup) => format!("Setup {:?}", setup.map(|setup| setup.function)),
             Event::Reading(reading) => format!("Reading {} {}", reading.number, reading.token),
             Event::PollFailed(text) => format!("PollFailed {text}"),
+            Event::NotTaken(write) => format!("NotTaken {write:?}"),
         }
     }
 
@@ -414,15 +464,45 @@ mod tests {
         texts.collect()
     }
 
+    /// The events of `worker` up to and with the first for which `wanted` holds; fails after
+    /// `EVENT_WAIT` in all, also while other events keep coming.
+    fn until(worker: &MultimeterHandle, wanted: impl Fn(&Event) -> bool) -> Vec<Event> {
+        let deadline = Instant::now() + EVENT_WAIT;
+        let mut events = Vec::new();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match worker.receiver().recv_timeout(left) {
+                Ok(event) => {
+                    let found = wanted(&event);
+                    events.push(event);
+                    if found {
+                        return events;
+                    }
+                }
+                Err(error) => {
+                    let last = labels(&events[events.len().saturating_sub(5)..]);
+                    panic!(
+                        "not the wanted event within {EVENT_WAIT:?}: {error}; {} other events, \
+                         the last {last:?}",
+                        events.len()
+                    );
+                }
+            }
+        }
+    }
+
+    /// The first event of `worker` for which `wanted` holds; fails as `until` does.
+    fn wait_for(worker: &MultimeterHandle, wanted: impl Fn(&Event) -> bool) -> Event {
+        let mut events = until(worker, wanted);
+        events.pop().expect("`until` ends with the wanted event")
+    }
+
     /// The next event that is neither a reading nor a setup: those come from polls that ran
     /// before the worker took the last command.
     fn after_polls(worker: &MultimeterHandle) -> Event {
-        loop {
-            match next(worker) {
-                Event::Reading(_) | Event::Setup(_) => {}
-                other => return other,
-            }
-        }
+        wait_for(worker, |event| {
+            !matches!(event, Event::Reading(_) | Event::Setup(_))
+        })
     }
 
     /// Connects `worker` with `config` to a session over `DC_VOLTAGE` and takes the events of
@@ -926,5 +1006,200 @@ mod tests {
             ]
         );
         assert_eq!(wakes.load(Ordering::SeqCst), seen.len());
+    }
+
+    /// Whether `lines` are whole polls, one after the other: each `CONFigure?`, `DATA:LAST?` and
+    /// `CONFigure?`, then none, one or two queries of the setup.
+    fn whole_polls(lines: &[&str]) -> bool {
+        let setup = |line: &&str| line.ends_with(":RANGe:AUTO?") || line.ends_with(":NPLC?");
+        let mut rest = lines;
+        while !rest.is_empty() {
+            let Some(after) = rest.strip_prefix(&["CONFigure?", "DATA:LAST?", "CONFigure?"][..])
+            else {
+                return false;
+            };
+            let queries = after.iter().take(2).take_while(|line| setup(line)).count();
+            rest = &after[queries..];
+        }
+        true
+    }
+
+    /// The lines `fake` read, each on the first connection, without its number.
+    fn sent_lines(fake: &FakeMultimeter) -> Vec<String> {
+        let lines = fake.lines();
+        assert!(lines.iter().all(|(number, _)| *number == 0), "{lines:?}");
+        lines.into_iter().map(|(_, line)| line).collect()
+    }
+
+    /// Where `line` is among `lines`; fails unless it is there exactly once.
+    fn once(lines: &[&str], line: &str) -> usize {
+        let at: Vec<usize> = (0..lines.len()).filter(|&i| lines[i] == line).collect();
+        let [at] = at[..] else {
+            panic!("{line} is there {} times: {lines:?}", at.len());
+        };
+        at
+    }
+
+    /// The setup of DC voltage as `settable` starts: auto range on the 100 mV range, 20 power
+    /// line cycles.
+    fn dc_voltage() -> Setup {
+        Setup {
+            function: Function::DcVoltage,
+            range: Some(0.1),
+            auto_range: Some(true),
+            nplc: Some(20.0),
+        }
+    }
+
+    #[test]
+    fn a_typed_write_goes_out_between_two_polls_and_the_setup_is_read_at_once() {
+        let fake = FakeMultimeter::start(settable());
+        let worker = worker();
+        connect(&worker, config(&fake, 2000));
+        worker.send(Command::Write(Write::Function(Function::DcCurrent)));
+        wait_for(
+            &worker,
+            |event| matches!(event, Event::Setup(Some(setup)) if setup.function == Function::DcCurrent),
+        );
+        wait_for(
+            &worker,
+            |event| matches!(event, Event::Reading(reading) if reading.token == "ADC"),
+        );
+        drop(worker);
+
+        let lines = sent_lines(&fake);
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let at = once(&lines, "FUNCtion \"CURRent:DC\"");
+        assert_eq!(
+            lines.get(at + 1..at + 4),
+            Some(&["CONFigure?", "CURRent:DC:RANGe:AUTO?", "CURRent:DC:NPLC?"][..])
+        );
+        assert_eq!(lines[0], "*IDN?");
+        assert!(whole_polls(&lines[1..at]), "{lines:?}");
+        assert!(whole_polls(&lines[at + 4..]), "{lines:?}");
+    }
+
+    #[test]
+    fn a_write_the_multimeter_does_not_take_is_reported() {
+        let mut multimeter = settable();
+        let fake = FakeMultimeter::start(move |line| {
+            if line == "FUNCtion \"CURRent:DC\"" {
+                Answer::Silent
+            } else {
+                multimeter(line)
+            }
+        });
+        let worker = worker();
+        connect(&worker, config(&fake, 2000));
+        let write = Write::Function(Function::DcCurrent);
+        worker.send(Command::Write(write));
+        let events = until(&worker, |event| matches!(event, Event::NotTaken(_)));
+        assert_eq!(
+            events[events.len() - 2..],
+            [Event::Setup(Some(dc_voltage())), Event::NotTaken(write)]
+        );
+    }
+
+    #[test]
+    fn a_write_for_another_function_than_the_multimeters_is_reported_as_not_taken() {
+        let fake = FakeMultimeter::start(settable());
+        let worker = worker();
+        connect(&worker, config(&fake, 2000));
+        let write = Write::Range(Function::Resistance, 1e4);
+        worker.send(Command::Write(write));
+        let events = until(&worker, |event| matches!(event, Event::NotTaken(_)));
+        assert_eq!(
+            events[events.len() - 2..],
+            [Event::Setup(Some(dc_voltage())), Event::NotTaken(write)]
+        );
+        drop(worker);
+        let lines = sent_lines(&fake);
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let at = once(&lines, "RESistance:RANGe 10000");
+        assert_eq!(
+            lines.get(at + 1..at + 4),
+            Some(&["CONFigure?", "VOLTage:DC:RANGe:AUTO?", "VOLTage:DC:NPLC?"][..])
+        );
+    }
+
+    #[test]
+    fn two_writes_in_a_row_each_get_their_setup_read() {
+        let fake = FakeMultimeter::start(settable());
+        let worker = worker();
+        connect(&worker, config(&fake, 2000));
+        worker.send(Command::Write(Write::Function(Function::Resistance)));
+        worker.send(Command::Write(Write::Rate(
+            Function::Resistance,
+            Rate::Fast,
+        )));
+        let events = until(
+            &worker,
+            |event| matches!(event, Event::Setup(Some(setup)) if setup.nplc == Some(0.4)),
+        );
+        let not_taken: Vec<&Event> = events
+            .iter()
+            .filter(|event| matches!(event, Event::NotTaken(_)))
+            .collect();
+        assert!(not_taken.is_empty(), "{not_taken:?}");
+        drop(worker);
+
+        let lines = sent_lines(&fake);
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let function = once(&lines, "FUNCtion \"RESistance\"");
+        let rate = once(&lines, "RESistance:NPLC 0.4");
+        assert!(function < rate, "{lines:?}");
+        for at in [function, rate] {
+            assert_eq!(
+                lines.get(at + 1..at + 4),
+                Some(&["CONFigure?", "RESistance:RANGe:AUTO?", "RESistance:NPLC?"][..]),
+                "{lines:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_write_into_a_closed_connection_counts_as_a_failed_poll() {
+        let mut multimeter = settable();
+        let mut written = false;
+        let fake = FakeMultimeter::start(move |line| {
+            if line == "FUNCtion \"CURRent:DC\"" {
+                written = true;
+            } else if line == "CONFigure?" && std::mem::take(&mut written) {
+                return Answer::Close;
+            }
+            multimeter(line)
+        });
+        let worker = worker();
+        connect(&worker, config(&fake, 200));
+        worker.send(Command::Write(Write::Function(Function::DcCurrent)));
+        let events = until(&worker, |event| {
+            matches!(
+                event,
+                Event::ConnectionStateChanged(ConnectionState::Error(_))
+            )
+        });
+        assert_eq!(
+            kinds(&events[events.len() - 3..]),
+            ["PollFailed", "PollFailed", "Error"]
+        );
+        // The worker opens no second connection by itself.
+        assert_eq!(
+            worker.receiver().recv_timeout(QUIET),
+            Err(RecvTimeoutError::Timeout)
+        );
+        assert_eq!(fake.connections(), 1);
+    }
+
+    #[test]
+    fn a_write_without_a_connection_sends_nothing() {
+        let fake = FakeMultimeter::start(settable());
+        let worker = worker();
+        worker.send(Command::Write(Write::Function(Function::DcCurrent)));
+        assert_eq!(
+            worker.receiver().recv_timeout(QUIET),
+            Err(RecvTimeoutError::Timeout)
+        );
+        drop(worker);
+        assert_eq!(fake.connections(), 0);
     }
 }

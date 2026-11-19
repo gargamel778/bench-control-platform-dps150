@@ -1,5 +1,5 @@
 //! The multimeter's values: how to reach it, the functions it names by their tokens, the unit of
-//! its numbers on each range, and a reading as it sent it. No I/O.
+//! its numbers on each range, a reading as it sent it, and the settings a page can write. No I/O.
 
 use std::time::Duration;
 
@@ -141,7 +141,27 @@ impl Function {
     /// sends ohm; none for frequency, whose number is in Hz or kHz as the display shows it and no
     /// reply says which, and none for a range not measured at the bench.
     pub fn scale(self, range: Option<f64>) -> Option<f64> {
-        let table: &[(f64, f64)] = match self {
+        match self {
+            Self::Continuity => return Some(1.0),
+            Self::Frequency => return None,
+            _ => {}
+        }
+        let range = range?;
+        // A range can come as 9.99999999E-07 for 1E-06.
+        let row = self.rows().iter().find(|(of, _)| near(range, *of));
+        row.map(|(_, factor)| *factor)
+    }
+
+    /// Its ranges in its base unit, from the smallest: the ranges measured at the bench; none for
+    /// continuity and frequency, which have no range the driver reads.
+    pub fn ranges(self) -> Vec<f64> {
+        self.rows().iter().map(|(range, _)| *range).collect()
+    }
+
+    /// Each range measured at the bench with the factor from the number the multimeter sends on
+    /// it to the base unit; none for continuity and frequency.
+    fn rows(self) -> &'static [(f64, f64)] {
+        match self {
             Self::DcVoltage => &[(1e-1, 1e-3), (1.0, 1.0), (1e1, 1.0), (1e2, 1.0), (1e3, 1.0)],
             Self::AcVoltage => &[
                 (1e-1, 1e-3),
@@ -177,13 +197,143 @@ impl Function {
                 (1e-3, 1e-3),
                 (1e-2, 1e-3),
             ],
-            Self::Continuity => return Some(1.0),
-            Self::Frequency => return None,
+            Self::Continuity | Self::Frequency => &[],
+        }
+    }
+
+    /// Its name in the programming guide, as `FUNCtion "<name>"` takes it.
+    pub fn scpi_name(self) -> &'static str {
+        match self {
+            Self::DcVoltage => "VOLTage:DC",
+            Self::AcVoltage => "VOLTage:AC",
+            Self::DcCurrent => "CURRent:DC",
+            Self::AcCurrent => "CURRent:AC",
+            Self::Resistance => "RESistance",
+            Self::Continuity => "CONTinuity",
+            Self::Capacitance => "CAPacitance",
+            Self::Frequency => "FREQuency",
+        }
+    }
+
+    /// The node of its range and its rate, its name in the programming guide; none for
+    /// continuity and frequency, whose range the driver does not read.
+    pub fn node(self) -> Option<&'static str> {
+        match self {
+            Self::Continuity | Self::Frequency => None,
+            _ => Some(self.scpi_name()),
+        }
+    }
+
+    /// Whether it has a rate, `<node>:NPLC` in the programming guide.
+    pub fn has_rate(self) -> bool {
+        matches!(self, Self::DcVoltage | Self::DcCurrent | Self::Resistance)
+    }
+}
+
+/// Whether `value` is `of`, within 1E-6 of it relative.
+fn near(value: f64, of: f64) -> bool {
+    (value - of).abs() <= of.abs() * 1e-6
+}
+
+/// An integration time the panel names.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the page sends it once its chips are lists")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rate {
+    Slow,
+    Medium,
+    Fast,
+}
+
+impl Rate {
+    /// Its integration time in power line cycles.
+    pub fn nplc(self) -> f64 {
+        match self {
+            Self::Slow => 20.0,
+            Self::Medium => 5.0,
+            Self::Fast => 0.4,
+        }
+    }
+
+    /// Its name on the panel and on the page.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Slow => "SLOW",
+            Self::Medium => "MEDIUM",
+            Self::Fast => "FAST",
+        }
+    }
+}
+
+/// A setting a page writes to the multimeter: the driver's `line` gives its line.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the page sends it once its chips are lists")
+)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Write {
+    /// The function, with the range and the rate the multimeter keeps for it.
+    Function(Function),
+    /// Auto range on, for the function.
+    AutoRange(Function),
+    /// A fixed range of the function, in its base unit.
+    Range(Function, f64),
+    /// The rate of the function.
+    Rate(Function, Rate),
+}
+
+impl Write {
+    /// Whether `setup`, read after the write, shows it: the setup is of the write's function
+    /// and has auto range on, the range with auto range off, or the rate it sets.
+    pub fn shown_by(self, setup: Option<&Setup>) -> bool {
+        let Some(setup) = setup else {
+            return false;
         };
-        let range = range?;
-        // A range can come as 9.99999999E-07 for 1E-06.
-        let row = table.iter().find(|(of, _)| (range - of).abs() <= of * 1e-6);
-        row.map(|(_, factor)| *factor)
+        let near = |value: Option<f64>, of: f64| value.is_some_and(|value| near(value, of));
+        match self {
+            Self::Function(function) => setup.function == function,
+            Self::AutoRange(function) => {
+                setup.function == function && setup.auto_range == Some(true)
+            }
+            Self::Range(function, range) => {
+                setup.function == function
+                    && setup.auto_range == Some(false)
+                    && near(setup.range, range)
+            }
+            Self::Rate(function, rate) => {
+                setup.function == function && near(setup.nplc, rate.nplc())
+            }
+        }
+    }
+
+    /// Every write a page can offer: the eight functions; then for each function with a node,
+    /// auto range and each of its ranges; then for each function with a rate the three rates.
+    #[cfg(test)]
+    pub(crate) fn all() -> Vec<Write> {
+        use Function::*;
+        let functions = [
+            DcVoltage,
+            AcVoltage,
+            DcCurrent,
+            AcCurrent,
+            Resistance,
+            Continuity,
+            Capacitance,
+            Frequency,
+        ];
+        let mut all: Vec<Write> = functions.map(Self::Function).to_vec();
+        for function in functions.into_iter().filter(|f| f.node().is_some()) {
+            all.push(Self::AutoRange(function));
+            let ranges = function.ranges().into_iter();
+            all.extend(ranges.map(|range| Self::Range(function, range)));
+        }
+        for function in functions.into_iter().filter(|f| f.has_rate()) {
+            let rates = [Rate::Slow, Rate::Medium, Rate::Fast];
+            all.extend(rates.map(|rate| Self::Rate(function, rate)));
+        }
+        all
     }
 }
 
@@ -257,7 +407,7 @@ impl Settling {
 
 #[cfg(test)]
 mod tests {
-    use super::{Function, Reading, Settling};
+    use super::{Function, Rate, Reading, Settling, Setup, Write};
 
     fn reading(number: &str, token: &str) -> Reading {
         Reading {
@@ -406,5 +556,90 @@ mod tests {
         assert_eq!(on("2.5E+00", "OHMS", Some(1e4)).base_value(), Some(2500.0));
         assert_eq!(on("2.5E+00", "OHMS", None).base_value(), None);
         assert_eq!(on("1.0E+00", "FRES", Some(1e4)).base_value(), None);
+    }
+
+    #[test]
+    fn every_function_has_its_name_and_its_node_as_the_programming_guide_documents() {
+        use Function::*;
+        for (function, name, has_node, has_rate) in [
+            (DcVoltage, "VOLTage:DC", true, true),
+            (AcVoltage, "VOLTage:AC", true, false),
+            (DcCurrent, "CURRent:DC", true, true),
+            (AcCurrent, "CURRent:AC", true, false),
+            (Resistance, "RESistance", true, true),
+            (Continuity, "CONTinuity", false, false),
+            (Capacitance, "CAPacitance", true, false),
+            (Frequency, "FREQuency", false, false),
+        ] {
+            assert_eq!(function.scpi_name(), name);
+            assert_eq!(function.node(), has_node.then_some(name), "{function:?}");
+            assert_eq!(function.has_rate(), has_rate, "{function:?}");
+        }
+    }
+
+    #[test]
+    fn the_ranges_are_the_ranges_measured_at_the_bench() {
+        use Function::*;
+        let current = vec![1e-4, 1e-3, 1e-2, 1e-1, 1.0, 10.0];
+        for (function, ranges) in [
+            (DcVoltage, vec![0.1, 1.0, 10.0, 100.0, 1000.0]),
+            (AcVoltage, vec![0.1, 1.0, 10.0, 100.0, 750.0]),
+            (DcCurrent, current.clone()),
+            (AcCurrent, current),
+            (Resistance, vec![1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8]),
+            (
+                Capacitance,
+                vec![1e-9, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2],
+            ),
+            (Continuity, vec![]),
+            (Frequency, vec![]),
+        ] {
+            assert_eq!(function.ranges(), ranges, "{function:?}");
+            for range in ranges {
+                assert!(
+                    function.scale(Some(range)).is_some(),
+                    "{function:?} {range}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_write_is_shown_by_the_setup_that_has_it() {
+        use Function::*;
+        let setup = Setup {
+            function: DcVoltage,
+            range: Some(10.0),
+            auto_range: Some(false),
+            nplc: Some(20.0),
+        };
+        for write in [
+            Write::Function(DcVoltage),
+            Write::Range(DcVoltage, 10.0),
+            Write::Range(DcVoltage, 10.000001),
+            Write::Rate(DcVoltage, Rate::Slow),
+        ] {
+            assert!(write.shown_by(Some(&setup)), "{write:?}");
+            assert!(!write.shown_by(None), "{write:?}");
+        }
+        for write in [
+            Write::AutoRange(DcVoltage),
+            Write::Range(DcVoltage, 1.0),
+            Write::Rate(DcVoltage, Rate::Fast),
+            Write::Function(DcCurrent),
+            Write::Range(DcCurrent, 10.0),
+        ] {
+            assert!(!write.shown_by(Some(&setup)), "{write:?}");
+            assert!(!write.shown_by(None), "{write:?}");
+        }
+    }
+
+    #[test]
+    fn the_list_has_the_sixty_writes_a_page_can_offer() {
+        let all = Write::all();
+        assert_eq!(all.len(), 60);
+        for (index, write) in all.iter().enumerate() {
+            assert!(!all[..index].contains(write), "{write:?} is there twice");
+        }
     }
 }
