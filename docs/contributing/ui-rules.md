@@ -239,8 +239,9 @@ the pages use:
   `channel_chip` and a `switch` without a label have a size of their own. A
   text wider than that is cut, and the control keeps its size. The controls
   with a label grow with it: a `switch` with a label, a `checkbox`, each
-  tab of `tabs` (which spans the width it is given) and the rows of a
-  `menu`, as wide as its widest row or its anchor.
+  tab of `tabs` (which spans the width it is given), a `chip_menu`, as
+  wide as its text and its expand mark, and the rows of a `menu`, as wide
+  as its widest row or its anchor.
 - A control that does nothing at the moment is disabled and says why on
   hover: `controls::tip` gives the text to a disabled control too, and
   `widgets::NOT_CONNECTED` is the text while its instrument is not
