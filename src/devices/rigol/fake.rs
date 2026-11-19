@@ -225,7 +225,8 @@ pub(crate) fn demo_answer(line: &str) -> Answer {
         ":MEASure:ITEM? FREQuency,CHANnel1" => "1.000000E+03",
         ":MEASure:ITEM? VPP,CHANnel1" => "3.360000E+00",
         ":MEASure:ITEM? VRMS,CHANnel1" => "2.330000E+00",
-        ":MEASure:ITEM? PDUTy,CHANnel1" => "5.000000E+01",
+        // A ratio, as the scope answers +Duty; the driver shows it as 50 %.
+        ":MEASure:ITEM? PDUTy,CHANnel1" => "5.000000E-01",
         ":WAVeform:POINts?" => "1000",
         ":WAVeform:PREamble?" => "0,0,1000,1,5.000000E-4,-5.000000E-1,0.000000,3.4133E-03,0,128",
         ":WAVeform:DATA?" => return Answer::Block(vec![128; 1000]),

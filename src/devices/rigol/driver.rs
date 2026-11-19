@@ -17,7 +17,7 @@ use tracing::warn;
 use crate::devices::rigol::model::{
     AcquireType, BandwidthLimit, ChannelCoupling, InstrumentIdentity, MeasurementKind,
     MeasurementResult, MemoryDepth, RigolWaveform, RunState, TriggerSlope, TriggerSource,
-    TriggerSweep, WaveformPreamble, build_waveform,
+    TriggerSweep, WaveformPreamble, build_waveform, is_invalid_measurement_value,
 };
 use crate::protocol::scpi::{ScpiClient, ScpiError};
 use crate::transport::tcp::TcpError;
@@ -331,10 +331,17 @@ impl Dho900 {
     ) -> Result<MeasurementResult> {
         validate_channel(channel)?;
         let cmd = format!(":MEASure:ITEM? {},CHANnel{channel}", kind.scpi_name());
+        let value = parse_f64(&self.client.query_text(&cmd)?)?;
+        // The scope's "no value" marker stays as sent, so it still shows as "--".
+        let value = if kind.is_answered_as_ratio() && !is_invalid_measurement_value(value) {
+            value * 100.0
+        } else {
+            value
+        };
         Ok(MeasurementResult {
             kind,
             channel,
-            value: parse_f64(&self.client.query_text(&cmd)?)?,
+            value,
         })
     }
 
@@ -693,7 +700,8 @@ mod tests {
         trigger_source_to_scpi, trigger_sweep_to_scpi,
     };
     use crate::devices::rigol::model::{
-        AcquireType, ChannelCoupling, MemoryDepth, RunState, TriggerSource, TriggerSweep,
+        AcquireType, ChannelCoupling, MeasurementKind, MemoryDepth, RunState, TriggerSource,
+        TriggerSweep, format_measurement_value,
     };
     use crate::protocol::scpi::ScpiClient;
     use crate::transport::tcp::TcpConnection;
@@ -788,6 +796,95 @@ mod tests {
         assert_eq!(parse_run_state_response("STOP"), RunState::Stop);
         assert_eq!(parse_run_state_response("SING"), RunState::Single);
         assert_eq!(parse_run_state_response("SINGLE"), RunState::Single);
+    }
+
+    /// Serves one connection: each line gets the reply `reply` gives it, a line without one
+    /// gets none. Its thread ends when the client closes the connection or after 10 s without
+    /// a line.
+    fn spawn_fake_scope_replying(reply: fn(&str) -> Option<&'static str>) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            for line in BufReader::new(stream).lines() {
+                let Ok(line) = line else {
+                    break;
+                };
+                if let Some(text) = reply(&line) {
+                    writeln!(writer, "{text}").unwrap();
+                }
+            }
+        });
+        port
+    }
+
+    fn scope_on(port: u16) -> Dho900 {
+        let conn = TcpConnection::connect("127.0.0.1", port, Duration::from_secs(2)).unwrap();
+        Dho900::new(ScpiClient::new(conn))
+    }
+
+    // The replies below are written for these tests: the form of the scope's reply was not
+    // captured, and they come from no document. The factor 100 was compared at the scope
+    // against its Result panel on 2026-11-19 (docs/devices/rigol-dho924s.md).
+
+    #[test]
+    fn duty_overshoot_and_preshoot_are_read_as_a_ratio_and_kept_in_percent() {
+        let port = spawn_fake_scope_replying(|line| match line {
+            ":MEASure:ITEM? PDUTy,CHANnel1" => Some("5.000000E-01"),
+            ":MEASure:ITEM? NDUTy,CHANnel1" => Some("5.000000E-01"),
+            ":MEASure:ITEM? OVERshoot,CHANnel1" => Some("1.200000E-02"),
+            ":MEASure:ITEM? PREShoot,CHANnel1" => Some("1.000000E-02"),
+            _ => None,
+        });
+        let mut scope = scope_on(port);
+        for (kind, percent) in [
+            (MeasurementKind::DutyCycle, 50.0),
+            (MeasurementKind::NegativeDuty, 50.0),
+            (MeasurementKind::Overshoot, 1.2),
+            (MeasurementKind::Preshoot, 1.0),
+        ] {
+            let value = scope.query_measurement(kind, 1).unwrap().value;
+            assert!((value - percent).abs() < 1e-9, "{kind}: {value}");
+        }
+    }
+
+    #[test]
+    fn other_measurements_are_kept_as_the_scope_sends_them() {
+        let port = spawn_fake_scope_replying(|line| match line {
+            ":MEASure:ITEM? VPP,CHANnel1" => Some("3.036800E+00"),
+            ":MEASure:ITEM? FREQuency,CHANnel1" => Some("1.000000E+03"),
+            _ => None,
+        });
+        let mut scope = scope_on(port);
+        for (kind, sent) in [
+            (MeasurementKind::Vpp, 3.0368),
+            (MeasurementKind::Frequency, 1000.0),
+        ] {
+            let value = scope.query_measurement(kind, 1).unwrap().value;
+            assert!((value - sent).abs() < 1e-9, "{kind}: {value}");
+        }
+    }
+
+    #[test]
+    fn a_duty_the_scope_marks_as_invalid_still_shows_as_no_value() {
+        let port = spawn_fake_scope_replying(|line| match line {
+            ":MEASure:ITEM? PDUTy,CHANnel1" => Some("9.9E37"),
+            _ => None,
+        });
+        let mut scope = scope_on(port);
+        let value = scope
+            .query_measurement(MeasurementKind::DutyCycle, 1)
+            .unwrap()
+            .value;
+        assert_eq!(value, 9.9e37);
+        assert_eq!(
+            format_measurement_value(MeasurementKind::DutyCycle, value),
+            "--"
+        );
     }
 
     /// Serves one connection like a DHO924S in NORMal waveform mode: STOP

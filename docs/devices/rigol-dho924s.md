@@ -28,6 +28,26 @@ SCPI client `src/protocol/scpi.rs` on the TCP transport
 The hardware revision is not recorded yet, and the firmware only through
 that comment; the owner adds both later.
 
+Measurements against the scope's own Result panel, on 2026-11-19: the
+scope's generator as source (square, 1 kHz) on CH1, 500 mV/div, probe 1x;
+the panel seen through the scope's web control page next to the app, in
+two screenshots a few minutes apart. The app then printed the number as
+sent, with two decimals:
+
+| Item | Result panel | App, number as sent |
+|---|---|---|
+| +Duty | 50.0 % (both screenshots) | 0.50 |
+| Preshoot | 1.0 % | 0.01 |
+| Overshoot | 1.2 % | 0.01 |
+| -Duty | not on the panel | 0.50 |
+| Vpp | 3.0368 V | 3.046 V, moments apart |
+| VRMS | 2.0974 V | 2.098 V, moments apart |
+
+So +Duty, Preshoot and Overshoot are a ratio, Preshoot and Overshoot only
+to the one digit the two decimals left; the app now shows them times 100
+(see the protocol below). Vpp and VRMS agreed with the panel in volts at
+probe 1x.
+
 ## Transport parameters
 
 | Parameter | Value | In the code |
@@ -58,7 +78,11 @@ Commands the driver sends (`src/devices/rigol/driver.rs`):
   `:TRIGger:EDGe:SLOPe`, `:TRIGger:SWEep` (query and set).
 - Measurements: `:MEASure:ITEM? <item>,CHANnel<n>` for 30 items, from
   `FREQuency` to `MPARea` (`MeasurementKind::scpi_name` in
-  `src/devices/rigol/model.rs`).
+  `src/devices/rigol/model.rs`). The scope answers `PDUTy` (+Duty),
+  `NDUTy` (-Duty), `OVERshoot` and `PREShoot` as a ratio, 0.5 for a duty
+  of 50 %; the driver multiplies these four by 100 and the page shows them
+  in percent (`MeasurementKind::is_answered_as_ratio`). A reply the scope
+  marks as no value stays as sent and shows as `--`.
 - Screenshot: `:DISPlay:DATA? PNG`, a binary block.
 - Waveform: `:WAVeform:SOURce CHANnel<n>` and `:WAVeform:PREamble?` (ten
   comma-separated fields: format, type, points, count, x increment, x
@@ -144,6 +168,11 @@ are read in the short and the long form (`NORM` and `NORMAL`).
 - Bandwidth limit: only off and 20 MHz; another reply is read as unknown.
 - Waveforms: the screen record only (`NORMal`, 1000 points), not the
   acquisition memory.
+- Ratio items: only one duty, 50 %, was compared against the Result
+  panel, and the bytes of the replies were not captured, so the form of
+  the reply is not known. -Duty was not on the panel: it is taken as a
+  ratio because its reply read 0.50 for a signal whose +Duty the panel
+  gave as 50.0 %, a derivation, not a reading.
 
 ## Sources and licenses
 

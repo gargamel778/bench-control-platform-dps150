@@ -3,6 +3,11 @@
 
 ### Oscilloscope: Rigol DHO924S
 
+- +Duty, -Duty, Overshoot and Preshoot show in percent: the scope answers
+  them as a ratio, and the app showed the ratio as a percentage, so a duty
+  of 50 % read "0.50 %". The driver now multiplies the four by 100; a
+  reply the scope marks as no value still shows as `--`. Compared against
+  the scope's Result panel for +Duty, Overshoot and Preshoot.
 - A scope that goes away no longer stays "Connected": a status read stops
   and fails at the first query whose connection does not open, and at its
   first query when that gets no reply within the timeout; it also fails

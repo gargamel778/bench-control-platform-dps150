@@ -352,6 +352,17 @@ impl MeasurementKind {
             Self::PeriodArea => "MPARea",
         }
     }
+
+    /// The scope answers `:MEASure:ITEM?` for these four items as a ratio (0.5 for a duty of
+    /// 50 %), and the app keeps them in percent: the driver multiplies by 100. Compared against
+    /// the scope's Result panel for +Duty, Overshoot and Preshoot; see
+    /// `docs/devices/rigol-dho924s.md`.
+    pub fn is_answered_as_ratio(self) -> bool {
+        matches!(
+            self,
+            Self::DutyCycle | Self::NegativeDuty | Self::Overshoot | Self::Preshoot
+        )
+    }
 }
 
 impl fmt::Display for MeasurementKind {
