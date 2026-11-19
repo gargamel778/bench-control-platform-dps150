@@ -2,7 +2,8 @@
 //! line it reads and answers the line with the function it was started with, which keeps its state
 //! from one line to the next. It serves one client at a time, and its log waits for every
 //! connection to end, so that a test fails when a connection is left open. `session` answers as
-//! the multimeter answered at the bench, each number in the unit its display uses on the range.
+//! the multimeter answered at the bench, each number in the unit its display uses on the range;
+//! `settable` as one multimeter that keeps its settings and takes the writes it took at the bench.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -347,12 +348,280 @@ pub(crate) fn session(
     }
 }
 
+/// A function of the multimeter that `settable` keeps: its name in `FUNCtion "<name>"` and
+/// `CONFigure:<name>`, which is also the node of its range and its rate; the word of its
+/// `CONFigure?` reply; its reading at the bench with nothing on the leads; the range auto range
+/// picks with nothing on the leads, none without a range; whether `CONFigure?` gives a second
+/// number after the range; and whether it has a rate.
+struct Mode {
+    name: &'static str,
+    word: &'static str,
+    reading: &'static str,
+    picked: Option<f64>,
+    second: bool,
+    rate: bool,
+}
+
+/// The eight functions `settable` takes, as the multimeter answered them at the bench.
+const MODES: [Mode; 8] = [
+    Mode {
+        name: "VOLTage:DC",
+        word: "VOLT",
+        reading: "7.50817322E+01 VDC",
+        picked: Some(0.1),
+        second: true,
+        rate: true,
+    },
+    Mode {
+        name: "VOLTage:AC",
+        word: "VOLT:AC",
+        reading: "1.88689304E-01 VAC",
+        picked: Some(0.1),
+        second: true,
+        rate: false,
+    },
+    Mode {
+        name: "CURRent:DC",
+        word: "CURR",
+        reading: "-5.77004475E-03 ADC",
+        picked: Some(1e-4),
+        second: true,
+        rate: true,
+    },
+    Mode {
+        name: "CURRent:AC",
+        word: "CURR:AC",
+        reading: "1.11788700E-06 AAC",
+        picked: Some(1e-4),
+        second: true,
+        rate: false,
+    },
+    Mode {
+        name: "RESistance",
+        word: "RES",
+        reading: "9.90000000E+37 OHMS",
+        picked: Some(1e8),
+        second: true,
+        rate: true,
+    },
+    Mode {
+        name: "CONTinuity",
+        word: "CONT",
+        reading: "9.90000000E+37 CONT",
+        picked: None,
+        second: false,
+        rate: false,
+    },
+    Mode {
+        name: "CAPacitance",
+        word: "CAP",
+        reading: "1.60763339E-01 CAP",
+        picked: Some(1e-6),
+        second: false,
+        rate: false,
+    },
+    Mode {
+        name: "FREQuency",
+        word: "FREQ",
+        reading: "4.99962995E+01 FREQ",
+        picked: None,
+        second: false,
+        rate: false,
+    },
+];
+
+/// What `settable` keeps, by the index of each function in `MODES`.
+struct Settable {
+    function: usize,
+    /// The range of each function with one, in its base unit.
+    range: [f64; 8],
+    auto_range: [bool; 8],
+    /// The rate of each function with one, in power line cycles.
+    nplc: [f64; 8],
+    /// Whether a write was taken since the last `DATA:LAST?`.
+    changed: bool,
+}
+
+impl Settable {
+    /// DC voltage, every function on auto range and at 20 power line cycles.
+    fn new() -> Self {
+        Self {
+            function: 0,
+            range: MODES.map(|mode| mode.picked.unwrap_or(0.0)),
+            auto_range: [true; 8],
+            nplc: [20.0; 8],
+            changed: false,
+        }
+    }
+
+    fn answer(&mut self, line: &str) -> Answer {
+        let mode = &MODES[self.function];
+        let text = match line {
+            "*IDN?" => IDENTITY.to_string(),
+            "CONFigure?" => self.configuration(),
+            "FUNCtion?" => format!("\"{}\"", mode.word),
+            "DATA:LAST?" if std::mem::take(&mut self.changed) => {
+                let token = mode.reading.split_whitespace().nth(1).unwrap_or_default();
+                format!("9.90000000E+37 {token}")
+            }
+            "DATA:LAST?" => mode.reading.to_string(),
+            _ => {
+                if let Some(index) = line.strip_suffix(":RANGe:AUTO?").and_then(with_range) {
+                    let on = self.auto_range[index];
+                    return Answer::Line(if on { "1" } else { "0" }.to_string());
+                }
+                if let Some(index) = line.strip_suffix(":NPLC?").and_then(with_rate) {
+                    return Answer::Line(super::demo::number(self.nplc[index]));
+                }
+                // A write gets no reply, taken or not.
+                if self.write(line) {
+                    self.changed = true;
+                }
+                return Answer::Silent;
+            }
+        };
+        Answer::Line(text)
+    }
+
+    /// The `CONFigure?` reply: the word of the function and, where it has a range, the range and
+    /// a second number, the power of ten at or above the range times 1E-05 at 20 power line
+    /// cycles and 1E-03 at 0.4, as at the bench. 1E-04 at 5 is made up: 5 was not tried there.
+    fn configuration(&self) -> String {
+        let mode = &MODES[self.function];
+        if mode.picked.is_none() {
+            return mode.word.to_string();
+        }
+        let range = self.range[self.function];
+        let number = super::demo::number;
+        if !mode.second {
+            return format!("{} {}", mode.word, number(range));
+        }
+        let near = |of: f64| (self.nplc[self.function] - of).abs() <= of * 1e-6;
+        let shift = if near(0.4) {
+            -3
+        } else if near(5.0) {
+            -4
+        } else {
+            -5
+        };
+        // The power of ten at or above the range: 750 gives 1000, 1E-04 itself.
+        let log = range.log10();
+        let power = if (log - log.round()).abs() < 1e-9 {
+            log.round()
+        } else {
+            log.ceil()
+        } as i32;
+        let second = 10f64.powi(power + shift);
+        format!("{} {},{}", mode.word, number(range), number(second))
+    }
+
+    /// Takes `line` if it is a write the multimeter took at the bench; whether it did. A range
+    /// or a rate for a function without one is an unknown header, as is anything else.
+    fn write(&mut self, line: &str) -> bool {
+        if let Some(name) = line
+            .strip_prefix("FUNCtion \"")
+            .and_then(|rest| rest.strip_suffix('"'))
+        {
+            let Some(index) = MODES.iter().position(|mode| mode.name == name) else {
+                return false;
+            };
+            self.function = index;
+            return true;
+        }
+        if let Some(rest) = line.strip_prefix("CONFigure:") {
+            return match rest.split_once(' ') {
+                Some((name, range)) => {
+                    let (Some(index), Some(range)) = (with_range(name), value(range)) else {
+                        return false;
+                    };
+                    self.function = index;
+                    self.range[index] = range;
+                    self.auto_range[index] = false;
+                    true
+                }
+                None => {
+                    let Some(index) = MODES.iter().position(|mode| mode.name == rest) else {
+                        return false;
+                    };
+                    self.function = index;
+                    self.auto(index);
+                    true
+                }
+            };
+        }
+        if let Some(index) = line.strip_suffix(":RANGe:AUTO ON").and_then(with_range) {
+            self.auto(index);
+            return true;
+        }
+        if let Some((node, range)) = line.split_once(":RANGe ") {
+            let (Some(index), Some(range)) = (with_range(node), value(range)) else {
+                return false;
+            };
+            self.range[index] = range;
+            self.auto_range[index] = false;
+            return true;
+        }
+        if let Some((node, nplc)) = line.split_once(":NPLC ") {
+            let (Some(index), Some(nplc)) = (with_rate(node), value(nplc)) else {
+                return false;
+            };
+            self.nplc[index] = nplc;
+            return true;
+        }
+        false
+    }
+
+    /// Auto range on for the function at `index`, and the range it picks; nothing for a
+    /// function without a range.
+    fn auto(&mut self, index: usize) {
+        if let Some(picked) = MODES[index].picked {
+            self.range[index] = picked;
+            self.auto_range[index] = true;
+        }
+    }
+}
+
+/// The index of the function whose node is `node` and that has a range.
+fn with_range(node: &str) -> Option<usize> {
+    MODES
+        .iter()
+        .position(|mode| mode.name == node && mode.picked.is_some())
+}
+
+/// The index of the function whose node is `node` and that has a rate.
+fn with_rate(node: &str) -> Option<usize> {
+    MODES.iter().position(|mode| mode.name == node && mode.rate)
+}
+
+/// A positive finite number, as a write carries it.
+fn value(text: &str) -> Option<f64> {
+    let value = text.parse::<f64>().ok()?;
+    (value.is_finite() && value > 0.0).then_some(value)
+}
+
+/// A multimeter that keeps its settings and takes the writes it took at the bench: `FUNCtion
+/// "<name>"` sets the function and keeps each function's range, auto range and rate;
+/// `CONFigure:<name>` sets the function on auto range, `CONFigure:<name> <range>` on that range;
+/// `<node>:RANGe:AUTO ON`, `<node>:RANGe <range>` and `<node>:NPLC <cycles>` set the function of
+/// the node, whichever is measuring. It starts in DC voltage, each function on auto range at 20
+/// power line cycles. `*IDN?` gets `IDENTITY`; `CONFigure?`, `FUNCtion?`, the range switches and
+/// the rates get what is set; `DATA:LAST?` gets `9.90000000E+37` once after each write taken, else
+/// the function's reading with nothing on the leads. Its tables are its own, not the model's, so
+/// that it cannot agree with the code under test by construction. Anything else, `SYSTem:REMote`
+/// among it, gets no answer and changes nothing.
+pub(crate) fn settable() -> impl FnMut(&str) -> Answer + Send + 'static {
+    let mut multimeter = Settable::new();
+    move |line| multimeter.answer(line)
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::{Shutdown, TcpStream};
 
-    use super::{Answer, FakeMultimeter, IDENTITY, session};
+    use std::time::Duration;
+
+    use super::{Answer, FakeMultimeter, IDENTITY, session, settable};
 
     #[test]
     fn the_fake_answers_from_its_script_and_logs_each_line() {
@@ -424,5 +693,119 @@ mod tests {
         stream.read_to_end(&mut rest).unwrap();
         assert_eq!(rest, b"");
         assert_eq!(closing.lines(), [(0, "*IDN?".to_string())]);
+    }
+
+    /// A client of a fake on one connection, which keeps every line it wrote.
+    struct Client {
+        stream: TcpStream,
+        reader: BufReader<TcpStream>,
+        sent: Vec<String>,
+    }
+
+    impl Client {
+        /// Connects to `fake`; a reply that does not come within 5 s fails the test instead of
+        /// holding it.
+        fn new(fake: &FakeMultimeter) -> Self {
+            let stream = TcpStream::connect(("127.0.0.1", fake.port())).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let reader = BufReader::new(stream.try_clone().unwrap());
+            Self {
+                stream,
+                reader,
+                sent: Vec::new(),
+            }
+        }
+
+        /// Writes `line` and reads no reply.
+        fn tell(&mut self, line: &str) {
+            self.stream
+                .write_all(format!("{line}\n").as_bytes())
+                .unwrap();
+            self.sent.push(line.to_string());
+        }
+
+        /// Writes `query` and reads one line, without its `\n`.
+        fn ask(&mut self, query: &str) -> String {
+            self.tell(query);
+            let mut line = String::new();
+            self.reader.read_line(&mut line).unwrap();
+            line.strip_suffix('\n').unwrap_or(&line).to_string()
+        }
+
+        /// Shuts its writing half and reads what comes until the fake closes the connection.
+        fn rest(&mut self) -> Vec<u8> {
+            self.stream.shutdown(Shutdown::Write).unwrap();
+            let mut rest = Vec::new();
+            self.reader.read_to_end(&mut rest).unwrap();
+            rest
+        }
+    }
+
+    #[test]
+    fn the_settable_fake_takes_the_writes_captured_from_dm858() {
+        let fake = FakeMultimeter::start(settable());
+        let mut meter = Client::new(&fake);
+        // The steps of bench run 7 and the multimeter's replies.
+        let volt = "VOLT 1.00000000E-01,1.00000000E-06";
+        assert_eq!(meter.ask("CONFigure?"), volt);
+        assert_eq!(meter.ask("DATA:LAST?"), "7.50817322E+01 VDC");
+        meter.tell("CONFigure:VOLTage:DC 10");
+        assert_eq!(
+            meter.ask("CONFigure?"),
+            "VOLT 1.00000000E+01,1.00000000E-04"
+        );
+        // The first reading after a change has no value.
+        assert_eq!(meter.ask("DATA:LAST?"), "9.90000000E+37 VDC");
+        assert_eq!(meter.ask("DATA:LAST?"), "7.50817322E+01 VDC");
+        meter.tell("VOLTage:DC:RANGe:AUTO ON");
+        assert_eq!(meter.ask("VOLTage:DC:RANGe:AUTO?"), "1");
+        assert_eq!(meter.ask("CONFigure?"), volt);
+        meter.tell("CONFigure:RESistance");
+        assert_eq!(meter.ask("FUNCtion?"), "\"RES\"");
+        assert_eq!(meter.ask("CONFigure?"), "RES 1.00000000E+08,1.00000000E+03");
+        // Open leads: no value, after the change and after it.
+        assert_eq!(meter.ask("DATA:LAST?"), "9.90000000E+37 OHMS");
+        assert_eq!(meter.ask("DATA:LAST?"), "9.90000000E+37 OHMS");
+        meter.tell("FUNCtion \"VOLTage:DC\"");
+        assert_eq!(meter.ask("FUNCtion?"), "\"VOLT\"");
+        assert_eq!(meter.ask("VOLTage:DC:RANGe:AUTO?"), "1");
+        meter.tell("VOLTage:DC:NPLC 0.4");
+        assert_eq!(meter.ask("VOLTage:DC:NPLC?"), "4.00000000E-01");
+        assert_eq!(
+            meter.ask("CONFigure?"),
+            "VOLT 1.00000000E-01,1.00000000E-04"
+        );
+        meter.tell("VOLTage:DC:NPLC 20");
+        assert_eq!(meter.ask("CONFigure?"), volt);
+        meter.tell("CONFigure:VOLTage:DC 1");
+        assert_eq!(
+            meter.ask("CONFigure?"),
+            "VOLT 1.00000000E+00,1.00000000E-05"
+        );
+        meter.tell("SYSTem:REMote");
+        assert_eq!(
+            meter.ask("CONFigure?"),
+            "VOLT 1.00000000E+00,1.00000000E-05"
+        );
+
+        // `FUNCtion` keeps the range of each function.
+        meter.tell("VOLTage:DC:RANGe 10");
+        meter.tell("FUNCtion \"RESistance\"");
+        meter.tell("FUNCtion \"VOLTage:DC\"");
+        assert_eq!(
+            meter.ask("CONFigure?"),
+            "VOLT 1.00000000E+01,1.00000000E-04"
+        );
+        assert_eq!(meter.ask("VOLTage:DC:RANGe:AUTO?"), "0");
+
+        // An unknown header gets nothing: the connection ends without another byte.
+        meter.tell("READ?");
+        assert_eq!(meter.rest(), b"");
+
+        let expected: Vec<(usize, String)> = meter.sent.into_iter().map(|line| (0, line)).collect();
+        assert_eq!(fake.lines(), expected);
+        assert_eq!(fake.connections(), 1);
     }
 }
