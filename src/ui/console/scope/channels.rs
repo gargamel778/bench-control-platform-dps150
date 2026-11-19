@@ -22,7 +22,8 @@ const ROW_TOPS: [f32; 3] = [10.0, 37.0, 66.0];
 /// ... and its height: the tallest control of the row.
 const ROW_HEIGHTS: [f32; 3] = [20.0, 22.0, 18.0];
 /// From this tile width on the offset field says "Offset" and is
-/// `OFFSET_LONG` wide; below it says "Off" in `OFFSET_SHORT`. A value of
+/// `OFFSET_LONG` wide; below it says "Ofs", which does not read as "off" next to the channel's
+/// switch, in `OFFSET_SHORT`. A value of
 /// "-150.3 mV" needs 63 px: "Offset" leaves that much only in 114 px, which
 /// fits next to the stepper of 132 px from a tile of 268 px on.
 const OFFSET_LABEL_FROM: f32 = 268.0;
@@ -229,7 +230,7 @@ fn draw_tile(inst: &mut ScopeInstrument, ui: &mut Ui, model: &TileModel, compact
     let (label, width) = if rect.width() >= OFFSET_LABEL_FROM {
         ("Offset", OFFSET_LONG)
     } else {
-        ("Off", OFFSET_SHORT)
+        ("Ofs", OFFSET_SHORT)
     };
     let offset = at(1, right - width, width, 22.0);
     slot(ui, offset, "offset", model.on, |ui| {
@@ -370,6 +371,29 @@ mod tests {
         assert_eq!(tile(wide.scope_inst(), 1, true).scale.text, "123.5 mV");
         // Not connected: no tile is on.
         assert!(!tile(demo(&[DemoState::ScopeOff]).scope_inst(), 1, false).on);
+    }
+
+    #[test]
+    fn a_narrow_tile_labels_the_offset_so_that_it_does_not_read_as_off() {
+        for (size, label) in [([1200.0, 740.0], "Ofs"), ([1440.0, 900.0], "Offset")] {
+            let bench = Bench::scope(size, &[]);
+            let tile = bench.rect("scope.ch1");
+            assert_eq!(
+                tile.width() >= OFFSET_LABEL_FROM,
+                label == "Offset",
+                "{size:?}"
+            );
+            let texts = bench.texts_in(bench.rect("scope.ch1.offset"));
+            assert!(
+                texts.iter().any(|text| text == label),
+                "{size:?}: {texts:?}"
+            );
+            let tile_texts = bench.texts_in(tile);
+            assert!(
+                !tile_texts.iter().any(|text| text == "Off"),
+                "{size:?}: {tile_texts:?}"
+            );
+        }
     }
 
     #[test]

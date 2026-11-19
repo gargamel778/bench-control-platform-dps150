@@ -4,6 +4,10 @@
 use super::instrument::MultimeterInstrument;
 use crate::devices::rigol_dm858::model::Function;
 
+/// What the statistics and the trend say in place of their empty text while the reading is shown
+/// as sent (`Shown::Raw`), which enters neither.
+pub const NOT_COUNTED: &str = "A reading shown as sent is not counted";
+
 /// The integration times in power line cycles that have a name on the multimeter's panel.
 const RATES: [(f64, &str); 3] = [(20.0, "SLOW"), (5.0, "MEDIUM"), (0.4, "FAST")];
 
@@ -40,6 +44,12 @@ pub fn shown(inst: &MultimeterInstrument) -> Shown {
             token: reading.token.clone(),
         },
     }
+}
+
+/// Whether the band shows the last reading of `inst` as sent: it enters neither the statistics
+/// nor the trend.
+pub fn shown_as_sent(inst: &MultimeterInstrument) -> bool {
+    matches!(shown(inst), Shown::Raw { .. })
 }
 
 /// `range` of `function` as its chip says it: in the largest of `function.units()` whose factor is

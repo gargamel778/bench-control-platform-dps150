@@ -12,7 +12,13 @@ its log line. While no connected supply it can switch has its output on,
 the button is disabled, and its hover text names the supplies in readings
 only with their output on and those whose connection ended while their
 output was last reported on: switch these off at the supply itself. The
-tab of a connected supply in readings only carries the chip `R/O`. The
+tab of a connected supply in readings only carries the chip `R/O`. A tab
+never loses the instrument's name: where a trip's bits do not fit beside
+it, the tab shows the chip `TRIP` in their place, without the regulation
+mode, and the page shows the bits. A tab whose connection failed shows the
+cause first, for an error such as `Failed to open <port>: <cause>` the
+part after the last colon, cut at its end if it must be; the whole text is
+on hover and in the log. The
 status bar shows the latest log entry, and there is a Logs
 page: each entry with its time, level, source and message. A device's
 entries have its device id as the source, such as `fnirsi-ips3608` (each

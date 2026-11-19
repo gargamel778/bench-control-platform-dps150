@@ -225,8 +225,9 @@ pub(crate) fn supply_data(snapshot: &FnirsiSnapshot) -> SupplyData {
         device_values: vec![
             snapshot.model.clone(),
             format!(
-                "{:.1} V / {:.2} A",
-                snapshot.max_voltage, snapshot.max_current
+                "{} V / {} A",
+                plain(snapshot.max_voltage),
+                plain(snapshot.max_current)
             ),
             format!("{:.2} V", snapshot.input_voltage),
             format!("{:.1} \u{00B0}C", snapshot.temperature),
@@ -235,6 +236,13 @@ pub(crate) fn supply_data(snapshot: &FnirsiSnapshot) -> SupplyData {
             on_off(snapshot.metering_enabled),
         ],
     }
+}
+
+/// `value` with at most two decimals and no trailing zeros, as the page's header writes the
+/// limits: `36`, `8.2`.
+fn plain(value: f32) -> String {
+    let text = format!("{value:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 #[cfg(test)]

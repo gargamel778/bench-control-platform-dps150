@@ -97,7 +97,7 @@ impl Series {
 /// cross the hole. 5 s is ten polling periods.
 pub const GAP_SECS: f64 = 5.0;
 
-const HINT: &str = "No trend data yet";
+const HINT: &str = "No readings yet";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
@@ -111,7 +111,7 @@ pub struct Scene {
     pub right: Vec<String>,
     /// y of the dashed current limit in V + I, if the supply has data.
     pub limit_y: Option<f32>,
-    /// "No trend data yet" with fewer than two samples in the window.
+    /// "No readings yet" with fewer than two samples in the window.
     pub hint: Option<&'static str>,
 }
 
@@ -397,7 +397,7 @@ mod tests {
         Bench, Driver, assert_labels_apart, assert_region_fits, others, supply_benches, supply_ids,
     };
 
-    const HINT: &str = "No trend data yet";
+    const HINT: &str = "No readings yet";
 
     fn plot() -> Rect {
         Rect::from_min_max(pos2(50.0, 100.0), pos2(550.0, 400.0))

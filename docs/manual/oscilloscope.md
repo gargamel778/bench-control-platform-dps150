@@ -78,5 +78,5 @@ the SCPI console opens as a drawer under the plot.
   drawn dimmed until the next good one; the age of the last waveform is in
   ms below 1 s, in s from then on.
 - The toolbar has one row from 1409 px window width. A channel tile labels
-  its offset "Offset" from 268 px tile width and "Off" below; tiles
+  its offset "Offset" from 268 px tile width and "Ofs" below; tiles
   narrower than 258 px (window below 1312 px) show V/div without "/div".

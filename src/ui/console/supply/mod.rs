@@ -241,8 +241,13 @@ fn supply_values(
     )
 }
 
+/// The chip of a trip in a tab too narrow for its bits, which the page shows.
+const TRIP_CHIP: &str = "TRIP";
+
 /// The tab of the supply `entry`: R/O while it is in readings only (`readings_only`), its
-/// trips, regulation mode and output, and its readings with the decimals of `info`.
+/// trips, regulation mode and output, and its readings with the decimals of `info`. With a trip
+/// its short chips are R/O, `TRIP` in place of the trip's bits, and the output, without the
+/// regulation mode.
 pub fn summary(
     entry: &'static DeviceEntry,
     info: &SupplyInfo,
@@ -251,12 +256,23 @@ pub fn summary(
     readings_only: bool,
 ) -> TabSummary {
     let decimals = info.readout_decimals;
-    tab_bar::summary(
+    let mut summary = tab_bar::summary(
         entry,
         connection,
         tab_bar::NOT_CONNECTED,
         data.map(|data| supply_values(data, decimals, readings_only)),
-    )
+    );
+    let tripped = data.filter(|data| !data.trips.is_empty());
+    if let Some(data) = tripped.filter(|_| !summary.chips.is_empty()) {
+        let mut short = Vec::new();
+        if readings_only {
+            short.push(chip(LOCKED_CHIP, ChipKind::Neutral));
+        }
+        short.push(chip(TRIP_CHIP, ChipKind::Bad));
+        short.push(output_chip(data.output_on));
+        summary.short_chips = Some(short);
+    }
+    summary
 }
 
 /// What the page shows in place of a part the supply lacks.

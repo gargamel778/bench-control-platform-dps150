@@ -106,7 +106,7 @@ among them: [AGENTS.md](../../AGENTS.md#you-want-to-add-a-device).
 | A file to save, named in the native save dialog, which tests answer | `Shell::pick_save_file` | `src/app/instrument.rs` | `MeterInstrument::start_recording` in `src/ui/console/meter/instrument.rs` |
 | The settings saved after a change | `Shell::mark_settings_changed` | `src/app/instrument.rs` | `ScopeInstrument::set_waveform_rate_hz` in `src/ui/console/scope/instrument/commands.rs` |
 | What a tab shows: the name, a dot, chips, a line | `TabSummary` | `src/ui/console/tab_bar.rs` | `summary` in `src/ui/console/meter/mod.rs` |
-| A tab's summary from the connection state: when connected the dot, the chips and the values an instrument gives, before that its note and action (Connect or Scan), or the error | `summary` | `src/ui/console/tab_bar.rs` | `summary` in `src/ui/console/meter/mod.rs` |
+| A tab's summary from the connection state: when connected the dot, the chips and the values an instrument gives, before that its note and action (Connect), or the error | `summary` | `src/ui/console/tab_bar.rs` | `summary` in `src/ui/console/meter/mod.rs` |
 
 ## Page pieces
 

@@ -194,7 +194,6 @@ impl Instrument for MeterInstrument {
     fn tab_action(&mut self, shell: &mut Shell<'_>, action: TabAction) {
         match action {
             TabAction::Connect => self.connect(shell),
-            TabAction::Scan => self.scan(),
         }
     }
 
@@ -274,14 +273,12 @@ mod tests {
     use crate::ui::console::testing::{Bench, TempDir};
 
     #[test]
-    fn the_meter_scans_at_start_and_from_its_tab() {
+    fn the_meter_scans_at_start_and_connects_from_its_tab() {
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
         assert!(bench.meter_inst().has_worker(), "the bench's probe");
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
 
         bench.meter_inst_mut().start();
-        assert_eq!(bench.meter_sent(), [Fnb58Command::RefreshDevices]);
-        bench.with_meter(|meter, shell| meter.tab_action(shell, TabAction::Scan));
         assert_eq!(bench.meter_sent(), [Fnb58Command::RefreshDevices]);
         bench.with_meter(|meter, shell| meter.tab_action(shell, TabAction::Connect));
         assert_eq!(bench.meter_sent(), [Fnb58Command::Connect]);

@@ -627,7 +627,6 @@ impl Instrument for ScopeInstrument {
     fn tab_action(&mut self, shell: &mut Shell<'_>, action: TabAction) {
         match action {
             TabAction::Connect => self.connect(shell),
-            TabAction::Scan => {}
         }
     }
 
@@ -874,11 +873,9 @@ mod tests {
         let logged = bench.app.logs.entries().len();
         bench.with_scope(|scope, shell| scope.connect(shell));
         assert_eq!(bench.sent(), std::slice::from_ref(&connect));
-        // The tab's Connect does the same; the scope's tab has no Scan.
+        // The tab's Connect does the same.
         bench.with_scope(|scope, shell| scope.tab_action(shell, TabAction::Connect));
         assert_eq!(bench.sent(), [connect]);
-        bench.with_scope(|scope, shell| scope.tab_action(shell, TabAction::Scan));
-        assert_eq!(bench.sent(), Vec::<RigolCommand>::new());
         assert_eq!(lines_since(&bench, logged), []);
     }
 

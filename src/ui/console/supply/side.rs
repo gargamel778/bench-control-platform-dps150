@@ -11,6 +11,7 @@ use super::{
     paint_from, write_blocked,
 };
 use crate::app::instrument::Shell;
+use crate::core::types::ConnectionState;
 use crate::kinds::supply::{ConnectionValues, ParamKind, SupplyAction, SupplyField};
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, Look, tip};
@@ -51,9 +52,23 @@ const SWITCH_WIDTH: f32 = 28.0;
 const NO_DATA: &str = "--";
 const NO_PORTS: &str = "No ports found";
 const SELECT_PORT: &str = "Select port";
-/// The line of a supply in readings only, and of one the user unlocked.
-const LOCKED_LINE: &str = "Readings only. All outputs off skips it.";
-const UNLOCKED_LINE: &str = "Control unlocked.";
+/// The lines of a supply in readings only, and of one the user unlocked: two fixed lines each.
+const LOCKED_LINES: [&str; 2] = [
+    "Readings only: nobody has confirmed yet that the",
+    "app sets this supply right. All outputs off skips it.",
+];
+const UNLOCKED_LINES: [&str; 2] = [
+    "Control unlocked. Check each value you set at",
+    "the supply: nobody has confirmed them yet.",
+];
+/// The hover texts of Unlock: locked, armed and unlocked.
+const UNLOCK_TIP: &str = "Click twice to let the app set this supply: the output, the setpoints, \
+                          the protection and the memory.\nNobody has confirmed yet that the app \
+                          sets this supply right: check each value at the supply.";
+const UNLOCK_ARMED_TIP: &str = "Click again within 3 s to unlock control.\nNobody has confirmed \
+                                yet that the app sets this supply right: check each value at the \
+                                supply.";
+const UNLOCKED_TIP: &str = "Control is unlocked: check each value at the supply.";
 
 /// The read-only rows of Protection, as label and value: the supply's protection rows with the
 /// values it reported.
@@ -184,8 +199,8 @@ fn protection_label(ui: &mut Ui, rect: Rect, label: &str, lit: bool) {
 /// The connection parameters of the supply in their order: a port as the Port list and the Path
 /// field; a number in a row of its own, or `beside` in the row of the number before it. Then Scan
 /// ports (with a port), Connect / Disconnect and, for a supply that is not free, Unlock; the
-/// supply's hint, and the line of a supply that is not free, there whether it is locked or not, so
-/// that nothing moves on unlock.
+/// supply's hint, drawn only while connected, and the two lines of a supply that is not free,
+/// there whether it is locked or not, so that nothing moves on unlock or on a connect.
 fn connection(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, rows: &mut Rows) {
     let model = header::model(inst);
     let info = inst.info();
@@ -285,13 +300,21 @@ fn connection(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, r
         unlock_button(inst, shell, ui, button(connect.right() + BUTTON_GAP));
     }
 
+    // The supply's hint speaks of the connection: shown only while there is one, in a row kept
+    // always, so that nothing moves.
     if let Some(hint) = info.connection_hint {
-        hint_row(ui, rows.next(HINT_ROW), hint);
+        let row = rows.next(HINT_ROW);
+        if inst.connection == ConnectionState::Connected {
+            hint_row(ui, row, hint);
+        }
     }
-    match inst.control {
-        Control::Free => {}
-        Control::Locked => hint_row(ui, rows.next(HINT_ROW), LOCKED_LINE),
-        Control::Unlocked => hint_row(ui, rows.next(HINT_ROW), UNLOCKED_LINE),
+    let lines = match inst.control {
+        Control::Free => None,
+        Control::Locked => Some(LOCKED_LINES),
+        Control::Unlocked => Some(UNLOCKED_LINES),
+    };
+    for line in lines.into_iter().flatten() {
+        hint_row(ui, rows.next(HINT_ROW), line);
     }
     rows.next(SECTION_END);
 }
@@ -305,7 +328,8 @@ fn hint_row(ui: &Ui, rect: Rect, hint: &str) {
 
 /// Unlock in `rect`, `supply.unlock`, enabled while the supply is live and locked: a first click
 /// arms it ("Click again"), a second one 0.5 to 3 s later (`arming::arm_click`) unlocks; after
-/// that it reads "Unlocked", disabled.
+/// that it reads "Unlocked", disabled. Its hover text says what it allows and to check each value
+/// at the supply.
 fn unlock_button(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, rect: Rect) {
     let now = ui.input(|input| input.time);
     let locked = inst.control == Control::Locked;
@@ -333,8 +357,13 @@ fn unlock_button(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui
             inst.unlock(shell);
         }
     });
-    let off = (locked && !inst.live()).then_some(NOT_CONNECTED);
-    tip(ui, &[controls::id(name)], off);
+    let text = match (locked, inst.live(), inst.ui.unlock_armed) {
+        (false, _, _) => UNLOCKED_TIP,
+        (true, false, _) => NOT_CONNECTED,
+        (true, true, Some(_)) => UNLOCK_ARMED_TIP,
+        (true, true, None) => UNLOCK_TIP,
+    };
+    tip(ui, &[controls::id(name)], Some(text));
 }
 
 /// The Port list (`label`, the ports of the last scan; with none, one row that does nothing) and
@@ -596,7 +625,7 @@ mod tests {
             pairs(device_rows(ips.inst(IPS))),
             rows(&[
                 ("Model", "IPS3608"),
-                ("Limits", "36.0 V / 8.00 A"),
+                ("Limits", "36 V / 8 A"),
                 ("Internal rail", "48.02 V"),
                 ("Temperature", "31.4 \u{00B0}C"),
                 ("Brightness", "10"),
@@ -604,6 +633,13 @@ mod tests {
                 ("Metering", "ON"),
             ])
         );
+        // The header writes the limits in the same form, also those of the widest state.
+        for states in [&[][..], &[DemoState::SupplyWide][..]] {
+            let ips = Bench::supply(IPS, [1440.0, 900.0], states);
+            let limits = device_rows(ips.inst(IPS))[1].value.clone();
+            let sub = super::header::model(ips.inst(IPS)).sub;
+            assert_eq!(sub, format!("FNIRSI, {limits}"), "{states:?}");
+        }
 
         for id in supply_ids() {
             let mixed = Bench::supply_mixed(id, [1440.0, 900.0]);
@@ -1063,8 +1099,34 @@ mod tests {
         }
     }
 
-    const LOCKED_LINE: &str = "Readings only. All outputs off skips it.";
-    const UNLOCKED_LINE: &str = "Control unlocked.";
+    const LOCKED_LINES: [&str; 2] = [
+        "Readings only: nobody has confirmed yet that the",
+        "app sets this supply right. All outputs off skips it.",
+    ];
+    const UNLOCKED_LINES: [&str; 2] = [
+        "Control unlocked. Check each value you set at",
+        "the supply: nobody has confirmed them yet.",
+    ];
+
+    /// The rect of the first of `lines`, each painted once in the side column, each from the
+    /// left edge of the one before and below it.
+    fn lines_in_side(bench: &Bench, lines: [&str; 2]) -> Rect {
+        let [first, second] = lines.map(|line| in_side(bench, line));
+        assert!(
+            (first.left() - second.left()).abs() < 0.5,
+            "{first:?} {second:?}"
+        );
+        assert!(first.bottom() <= second.top(), "{first:?} {second:?}");
+        first
+    }
+
+    /// Whether one of `lines` was painted.
+    fn painted_any(bench: &Bench, lines: [&str; 2]) -> bool {
+        bench
+            .painted_texts()
+            .iter()
+            .any(|text| lines.contains(&text.as_str()))
+    }
 
     /// The rect of the text `text` painted in the side column, the only one there.
     fn in_side(bench: &Bench, text: &str) -> Rect {
@@ -1098,11 +1160,12 @@ mod tests {
         assert!(bench.inst(id).live());
         assert_eq!(bench.inst(id).control, Control::Locked);
         // The line in the Connection section: below its buttons, above the Device section.
-        let line = in_side(&bench, LOCKED_LINE);
+        let line = lines_in_side(&bench, LOCKED_LINES);
         let connection = in_side(&bench, "CONNECTION");
         let device = in_side(&bench, "DEVICE");
         assert!(connection.bottom() < line.top(), "{line:?}");
-        assert!(line.bottom() < device.top(), "{line:?}");
+        let last = in_side(&bench, LOCKED_LINES[1]);
+        assert!(last.bottom() < device.top(), "{last:?}");
         // Unlock right of Connect, in its row, above the line.
         let connect = bench.rect("supply.side.connect");
         let unlock = bench.rect("supply.unlock");
@@ -1128,9 +1191,9 @@ mod tests {
         assert_eq!(bench.inst(id).control, Control::Unlocked);
         let after: Vec<Rect> = names.iter().map(|name| bench.rect(name)).collect();
         assert_eq!(after, before, "{names:?}");
-        let unlocked = in_side(&bench, UNLOCKED_LINE);
+        let unlocked = lines_in_side(&bench, UNLOCKED_LINES);
         assert_eq!(unlocked.min, line.min);
-        assert!(!bench.painted_texts().iter().any(|text| text == LOCKED_LINE));
+        assert!(!painted_any(&bench, LOCKED_LINES));
         assert_eq!(unlock_label(&bench), ["Unlocked"]);
         // It stays so: a click on the button does nothing.
         bench.wait(1.0);
@@ -1139,6 +1202,54 @@ mod tests {
         assert_eq!(bench.inst(id).control, Control::Unlocked);
         assert_eq!(unlocked_lines(&bench, id), 1);
         assert_eq!(bench.sent_to(id), Vec::<String>::new());
+    }
+
+    #[test]
+    fn unlock_says_on_hover_what_it_allows_and_to_check_each_value() {
+        let check = "Nobody has confirmed yet that the app sets this supply right: check each \
+                     value at the supply.";
+        let locked = format!(
+            "Click twice to let the app set this supply: the output, the setpoints, the \
+             protection and the memory.\n{check}"
+        );
+        let armed = format!("Click again within 3 s to unlock control.\n{check}");
+        let unlocked = "Control is unlocked: check each value at the supply.";
+        let id = TEST_PROFILE.id;
+        let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
+        let texts = hover_texts(&mut bench, "supply.unlock");
+        assert!(texts.contains(&locked), "{texts:?}");
+        bench.click("supply.unlock");
+        bench.frame();
+        assert_eq!(unlock_label(&bench), ["Click again"]);
+        let texts = hover_texts(&mut bench, "supply.unlock");
+        assert!(texts.contains(&armed), "{texts:?}");
+        bench.with_supply(id, |inst, shell| inst.unlock(shell));
+        bench.frame();
+        let texts = hover_texts(&mut bench, "supply.unlock");
+        assert!(texts.iter().any(|text| text == unlocked), "{texts:?}");
+    }
+
+    #[test]
+    fn the_connection_hint_shows_only_while_connected_and_nothing_moves() {
+        let hint = "Disconnect hands control back to the front panel.";
+        let size = [1440.0, 900.0];
+        let connected = Bench::supply(IPS, size, &[]);
+        let shown = in_side(&connected, hint);
+        let device = in_side(&connected, "DEVICE");
+        assert!(shown.bottom() < device.top(), "{shown:?} {device:?}");
+        let mixed = Bench::supply_mixed(IPS, size);
+        for (what, bench) in [
+            (
+                "not connected",
+                Bench::supply(IPS, size, &[DemoState::SupplyOff]),
+            ),
+            ("failed", mixed),
+        ] {
+            let texts = bench.painted_texts();
+            assert!(!texts.iter().any(|text| text == hint), "{what}: {texts:?}");
+            // Its row stays: the Device section does not move.
+            assert_eq!(in_side(&bench, "DEVICE"), device, "{what}");
+        }
     }
 
     #[test]
@@ -1199,7 +1310,7 @@ mod tests {
         let texts = hover_texts(&mut bench, "supply.unlock");
         assert!(texts.iter().any(|text| text == NOT_CONNECTED), "{texts:?}");
         // The line is there while it is not connected.
-        in_side(&bench, LOCKED_LINE);
+        lines_in_side(&bench, LOCKED_LINES);
 
         // Connected, before its first report: still nothing.
         bench.deliver_connection(id, ConnectionState::Connected);
@@ -1305,16 +1416,14 @@ mod tests {
                 // Not free: the bench unlocks it, so it has Unlock and the line that says so.
                 assert_eq!(bench.inst(id).control, Control::Unlocked, "{id}");
                 assert_eq!(unlock_label(&bench), ["Unlocked"], "{id}");
-                in_side(&bench, UNLOCKED_LINE);
-                let texts = bench.painted_texts();
-                assert!(!texts.iter().any(|text| text == LOCKED_LINE), "{id}");
+                lines_in_side(&bench, UNLOCKED_LINES);
+                assert!(!painted_any(&bench, LOCKED_LINES), "{id}");
                 continue;
             }
             assert_eq!(bench.inst(id).control, Control::Free, "{id}");
             assert!(!bench.shown("supply.unlock"), "{id}");
-            let texts = bench.painted_texts();
-            for line in [LOCKED_LINE, UNLOCKED_LINE] {
-                assert!(!texts.iter().any(|text| text == line), "{id}: {line}");
+            for lines in [LOCKED_LINES, UNLOCKED_LINES] {
+                assert!(!painted_any(&bench, lines), "{id}: {lines:?}");
             }
         }
         // The HM310T's Device section where it was before there was an Unlock: its header and

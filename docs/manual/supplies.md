@@ -82,7 +82,9 @@ with Protection, Connection and Device.
   `Preset M1: current limit 1.000 A written, voltage setpoint not: ...`.
 - One click on a memory tile recalls it, unless the output is on or the
   page switched it on less than 2 s ago. Then the first click arms the
-  tile ("Click again") for 3 s, and a second click recalls if it comes at
+  tile for 3 s: it keeps its voltage and current, in amber with a thicker
+  amber outline, and its hover text reads `Click again within 3 s to
+  recall M3: 9.00 V, 1.000 A`. A second click recalls if it comes at
   least 0.5 s and at most 3 s after the previous click on that tile. A
   click less than 0.5 s after it does not recall and arms the tile anew.
   A click on another tile arms that tile instead.
@@ -107,7 +109,8 @@ with Protection, Connection and Device.
   [Settings](README.md#settings-and-local-state)), and so does every supply
   in the demo state `supply-locked`. Its page shows the readings as on any
   other supply; the output switch reads `readings only` and the Connection
-  section has the line `Readings only. All outputs off skips it.` Every
+  section has the two lines `Readings only: nobody has confirmed yet that
+  the` / `app sets this supply right. All outputs off skips it.` Every
   control that writes is disabled, with the hover text `Readings only:
   unlock control in the Connection section`: the output switch, Set, Limit,
   OVP, OCP and OPP, the memory tiles and their store buttons, and the
@@ -116,13 +119,26 @@ with Protection, Connection and Device.
   work. "All outputs off" skips such a supply and names it. Its tab carries
   the chip `R/O` while it is connected.
 - Unlock, right of Connect, works while such a supply is connected and has
-  reported. The first click arms it (`Click again`) for 3 s; a second click
+  reported. Its hover text says what it allows and to check each value at
+  the supply: `Click twice to let the app set this supply: the output, the
+  setpoints, the protection and the memory.` and `Nobody has confirmed yet
+  that the app sets this supply right: check each value at the supply.`
+  The first click arms it (`Click again`) for 3 s; a second click
   at least 0.5 s after the previous one unlocks control: the button reads
-  `Unlocked`, the line `Control unlocked.`, and the log gets `Control
+  `Unlocked`, the lines `Control unlocked. Check each value you set at` /
+  `the supply: nobody has confirmed them yet.`, and the log gets `Control
   unlocked`. Nothing on the page moves. The unlock is kept in the settings
   until the profile's content or the driver's revision changes; then the
   supply starts in readings only again.
 - Tab reaches only the page's text and number fields (Path, Baud, Slave
   and Timeout on the HM310T; Path and Timeout on the IPS3608), and the
   Port list while it is open. Space and Enter there send nothing.
+- A trip shows in the tab as a chip with its bits, such as `OVP | OCP`;
+  where they do not fit beside the supply's name, as `TRIP`, without the
+  regulation mode. The page shows the bits in its header and under
+  Protection.
+- The IPS3608's Connection section has the line `Disconnect hands control
+  back to the front panel.` only while it is connected; its row stays, so
+  nothing moves. Its header and the Limits row of its Device section write
+  the limits in one form, such as `36 V / 8 A`.
 - From 1440 px page width the readouts use their large digits.

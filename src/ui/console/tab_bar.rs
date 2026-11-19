@@ -5,8 +5,8 @@
 //! tested.
 
 use eframe::egui::{
-    self, Align, Context, CursorIcon, Frame, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder,
-    Vec2,
+    self, Align, Color32, Context, CursorIcon, Frame, Layout, Rect, RichText, Sense, Stroke, Ui,
+    UiBuilder, Vec2,
 };
 use egui_material_icons::icons::{ICON_POWER_SETTINGS_NEW, ICON_RECEIPT_LONG};
 
@@ -20,7 +20,7 @@ use crate::devices::DeviceEntry;
 pub const TAB_BAR_HEIGHT: f32 = 52.0;
 
 /// The most devices that get a tab: at 1200 px a tab still holds a supply's
-/// first line with a trip, CC and ON, and "No meter found" with Scan.
+/// first line with a trip, CC and ON, and "No meter found" with Connect.
 pub const MAX_ACTIVE_DEVICES: usize = 5;
 
 /// Width of the tools at the right end of the bar.
@@ -28,11 +28,10 @@ const TOOLS_WIDTH: f32 = 212.0;
 /// Below this tab width the role label is left out.
 const ROLE_MIN_TAB_WIDTH: f32 = 250.0;
 
-/// What the button in a tab without a connection does.
+/// What the button in a tab without a connection does: the same as the page's Connect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabAction {
     Connect,
-    Scan,
 }
 
 /// Second line of a tab.
@@ -54,6 +53,9 @@ pub struct TabSummary {
     pub units: bool,
     pub dot: Dot,
     pub chips: Vec<Chip>,
+    /// The chips for a tab too narrow for `chips` beside the name, such as one short chip for a
+    /// trip in place of its bits; `None` if `chips` have no shorter form.
+    pub short_chips: Option<Vec<Chip>>,
     pub line: TabLine,
 }
 
@@ -113,17 +115,12 @@ pub(crate) fn summary(
         units: !entry.kind.is_scope(),
         dot,
         chips,
+        short_chips: None,
         line,
     }
 }
 
 pub(crate) const NOT_CONNECTED: (&str, TabAction) = ("Not connected", TabAction::Connect);
-
-/// Minutes and seconds, e.g. `03:12`. The minutes do not wrap at one hour.
-pub fn mmss(seconds: f64) -> String {
-    let total = seconds.max(0.0) as u64;
-    format!("{:02}:{:02}", total / 60, total % 60)
-}
 
 /// How many of the leading values fit into `available` width when two
 /// neighbours are `gap` apart. The first value is always shown.
@@ -243,22 +240,21 @@ fn tab(ui: &mut Ui, rect: Rect, summary: &TabSummary, selected: bool) -> Option<
             Vec2::new(content.width(), 18.0),
             Layout::left_to_right(Align::Center),
             |ui| {
+                let name = RichText::new(summary.name)
+                    .font(theme::font(UI_SEMIBOLD, 12.0))
+                    .color(p.text);
+                let role = RichText::new(summary.role)
+                    .font(theme::font(UI, 11.0))
+                    .color(p.text3);
+                let (chips, show_role) = first_line_chips(ui, rect.width(), summary);
                 widgets::dot(ui, summary.dot);
-                ui.label(
-                    RichText::new(summary.name)
-                        .font(theme::font(UI_SEMIBOLD, 12.0))
-                        .color(p.text),
-                );
-                if rect.width() >= ROLE_MIN_TAB_WIDTH {
-                    ui.label(
-                        RichText::new(summary.role)
-                            .font(theme::font(UI, 11.0))
-                            .color(p.text3),
-                    );
+                ui.label(name);
+                if show_role {
+                    ui.label(role);
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    for chip in summary.chips.iter().rev() {
+                    ui.spacing_mut().item_spacing.x = CHIP_GAP;
+                    for chip in chips.iter().rev() {
                         widgets::chip(ui, chip);
                     }
                 });
@@ -279,7 +275,42 @@ fn tab(ui: &mut Ui, rect: Rect, summary: &TabSummary, selected: bool) -> Option<
     click
 }
 
-/// Values, a note, or a note with the button that connects or scans.
+/// Between two chips of a tab.
+const CHIP_GAP: f32 = 4.0;
+/// The dot before the name and the space after it.
+const DOT_WIDTH: f32 = 8.0;
+
+/// The chips of the first line of a tab `tab_width` wide, drawn in `ui`, and whether the role
+/// label is shown: the name always stays. The chips are `summary.chips` if they fit beside the
+/// name, else its `short_chips` if it has them; the role only from `ROLE_MIN_TAB_WIDTH` on and if
+/// the chips leave room for it.
+fn first_line_chips<'a>(ui: &Ui, tab_width: f32, summary: &'a TabSummary) -> (&'a [Chip], bool) {
+    let spacing = ui.spacing().item_spacing.x;
+    let text_width = |text: &str, font: egui::FontId| {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text.to_string(), font, Color32::PLACEHOLDER);
+        galley.size().x
+    };
+    let chips_width = |chips: &[Chip]| {
+        let widths = chips.iter().map(|chip| widgets::chip_width(ui, chip));
+        let gaps = chips.len().saturating_sub(1) as f32 * CHIP_GAP;
+        widths.sum::<f32>() + gaps
+    };
+    let available = ui.available_width();
+    let name = DOT_WIDTH + spacing + text_width(summary.name, theme::font(UI_SEMIBOLD, 12.0));
+    let role = spacing + text_width(summary.role, theme::font(UI, 11.0));
+    let room = |chips: &[Chip], used: f32| chips_width(chips) + spacing + used <= available;
+
+    let chips = match &summary.short_chips {
+        Some(short) if !room(&summary.chips, name) => short.as_slice(),
+        _ => summary.chips.as_slice(),
+    };
+    let show_role = tab_width >= ROLE_MIN_TAB_WIDTH && room(chips, name + role);
+    (chips, show_role)
+}
+
+/// Values, a note, or a note with the button that connects.
 fn second_line(ui: &mut Ui, summary: &TabSummary) -> Option<TabAction> {
     const BUTTON_WIDTH: f32 = 64.0;
     let p = palette();
@@ -293,7 +324,6 @@ fn second_line(ui: &mut Ui, summary: &TabSummary) -> Option<TabAction> {
     let button = |ui: &mut Ui, action: TabAction| {
         let label = match action {
             TabAction::Connect => "Connect",
-            TabAction::Scan => "Scan",
         };
         ui.spacing_mut().button_padding = Vec2::new(8.0, 1.0);
         ui.add(
@@ -370,7 +400,8 @@ fn second_line(ui: &mut Ui, summary: &TabSummary) -> Option<TabAction> {
             button(ui, *action)
         }
         TabLine::Error { message, action } => {
-            // The message gets what the button leaves; the rest is cut off.
+            // The cause first, in what the button leaves, cut at its end; the whole text on hover
+            // and in the log.
             let width = (ui.available_width() - BUTTON_WIDTH - 6.0).max(0.0);
             ui.allocate_ui_with_layout(
                 Vec2::new(width, 18.0),
@@ -378,7 +409,7 @@ fn second_line(ui: &mut Ui, summary: &TabSummary) -> Option<TabAction> {
                 |ui| {
                     ui.add(
                         egui::Label::new(
-                            RichText::new(message)
+                            RichText::new(error_cause(message))
                                 .font(theme::font(UI, 11.0))
                                 .color(p.bad),
                         )
@@ -389,6 +420,15 @@ fn second_line(ui: &mut Ui, summary: &TabSummary) -> Option<TabAction> {
             );
             button(ui, *action)
         }
+    }
+}
+
+/// The part of an error text a person can act on, which a tab shows first: for "<what>: <cause>"
+/// the cause after the last ": ", else the whole text.
+fn error_cause(message: &str) -> &str {
+    match message.rsplit_once(": ") {
+        Some((_, cause)) if !cause.trim().is_empty() => cause,
+        _ => message,
     }
 }
 
@@ -579,6 +619,30 @@ mod tests {
                 chip("ON", ChipKind::OkSolid)
             ]
         );
+
+        // Where the bits do not fit beside the name: one chip says there is a trip, without the
+        // regulation mode; the page shows the bits.
+        let short = |chips: &[(&str, ChipKind)]| {
+            Some(chips.iter().map(|(text, kind)| chip(text, *kind)).collect())
+        };
+        let data = fnirsi::supply::supply_data(&ips);
+        let tripped = ips_summary(&ON, Some(&data));
+        let expected = [("TRIP", ChipKind::Bad), ("OFF", ChipKind::Neutral)];
+        assert_eq!(tripped.short_chips, short(&expected));
+        let entry = find(HM).expect("the HM310T is in the list");
+        let info = supply_entry(HM).info;
+        let locked = supply::summary(entry, info, &ON, Some(&hm_read_with_trips(0b11)), true);
+        let expected = [
+            ("R/O", ChipKind::Neutral),
+            ("TRIP", ChipKind::Bad),
+            ("ON", ChipKind::OkSolid),
+        ];
+        assert_eq!(locked.short_chips, short(&expected));
+        // Without a trip, or without a connection, there is no short form.
+        let fine = ips_summary(&ON, Some(&fnirsi::demo::demo().data));
+        assert_eq!(fine.short_chips, None);
+        let off = ConnectionState::Disconnected;
+        assert_eq!(ips_summary(&off, Some(&data)).short_chips, None);
     }
 
     #[test]
@@ -619,6 +683,31 @@ mod tests {
                 action: TabAction::Connect
             }
         );
+    }
+
+    #[test]
+    fn a_tab_shows_the_cause_of_an_error_first_and_the_whole_text_on_hover() {
+        use crate::ui::console::testing::Bench;
+
+        let open = "Failed to open /dev/cu.usbmodem14201: No such file or directory (os error 2)";
+        let cause = "No such file or directory (os error 2)";
+        assert_eq!(error_cause(open), cause);
+        let refused = "connection failed: scope.local:5025: Connection refused (os error 61)";
+        assert_eq!(error_cause(refused), "Connection refused (os error 61)");
+        assert_eq!(error_cause("no answer"), "no answer");
+        assert_eq!(error_cause("Error: "), "Error: ");
+
+        // The mixed demo: the IPS3608 failed to open its port. At 1200 its tab shows the cause,
+        // and the whole text on hover.
+        let mut bench = Bench::meter_mixed([1200.0, 740.0]);
+        let painted = bench.painted_rects();
+        let shown = painted
+            .iter()
+            .find(|(text, rect)| text == cause && rect.max.y <= TAB_BAR_HEIGHT);
+        let (_, rect) = shown.unwrap_or_else(|| panic!("{painted:?}"));
+        assert!(!painted.iter().any(|(text, _)| text == open), "{painted:?}");
+        let texts = bench.hover_texts(rect.center());
+        assert!(texts.iter().any(|text| text == open), "{texts:?}");
     }
 
     #[test]
@@ -718,7 +807,7 @@ mod tests {
                     None,
                     None,
                 ),
-                TabAction::Scan,
+                TabAction::Connect,
             ),
             (ips_summary(&busy, None), TabAction::Connect),
         ] {
@@ -764,28 +853,42 @@ mod tests {
     }
 
     #[test]
-    fn the_meter_tabs_scan_sends_the_meter_a_scan_and_nothing_else() {
+    fn the_meter_tab_offers_connect_as_its_page_does_and_sends_it_alone() {
         use crate::devices::fnb58::runtime::Fnb58Command;
         use crate::devices::rigol::runtime::RigolCommand;
         use crate::ui::console::testing::{Bench, Driver};
 
-        // No meter found: the meter's tab says so, with Scan. The page's own Scan is below the
-        // bar. Every instrument of the bench has a probe in place of its worker.
+        // No meter found: the meter's tab says so, with Connect, the word and the action of the
+        // page's header. Every instrument of the bench has a probe in place of its worker.
         let mut bench = Bench::meter_mixed([1440.0, 900.0]);
-        let scans: Vec<Rect> = bench
-            .painted_rects()
-            .into_iter()
-            .filter(|(text, rect)| text == "Scan" && rect.max.y <= TAB_BAR_HEIGHT)
-            .map(|(_, rect)| rect)
-            .collect();
-        assert_eq!(scans.len(), 1, "{scans:?}");
+        let painted = bench.painted_rects();
+        let in_bar = |text: &str| {
+            let found = painted
+                .iter()
+                .filter(|(each, rect)| each == text && rect.max.y <= TAB_BAR_HEIGHT);
+            found.map(|(_, rect)| *rect).collect::<Vec<Rect>>()
+        };
+        let note = in_bar("No meter found");
+        assert_eq!(note.len(), 1, "{painted:?}");
+        let note = note[0];
+        let beside = in_bar("Connect").into_iter().filter(|rect| {
+            rect.min.x > note.max.x && (rect.center().y - note.center().y).abs() < 4.0
+        });
+        let connect = beside.min_by(|a, b| a.min.x.total_cmp(&b.min.x));
+        let connect = connect.unwrap_or_else(|| panic!("{painted:?}"));
+        assert!(
+            !painted
+                .iter()
+                .any(|(text, rect)| text == "Scan" && rect.max.y <= TAB_BAR_HEIGHT)
+        );
+        assert_eq!(bench.texts_in(bench.rect("meter.connect")), ["Connect"]);
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
         let logged = bench.app.logs.entries().len();
 
-        bench.click_at(scans[0].center());
-        // The meter's probe gets the scan alone, no other instrument gets anything, and the
+        bench.click_at(connect.center());
+        // The meter's probe gets the connect alone, no other instrument gets anything, and the
         // click logs nothing.
-        assert_eq!(bench.meter_sent(), [Fnb58Command::RefreshDevices]);
+        assert_eq!(bench.meter_sent(), [Fnb58Command::Connect]);
         assert_eq!(bench.sent(), Vec::<RigolCommand>::new());
         let active = bench.app.active.clone();
         let supplies = active.iter().filter(|entry| entry.kind.supply().is_some());
@@ -810,9 +913,11 @@ mod tests {
         const SLACK: f32 = 0.5;
         let width = 1200.0;
         let w = (width - TOOLS_WIDTH) / MAX_ACTIVE_DEVICES as f32;
-        let states: [&[DemoState]; 4] = [
+        let states: [&[DemoState]; 5] = [
             &[],
             &[DemoState::SupplyTrip],
+            // A trip in readings only: the chip R/O beside the trip.
+            &[DemoState::SupplyTrip, DemoState::SupplyLocked],
             &[
                 DemoState::ScopeOff,
                 DemoState::SupplyOff,
@@ -860,11 +965,6 @@ mod tests {
                 .filter(|(_, rect)| rect.center().x < MAX_ACTIVE_DEVICES as f32 * w)
                 .collect();
             for (index, summary) in summaries.iter().enumerate() {
-                // The HM310T's chip of five trip labels and OFF need about 275 px, more than a tab
-                // has at four tabs already: its tab is left out here.
-                if summary.name == "HM310T" && states.contains(&DemoState::SupplyTrip) {
-                    continue;
-                }
                 let (left, right) = (index as f32 * w, (index + 1) as f32 * w);
                 let inside: Vec<&(String, Rect)> = texts
                     .iter()
@@ -884,7 +984,17 @@ mod tests {
                 };
                 let name = find(summary.name);
                 let name = name.unwrap_or_else(|| panic!("{what}: the name was not drawn"));
-                for chip in &summary.chips {
+                // The chips, or their short form where they do not fit beside the name.
+                let drawn = |chips: &[Chip]| chips.iter().all(|chip| find(&chip.text).is_some());
+                let chips = match &summary.short_chips {
+                    Some(short) if !drawn(&summary.chips) => short,
+                    _ => &summary.chips,
+                };
+                if summary.name == "HM310T" && states.contains(&DemoState::SupplyTrip) {
+                    // Five trip bits do not fit a tab at 1200: one chip says there is a trip.
+                    assert!(chips.iter().any(|chip| chip.text == "TRIP"), "{what}");
+                }
+                for chip in chips {
                     let text = find(&chip.text);
                     let text =
                         text.unwrap_or_else(|| panic!("{what}: {} was not drawn", chip.text));
@@ -1016,12 +1126,5 @@ mod tests {
         assert_eq!(bench.app.outputs_left_on(), ["HM310T", "IPS3608"]);
         let texts = all_off_hover_texts(&mut bench);
         assert!(texts.contains(&ended), "{texts:?}");
-    }
-
-    #[test]
-    fn mmss_formats_minutes_and_seconds() {
-        assert_eq!(mmss(0.0), "00:00");
-        assert_eq!(mmss(192.9), "03:12");
-        assert_eq!(mmss(3_725.0), "62:05");
     }
 }

@@ -14,10 +14,10 @@ use crate::app::instrument::{Instrument, Shell};
 use crate::core::types::ConnectionState;
 use crate::devices::DeviceEntry;
 use crate::devices::fnb58::model::{Fnb58Reading, RecordingStatus};
-use crate::ui::console::arming;
-use crate::ui::console::tab_bar::{self, NOT_CONNECTED, TabAction, TabSummary, chip, mmss};
+use crate::ui::console::tab_bar::{self, NOT_CONNECTED, TabAction, TabSummary, chip};
 use crate::ui::console::theme::palette;
 use crate::ui::console::widgets::{self, ChipKind, Edges, region};
+use crate::ui::console::{arming, format};
 use instrument::MeterInstrument;
 
 /// Session state of the meter page. Not saved.
@@ -102,7 +102,8 @@ pub(crate) fn show(inst: &mut MeterInstrument, shell: &mut Shell<'_>, ctx: &Cont
 }
 
 /// The tab of the meter `entry`: REC with the recording's time while one runs, and the reading's
-/// voltage, current and power; without a connection Connect, or Scan while no meter was found.
+/// voltage, current and power; without a connection Connect, with "No meter found" while the last
+/// scan found none.
 pub fn summary(
     entry: &'static DeviceEntry,
     connection: &ConnectionState,
@@ -112,7 +113,12 @@ pub fn summary(
 ) -> TabSummary {
     let data = reading.map(|reading| {
         let chips = recording
-            .map(|status| chip(&format!("REC {}", mmss(status.elapsed_s())), ChipKind::Rec))
+            .map(|status| {
+                chip(
+                    &format!("REC {}", format::hms(status.elapsed_s())),
+                    ChipKind::Rec,
+                )
+            })
             .into_iter()
             .collect();
         (
@@ -127,7 +133,7 @@ pub fn summary(
     let idle = if meter_found {
         NOT_CONNECTED
     } else {
-        ("No meter found", TabAction::Scan)
+        ("No meter found", TabAction::Connect)
     };
     tab_bar::summary(entry, connection, idle, data)
 }
@@ -233,7 +239,7 @@ mod tests {
             summary(&fnb58::ENTRY, &off, false, None, None).line,
             TabLine::Action {
                 note: "No meter found".into(),
-                action: TabAction::Scan
+                action: TabAction::Connect
             }
         );
         assert_eq!(
@@ -251,13 +257,19 @@ mod tests {
             (s.tab, s.name, s.role, s.units),
             (AppTab::Device("fnirsi-fnb58"), "FNB58", "USB meter", true)
         );
-        assert_eq!(s.chips, vec![chip("REC 03:12", ChipKind::Rec)]);
+        assert_eq!(s.chips, vec![chip("REC 00:03:12", ChipKind::Rec)]);
         let values = ["5.0812 V", "0.4213 A", "2.141 W"].map(String::from);
         assert_eq!(s.line, TabLine::Values(values.to_vec()));
         assert_eq!(
             summary(&fnb58::ENTRY, &ON, true, None, None).line,
             TabLine::Note("Waiting for data...".into())
         );
+
+        // The tab writes the recording's time as the header does, also past 99 minutes.
+        use crate::app::instrument::Instrument;
+        let bench = Bench::meter([1440.0, 900.0], &[DemoState::MeterWide]);
+        let chips = Instrument::summary(bench.meter_inst()).chips;
+        assert_eq!(chips, vec![chip("REC 123:45:59", ChipKind::Rec)]);
     }
 
     #[test]

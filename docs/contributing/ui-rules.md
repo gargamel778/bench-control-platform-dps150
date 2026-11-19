@@ -221,7 +221,7 @@ the pages use:
 
 - New controls come from `src/ui/console/controls.rs` and
   `src/ui/console/widgets.rs`. egui's own widgets remain in the tab bar
-  (Connect or Scan, Logs, All outputs off), on the Logs page (Clear, Copy
+  (Connect, Logs, All outputs off), on the Logs page (Clear, Copy
   All), in the connection fields of the scope, supply and multimeter pages
   and in the SCPI input. The multimeter's fields are a copy of the
   scope's (`connection_fields` in `src/ui/console/scope/mod.rs` and in
@@ -249,7 +249,10 @@ the pages use:
   multimeter's say in their hover text that they take two clicks
   (`reset_tip` in `src/ui/console/meter/side.rs` and
   `src/ui/console/multimeter/stats.rs`), and a memory tile says "click twice"
-  while the output is on (`tiles` in `src/ui/console/supply/memory.rs`).
+  while the output is on and "Click again within 3 s" while it is armed
+  (`tiles` in `src/ui/console/supply/memory.rs`). An armed tile keeps its
+  values, in amber with a 2 px amber outline (`draw_tile`): it shows what
+  the second click sets.
 
 ## Text that fits
 
@@ -280,6 +283,15 @@ the pages use:
   from the end the ones that do not fit; the first always stays (`fitting`
   in `src/ui/console/tab_bar.rs`). A kind gives its most important value
   first.
+- A tab never loses the instrument's name. Where its chips do not fit
+  beside it, the tab draws the summary's `short_chips` if the kind gives
+  them (`first_line_chips` in `src/ui/console/tab_bar.rs`): the supply's
+  are `TRIP` in place of a trip's bits, without the regulation mode
+  (`summary` in `src/ui/console/supply/mod.rs`). The role label is left
+  out first. A failed connection shows the cause of its error first, the
+  part after the last ": " (`error_cause`), cut at its end; the whole text
+  goes on hover. `five_tabs_fit_the_bar_at_1200` checks five tabs at
+  1200 px, a trip and readings only among them.
 
 ## Every page fits
 

@@ -772,7 +772,6 @@ mod tests {
         let ids = [HM, "rigol-dho924s"];
         let mut bench = Bench::with_devices(&ids, AppTab::Device(HM), [1440.0, 900.0], &[]);
         let logged = bench.app.logs.entries().len();
-        bench.app.tab_action(METER, TabAction::Scan);
         bench.app.tab_action(METER, TabAction::Connect);
         assert_eq!(bench.app.logs.entries().len(), logged);
         assert_eq!(instrument_ids(&bench.app), [HM, SCOPE]);
@@ -1330,7 +1329,6 @@ port = "/dev/cu.usbserial-88"
         let logged = bench.app.logs.entries().len();
         for id in [SCOPE, METER] {
             bench.app.tab_action(id, TabAction::Connect);
-            bench.app.tab_action(id, TabAction::Scan);
         }
         assert_eq!(bench.app.logs.entries().len(), logged);
         assert_eq!(instrument_ids(&bench.app), [HM]);

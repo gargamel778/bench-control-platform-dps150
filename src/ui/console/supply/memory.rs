@@ -16,7 +16,7 @@ use crate::app::instrument::Shell;
 use crate::kinds::supply::{MAX_SLOTS, SupplyAction, SupplyField};
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, Look, tip};
-use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI, UI_SEMIBOLD, palette};
+use crate::ui::console::theme::{self, MONO, MONO_SEMIBOLD, UI_SEMIBOLD, palette};
 
 /// For this long after the page switched the output on, it counts as on: until the readback the
 /// supply still reports it off, and the next report can be older than the click.
@@ -48,7 +48,8 @@ const STORE_INSET: f32 = 6.0;
 const LINE_GAP: f32 = 4.0;
 
 const NO_DATA: &str = "--";
-const ARMED_LINES: [&str; 2] = ["Click again", "to recall"];
+/// The outline of an armed tile, in `warn`; a tile that is not armed has 1 px.
+const ARMED_LINE: f32 = 2.0;
 
 /// `armed` unless its 3 s are over (`arming::still_armed`).
 pub fn still_armed(armed: Option<(usize, f64)>, now: f64) -> Option<(usize, f64)> {
@@ -93,8 +94,8 @@ pub struct Tile {
     pub outlined: bool,
     pub armed: bool,
     /// "Recall M3: 9.00 V, 1.000 A", with " (output is on: click twice)" while the output counts
-    /// as on; `NOT_CONNECTED` if the supply is not live, the readings-only text while it is
-    /// locked.
+    /// as on, "Click again within 3 s to recall M3: 9.00 V, 1.000 A" while armed;
+    /// `NOT_CONNECTED` if the supply is not live, the readings-only text while it is locked.
     pub tip: String,
     /// "Store 12.00 V, 2.000 A in M3" with the reported setpoints; as `tip` while the supply is
     /// not writable.
@@ -110,7 +111,8 @@ fn amps(value: f64) -> String {
 }
 
 /// One tile per preset slot of the supply; without data their lines are "--". The lines and the
-/// outline are readings; a tile shows armed only while the supply is writable.
+/// outline are readings, also while the tile is armed; a tile shows armed only while the supply
+/// is writable.
 pub(crate) fn tiles(supply: &SupplyInstrument, now: f64) -> Vec<Tile> {
     let data = supply.data.as_ref();
     let live = supply.live();
@@ -130,7 +132,6 @@ pub(crate) fn tiles(supply: &SupplyInstrument, now: f64) -> Vec<Tile> {
             });
             let armed = supply.writable() && armed == Some(slot);
             let lines = match preset {
-                _ if armed => ARMED_LINES.map(str::to_string),
                 Some((voltage, current)) => [volts(voltage), amps(current)],
                 None => [NO_DATA.to_string(), NO_DATA.to_string()],
             };
@@ -140,17 +141,16 @@ pub(crate) fn tiles(supply: &SupplyInstrument, now: f64) -> Vec<Tile> {
                 });
             let (tip, store_tip) = match (blocked, preset, set) {
                 (None, Some((voltage, current)), Some((set_voltage, set_current))) => {
-                    let suffix = if on {
-                        " (output is on: click twice)"
+                    let values = format!("{name}: {}, {}", volts(voltage), amps(current));
+                    let tip = if armed {
+                        format!("Click again within 3 s to recall {values}")
+                    } else if on {
+                        format!("Recall {values} (output is on: click twice)")
                     } else {
-                        ""
+                        format!("Recall {values}")
                     };
                     (
-                        format!(
-                            "Recall {name}: {}, {}{suffix}",
-                            volts(voltage),
-                            amps(current)
-                        ),
+                        tip,
                         format!(
                             "Store {}, {} in {name}",
                             volts(set_voltage),
@@ -296,11 +296,12 @@ fn draw_tile(ui: &mut Ui, rect: Rect, slot: usize, tile: &Tile, writable: bool) 
     } else {
         p.bg2
     };
+    let width = if tile.armed { ARMED_LINE } else { 1.0 };
     child.painter().rect(
         rect,
         CornerRadius::same(8),
         fill,
-        Stroke::new(1.0, line),
+        Stroke::new(width, line),
         StrokeKind::Inside,
     );
 
@@ -324,39 +325,34 @@ fn draw_tile(ui: &mut Ui, rect: Rect, slot: usize, tile: &Tile, writable: bool) 
     );
     let values_left = name_left + NAME_SLOT + NAME_GAP;
     let room = (store.left() - VALUE_GAP - values_left).max(0.0);
-    let galleys = if tile.armed {
-        let font = theme::font(UI, 11.0);
-        tile.lines
-            .clone()
-            .map(|text| controls::fitted(&child, &text, font.clone(), p.warn, room))
+    // An armed tile keeps its values, in amber: they are what the second click sets.
+    let (first, second) = if tile.armed {
+        (p.warn, p.warn)
     } else {
-        let slot = VALUE_SLOT.min(room);
-        [
-            controls::fitted(
-                &child,
-                &tile.lines[0],
-                theme::font(MONO_SEMIBOLD, 12.5),
-                p.text,
-                slot,
-            ),
-            controls::fitted(
-                &child,
-                &tile.lines[1],
-                theme::font(MONO, 11.0),
-                p.text2,
-                slot,
-            ),
-        ]
+        (p.text, p.text2)
     };
+    let slot = VALUE_SLOT.min(room);
+    let galleys = [
+        controls::fitted(
+            &child,
+            &tile.lines[0],
+            theme::font(MONO_SEMIBOLD, 12.5),
+            first,
+            slot,
+        ),
+        controls::fitted(
+            &child,
+            &tile.lines[1],
+            theme::font(MONO, 11.0),
+            second,
+            slot,
+        ),
+    ];
     let height = galleys[0].size().y + LINE_GAP + galleys[1].size().y;
     let mut y = rect.center().y - height / 2.0;
     for galley in galleys {
-        // Numbers right-aligned in their slot, the two lines of an armed tile from its left.
-        let x = if tile.armed {
-            values_left
-        } else {
-            values_left + VALUE_SLOT.min(room) - galley.size().x
-        };
+        // Numbers right-aligned in their slot.
+        let x = values_left + slot - galley.size().x;
         let galley_height = galley.size().y;
         child.painter().galley(pos2(x, y), galley, p.text);
         y += galley_height + LINE_GAP;
@@ -505,10 +501,19 @@ mod tests {
             let now = bench.ctx().input(|input| input.time);
             let tile = &tiles(bench.inst(id), now)[2];
             assert!(tile.armed);
-            assert_eq!(
-                tile.lines,
-                ["Click again".to_string(), "to recall".to_string()]
+            // Armed, the tile keeps its values, and its hover text says to click again.
+            let data = bench.inst(id).data.clone().expect("demo data");
+            let (voltage, current) = data.presets[2];
+            assert_eq!(tile.lines, [volts(voltage), amps(current)], "{id}");
+            let tip = format!(
+                "Click again within 3 s to recall M3: {}, {}",
+                volts(voltage),
+                amps(current)
             );
+            assert_eq!(tile.tip, tip, "{id}");
+            let painted = bench.texts_in(bench.rect("supply.memory.3"));
+            assert!(painted.contains(&volts(voltage)), "{id}: {painted:?}");
+            assert!(painted.contains(&amps(current)), "{id}: {painted:?}");
             bench.wait(0.6);
             bench.click("supply.memory.3");
             assert_eq!(bench.sent_to(id), ["RecallPreset(2)"]);

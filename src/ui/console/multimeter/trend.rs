@@ -52,7 +52,8 @@ pub struct Scene {
     pub unit: &'static str,
     /// The function's label, in the plot's top left corner; empty without a function.
     pub title: &'static str,
-    /// `HINT` with fewer than two values in the window.
+    /// `HINT` with fewer than two values in the window; `show` puts `values::NOT_COUNTED` in its
+    /// place while the reading is shown as sent.
     pub hint: Option<&'static str>,
 }
 
@@ -191,7 +192,10 @@ pub(crate) fn show(inst: &mut MultimeterInstrument, ui: &mut Ui) {
         ),
     );
     let window = inst.trend_window_s;
-    let scene = scene(&inst.history, window, inst.stats.function(), plot);
+    let mut scene = scene(&inst.history, window, inst.stats.function(), plot);
+    if scene.hint.is_some() && values::shown_as_sent(inst) {
+        scene.hint = Some(values::NOT_COUNTED);
+    }
     paint(ui, plot_box, plot, &scene, time_labels(window));
 }
 
@@ -315,8 +319,10 @@ mod tests {
                 let what = format!("{label} {states:?}");
                 assert_region_fits(&mut bench, "multimeter.region.trend", &NAMES, &what);
                 if states.contains(&MultimeterRaw) {
+                    // A reading shown as sent: the hint says it is not counted.
                     let painted = bench.painted_texts();
-                    assert!(painted.iter().any(|text| text == HINT), "{what}: no hint");
+                    let hint = values::NOT_COUNTED;
+                    assert!(painted.iter().any(|text| text == hint), "{what}: no hint");
                 }
                 if bench.ctx().screen_rect().width() > 1201.0 {
                     continue;

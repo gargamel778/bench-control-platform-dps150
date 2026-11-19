@@ -70,10 +70,29 @@ pub fn dot(ui: &mut Ui, dot: Dot) {
     ui.painter().circle_filled(rect.center(), 3.5, color);
 }
 
+/// The height of `chip`, the space between its text and its edges, and the room of the dot of
+/// `ChipKind::Rec` before the text.
+const CHIP_HEIGHT: f32 = 18.0;
+const CHIP_PADDING: f32 = 6.0;
+const REC_DOT: f32 = 10.0;
+
+/// The width `chip` takes for `chip`.
+pub fn chip_width(ui: &Ui, chip: &Chip) -> f32 {
+    let font = theme::font(UI_SEMIBOLD, 10.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(chip.text.clone(), font, palette().text);
+    let lead = if chip.kind == ChipKind::Rec {
+        REC_DOT
+    } else {
+        0.0
+    };
+    galley.size().x + 2.0 * CHIP_PADDING + lead
+}
+
 pub fn chip(ui: &mut Ui, chip: &Chip) {
-    const HEIGHT: f32 = 18.0;
-    const PADDING: f32 = 6.0;
-    const REC_DOT: f32 = 10.0;
+    const HEIGHT: f32 = CHIP_HEIGHT;
+    const PADDING: f32 = CHIP_PADDING;
 
     let p = palette();
     let (text, fill) = match chip.kind {

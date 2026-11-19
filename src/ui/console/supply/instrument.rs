@@ -412,7 +412,6 @@ impl Instrument for SupplyInstrument {
     fn tab_action(&mut self, shell: &mut Shell<'_>, action: TabAction) {
         match action {
             TabAction::Connect => self.connect(shell),
-            TabAction::Scan => self.act(shell, SupplyAction::ScanPorts),
         }
     }
 

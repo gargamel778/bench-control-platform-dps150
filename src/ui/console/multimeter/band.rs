@@ -10,7 +10,7 @@ use super::values::{self, Shown, range_text, rate_text};
 use crate::core::types::ConnectionState;
 use crate::devices::rigol_dm858::model::Function;
 use crate::ui::console::controls::{self, DigitSlot, tip};
-use crate::ui::console::theme::palette;
+use crate::ui::console::theme::{self, UI, palette};
 use crate::ui::console::widgets::{self, Chip, ChipKind};
 
 /// The characters the slot of the large digits is made for: `-120.000`, `OVERLOAD`.
@@ -51,6 +51,15 @@ const RANGE: &str = "multimeter.band.range";
 const RATE: &str = "multimeter.band.rate";
 
 const NO_DATA: &str = "--";
+
+/// The line after the chips while the reading is shown as sent: a frequency, whose unit only the
+/// display shows, and any other.
+const FREQUENCY_NOTE: &str =
+    "Shown as sent, not counted: read the unit, Hz or kHz, on the multimeter's display";
+const RAW_NOTE: &str = "Shown as sent, not counted";
+const NOTE: &str = "multimeter.band.note";
+/// Between the last chip and the line.
+const NOTE_GAP: f32 = 12.0;
 
 /// The width of the second reading's place in the band of the size step `size`.
 pub(crate) fn second_reading_width(size: Size) -> f32 {
@@ -101,6 +110,17 @@ fn reading_color(inst: &MultimeterInstrument, shown: &Shown) -> Color32 {
         Shown::Value { .. } | Shown::Raw { .. } => p.text,
         Shown::Word(_) => p.bad,
         Shown::Dashes => p.text3,
+    }
+}
+
+/// The line after the chips: why a reading shown as sent is so and that it is not counted; none
+/// for any other reading.
+fn note(inst: &MultimeterInstrument, shown: &Shown) -> Option<&'static str> {
+    let function = inst.reading.as_ref().and_then(|reading| reading.function());
+    match shown {
+        Shown::Raw { .. } if function == Some(Function::Frequency) => Some(FREQUENCY_NOTE),
+        Shown::Raw { .. } => Some(RAW_NOTE),
+        _ => None,
     }
 }
 
@@ -183,6 +203,17 @@ pub(crate) fn show(inst: &MultimeterInstrument, ui: &mut Ui, size: Size) {
         ui.interact(drawn, controls::id(name), Sense::hover());
         x = drawn.right() + CHIP_GAP;
     }
+    if let Some(text) = note(inst, &shown) {
+        let left = (x - CHIP_GAP + NOTE_GAP).min(main.right());
+        let rect = Rect::from_x_y_ranges(left..=main.right(), row);
+        let p = palette();
+        let font = theme::font(UI, 11.0);
+        let galley = controls::fitted(ui, text, font, p.text3, rect.width());
+        let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+        let drawn = Rect::from_min_size(at, galley.size());
+        ui.painter().galley(at, galley, p.text3);
+        ui.interact(drawn, controls::id(NOTE), Sense::hover());
+    }
 }
 
 #[cfg(test)]
@@ -226,6 +257,12 @@ mod tests {
                 let chips = chips(bench.multimeter_inst());
                 let mut names = vec![READING];
                 names.extend(chips.iter().map(|(name, _)| *name));
+                // The line of a reading shown as sent, after the chips.
+                let raw = states.contains(&DemoState::MultimeterRaw);
+                assert_eq!(bench.shown(NOTE), raw, "{what}");
+                if raw {
+                    names.push(NOTE);
+                }
                 assert_region_fits(&mut bench, BAND, &names, &what);
                 let band = bench.rect(BAND);
                 let second = band.right() - second_reading_width(layout::size(band.width()));
@@ -328,6 +365,57 @@ mod tests {
                 palette().text3,
                 "{states:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_reading_shown_as_sent_says_so_in_the_band_the_statistics_and_the_trend() {
+        use DemoState::*;
+        let frequency = "Shown as sent, not counted: read the unit, Hz or kHz, on the \
+                         multimeter's display";
+        let other = "Shown as sent, not counted";
+        let not_counted = "A reading shown as sent is not counted";
+        let has = |texts: &[String], text: &str| texts.iter().any(|painted| painted == text);
+        let in_region = |bench: &Bench, region: &str| bench.texts_in(bench.rect(region));
+        for size in [[1440.0, 900.0], [1200.0, 740.0]] {
+            // A frequency: the band says where its unit is read.
+            let bench = Bench::multimeter(size, &[MultimeterRaw]);
+            let band = band_texts(&bench);
+            assert!(has(&band, frequency), "{size:?}: {band:?}");
+            let stats = in_region(&bench, "multimeter.region.stats");
+            assert!(has(&stats, "not counted"), "{size:?}: {stats:?}");
+            let trend = in_region(&bench, "multimeter.region.trend");
+            assert!(has(&trend, not_counted), "{size:?}: {trend:?}");
+            assert!(!has(&trend, "No readings yet"), "{size:?}: {trend:?}");
+
+            // Any other reading as sent: a token not seen at the instrument.
+            let mut bench = Bench::multimeter(size, &[MultimeterRaw]);
+            let reading = Reading {
+                number: "1.0".to_string(),
+                token: "FRES".to_string(),
+                ..demo::readings().remove(0)
+            };
+            bench
+                .multimeter_events
+                .send(Event::Reading(reading))
+                .unwrap();
+            bench.frame();
+            let band = band_texts(&bench);
+            assert!(has(&band, other), "{size:?}: {band:?}");
+            assert!(!has(&band, frequency), "{size:?}: {band:?}");
+            let trend = in_region(&bench, "multimeter.region.trend");
+            assert!(has(&trend, not_counted), "{size:?}: {trend:?}");
+
+            // A counted reading, or none: no such line.
+            for states in [&[][..], &[MultimeterOff][..], &[MultimeterWaiting][..]] {
+                let bench = Bench::multimeter(size, states);
+                let band = band_texts(&bench);
+                assert!(!has(&band, frequency) && !has(&band, other), "{states:?}");
+                let stats = in_region(&bench, "multimeter.region.stats");
+                assert!(!has(&stats, "not counted"), "{states:?}: {stats:?}");
+                let trend = in_region(&bench, "multimeter.region.trend");
+                assert!(!has(&trend, not_counted), "{states:?}: {trend:?}");
+            }
         }
     }
 

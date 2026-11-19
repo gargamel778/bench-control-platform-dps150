@@ -84,6 +84,8 @@ const RESET_GAP: f32 = 12.0;
 const RIGHT_PAD: f32 = 16.0;
 
 const NO_DATA: &str = "--";
+/// The samples' value while the reading is shown as sent and nothing was counted.
+const NOT_COUNTED_VALUE: &str = "not counted";
 
 const MINIMUM: &str = "multimeter.stats.minimum";
 const MAXIMUM: &str = "multimeter.stats.maximum";
@@ -141,7 +143,14 @@ pub(crate) fn show(inst: &mut MultimeterInstrument, ui: &mut Ui) {
     let top = area.center().y - TILE_HEIGHT / 2.0;
     let stats = inst.stats;
     let function = stats.function();
-    let samples = (stats.samples > 0).then(|| stats.samples.to_string());
+    let not_counted = stats.samples == 0 && values::shown_as_sent(inst);
+    let samples = if stats.samples > 0 {
+        Some(stats.samples.to_string())
+    } else if not_counted {
+        Some(NOT_COUNTED_VALUE.to_string())
+    } else {
+        None
+    };
     let tiles = [
         (MINIMUM, "Minimum", value_text(stats.min(), function)),
         (MAXIMUM, "Maximum", value_text(stats.max(), function)),
@@ -152,9 +161,19 @@ pub(crate) fn show(inst: &mut MultimeterInstrument, ui: &mut Ui) {
     for (index, (name, label, value)) in tiles.into_iter().enumerate() {
         let left = tiles_left + index as f32 * (width + TILE_GAP);
         let rect = Rect::from_min_size(pos2(left, top), vec2(width, TILE_HEIGHT));
+        // "not counted" is quiet, as "--".
+        let color = if name == SAMPLES && not_counted {
+            p.text3
+        } else {
+            color
+        };
         tile(ui, rect, name, label, value.as_deref(), color);
     }
-    let tip_text = samples_tip(&stats);
+    let tip_text = if not_counted {
+        Some(values::NOT_COUNTED.to_string())
+    } else {
+        samples_tip(&stats)
+    };
     tip(ui, &[controls::id(SAMPLES)], tip_text.as_deref());
 
     let armed = connected && arming::still_armed(inst.ui.reset_armed, now).is_some();

@@ -30,7 +30,7 @@ Session totals, Recording and Device.
   its own value axis with three rows: voltage around its data, at least
   0.1 V high; current and power from zero to above the largest value. The
   window is 30 s, 1 min, 5 min or 10 min. With fewer than two readings the
-  strips show "No readings yet".
+  strips show "No readings yet", as the trends of the other pages do.
 - A click or the wheel on the strips does nothing, and they show no values
   under the pointer.
 - One click on Clear empties the trend and leaves the totals and the
@@ -49,6 +49,10 @@ Session totals, Recording and Device.
   has ended, the header has no REC chip, Record is off until the meter is
   connected again, and the Recording section shows "Stopped" with the
   file, the elapsed time and the rows of the ended recording, dimmed.
+- The tab shows the recording's time as the header does, such as
+  `REC 00:03:12`, also past 99 minutes (`REC 123:45:59`). While the last
+  scan found no meter, the tab reads "No meter found" with Connect, the
+  same button as in the header; Scan is in the Device section.
 - Connect is off while connecting; Record and Reset need a connection.
   While the meter is not connected and no recording runs, only Connect,
   Scan, Clear and the window work.

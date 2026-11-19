@@ -68,6 +68,38 @@
   broadcast address, loads as 1) and the scope's timeout; the scope's port
   0 loads as its default.
 
+### Pages and tab bar
+
+- A tab never loses the instrument's name: where a trip's bits do not fit
+  beside it, as five bits at 1200 px, the tab shows one chip `TRIP`
+  without the regulation mode, and the page shows the bits. The test of
+  five tabs at 1200 px now covers a trip, also in readings only.
+- A tab whose connection failed shows the cause of the error first, such
+  as `No such file or directory (os error 2)`, cut at its end; the whole
+  text stays on hover and in the log.
+- A supply in readings only says why under its connection buttons, in two
+  lines: `Readings only: nobody has confirmed yet that the` / `app sets
+  this supply right. All outputs off skips it.` Unlocked, the lines read
+  `Control unlocked. Check each value you set at` / `the supply: nobody
+  has confirmed them yet.` Unlock says on hover what it allows and to
+  check each value at the supply.
+- An armed memory tile keeps its voltage and current, in amber with a
+  thicker amber outline, and says `Click again within 3 s to recall ...`
+  on hover; before, "Click again to recall" took the place of the values.
+- The multimeter says in its band, after the chips, that a reading shown
+  as sent is not counted, and for a frequency that its unit, Hz or kHz, is
+  read on the multimeter's display. While such a reading is shown and
+  nothing was counted, Samples reads `not counted` and the trend `A
+  reading shown as sent is not counted`.
+- One form for one thing: the FNB58's tab writes the recording's time as
+  its header does (`REC 00:03:12`, `REC 123:45:59`); the IPS3608's Device
+  section writes its limits as its header does (`36 V / 8 A`); while no
+  meter was found the meter's tab offers Connect, as its header, in place
+  of Scan; the IPS3608's line `Disconnect hands control back to the front
+  panel.` shows only while it is connected; the supply's empty trend reads
+  "No readings yet", as the meter's and the multimeter's; a narrow scope
+  channel tile labels the offset "Ofs", no longer "Off".
+
 ## 2026-11-17
 
 ### Version 0.11.0

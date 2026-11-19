@@ -57,11 +57,15 @@ stays empty.
 - A frequency is shown as the multimeter sent it, the number and its
   token, such as `9.99990526E+01 FREQ`: the multimeter sends it in the
   unit of its display, Hz or kHz, and no reply says which, so read the
-  unit on the multimeter's display. Its hover text says so. So are shown a
+  unit on the multimeter's display. A line after the chips says so:
+  `Shown as sent, not counted: read the unit, Hz or kHz, on the
+  multimeter's display`; the reading's hover text too. So are shown a
   function the app does not know (4-wire resistance, diode, period and
   temperature were not seen at the instrument) and a reading on a range
-  whose unit was not measured. None of them enters the statistics or the
-  trend.
+  whose unit was not measured, with the line `Shown as sent, not counted`.
+  None of them enters the statistics or the trend: while one is shown and
+  nothing was counted, Samples reads `not counted` and the trend `A
+  reading shown as sent is not counted`.
 - After a failed poll the reading is grey until the next poll that
   answers, and the Logs page has the error. Three failed polls in a row
   end the connection with the last error; the next Connect opens it again.
@@ -98,7 +102,8 @@ stays empty.
   with the function's name in its corner. Its axis has the unit of the
   largest value and three decimals. A reply out of range leaves a gap. The
   trend restarts with the statistics, and with fewer than two values in
-  its window it shows "No readings yet", also while Samples counts one.
+  its window it shows "No readings yet", also while Samples counts one
+  (with a reading shown as sent, the text above).
   The window sends nothing and works without a connection.
 - A click on Connect or Disconnect less than 0.5 s after the previous click
   on it does nothing, also when that click did nothing itself, so a double

@@ -290,7 +290,6 @@ impl Instrument for MultimeterInstrument {
     fn tab_action(&mut self, shell: &mut Shell<'_>, action: TabAction) {
         match action {
             TabAction::Connect => self.connect(shell),
-            TabAction::Scan => {}
         }
     }
 
@@ -631,9 +630,7 @@ mod tests {
         };
         let sent = (config.host.as_str(), config.port, config.timeout_ms);
         assert_eq!(sent, ("192.168.1.60", 5025, 1000));
-        // The tab's Connect does the same; its Scan nothing.
-        bench.with_multimeter(|multimeter, shell| multimeter.tab_action(shell, TabAction::Scan));
-        assert_eq!(bench.multimeter_sent(), Vec::<Command>::new());
+        // The tab's Connect does the same.
         bench.with_multimeter(|multimeter, shell| multimeter.tab_action(shell, TabAction::Connect));
         assert!(matches!(
             &bench.multimeter_sent()[..],
