@@ -8,12 +8,18 @@
   first query when that gets no reply within the timeout; it also fails
   when no query got a reply. Three failed reads in a row end the session
   with the error; only the next Connect opens it again. A read that
-  reaches the scope sets the count back to zero.
-- While connected, the status is read again one second after the end of
-  the read before, also while live waveforms run; before, each waveform
-  fetch put the next status read off, so measurements, run state, trigger
-  and timebase stood still. In that second the worker takes the commands,
-  so a slow read does not hold up Disconnect or the app's quit.
+  reaches the scope sets the count back to zero. During Live no status
+  read runs, so a scope that goes away then shows as failed waveform
+  fetches, and the session ends only once Live is off and three reads
+  have failed.
+- While connected, the status is read after one second without a
+  command, as before: each waveform fetch puts the next status read off,
+  so during Live the measurements, run state, trigger and timebase stand
+  still. A command sent during a slow read is taken when the read ends,
+  before the next one. Reading the status also between live waveform
+  fetches, one second after the end of the read before, was taken back
+  the same day: in the first session with it the scope crashed; the cause
+  was not established.
 - After Disconnect and after a failed Connect, nothing reaches the scope:
   the worker forgets its address and answers each command with "Rigol is
   not connected", stepped values not sent yet are dropped, and the SCPI

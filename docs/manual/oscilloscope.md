@@ -67,12 +67,14 @@ the SCPI console opens as a drawer under the plot.
   break stays in the field and the log says why. While the scope is not
   connected, Query, Send and Enter send nothing; the drawer still opens to
   read the log.
-- While connected, the status is read again one second after the end of
-  the read before, also while live waveforms run; in that second the
-  buttons and the console are served. Three status reads in a row that do
-  not reach the scope end the connection with an error; Connect opens it
-  again. A stepped
-  value not sent yet is dropped at a disconnect.
+- While connected, the status is read after one second without a
+  command. Live waveforms put it off: during Live the measurements, the
+  run state, the trigger values and the settings in the header do not
+  update. Three status reads in a row that do not reach the scope end the
+  connection with an error; Connect opens it again. During Live no status
+  read runs, so a scope that goes away shows as failed waveform fetches,
+  and the connection ends only once Live is off. A stepped value not sent
+  yet is dropped at a disconnect.
 - With channels on but none shown, the plot names the chips that show
   them. After a failed waveform fetch, the traces of the last good one are
   drawn dimmed until the next good one; the age of the last waveform is in

@@ -38,7 +38,7 @@ that comment; the owner adds both later.
 | Longer timeouts | 20 s for a screenshot, 10 s for waveform data | `src/devices/rigol/driver.rs` |
 | Framing | each command ends with a newline (added when missing); a reply is one line of at most 64 KiB (`MAX_LINE`), or an IEEE 488.2 binary block `#<digits><length><data>` of at most 8 MiB for a screenshot and 64000 bytes for waveform data (`MAX_SCREENSHOT_BYTES`, `MAX_WAVEFORM_BYTES`); a longer one is an error before it is read | `src/transport/tcp.rs`, `src/protocol/scpi.rs`, `src/devices/rigol/driver.rs` |
 | Connections | one connection per status query, 5 ms between them; one connection for a waveform fetch of all its channels; one per command | `src/devices/rigol/runtime.rs` |
-| Status polling | while connected, a full status read 1 s after the end of the one before; in that second the worker takes commands, and a read that is due goes before the commands that wait, so live waveforms do not put it off. A read stops and fails at the first query whose connection does not open, and at its first query when that gets no reply within the timeout; it also fails when no query got a reply. Three failed reads in a row end the session with an error, until the next Connect | `src/devices/rigol/runtime.rs` (`POLL_INTERVAL`, `FAILED_POLLS`) |
+| Status polling | while connected, a full status read after 1 s without a command; a stream of commands, such as live waveforms, puts it off, so during Live the measurements, the run state, the trigger values and the settings in the header do not update. A read stops and fails at the first query whose connection does not open, and at its first query when that gets no reply within the timeout; it also fails when no query got a reply. Three failed reads in a row end the session with an error, until the next Connect; during Live no status read runs, so a scope that goes away shows as failed waveform fetches, and the session ends only once Live is off and three reads have failed | `src/devices/rigol/runtime.rs` (`POLL_INTERVAL`, `FAILED_POLLS`) |
 | Live waveforms | 2, 4, 8, 12 or 20 fetches per second (4 by default; another value in the settings file becomes 4), only while the oscilloscope page is shown with its Live switch on, never two at once | `src/ui/console/scope/instrument/mod.rs` (`handle_waveform_auto_refresh`), `src/core/settings.rs` |
 
 ## Protocol
@@ -92,10 +92,10 @@ are read in the short and the long form (`NORM` and `NORMAL`).
 - A channel that `:CHANnel<n>:DISPlay?` reports off skips its six other
   queries, which roughly halves the status read with two channels on.
 - A status read takes one connection per query, so it lasts longer than
-  the 5 ms pauses alone; the next read is due 1 s after its end, which
-  leaves the worker that second for the commands. A scope that is gone
-  costs one connect timeout per read, one that takes the connection and
-  stays silent one reply timeout per read.
+  the 5 ms pauses alone; the next read runs after 1 s without a command,
+  and a command sent during a read is taken when it ends. A scope that is
+  gone costs one connect timeout per read, one that takes the connection
+  and stays silent one reply timeout per read.
 - Every set command opens its own connection and, while the scope is
   connected, is followed by a full status read. After a disconnect, a
   failed connect or the end of a session, the worker forgets the address
@@ -111,6 +111,14 @@ are read in the short and the long form (`NORM` and `NORMAL`).
 - The memory depth comes back in exponent notation, for example
   `1.000E+6`.
 - The run state replies `RUN`, `WAIT` and `TD` all count as running.
+- On 2026-11-19 a build whose status read was due one second after the
+  end of the read before, whatever commands came, so also between live
+  waveform fetches, ran against the scope for the first time, and the
+  scope crashed in that session. The cause was not established; the
+  scope's web control page was open in a browser at the same time.
+  The worker went back to reading the status only after a second without
+  a command. A change to that timing is tried at the scope with its owner
+  first.
 
 ## Limits
 

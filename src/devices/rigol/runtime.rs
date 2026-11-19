@@ -24,7 +24,7 @@
 //! their detail queries are skipped entirely.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
 
@@ -40,8 +40,7 @@ use crate::devices::rigol::model::{
 use crate::protocol::scpi::{ScpiClient, ScpiError};
 use crate::transport::tcp::{TcpConnection, TcpError};
 
-/// How long the worker takes commands while connected after each status read, from its end to the
-/// start of the next read, whatever commands come in that time.
+/// How long the worker waits while connected without a command before it reads the status.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// This many failed status polls in a row end the session.
@@ -154,21 +153,16 @@ fn worker_loop(
     let mut state = WorkerState::default();
 
     loop {
-        // When connected, take commands for one interval after the end of each status read, then
-        // read the status before any command that waits: a stream of commands, such as live
-        // waveforms, does not put the read off, and a slow read does not put the commands off.
+        // When connected, a status read runs only after one interval without a command: a stream
+        // of commands, such as live waveforms, puts it off, and the scope always gets that
+        // interval of quiet before a status read. A change to this timing is tried on the scope
+        // with its owner first (docs/devices/rigol-dho924s.md).
         // When disconnected, block until the UI sends the next command.
         let command = if state.connected {
-            let due = state.next_poll.unwrap_or_else(Instant::now);
-            let wait = due.saturating_duration_since(Instant::now());
-            if wait.is_zero() {
-                None
-            } else {
-                match receiver.recv_timeout(wait) {
-                    Ok(command) => Some(command),
-                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
-                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
-                }
+            match receiver.recv_timeout(interval) {
+                Ok(command) => Some(command),
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
             }
         } else {
             match receiver.recv() {
@@ -179,19 +173,17 @@ fn worker_loop(
 
         match command {
             Some(RigolCommand::Shutdown) => break,
-            Some(command) => handle_command(command, &mut state, &sender, &wake, interval),
-            None => poll(&mut state, interval, &sender, &wake),
+            Some(command) => handle_command(command, &mut state, &sender, &wake),
+            None => poll(&mut state, &sender, &wake),
         }
     }
 }
 
-/// The status read that is due; the next is due `interval` after its end. A read that reaches the
-/// scope sets the count of failed polls to zero; a failed one is reported, and the
-/// `FAILED_POLLS`-th in a row ends the session with its error instead.
-fn poll(state: &mut WorkerState, interval: Duration, sender: &Sender<RigolEvent>, wake: &Wake) {
-    let read = emit_snapshot(state, sender, wake);
-    state.next_poll = Some(Instant::now() + interval);
-    match read {
+/// A status read after an interval without a command. A read that reaches the scope sets the
+/// count of failed polls to zero; a failed one is reported, and the `FAILED_POLLS`-th in a row
+/// ends the session with its error instead.
+fn poll(state: &mut WorkerState, sender: &Sender<RigolEvent>, wake: &Wake) {
+    match emit_snapshot(state, sender, wake) {
         Ok(()) => state.failed_polls = 0,
         Err(error) => {
             state.failed_polls += 1;
@@ -222,8 +214,6 @@ struct WorkerState {
     identity: Option<InstrumentIdentity>,
     connected: bool,
     measurement_slots: Vec<MeasurementSlotConfig>,
-    /// When the next status read is due while connected.
-    next_poll: Option<Instant>,
     /// The failed status polls in a row.
     failed_polls: u32,
 }
@@ -234,7 +224,6 @@ impl WorkerState {
         self.config = None;
         self.identity = None;
         self.connected = false;
-        self.next_poll = None;
         self.failed_polls = 0;
     }
 }
@@ -249,7 +238,6 @@ fn handle_command(
     state: &mut WorkerState,
     sender: &Sender<RigolEvent>,
     wake: &Wake,
-    interval: Duration,
 ) {
     if state.measurement_slots.is_empty() {
         state.measurement_slots = default_measurement_slots();
@@ -294,7 +282,6 @@ fn handle_command(
                             )),
                         );
                     }
-                    state.next_poll = Some(Instant::now() + interval);
                 }
                 Err(error) => {
                     emit(
@@ -1471,7 +1458,7 @@ mod tests {
     /// How long a test watches for an event that must not come.
     const QUIET: Duration = Duration::from_millis(300);
 
-    /// A worker that reads the status every `interval` while connected.
+    /// A worker that reads the status after every `interval` without a command while connected.
     fn polling(interval: Duration) -> RigolRuntimeHandle {
         RigolRuntimeHandle::start(move |commands, events| {
             worker_loop(commands, events, Arc::new(|| {}), interval)
@@ -1651,38 +1638,56 @@ mod tests {
     }
 
     #[test]
-    fn the_status_is_read_every_interval_while_live_waveforms_run() {
+    fn no_status_is_read_while_commands_arrive_within_the_interval() {
+        let interval = Duration::from_millis(500);
         let fake = FakeScope::start(demo_answer);
-        let runtime = polling(Duration::from_millis(200));
+        let runtime = polling(interval);
         exchange(
             &runtime,
             RigolCommand::Connect(config(fake.port())),
             CONNECT,
         );
-        // Each fetch is followed 20 ms later by the next one, as live waveforms at a high rate:
-        // ten commands within each interval. Not at once: thousands of short connections in a
-        // few seconds use up the local ports of a machine that runs this test over and over.
+        // Each fetch is followed 20 ms later by the next one, as live waveforms at a high rate,
+        // for three intervals. Not faster: thousands of short connections in a few seconds use up
+        // the local ports of a machine that runs this test over and over.
         let fetch = || RigolCommand::RefreshWaveforms {
             channels: vec![1, 2],
         };
+        let stream_ends = Instant::now() + 3 * interval;
         runtime.send(fetch());
         let deadline = Instant::now() + EVENT_WAIT;
-        let (mut reads, mut fetches) = (0, 0);
-        while reads < 2 {
+        let mut fetches = 0;
+        let last = loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match runtime.receiver().recv_timeout(left) {
                 Ok(RigolEvent::WaveformsUpdated(_)) => {
                     fetches += 1;
+                    if Instant::now() >= stream_ends {
+                        break Instant::now();
+                    }
                     std::thread::sleep(Duration::from_millis(20));
                     runtime.send(fetch());
                 }
-                Ok(RigolEvent::SnapshotUpdated(snapshot)) => {
-                    assert_all_read(&snapshot);
-                    reads += 1;
+                Ok(RigolEvent::SnapshotUpdated(_)) => {
+                    panic!("a status read after {fetches} waveform fetches")
                 }
                 Ok(other) => panic!("unexpected event: {other:?}"),
-                Err(_) => panic!("{reads} status reads in {fetches} waveform fetches"),
+                Err(_) => panic!("{fetches} waveform fetches within {EVENT_WAIT:?}"),
             }
+        };
+        assert!(fetches > 3, "{fetches} waveform fetches");
+        // After an interval without a command, a status read runs.
+        let left = deadline.saturating_duration_since(Instant::now());
+        match runtime.receiver().recv_timeout(left) {
+            Ok(RigolEvent::SnapshotUpdated(snapshot)) => {
+                assert_all_read(&snapshot);
+                let gap = last.elapsed();
+                assert!(
+                    gap >= interval,
+                    "the status read came {gap:?} after the last fetch"
+                );
+            }
+            other => panic!("expected a status read, got {other:?}"),
         }
     }
 
