@@ -42,18 +42,10 @@ pub enum Command {
     Reconnect,
     /// Sends a line of the console as a command between two polls, then the proof that the
     /// replies are in step; answered with `Event::Console`, also without a connection.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the page sends it once its console has a field")
-    )]
     Send(String),
     /// Sends a line of the console as a query between two polls and reads its reply, then the
     /// proof that the replies are in step; answered with `Event::Console`, also without a
     /// connection.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the page sends it once its console has a field")
-    )]
     Query(String),
     /// Ends the worker; the handle sends it when it is dropped.
     Shutdown,

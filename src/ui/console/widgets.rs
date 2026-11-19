@@ -4,8 +4,8 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align, Color32, CornerRadius, FontId, Galley, Layout, Rangef, Rect, Sense, Stroke, StrokeKind,
-    Ui, UiBuilder, Vec2, pos2, vec2,
+    self, Align, Color32, CornerRadius, EventFilter, FontId, Galley, Layout, Rangef, Rect, Sense,
+    Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
 use super::controls::{self, tip};
@@ -363,6 +363,35 @@ pub fn connection_box(
 fn place(ui: &mut Ui, galley: Arc<Galley>) {
     let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
     ui.painter().galley(rect.min, galley, palette().text);
+}
+
+/// While `button` is pressed, the field `id` keeps the keyboard if it had it
+/// in the frame before: the press takes the focus away from the field, and
+/// on release the lock of `keep_keyboard` only takes if the field still had
+/// the focus in the frame before.
+pub fn hold_keyboard_while_pressed(ui: &Ui, button: &egui::Response, id: egui::Id) {
+    if button.is_pointer_button_down_on() && ui.memory(|memory| memory.had_focus_last_frame(id)) {
+        keep_keyboard(ui, id);
+    }
+}
+
+/// Give the keyboard to the field `id` and keep the arrow keys in it.
+/// egui creates the focus without a key filter, and the field only sets its
+/// own in the next frame; without the lock an arrow key in between would move
+/// the focus to another control. The lock takes only if the field had the
+/// focus in the frame before: after Enter, and after a click on Query or Send
+/// started while the field had the focus (`hold_keyboard_while_pressed`). In
+/// the drawer's first frame the field sets it one frame later.
+pub fn keep_keyboard(ui: &Ui, id: egui::Id) {
+    let filter = EventFilter {
+        horizontal_arrows: true,
+        vertical_arrows: true,
+        ..EventFilter::default()
+    };
+    ui.memory_mut(|memory| {
+        memory.request_focus(id);
+        memory.set_focus_lock_filter(id, filter);
+    });
 }
 
 #[cfg(test)]

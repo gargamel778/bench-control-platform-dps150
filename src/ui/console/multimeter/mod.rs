@@ -42,6 +42,8 @@ pub struct MultimeterUi {
     pub open_list: Option<&'static str>,
     /// The console's drawer is open: under the trend while the trend keeps `layout::MIN_TREND`.
     pub console_open: bool,
+    /// The drawer was drawn in the frame before: its first frame gives the field the keyboard.
+    pub console_was_open: bool,
 }
 
 impl MultimeterUi {
@@ -117,6 +119,7 @@ pub(crate) fn show(inst: &mut MultimeterInstrument, shell: &mut Shell<'_>, ctx: 
                     drawer::show(inst, ui)
                 });
             }
+            inst.ui.console_was_open = r.console.is_some();
             region(ui, r.side, "multimeter.region.side", p.bg1, left, |ui| {
                 side::show(inst, shell, ui)
             });
@@ -341,7 +344,11 @@ mod tests {
         let mut regions: Vec<(&'static str, Vec<&'static str>)> =
             REGIONS.into_iter().zip(names).collect();
         if bench.shown(CONSOLE) {
-            let drawer = vec!["multimeter.console.clear", "multimeter.console.close"];
+            let mut drawer = vec!["multimeter.console.clear", "multimeter.console.close"];
+            if bench.shown("multimeter.console.input") {
+                drawer.push("multimeter.console.input");
+            }
+            drawer.extend(["multimeter.console.query", "multimeter.console.send"]);
             regions.push((CONSOLE, drawer));
         }
         regions
@@ -626,13 +633,51 @@ mod tests {
                 set_all(&mut bench);
                 only_connect(&mut bench, &what);
             }
+
+            if !open {
+                continue;
+            }
+            // A line typed into the open drawer, then Query, Send and Enter; then the two
+            // methods called directly with the field set, a query, a command and a refused line.
+            let what = format!("{states:?} console");
+            let mut bench = page(states, open);
+            bench.click("multimeter.console.input");
+            bench.step(vec![egui::Event::Text("*IDN?".to_string())], 1.0 / 60.0);
+            bench.click("multimeter.console.query");
+            bench.click("multimeter.console.send");
+            bench.click("multimeter.console.input");
+            bench.key(Key::Enter);
+            bench.frames(2);
+            for line in [
+                "*IDN?",
+                "VOLTage:DC:NPLC 0.4",
+                "SYSTem:REMote",
+                "*IDN?\nCONF?",
+            ] {
+                bench.with_multimeter(|multimeter, _| {
+                    multimeter.console.input = line.to_string();
+                    multimeter.console_send();
+                    multimeter.console.input = line.to_string();
+                    multimeter.console_query();
+                });
+            }
+            only_connect(&mut bench, &what);
+            assert!(bench.multimeter_inst().console.entries.is_empty(), "{what}");
         }
 
-        // A lock that blocks everything fails too: unlocked, a write leaves.
+        // A lock that blocks everything fails too: unlocked, a write and a console line leave.
         let mut bench = Bench::multimeter(size, &[DemoState::MultimeterUnlocked]);
         let write = Write::Function(Function::DcCurrent);
         bench.with_multimeter(|multimeter, _| multimeter.set(write));
         assert_eq!(bench.multimeter_sent(), [Command::Write(write)]);
+        bench.with_multimeter(|multimeter, _| {
+            multimeter.console.input = "*IDN?".to_string();
+            multimeter.console_query();
+        });
+        assert_eq!(
+            bench.multimeter_sent(),
+            [Command::Query("*IDN?".to_string())]
+        );
     }
 
     #[test]

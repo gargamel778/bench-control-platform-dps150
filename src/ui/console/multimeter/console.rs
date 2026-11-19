@@ -1,6 +1,6 @@
 //! The multimeter console's entries: each line it sent or refused with its reply, the late replies
-//! dropped after it and its error, the newest last, and the rows the drawer shows of them. No
-//! drawing.
+//! dropped after it and its error, the newest last, and the rows the drawer shows of them; the
+//! text of its field and the history of the lines it sent, for the arrow keys. No drawing.
 
 use std::collections::VecDeque;
 
@@ -29,6 +29,14 @@ pub(crate) struct Entry {
 pub(crate) struct Console {
     /// Oldest first, at most `MAX_ENTRIES`.
     pub entries: VecDeque<Entry>,
+    /// The text of the field.
+    pub input: String,
+    /// The lines sent, the newest last, none twice in a row.
+    history: Vec<String>,
+    /// The line of `history` the field shows while Up and Down step through it.
+    index: Option<usize>,
+    /// The field's text before the first Up, back after the last Down.
+    draft: String,
 }
 
 /// What a row of the log shows, which decides its colour.
@@ -47,6 +55,48 @@ impl Console {
             self.entries.pop_front();
         }
         self.entries.push_back(entry);
+    }
+
+    /// Keeps `line`, just sent, as the newest of the history unless it is the newest already, and
+    /// ends a step through the history.
+    pub(crate) fn remember(&mut self, line: &str) {
+        if self.history.last().is_none_or(|last| last != line) {
+            self.history.push(line.to_string());
+        }
+        self.index = None;
+        self.draft.clear();
+    }
+
+    /// Up: the field shows the line sent before the one it shows, the newest first; the first Up
+    /// keeps the field's text as the draft. Nothing without a history; at the oldest it stays.
+    pub(crate) fn up(&mut self) {
+        let Some(newest) = self.history.len().checked_sub(1) else {
+            return;
+        };
+        let index = match self.index {
+            None => {
+                self.draft = self.input.clone();
+                newest
+            }
+            Some(index) => index.saturating_sub(1),
+        };
+        self.index = Some(index);
+        self.input = self.history[index].clone();
+    }
+
+    /// Down: the field shows the line sent after the one it shows; after the newest the draft.
+    /// Nothing while the field shows no line of the history.
+    pub(crate) fn down(&mut self) {
+        let Some(index) = self.index else {
+            return;
+        };
+        if index + 1 < self.history.len() {
+            self.index = Some(index + 1);
+            self.input = self.history[index + 1].clone();
+        } else {
+            self.index = None;
+            self.input = std::mem::take(&mut self.draft);
+        }
     }
 
     /// The rows of the log, oldest entry first: per entry its line with the time, then its reply,
@@ -119,6 +169,47 @@ mod tests {
             ]
         );
         assert_eq!(Console::default().rows(), []);
+    }
+
+    #[test]
+    fn up_and_down_step_through_the_sent_lines_and_keep_the_draft() {
+        // No history: nothing moves.
+        let mut console = Console {
+            input: "VOLT".to_string(),
+            ..Console::default()
+        };
+        console.up();
+        console.down();
+        assert_eq!(console.input, "VOLT");
+
+        for line in ["*IDN?", "FUNCtion?", "FUNCtion?", "CONFigure?"] {
+            console.remember(line);
+        }
+        // The same line twice in a row is kept once.
+        console.input = "VOLT:DC".to_string();
+        let mut shown = Vec::new();
+        for _ in 0..4 {
+            console.up();
+            shown.push(console.input.clone());
+        }
+        assert_eq!(shown, ["CONFigure?", "FUNCtion?", "*IDN?", "*IDN?"]);
+        let mut shown = Vec::new();
+        for _ in 0..4 {
+            console.down();
+            shown.push(console.input.clone());
+        }
+        // After the newest the draft, then nothing moves.
+        assert_eq!(shown, ["FUNCtion?", "CONFigure?", "VOLT:DC", "VOLT:DC"]);
+
+        // A line sent ends the step: the next Up starts at the newest again.
+        console.up();
+        console.up();
+        console.remember("FUNCtion?");
+        console.input.clear();
+        console.up();
+        assert_eq!(console.input, "FUNCtion?");
+        console.down();
+        assert_eq!(console.input, "");
     }
 
     #[test]

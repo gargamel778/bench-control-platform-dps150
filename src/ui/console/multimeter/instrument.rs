@@ -20,7 +20,7 @@ use crate::core::types::{ConnectionState, Wake};
 use crate::devices::rigol_dm858::demo;
 use crate::devices::rigol_dm858::model::{
     Config, DEFAULT_PORT, DEFAULT_TIMEOUT_MS, Identity, Reading, Settling, Setup, TIMEOUT_MS_MAX,
-    TIMEOUT_MS_MIN, WRITES_REVISION, Write,
+    TIMEOUT_MS_MIN, WRITES_REVISION, Write, console_refusal,
 };
 use crate::devices::rigol_dm858::runtime::{Command, Event, MultimeterHandle};
 use crate::devices::{DeviceEntry, Status};
@@ -201,6 +201,48 @@ impl MultimeterInstrument {
         }
         self.notice = None;
         self.handle.send(Command::Reconnect);
+    }
+
+    /// Sends the console's field as a command: `console_line(true)`.
+    pub(crate) fn console_send(&mut self) {
+        self.console_line(true);
+    }
+
+    /// Sends the console's field as a query: `console_line(false)`.
+    pub(crate) fn console_query(&mut self) {
+        self.console_line(false);
+    }
+
+    /// The console's field as a command (`send`) or a query. Nothing unless `writable`, nothing for
+    /// a field of blanks. A line `console_refusal` refuses is an entry with the refusal as its
+    /// error, and the field keeps its text; else the trimmed line is remembered for the arrow
+    /// keys, the field emptied and the line sent. Its entry comes with its `Event::Console`.
+    fn console_line(&mut self, send: bool) {
+        if !self.writable() {
+            return;
+        }
+        let line = self.console.input.trim().to_string();
+        if line.is_empty() {
+            return;
+        }
+        if let Some(refusal) = console_refusal(&self.console.input, send) {
+            self.console.push(Entry {
+                time: console::clock(),
+                line,
+                reply: None,
+                late: Vec::new(),
+                error: Some(refusal.to_string()),
+            });
+            return;
+        }
+        self.console.remember(&line);
+        self.console.input.clear();
+        let command = if send {
+            Command::Send(line)
+        } else {
+            Command::Query(line)
+        };
+        self.handle.send(command);
     }
 
     /// Closes the connection, which frees the multimeter's keys.
