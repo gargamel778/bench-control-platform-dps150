@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
-use crate::devices::{DeviceEntry, Kind, STARTER, Source, Status, SupplyEntry, devices, find};
+use crate::devices::{DeviceEntry, Kind, Source, Status, SupplyEntry, devices, find};
 use crate::kinds::supply::profile::tests::ACME_PS6010;
 use crate::kinds::supply::{MAX_SLOTS, ParamKind, SupplyField, SupplyInfo};
 use crate::ui::console::testing::{TEST_BARE, supply_entry, supply_ids};
@@ -190,7 +190,7 @@ fn cells(row: &str) -> Vec<&str> {
 }
 
 #[test]
-fn every_starter_device_has_its_readme_row() {
+fn every_verified_device_has_its_readme_row() {
     const HEADER: &str = "| Device | Kind | Transport | Status | Tested on |";
     let text = read("README.md");
     let mut lines = text.lines().skip_while(|line| *line != HEADER);
@@ -208,9 +208,18 @@ fn every_starter_device_has_its_readme_row() {
         !rows.is_empty(),
         "the table of devices in README.md has no row"
     );
+    let verified: Vec<&DeviceEntry> = devices()
+        .iter()
+        .filter(|entry| entry.status == Status::Verified)
+        .collect();
+    assert!(
+        !verified.is_empty(),
+        "the list has no device with the status verified"
+    );
     let mut wrong = Vec::new();
-    for id in STARTER {
-        let entry = find(id).unwrap_or_else(|| panic!("{id} of STARTER is not in the list"));
+    // Each verified device has its row, with the entry's link, kind, transport and status.
+    for entry in &verified {
+        let id = entry.id;
         let target = format!("(docs/devices/{id}.md)");
         let row = rows.iter().find(|row| row[0].ends_with(target.as_str()));
         let Some(row) = row else {
@@ -229,6 +238,18 @@ fn every_starter_device_has_its_readme_row() {
         if shown != expected {
             wrong.push(format!(
                 "{id}: the row has {shown:?}, the list {expected:?}"
+            ));
+        }
+    }
+    // Each row links the page of a verified device, and of no other.
+    for row in &rows {
+        let first = row[0];
+        let linked = verified
+            .iter()
+            .any(|entry| first.ends_with(format!("(docs/devices/{}.md)", entry.id).as_str()));
+        if !linked {
+            wrong.push(format!(
+                "the row {first:?} links the page of no verified device"
             ));
         }
     }

@@ -93,8 +93,10 @@ cannot carry. The files each way adds or changes, and no others:
   [the recipe](docs/contributing/adding-a-device.md#before-code-the-device-page);
   a test compares the head with the device's entry in the list, another
   checks the sections. The README's table of
-  [supported instruments](README.md#supported-instruments) lists only the
-  four the app starts with, so a new device adds no row there.
+  [supported instruments](README.md#supported-instruments) lists the
+  `verified` devices, so a new device, which is `experimental`, adds no row
+  there; the merge request that sets a device to `verified` adds its row,
+  and a test compares the rows with the list.
 - The maintainer adds a new device's line to `CHANGELOG.md` when merging,
   so that two open merge requests do not conflict.
 - Protocol knowledge taken from another project is credited in the device's

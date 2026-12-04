@@ -3,8 +3,9 @@
 # benchControlPlatform
 
 A desktop app that controls bench instruments, and an open source base for
-adding your own. It comes with four, the instruments this project started
-with: an oscilloscope, two power supplies and a USB meter.
+adding your own. It comes with five, the instruments on the maintainer's
+bench: an oscilloscope, two power supplies, a USB meter and a bench
+multimeter.
 
 <img src="docs/images/scope.png" alt="The oscilloscope page in demo mode" width="720">
 
@@ -19,10 +20,9 @@ Website: [benchcontrolplatform.com](https://benchcontrolplatform.com)
 
 ## Add your instrument
 
-The four instruments in the table below and the bench multimeter of
-[What it does](#what-it-does) are examples: the ones on the maintainer's
-bench. The aim of the project is that you add yours. What there is to build
-on:
+The five instruments in the table below are examples: the ones on the
+maintainer's bench. The aim of the project is that you add yours. What there
+is to build on:
 
 - Transports for TCP, serial ports and USB HID, and clients for SCPI and
   Modbus RTU.
@@ -74,15 +74,17 @@ Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
 | [Hanmatek HM310T](docs/devices/hanmatek-hm310t.md) | power supply | USB serial, Modbus RTU | `verified` | macOS 26.7.3; revision and firmware not recorded |
 | [FNIRSI IPS3608](docs/devices/fnirsi-ips3608.md) | power supply | USB CDC serial, FNIRSI binary protocol | `verified` | macOS 26.7.3; revision and firmware not recorded |
 | [FNIRSI FNB58](docs/devices/fnirsi-fnb58.md) | USB power meter | USB HID | `verified` | macOS 26.7.3; revision and firmware not recorded |
+| [Rigol DM858](docs/devices/rigol-dm858.md) | bench multimeter | LAN, SCPI over TCP | `verified` | macOS 26.7.3; firmware 00.01.00.00.22, revision not shown by the multimeter |
 
-These four are the examples: each shows one transport and protocol at work.
-All four are `verified`: the maintainer runs each of them with the app.
+These five are the examples: each shows one transport and protocol at work.
+All five are `verified`: the maintainer runs each of them with the app.
 When a device counts as `verified` is a rule of
-[CONTRIBUTING.md](CONTRIBUTING.md#devices). The page of each of the four
+[CONTRIBUTING.md](CONTRIBUTING.md#devices). The page of each of the five
 lists the protocol, the timing, the limits and what is not supported or not
-confirmed. The table lists only the four the app starts with; every other
-device, such as the simulated supply `sim-psu`, has just its page in
-[docs/devices/](docs/devices/).
+confirmed. The table lists every `verified` device. The first four are the
+tabs the app starts with; the DM858 gets a tab when `BCP_DEVICES` or the
+settings name it. Every other device, such as the simulated supply
+`sim-psu`, has just its page in [docs/devices/](docs/devices/).
 
 ## What it does
 
@@ -102,8 +104,8 @@ device, such as the simulated supply `sim-psu`, has just its page in
   sets function, range and rate from the first click, has a SCPI console
   and takes the multimeter's keys back with Remote; the DM858 is
   `verified`, and a multimeter with the status `experimental` would start
-  locked, behind Unlock. The DM858 is not one of the four and gets a tab
-  when `BCP_DEVICES` or the settings name it.
+  locked, behind Unlock. The DM858 is not one of the four the app starts
+  with and gets a tab when `BCP_DEVICES` or the settings name it.
 
 The app switches real power supplies, and it comes without any warranty
 (see the [license](#license)).
