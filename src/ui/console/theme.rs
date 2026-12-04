@@ -12,7 +12,8 @@ use eframe::egui::{
 
 /// Color tokens of a skin. Green, amber and red mean state only; the accent
 /// only marks selection. Plots use their own dark tokens in every skin.
-// The consoles of the later milestones use the tokens the shell does not.
+// A skin defines every token, whether a page reads it or not: a token without a reader does not
+// fail the build.
 #[allow(dead_code)]
 pub struct Palette {
     /// Window base, tab bar, status bar.

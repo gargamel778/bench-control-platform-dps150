@@ -4,8 +4,8 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align, Color32, CornerRadius, FontId, Galley, Layout, Rangef, Rect, Sense, Stroke, StrokeKind,
-    Ui, UiBuilder, Vec2, pos2, vec2,
+    self, Align, Color32, CornerRadius, EventFilter, FontId, Galley, Layout, Rangef, Rect, Sense,
+    Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
 use super::controls::{self, tip};
@@ -70,10 +70,29 @@ pub fn dot(ui: &mut Ui, dot: Dot) {
     ui.painter().circle_filled(rect.center(), 3.5, color);
 }
 
+/// The height of `chip`, the space between its text and its edges, and the room of the dot of
+/// `ChipKind::Rec` before the text.
+const CHIP_HEIGHT: f32 = 18.0;
+const CHIP_PADDING: f32 = 6.0;
+const REC_DOT: f32 = 10.0;
+
+/// The width `chip` takes for `chip`.
+pub fn chip_width(ui: &Ui, chip: &Chip) -> f32 {
+    let font = theme::font(UI_SEMIBOLD, 10.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(chip.text.clone(), font, palette().text);
+    let lead = if chip.kind == ChipKind::Rec {
+        REC_DOT
+    } else {
+        0.0
+    };
+    galley.size().x + 2.0 * CHIP_PADDING + lead
+}
+
 pub fn chip(ui: &mut Ui, chip: &Chip) {
-    const HEIGHT: f32 = 18.0;
-    const PADDING: f32 = 6.0;
-    const REC_DOT: f32 = 10.0;
+    const HEIGHT: f32 = CHIP_HEIGHT;
+    const PADDING: f32 = CHIP_PADDING;
 
     let p = palette();
     let (text, fill) = match chip.kind {
@@ -102,6 +121,30 @@ pub fn chip(ui: &mut Ui, chip: &Chip) {
     }
     let text_pos = rect.left_center() + Vec2::new(PADDING + lead, -galley.size().y / 2.0);
     painter.galley(text_pos, galley, text);
+}
+
+/// A chip in the colours of `chip`, larger: 22 high, for the chips under a large reading. It has
+/// no leading dot, also for `ChipKind::Rec`.
+pub fn big_chip(ui: &mut Ui, chip: &Chip) {
+    const HEIGHT: f32 = 22.0;
+    const PADDING: f32 = 8.0;
+
+    let p = palette();
+    let (text, fill) = match chip.kind {
+        ChipKind::Ok => (p.ok, p.ok_bg),
+        ChipKind::OkSolid => (p.ok_ink, p.ok),
+        ChipKind::Warn => (p.warn, p.warn_bg),
+        ChipKind::Bad | ChipKind::Rec => (p.bad, p.bad_bg),
+        ChipKind::Neutral => (p.text2, p.bg3),
+    };
+    let galley =
+        ui.painter()
+            .layout_no_wrap(chip.text.clone(), theme::font(UI_SEMIBOLD, 11.0), text);
+    let size = Vec2::new(galley.size().x + 2.0 * PADDING, HEIGHT);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+    let text_pos = rect.left_center() + Vec2::new(PADDING, -galley.size().y / 2.0);
+    ui.painter().galley(text_pos, galley, text);
 }
 
 /// Which edges of a region carry a 1 px separator line.
@@ -258,10 +301,28 @@ pub(crate) fn cut_row(
     tip(ui, &[id], hover);
 }
 
+/// The part of an error text a person can act on, which a tab and a page header show first: for
+/// "<what>: <cause>" the cause after the last ": ", else the whole text.
+pub fn error_cause(message: &str) -> &str {
+    match message.rsplit_once(": ") {
+        Some((_, cause)) if !cause.trim().is_empty() => cause,
+        _ => message,
+    }
+}
+
 /// The connection box of a page header in `rect`, registered as the control `name`: `dot`, the
-/// `state` and the `detail` (a port, a USB ID, an error text), which may be cut and shows in full
-/// on hover. An empty `detail` is left out.
-pub fn connection_box(ui: &mut Ui, rect: Rect, name: &str, dot: Dot, state: &str, detail: &str) {
+/// `state` and the `detail` (a port, a USB ID, the cause of an error), which may be cut. The box's
+/// hover text is `whole`: the detail, or the whole error text whose cause the detail is. An empty
+/// `detail` is left out, and an empty `whole` gives no hover text.
+pub fn connection_box(
+    ui: &mut Ui,
+    rect: Rect,
+    name: &str,
+    dot: Dot,
+    state: &str,
+    detail: &str,
+    whole: &str,
+) {
     let p = palette();
     ui.interact(rect, controls::id(name), Sense::hover());
     ui.painter().rect(
@@ -294,7 +355,7 @@ pub fn connection_box(ui: &mut Ui, rect: Rect, name: &str, dot: Dot, state: &str
     tip(
         ui,
         &[controls::id(name)],
-        (!detail.is_empty()).then_some(detail),
+        (!whole.is_empty()).then_some(whole),
     );
 }
 
@@ -304,9 +365,72 @@ fn place(ui: &mut Ui, galley: Arc<Galley>) {
     ui.painter().galley(rect.min, galley, palette().text);
 }
 
+/// While `button` is pressed, the field `id` keeps the keyboard if it had it
+/// in the frame before: the press takes the focus away from the field, and
+/// on release the lock of `keep_keyboard` only takes if the field still had
+/// the focus in the frame before.
+pub fn hold_keyboard_while_pressed(ui: &Ui, button: &egui::Response, id: egui::Id) {
+    if button.is_pointer_button_down_on() && ui.memory(|memory| memory.had_focus_last_frame(id)) {
+        keep_keyboard(ui, id);
+    }
+}
+
+/// Give the keyboard to the field `id` and keep the arrow keys in it.
+/// egui creates the focus without a key filter, and the field only sets its
+/// own in the next frame; without the lock an arrow key in between would move
+/// the focus to another control. The lock takes only if the field had the
+/// focus in the frame before: after Enter, and after a click on Query or Send
+/// started while the field had the focus (`hold_keyboard_while_pressed`). In
+/// the drawer's first frame the field sets it one frame later.
+pub fn keep_keyboard(ui: &Ui, id: egui::Id) {
+    let filter = EventFilter {
+        horizontal_arrows: true,
+        vertical_arrows: true,
+        ..EventFilter::default()
+    };
+    ui.memory_mut(|memory| {
+        memory.request_focus(id);
+        memory.set_focus_lock_filter(id, filter);
+    });
+}
+
 #[cfg(test)]
 mod tests {
-    use super::shown_before;
+    use eframe::egui::Rect;
+
+    use super::{Chip, ChipKind, big_chip, chip, error_cause, shown_before};
+    use crate::ui::console::testing::Stage;
+
+    #[test]
+    fn a_big_chip_is_22_high_and_wider_than_a_chip() {
+        let stage = Stage::new([Rect::NOTHING; 2], |ui, rects| {
+            let shown = Chip {
+                text: "DC VOLTAGE".to_string(),
+                kind: ChipKind::Neutral,
+            };
+            rects[0] = ui.scope(|ui| chip(ui, &shown)).response.rect;
+            rects[1] = ui.scope(|ui| big_chip(ui, &shown)).response.rect;
+        });
+        let [small, big] = stage.state;
+        assert_eq!((small.height(), big.height()), (18.0, 22.0));
+        assert!(big.width() > small.width(), "{big:?} next to {small:?}");
+    }
+
+    #[test]
+    fn the_cause_of_an_error_is_the_part_after_the_last_colon() {
+        let open = "Failed to open /dev/cu.usbmodem14201: No such file or directory (os error 2)";
+        assert_eq!(error_cause(open), "No such file or directory (os error 2)");
+        let refused = "connection failed: scope.local:5025: Connection refused (os error 61)";
+        assert_eq!(error_cause(refused), "Connection refused (os error 61)");
+        assert_eq!(error_cause("no answer"), "no answer");
+        assert_eq!(error_cause("Error: "), "Error: ");
+        // A serial port that is gone: the cause has no ": " of its own and stays whole.
+        let gone = "serial I/O failed: the port is gone (No such device or address)";
+        assert_eq!(
+            error_cause(gone),
+            "the port is gone (No such device or address)"
+        );
+    }
 
     #[test]
     fn a_page_was_shown_before_only_in_the_pass_right_before() {

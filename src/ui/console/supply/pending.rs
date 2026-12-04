@@ -1,8 +1,9 @@
-//! The confirm step of a supply field (plan, "The confirm step"): a value that
-//! is stepped but not sent, or sent but not reported back yet. Pure; the time
-//! is egui's clock (deviation 21).
+//! The confirm step of a supply field: a value that is stepped but not sent,
+//! or sent but not reported back yet. Pure; the time is egui's clock, which
+//! the test bench sets, so that no test sleeps.
 
-use super::values::{FieldSpec, StepSize, same, stepped};
+use super::values::{StepSize, same, stepped};
+use crate::kinds::supply::FieldSpec;
 
 /// A value of a field that the supply has not confirmed.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,10 +33,10 @@ pub fn shown(pending: Option<Pending>, reported: f64) -> (f64, bool) {
     }
 }
 
-/// The state after `steps` steps from the shown value (table "The confirm step", deviation 4):
-/// from a `Sent` value always `Edited`; otherwise nothing if the result is what the supply
-/// reports, else `Edited`. A shown value that is not finite (a pending one, or without one the
-/// reported one) is not stepped: `pending` is returned unchanged.
+/// The state after `steps` steps from the shown value: from a `Sent` value always `Edited`;
+/// otherwise nothing if the result is what the supply reports, since there is nothing to confirm,
+/// else `Edited`. A shown value that is not finite (a pending one, or without one the reported
+/// one) is not stepped: `pending` is returned unchanged.
 pub fn step(
     pending: Option<Pending>,
     reported: f64,
@@ -77,17 +78,14 @@ pub fn check(pending: Pending, reported: f64, now: f64, spec: &FieldSpec) -> Out
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::supplies::{SupplyField, SupplyKind, supply_limits};
-    use crate::ui::console::supply::values::field_spec;
+    use crate::kinds::supply::SupplyField;
+    use crate::ui::console::testing::{HM, supply_entry};
 
     #[test]
     fn a_step_is_pending_a_step_back_is_not_and_a_sent_value_waits_3_s() {
         use StepSize::Normal;
-        let v = field_spec(
-            SupplyKind::Hanmatek,
-            SupplyField::Voltage,
-            supply_limits(SupplyKind::Hanmatek, None),
-        );
+        let info = supply_entry(HM).info;
+        let v = info.field_spec(SupplyField::Voltage, info.limits);
         assert_eq!(shown(None, 12.0), (12.0, false));
 
         let one = step(None, 12.0, 1, Normal, &v);

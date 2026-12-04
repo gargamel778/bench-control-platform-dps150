@@ -15,33 +15,54 @@ with: an oscilloscope, two power supplies and a USB meter.
 [pipelines]: https://gitlab.com/commanderk33n/bench-control-platform/-/pipelines
 [license-badge]: https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg
 
+Website: [benchcontrolplatform.com](https://benchcontrolplatform.com)
+
 ## Add your instrument
 
-The four instruments in the table below are examples: the ones on the
-owner's bench. The aim of the project is that you add yours. What there is
-to build on:
+The four instruments in the table below and the bench multimeter of
+[What it does](#what-it-does) are examples: the ones on the maintainer's
+bench. The aim of the project is that you add yours. What there is to build
+on:
 
 - Transports for TCP, serial ports and USB HID, and clients for SCPI and
   Modbus RTU.
-- One supply page that serves every power supply, so a new supply needs no
-  page of its own. Another kind of instrument does.
+- One supply page that serves every power supply: it draws what the
+  supply's contract says it has (its fields, rows, memory slots and
+  connection settings), so a new supply needs no page of its own. Another
+  kind of instrument does.
+- A profile engine that runs a Modbus RTU supply from one TOML file.
 - The controls, the widgets and the trend plots of the pages.
 - Demo mode, to look at a page without the instrument, and a test bench
   that runs the whole app on a page without a window.
 
-To be honest about the state: adding an instrument today means changes in
-several central files, not only a folder of its own. A guide and a simpler
-way are planned. Until then:
+There are three ways to add an instrument, and for each the first step is
+[the recipe for adding a device](docs/contributing/adding-a-device.md#choose-the-way):
+it says which way an instrument takes and leads, step by step, from its
+page to the checks.
 
-- [CONTRIBUTING.md](CONTRIBUTING.md#devices) says what a device needs.
-- [docs/architecture.md](docs/architecture.md#how-a-supply-reaches-the-screen-the-ips3608)
-  follows one supply through the files that name it.
-- [AGENTS.md](AGENTS.md#you-want-to-add-a-device) lists those files, and
-  above them what to reuse before you write.
+- A power supply that speaks Modbus RTU with plain registers is a profile,
+  [way 1](docs/contributing/adding-a-device.md#way-1-a-profile): one TOML
+  file in [the profile format](docs/profiles.md), no code.
+- A supply with a protocol or timing of its own needs a driver,
+  [way 2](docs/contributing/adding-a-device.md#way-2-a-driver): a folder in
+  `src/devices/`, from a copy of [the simulated supply](docs/devices/sim-psu.md).
+- Every other instrument is an instrument of its own,
+  [way 3](docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own),
+  such as a multimeter or a second oscilloscope; it starts in an issue,
+  with a maintainer.
+
+A new device starts as `experimental`, a supply in readings only; the
+status rules: [CONTRIBUTING.md](CONTRIBUTING.md#devices). The files each
+way adds or changes, and no others:
+[AGENTS.md](AGENTS.md#you-want-to-add-a-device).
+How one supply reaches the screen, through the files that name it:
+[docs/architecture.md](docs/architecture.md#how-a-supply-reaches-the-screen-the-ips3608).
 
 Please send your instrument back as a merge request, also when it is not
-finished: it is welcome as `experimental`, and nobody has to integrate it a
-second time.
+finished: it is welcome as `experimental`, and nobody has to integrate it
+a second time ([CONTRIBUTING.md](CONTRIBUTING.md#your-instrument)). An
+instrument you would like but cannot add yourself: request it in
+[an issue](CONTRIBUTING.md#issues).
 
 Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
 
@@ -49,23 +70,26 @@ Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
 
 | Device | Kind | Transport | Status | Tested on |
 |---|---|---|---|---|
-| [Rigol DHO924S](docs/devices/rigol-dho924s.md) | oscilloscope | LAN, SCPI over TCP | `verified` | macOS 26.7.3; firmware 00.01.02, revision not recorded |
+| [Rigol DHO924S](docs/devices/rigol-dho924s.md) | oscilloscope | LAN, SCPI over TCP | `verified` | macOS 26.7.3; firmware 00.01.05, revision not recorded |
 | [Hanmatek HM310T](docs/devices/hanmatek-hm310t.md) | power supply | USB serial, Modbus RTU | `verified` | macOS 26.7.3; revision and firmware not recorded |
 | [FNIRSI IPS3608](docs/devices/fnirsi-ips3608.md) | power supply | USB CDC serial, FNIRSI binary protocol | `verified` | macOS 26.7.3; revision and firmware not recorded |
 | [FNIRSI FNB58](docs/devices/fnirsi-fnb58.md) | USB power meter | USB HID | `verified` | macOS 26.7.3; revision and firmware not recorded |
 
 These four are the examples: each shows one transport and protocol at work.
-All four are `verified`: the project's owner runs each of them with the app.
-In general a device is `verified` when its merge request has everything the
-`Device` template asks for, as [CONTRIBUTING.md](CONTRIBUTING.md#devices)
-says. Each device page lists the protocol, the timing, the limits and what
-is not supported or not confirmed.
+All four are `verified`: the maintainer runs each of them with the app.
+When a device counts as `verified` is a rule of
+[CONTRIBUTING.md](CONTRIBUTING.md#devices). The page of each of the four
+lists the protocol, the timing, the limits and what is not supported or not
+confirmed. The table lists only the four the app starts with; every other
+device, such as the simulated supply `sim-psu`, has just its page in
+[docs/devices/](docs/devices/).
 
 ## What it does
 
 - One window with a fixed page per instrument. A tab bar shows the state and
-  key values of all four on every page and has "All outputs off" for the
-  supplies.
+  key values of every active instrument on every page (the four, unless
+  `BCP_DEVICES` or the settings name others, at most five) and has "All
+  outputs off" for the supplies.
 - The oscilloscope page shows live waveforms with cursors and measurements,
   saves screenshots and waveform CSV files, and has a SCPI console. The
   supply pages set voltage, current and protection limits, switch the
@@ -73,6 +97,13 @@ is not supported or not confirmed.
 - The meter page streams voltage, current and power at 100 samples per
   second, adds up energy and capacity, and records every sample to a CSV
   file.
+- The multimeter page reads a Rigol DM858 over LAN twice a second: the
+  reading with its function, range and rate, statistics and a trend. It
+  sets function, range and rate from the first click, has a SCPI console
+  and takes the multimeter's keys back with Remote; the DM858 is
+  `verified`, and a multimeter with the status `experimental` would start
+  locked, behind Unlock. The DM858 is not one of the four and gets a tab
+  when `BCP_DEVICES` or the settings name it.
 
 The app switches real power supplies, and it comes without any warranty
 (see the [license](#license)).
@@ -82,13 +113,19 @@ The app switches real power supplies, and it comes without any warranty
 ```bash
 BCP_DEMO=1 cargo run
 BCP_DEMO=mixed cargo run
+BCP_DEMO=1 BCP_DEVICES=fnirsi-ips3608,fnirsi-fnb58 cargo run
+BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run
 ```
 
 Demo mode fills the app with fixed sample data, reaches no instrument, and
 neither reads nor writes the settings file. `mixed` shows a disconnected, a
-failed and a missing instrument. The variables for the start page, the
-window size, a capture and the demo states are in the
-[demo section of the manual](docs/manual/README.md#demo-mode).
+failed and a missing instrument. `BCP_DEVICES` names the instruments that get
+a tab, in tab order, by their ids. A device's id is the name of its page in
+[docs/devices/](docs/devices/) without `.md`, such as `fnirsi-ips3608`; a
+device outside the four of the table, such as `sim-psu`, the simulated
+supply, gets a tab only when named. The variables for the start page, the window size, a capture and the demo states
+are in the [demo section of the manual](docs/manual/README.md#demo-mode), the
+choice of instruments in [Active devices](docs/manual/README.md#active-devices).
 
 ## Build and run
 
@@ -98,11 +135,18 @@ cd bench-control-platform
 cargo run
 ```
 
+Without `BCP_DEMO` the start is a normal one: it loads your
+`settings.toml`, saves it when a setting changes and starts the workers of
+the instruments that have a tab.
+
 - Rust: stable, tested with 1.94.1.
 - macOS: where the app is used and tested with the instruments.
 - Linux: `sudo apt-get install pkg-config libudev-dev` (Debian names), and
   a C compiler such as `build-essential`, since `hidapi` compiles C code.
-  Tried: the build and the tests in the `rust:1.94.1` container (aarch64).
+  Tried by hand on 2026-11-14 at version 0.6.0: the build and the tests
+  in the `rust:1.94.1` container (aarch64). The pipeline runs the
+  [four checks](docs/contributing/testing.md#the-four-checks) in that
+  Debian image at every push.
   Not tried: a system without a C compiler, starting the app on a Linux
   desktop, and the instruments, which need permissions for serial ports
   (the group `dialout`) and the FNB58 (a udev rule). Details:
@@ -128,19 +172,27 @@ The tab bar with mixed states: a disconnected, a failed and a missing instrument
 
 ## How it is built
 
-Rust 2024 with eframe and egui 0.31, drawn with wgpu. Six layers:
+Rust 2024 with eframe and egui 0.31, drawn with wgpu. Seven layers:
 
 - `src/transport/`: TCP, serial ports and USB HID.
 - `src/protocol/`: SCPI, Modbus RTU and the two FNIRSI formats.
-- `src/devices/<device>/`: model, driver and worker thread of each instrument.
-- `src/app/`: the app state, the commands to the workers, demo mode.
-- `src/ui/console/`: the pages, the tab bar, the status bar, the theme.
-- `src/core/`: the settings file, the log and shared types.
+- `src/devices/<device>/`: model and driver of each instrument (the HM310T's
+  profile is in `profiles/`), the worker thread of the scope, the meter and
+  the multimeter.
+- `src/kinds/`: the supply contract, which every supply driver implements,
+  the supply worker, one thread per supply, and the profile engine, which
+  runs a supply from its profile.
+- `src/app/`: the shell (one instrument per active device, the settings
+  file, demo mode).
+- `src/ui/console/`: the pages, each instrument next to its page, the tab
+  bar, the status bar, the theme.
+- `src/core/`: the settings file, the log, the worker handle and shared
+  types.
 
-Each instrument has a worker thread that does the blocking I/O. The UI sends
-it commands over a channel and drains its events every frame, so the UI
-thread never talks to an instrument. More in
-[docs/architecture.md](docs/architecture.md).
+Outside demo mode each active instrument has a worker thread that does the
+blocking I/O. The UI sends the worker commands over a channel and drains
+its events every frame, so the UI thread never talks to an instrument.
+More in [docs/architecture.md](docs/architecture.md).
 
 ## License
 

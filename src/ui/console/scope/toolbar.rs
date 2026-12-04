@@ -7,15 +7,16 @@ use eframe::egui::{
 };
 use egui_material_icons::icons::{ICON_DOWNLOAD, ICON_PHOTO_CAMERA, ICON_REFRESH, ICON_TERMINAL};
 
+use super::instrument::{ScopeInstrument, ScreenshotStatus, SteppedSetting, WaveformStatus};
 use super::layout::{TOOLBAR_ROW, toolbar_rows};
 use super::{InspectorTab, Setting, setting, slot, value_spec};
-use crate::app::{BenchControlApp, ScreenshotStatus, SteppedSetting, WaveformStatus};
+use crate::app::instrument::Shell;
 use crate::devices::rigol::model::{RunState, TriggerSlope, TriggerSource, TriggerSweep};
 use crate::ui::console::controls::{
     self, ChipLook, Look, Seg, Stepped, segment_ids, stepper_parts, tip,
 };
 use crate::ui::console::format::parse_value;
-use crate::ui::console::tab_bar::run_chip;
+use crate::ui::console::tab_bar::chip;
 use crate::ui::console::theme::{self, UI_SEMIBOLD, channel_color, palette};
 use crate::ui::console::widgets::{Chip, ChipKind};
 
@@ -52,6 +53,19 @@ const SLOPE_ICONS: [&[(f32, f32)]; 3] = [
 
 const NOT_CONNECTED: &str = "Not connected";
 
+/// The state chip of a reported run state: RUN, AUTO, SINGLE, STOP, the raw
+/// text of an unknown state, or "--" if it was not read.
+pub fn run_chip(state: Option<&RunState>) -> Chip {
+    match state {
+        Some(RunState::Run) => chip("RUN", ChipKind::Ok),
+        Some(RunState::Auto) => chip("AUTO", ChipKind::Ok),
+        Some(RunState::Single) => chip("SINGLE", ChipKind::Warn),
+        Some(RunState::Stop) => chip("STOP", ChipKind::Bad),
+        Some(RunState::Unknown(raw)) => chip(raw, ChipKind::Neutral),
+        None => chip("--", ChipKind::Neutral),
+    }
+}
+
 /// The Run/Stop toggle stops an acquiring scope and starts a stopped one.
 pub(crate) fn run_toggle_stops(state: Option<&RunState>) -> bool {
     matches!(
@@ -60,17 +74,17 @@ pub(crate) fn run_toggle_stops(state: Option<&RunState>) -> bool {
     )
 }
 
-pub(crate) fn current_run_state(app: &BenchControlApp) -> Option<&RunState> {
-    app.rigol_snapshot
+pub(crate) fn current_run_state(inst: &ScopeInstrument) -> Option<&RunState> {
+    inst.snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.run_state.value.as_ref())
 }
 
-pub(crate) fn toggle_run_stop(app: &mut BenchControlApp) {
-    if run_toggle_stops(current_run_state(app)) {
-        app.rigol_stop();
+pub(crate) fn toggle_run_stop(inst: &mut ScopeInstrument) {
+    if run_toggle_stops(current_run_state(inst)) {
+        inst.stop();
     } else {
-        app.rigol_run();
+        inst.run();
     }
 }
 
@@ -107,10 +121,10 @@ pub struct ToolbarModel {
     pub drawer_open: bool,
 }
 
-pub fn model(app: &BenchControlApp) -> ToolbarModel {
-    let connected = app.rigol_connection.is_connected();
-    let trigger = app
-        .rigol_snapshot
+pub(crate) fn model(inst: &ScopeInstrument) -> ToolbarModel {
+    let connected = inst.connection.is_connected();
+    let trigger = inst
+        .snapshot
         .as_ref()
         .filter(|_| connected)
         .map(|snapshot| &snapshot.trigger);
@@ -119,7 +133,7 @@ pub fn model(app: &BenchControlApp) -> ToolbarModel {
         _ => "--".to_string(),
     };
     let run = if connected {
-        run_chip(current_run_state(app))
+        run_chip(current_run_state(inst))
     } else {
         Chip {
             text: "--".to_string(),
@@ -129,25 +143,25 @@ pub fn model(app: &BenchControlApp) -> ToolbarModel {
     ToolbarModel {
         connected,
         run,
-        stops: run_toggle_stops(current_run_state(app)),
-        timebase: setting(app, SteppedSetting::TimebaseScale, "s", true),
-        pos: setting(app, SteppedSetting::TimebaseOffset, "s", false),
-        source: app.rigol_trigger_channel().filter(|_| connected),
+        stops: run_toggle_stops(current_run_state(inst)),
+        timebase: setting(inst, SteppedSetting::TimebaseScale, "s", true),
+        pos: setting(inst, SteppedSetting::TimebaseOffset, "s", false),
+        source: inst.trigger_channel().filter(|_| connected),
         source_text,
         slope: trigger
             .and_then(|trigger| trigger.slope.value)
             .filter(|slope| *slope != TriggerSlope::Unknown),
-        level: setting(app, SteppedSetting::TriggerLevel, "V", false),
+        level: setting(inst, SteppedSetting::TriggerLevel, "V", false),
         sweep: trigger
             .and_then(|trigger| trigger.sweep_mode.value)
             .filter(|sweep| *sweep != TriggerSweep::Unknown),
-        screen_view: app.rigol_waveform_screen_view,
-        live: app.rigol_waveform_live,
-        rate_hz: app.rigol_waveform_rate_hz(),
-        can_fetch: connected && !app.visible_enabled_rigol_waveform_channels().is_empty(),
-        fetching: app.rigol_waveform_status == WaveformStatus::Fetching,
-        capturing: app.screenshot_status == ScreenshotStatus::Fetching,
-        drawer_open: app.console.scope.drawer_open,
+        screen_view: inst.screen_view,
+        live: inst.waveform_live,
+        rate_hz: inst.waveform_rate_hz(),
+        can_fetch: connected && !inst.visible_enabled_waveform_channels().is_empty(),
+        fetching: inst.waveform_status == WaveformStatus::Fetching,
+        capturing: inst.screenshot_status == ScreenshotStatus::Fetching,
+        drawer_open: inst.ui.drawer_open,
     }
 }
 
@@ -244,8 +258,8 @@ pub fn one_row_width() -> f32 {
     PADDING + block(&LEFT) + GAP + block(&RIGHT) + PADDING
 }
 
-pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
-    let model = model(app);
+pub(crate) fn show(inst: &mut ScopeInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
+    let model = model(inst);
     let area = ui.max_rect();
     let row = |index: usize| {
         Rect::from_min_size(
@@ -256,19 +270,36 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
     let from_left = area.left() + PADDING;
     let to_right = |items: &[Item]| area.right() - PADDING - block(items);
     if toolbar_rows(area.width()) == 1 {
-        place(app, ui, &model, (0, row(0)), from_left, &LEFT);
-        place(app, ui, &model, (1, row(0)), to_right(&RIGHT), &RIGHT);
+        place(inst, shell, ui, &model, (0, row(0)), from_left, &LEFT);
+        place(
+            inst,
+            shell,
+            ui,
+            &model,
+            (1, row(0)),
+            to_right(&RIGHT),
+            &RIGHT,
+        );
     } else {
-        place(app, ui, &model, (0, row(0)), from_left, &LEFT);
-        place(app, ui, &model, (1, row(1)), from_left, &VIEW);
-        place(app, ui, &model, (2, row(1)), to_right(&TOOLS), &TOOLS);
+        place(inst, shell, ui, &model, (0, row(0)), from_left, &LEFT);
+        place(inst, shell, ui, &model, (1, row(1)), from_left, &VIEW);
+        place(
+            inst,
+            shell,
+            ui,
+            &model,
+            (2, row(1)),
+            to_right(&TOOLS),
+            &TOOLS,
+        );
     }
 }
 
 /// `items` side by side in `row` from `x` on, each in a child `Ui` of its
 /// slot, vertically centred. `block` keeps the ids of the slots apart.
 fn place(
-    app: &mut BenchControlApp,
+    inst: &mut ScopeInstrument,
+    shell: &mut Shell<'_>,
     ui: &mut Ui,
     model: &ToolbarModel,
     (block, row): (usize, Rect),
@@ -280,7 +311,7 @@ fn place(
         x = rect.right() + GAP;
         let salt = ("scope.toolbar", block, index);
         slot(ui, rect, salt, enabled(*item, model), |ui| {
-            draw(app, ui, model, *item)
+            draw(inst, shell, ui, model, *item)
         });
     }
 }
@@ -298,7 +329,13 @@ fn enabled(item: Item, model: &ToolbarModel) -> bool {
     }
 }
 
-fn draw(app: &mut BenchControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item) {
+fn draw(
+    inst: &mut ScopeInstrument,
+    shell: &mut Shell<'_>,
+    ui: &mut Ui,
+    model: &ToolbarModel,
+    item: Item,
+) {
     // What a disabled control says while the scope is not connected.
     let off = (!model.connected).then_some(NOT_CONNECTED);
     match item {
@@ -309,27 +346,27 @@ fn draw(app: &mut BenchControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item
                 "Stopped. Click to run (Space)"
             };
             if run_button(ui, &model.run).clicked() {
-                toggle_run_stop(app);
+                toggle_run_stop(inst);
             }
             tip(ui, &[controls::id("scope.run")], off.or(Some(hint)));
         }
         Item::Single => {
             if controls::button(ui, "scope.single", "Single", 58.0, Look::Plain).clicked() {
-                app.rigol_single();
+                inst.single();
             }
             let hint = "Acquire one trigger, then stop (S)";
             tip(ui, &[controls::id("scope.single")], off.or(Some(hint)));
         }
         Item::Auto => {
             if controls::button(ui, "scope.auto", "Auto", 50.0, Look::Plain).clicked() {
-                app.rigol_autoset();
+                inst.autoset();
             }
             let hint = "Autoset: the scope picks timebase, V/div and trigger";
             tip(ui, &[controls::id("scope.auto")], off.or(Some(hint)));
         }
         Item::Force => {
             if controls::button(ui, "scope.force", "Force", 56.0, Look::Plain).clicked() {
-                app.rigol_force_trigger();
+                inst.force_trigger();
             }
             tip(
                 ui,
@@ -349,16 +386,9 @@ fn draw(app: &mut BenchControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item
             let hint = "Timebase, 1-2-5 steps. Click the value to type one. \
                         Shift+scroll over the plot steps it too.";
             let spec = value_spec(&model.timebase, &seconds);
-            match controls::stepper(
-                ui,
-                "scope.timebase",
-                spec,
-                112.0,
-                false,
-                &mut app.console.scope.edit,
-            ) {
-                Stepped::Step(steps) => app.step_rigol_timebase_scale(steps),
-                Stepped::Value(value) => app.set_rigol_value(SteppedSetting::TimebaseScale, value),
+            match controls::stepper(ui, "scope.timebase", spec, 112.0, false, &mut inst.ui.edit) {
+                Stepped::Step(steps) => inst.step_timebase_scale(steps),
+                Stepped::Value(value) => inst.set_value(SteppedSetting::TimebaseScale, value),
                 Stepped::None => {}
             }
             tip(
@@ -370,11 +400,11 @@ fn draw(app: &mut BenchControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item
         Item::Pos => {
             let seconds = |text: &str| parse_value(text, "s");
             let spec = value_spec(&model.pos, &seconds);
-            let edit = &mut app.console.scope.edit;
+            let edit = &mut inst.ui.edit;
             if let Some(value) =
                 controls::value_field(ui, "scope.pos", "Pos", spec, 112.0, true, edit)
             {
-                app.set_rigol_value(SteppedSetting::TimebaseOffset, value);
+                inst.set_value(SteppedSetting::TimebaseOffset, value);
             }
             let value = controls::id("scope.pos").with("value");
             tip(ui, &[value], off.or(setting_tip(&model.pos, None)));
@@ -391,7 +421,7 @@ fn draw(app: &mut BenchControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item
             let rows: Vec<String> = (1..=4).map(|channel| format!("CH{channel}")).collect();
             let selected = model.source.map(|channel| usize::from(channel) - 1);
             if let Some(index) = controls::menu(ui, "scope.source", &anchor, &rows, selected) {
-                app.set_rigol_trigger_source(TriggerSource::Channel(index as u8 + 1));
+                inst.set_trigger_source(TriggerSource::Channel(index as u8 + 1));
             }
             tip(ui, &[controls::id("scope.source")], off);
         }
@@ -412,7 +442,7 @@ fn draw(app: &mut BenchControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item
                 .and_then(|slope| SLOPES.iter().position(|each| *each == slope));
             if let Some(index) = controls::segmented(ui, "scope.slope", &segments, selected, false)
             {
-                app.set_rigol_trigger_slope(SLOPES[index]);
+                inst.set_trigger_slope(SLOPES[index]);
             }
             tip(ui, &segment_ids("scope.slope", 3), off);
         }
@@ -421,16 +451,9 @@ fn draw(app: &mut BenchControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item
             let hint = "Trigger level in tenths of a division of the trigger channel. \
                         Click the value to type one.";
             let spec = value_spec(&model.level, &volts);
-            match controls::stepper(
-                ui,
-                "scope.level",
-                spec,
-                88.0,
-                false,
-                &mut app.console.scope.edit,
-            ) {
-                Stepped::Step(steps) => app.step_rigol_trigger_level(steps),
-                Stepped::Value(value) => app.set_rigol_value(SteppedSetting::TriggerLevel, value),
+            match controls::stepper(ui, "scope.level", spec, 88.0, false, &mut inst.ui.edit) {
+                Stepped::Step(steps) => inst.step_trigger_level(steps),
+                Stepped::Value(value) => inst.set_value(SteppedSetting::TriggerLevel, value),
                 Stepped::None => {}
             }
             tip(
@@ -449,7 +472,7 @@ fn draw(app: &mut BenchControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item
                 .and_then(|sweep| SWEEPS.iter().position(|each| *each == sweep));
             if let Some(index) = controls::dropdown(ui, "scope.sweep", &text, 76.0, &rows, selected)
             {
-                app.set_rigol_trigger_sweep(SWEEPS[index]);
+                inst.set_trigger_sweep(SWEEPS[index]);
             }
             tip(ui, &[controls::id("scope.sweep")], off);
         }
@@ -458,8 +481,8 @@ fn draw(app: &mut BenchControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item
             let selected = Some(if model.screen_view { 0 } else { 1 });
             if let Some(index) = controls::segmented(ui, "scope.view", &segments, selected, false) {
                 // Also on the selected half: it puts a moved view back.
-                app.console.scope.moved = None;
-                app.set_rigol_screen_view(index == 0);
+                inst.ui.moved = None;
+                inst.set_screen_view(index == 0);
             }
             let hint = "Screen: the scope screen, each channel in its own V/div and offset. \
                         Fit: all traces on one volt axis, fitted to the data. A click here, \
@@ -468,7 +491,7 @@ fn draw(app: &mut BenchControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item
         }
         Item::Live => {
             if controls::switch(ui, "scope.live", "Live", model.live).clicked() {
-                app.rigol_waveform_live = !model.live;
+                inst.waveform_live = !model.live;
             }
             tip(ui, &[controls::id("scope.live")], off);
         }
@@ -478,28 +501,28 @@ fn draw(app: &mut BenchControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item
             let selected = RATES_HZ.iter().position(|rate| *rate == model.rate_hz);
             if let Some(index) = controls::dropdown(ui, "scope.rate", &text, 68.0, &rows, selected)
             {
-                app.set_rigol_waveform_rate_hz(RATES_HZ[index]);
+                inst.set_waveform_rate_hz(shell, RATES_HZ[index]);
             }
             tip(ui, &[controls::id("scope.rate")], off);
         }
         Item::Refresh => {
             if controls::icon_button(ui, "scope.refresh", ICON_REFRESH, false).clicked() {
-                app.refresh_rigol_waveform();
+                inst.refresh_waveform();
             }
             let hint = "Fetch the shown channels once (R)";
             tip(ui, &[controls::id("scope.refresh")], off.or(Some(hint)));
         }
         Item::Capture => {
             if controls::icon_button(ui, "scope.capture", ICON_PHOTO_CAMERA, false).clicked() {
-                app.fetch_screenshot();
-                app.console.scope.tab = InspectorTab::Screen;
+                inst.fetch_screenshot();
+                inst.ui.tab = InspectorTab::Screen;
             }
             let hint = "Capture the scope screen";
             tip(ui, &[controls::id("scope.capture")], off.or(Some(hint)));
         }
         Item::Export => {
             if controls::icon_button(ui, "scope.export", ICON_DOWNLOAD, false).clicked() {
-                app.export_rigol_waveform();
+                inst.export_waveform(shell);
             }
             let hint = "Export the focus channel as CSV";
             tip(ui, &[controls::id("scope.export")], off.or(Some(hint)));
@@ -507,7 +530,7 @@ fn draw(app: &mut BenchControlApp, ui: &mut Ui, model: &ToolbarModel, item: Item
         Item::Scpi => {
             let open = model.drawer_open;
             if controls::icon_button(ui, "scope.scpi", ICON_TERMINAL, open).clicked() {
-                app.console.scope.drawer_open = !open;
+                inst.ui.drawer_open = !open;
             }
             tip(ui, &[controls::id("scope.scpi")], Some("SCPI console"));
         }
@@ -576,9 +599,9 @@ fn run_button(ui: &mut Ui, run: &Chip) -> egui::Response {
 mod tests {
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::{ScreenshotStatus, SteppedSetting, WaveformStatus};
     use crate::devices::rigol::model::{Field, TriggerSlope, TriggerSource, TriggerSweep};
     use crate::devices::rigol::runtime::{RigolCommand, RigolRuntimeHandle};
+    use crate::ui::console::scope::instrument::{ScreenshotStatus, SteppedSetting, WaveformStatus};
     use crate::ui::console::scope::{InspectorTab, layout};
     use crate::ui::console::testing::{Bench, Driver, SCALES, assert_laid_out};
     use crate::ui::console::widgets::{Chip, ChipKind};
@@ -617,7 +640,7 @@ mod tests {
 
     #[test]
     fn the_toolbar_shows_the_scope_state() {
-        let model = model(&bench().app);
+        let model = model(bench().scope_inst());
         assert!(model.connected && model.stops);
         assert_eq!(
             model.run,
@@ -654,7 +677,7 @@ mod tests {
     }
 
     fn model_of(states: &[DemoState]) -> ToolbarModel {
-        model(&Bench::scope([1440.0, 900.0], states).app)
+        model(Bench::scope([1440.0, 900.0], states).scope_inst())
     }
 
     #[test]
@@ -662,8 +685,8 @@ mod tests {
         let mut bench = bench();
         let error = "read failed: no answer within 300 ms";
         bench
-            .app
-            .rigol_snapshot
+            .scope_inst_mut()
+            .snapshot
             .as_mut()
             .unwrap()
             .timebase
@@ -685,13 +708,13 @@ mod tests {
     #[test]
     fn failed_reads_show_dashes_and_cannot_be_stepped() {
         let mut bench = bench();
-        let snapshot = bench.app.rigol_snapshot.as_mut().unwrap();
+        let snapshot = bench.scope_inst_mut().snapshot.as_mut().unwrap();
         snapshot.timebase.scale_seconds = Field::err("timeout");
         snapshot.trigger.source = Field::err("timeout");
         snapshot.run_state = Field::err("timeout");
         bench.frame();
 
-        let model = model(&bench.app);
+        let model = model(bench.scope_inst());
         assert_eq!(model.run.text, "--");
         assert_eq!(
             (
@@ -707,14 +730,18 @@ mod tests {
         bench.click_part("scope.level", "plus"); // needs a trigger channel
         bench.frame();
         assert_eq!(
-            bench.app.rigol_stepped_value(SteppedSetting::TimebaseScale),
+            bench
+                .scope_inst()
+                .stepped_value(SteppedSetting::TimebaseScale),
             None
         );
         assert_eq!(
-            bench.app.rigol_stepped_value(SteppedSetting::TriggerLevel),
+            bench
+                .scope_inst()
+                .stepped_value(SteppedSetting::TriggerLevel),
             Some(1.65)
         );
-        assert!(bench.app.console.scope.edit.is_none());
+        assert!(bench.scope_inst().ui.edit.is_none());
     }
 
     #[test]
@@ -781,13 +808,13 @@ mod tests {
             vec![RigolCommand::SetTriggerSweep(TriggerSweep::Normal)]
         );
 
-        // Settings of the app itself: nothing is sent.
+        // The instrument's own settings: nothing goes to the scope.
         bench.click_item("scope.view", 1);
-        assert!(!bench.app.rigol_waveform_screen_view);
+        assert!(!bench.scope_inst().screen_view);
         bench.pick("scope.rate", 4);
-        assert_eq!(bench.app.rigol_waveform_rate_hz(), 20);
+        assert_eq!(bench.scope_inst().waveform_rate_hz(), 20);
         bench.click("scope.scpi");
-        assert!(bench.app.console.scope.drawer_open);
+        assert!(bench.scope_inst().ui.drawer_open);
         // No file dialog in demo mode; the click is logged instead.
         bench.click("scope.export");
         assert!(
@@ -803,10 +830,10 @@ mod tests {
         assert!(bench.sent().is_empty());
 
         // Requests that wait for an answer.
-        bench.app.console.scope.tab = InspectorTab::Device;
+        bench.scope_inst_mut().ui.tab = InspectorTab::Device;
         bench.click("scope.capture");
         assert_eq!(bench.sent(), vec![RigolCommand::FetchScreenshot]);
-        assert_eq!(bench.app.console.scope.tab, InspectorTab::Screen);
+        assert_eq!(bench.scope_inst().ui.tab, InspectorTab::Screen);
         bench.click("scope.refresh");
         assert_eq!(
             bench.sent(),
@@ -820,13 +847,13 @@ mod tests {
         assert!(bench.sent().is_empty());
 
         bench.click("scope.live");
-        assert!(bench.app.rigol_waveform_live);
+        assert!(bench.scope_inst().waveform_live);
     }
 
     #[test]
     fn enter_on_an_unchanged_value_sends_nothing() {
         let mut bench = bench();
-        let snapshot = bench.app.rigol_snapshot.as_mut().unwrap();
+        let snapshot = bench.scope_inst_mut().snapshot.as_mut().unwrap();
         // More digits than the fields show ("1.654", "123.5 us").
         snapshot.trigger.level_volts = Field::ok(1.6543);
         snapshot.timebase.offset_seconds = Field::ok(123.456e-6);
@@ -837,11 +864,11 @@ mod tests {
         ] {
             bench.click(name);
             bench.frame();
-            assert!(bench.app.console.scope.edit.is_some(), "{name}");
+            assert!(bench.scope_inst().ui.edit.is_some(), "{name}");
             bench.key(eframe::egui::Key::Enter);
             bench.frame();
-            assert_eq!(bench.app.console.scope.edit, None, "{name}");
-            assert!(!bench.app.rigol_value_pending(setting), "{name}");
+            assert_eq!(bench.scope_inst().ui.edit, None, "{name}");
+            assert!(!bench.scope_inst().value_pending(setting), "{name}");
         }
         assert_eq!(bench.sent(), Vec::new());
     }
@@ -851,33 +878,39 @@ mod tests {
         let mut bench = bench();
         bench.click_part("scope.timebase", "plus");
         assert_eq!(
-            bench.app.rigol_stepped_value(SteppedSetting::TimebaseScale),
+            bench
+                .scope_inst()
+                .stepped_value(SteppedSetting::TimebaseScale),
             Some(0.0005)
         );
-        let shown = model(&bench.app).timebase;
+        let shown = model(bench.scope_inst()).timebase;
         assert_eq!((shown.text.as_str(), shown.pending), ("500 us/div", true));
 
         bench.click_part("scope.level", "minus"); // a tenth of CH1's 1 V/div
         let level = bench
-            .app
-            .rigol_stepped_value(SteppedSetting::TriggerLevel)
+            .scope_inst()
+            .stepped_value(SteppedSetting::TriggerLevel)
             .unwrap();
         assert!(level < 1.65 && level > 1.4, "{level}");
 
         bench.type_into("scope.timebase", "1m");
         assert_eq!(
-            bench.app.rigol_stepped_value(SteppedSetting::TimebaseScale),
+            bench
+                .scope_inst()
+                .stepped_value(SteppedSetting::TimebaseScale),
             Some(1e-3)
         );
         bench.type_into("scope.pos", "250u");
         let pos = bench
-            .app
-            .rigol_stepped_value(SteppedSetting::TimebaseOffset)
+            .scope_inst()
+            .stepped_value(SteppedSetting::TimebaseOffset)
             .unwrap();
         assert!((pos - 250e-6).abs() < 1e-12);
         bench.type_into("scope.level", "-0.5");
         assert_eq!(
-            bench.app.rigol_stepped_value(SteppedSetting::TriggerLevel),
+            bench
+                .scope_inst()
+                .stepped_value(SteppedSetting::TriggerLevel),
             Some(-0.5)
         );
 
@@ -885,15 +918,16 @@ mod tests {
         for text in ["abc", "0", "-1m", "nan"] {
             bench.type_into("scope.timebase", text);
             assert_eq!(
-                bench.app.rigol_stepped_value(SteppedSetting::TimebaseScale),
+                bench
+                    .scope_inst()
+                    .stepped_value(SteppedSetting::TimebaseScale),
                 Some(1e-3),
                 "{text}"
             );
             assert!(
                 bench
-                    .app
-                    .console
-                    .scope
+                    .scope_inst()
+                    .ui
                     .edit
                     .as_ref()
                     .is_some_and(|edit| edit.invalid),
@@ -929,25 +963,27 @@ mod tests {
         bench.click_item("scope.slope", 2);
         bench.frames(2);
         assert!(bench.sent().is_empty());
-        assert!(!bench.app.rigol_waveform_live && bench.app.console.scope.edit.is_none());
+        assert!(!bench.scope_inst().waveform_live && bench.scope_inst().ui.edit.is_none());
         assert!(!bench.ctx().memory(|memory| memory.any_popup_open()));
 
         bench.click_item("scope.view", 1);
         bench.click("scope.scpi");
-        assert!(!bench.app.rigol_waveform_screen_view && bench.app.console.scope.drawer_open);
+        assert!(!bench.scope_inst().screen_view && bench.scope_inst().ui.drawer_open);
     }
 
     #[test]
     fn in_demo_mode_no_toolbar_control_leaves_the_page_busy() {
         let mut bench = bench();
-        bench.app.rigol_runtime = RigolRuntimeHandle::idle(); // as under BCP_DEMO
+        bench
+            .scope_inst_mut()
+            .set_handle(RigolRuntimeHandle::idle()); // as under BCP_DEMO
         for name in ["scope.refresh", "scope.capture", "scope.live"] {
             bench.click(name);
         }
         bench.frames(3);
-        assert_eq!(bench.app.rigol_waveform_status, WaveformStatus::Ready);
-        assert_eq!(bench.app.screenshot_status, ScreenshotStatus::Idle);
-        assert!(bench.app.rigol_waveform_live);
+        assert_eq!(bench.scope_inst().waveform_status, WaveformStatus::Ready);
+        assert_eq!(bench.scope_inst().screenshot_status, ScreenshotStatus::Idle);
+        assert!(bench.scope_inst().waveform_live);
     }
 
     #[test]

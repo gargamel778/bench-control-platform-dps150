@@ -1,15 +1,16 @@
 //! The trend of a supply page: voltage and current, or power, over the last 1, 5 or 15 minutes.
-//! The scene is computed from the history (pure) and painted with egui's painter (deviation 18).
-//! It ends at the newest sample, not at the clock (deviation 17). Mode and window are session
-//! state of the page and send nothing; they work while the supply is not connected (deviation 34).
+//! The scene is computed from the history (pure) and painted with egui's painter: `egui_plot` has
+//! one transform for both value axes, and a pure scene is tested without a window. It ends at the
+//! newest sample, not at the clock, so that after a disconnect it keeps the last values and the
+//! plot needs no repaint timer. Mode and window are session state of the page and send nothing,
+//! so they work while the supply is not connected.
 
 use std::collections::VecDeque;
 
 use eframe::egui::{Align, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2};
 
-use super::ui_of;
-use crate::app::BenchControlApp;
-use crate::app::supplies::{SupplyField, SupplyKind, SupplySample};
+use super::instrument::SupplyInstrument;
+use crate::kinds::supply::{SupplyField, SupplySample};
 use crate::ui::console::axis;
 pub use crate::ui::console::axis::Axis;
 /// Only the tests of this file use it.
@@ -91,10 +92,12 @@ impl Series {
     }
 }
 
-/// Two neighbouring samples further apart than this are not joined by a line (deviation 33).
+/// Two neighbouring samples further apart than this are not joined by a line: a sample gets the
+/// time of the frame that reads it, so while no frame runs nothing is recorded, and a line would
+/// cross the hole. 5 s is ten polling periods.
 pub const GAP_SECS: f64 = 5.0;
 
-const HINT: &str = "No trend data yet";
+const HINT: &str = "No readings yet";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
@@ -108,7 +111,7 @@ pub struct Scene {
     pub right: Vec<String>,
     /// y of the dashed current limit in V + I, if the supply has data.
     pub limit_y: Option<f32>,
-    /// "No trend data yet" with fewer than two samples in the window.
+    /// "No readings yet" with fewer than two samples in the window.
     pub hint: Option<&'static str>,
 }
 
@@ -158,7 +161,8 @@ fn pieces(
 }
 
 /// The newest sample is at the right edge; samples older than the window are left out. The mode
-/// and window controls work whether the supply is connected or not (deviation 34).
+/// and window controls work whether the supply is connected or not: they change only how the last
+/// data is shown.
 pub fn scene(
     history: &VecDeque<SupplySample>,
     mode: TrendMode,
@@ -235,9 +239,9 @@ const LEGEND_GAP: f32 = 14.0;
 
 /// The trend in `ui.max_rect()`: a header row with the label, the mode and window controls and
 /// the legend, under it the plot box `supply.trend.plot`.
-pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
+pub(crate) fn show(inst: &mut SupplyInstrument, ui: &mut Ui) {
     let area = ui.max_rect();
-    let state = ui_of(app, kind);
+    let state = &inst.ui;
     let (mode, window) = (state.trend, state.window);
 
     let header = Rect::from_x_y_ranges(
@@ -277,7 +281,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
         controls::segmented(&mut row, "supply.trend.window", &segments, selected, true);
     let controls_right = row.min_rect().right();
 
-    let state = ui_of(app, kind);
+    let state = &mut inst.ui;
     match picked_mode {
         Some(0) => state.trend = TrendMode::VoltsAmps,
         Some(_) => state.trend = TrendMode::Power,
@@ -303,10 +307,11 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind) {
         pos2(plot_box.left() + LABELS_LEFT, plot_box.top() + LABELS_TOP),
         pos2(plot_box.right() - right, plot_box.bottom() - LABELS_BOTTOM),
     );
-    let limit = app
-        .supply_data(kind)
+    let limit = inst
+        .data
+        .as_ref()
         .map(|data| data.value(SupplyField::Current));
-    let scene = scene(app.supply_history(kind), mode, window, limit, plot);
+    let scene = scene(&inst.history, mode, window, limit, plot);
     paint(ui, plot_box, plot, &scene, mode, window);
 }
 
@@ -387,11 +392,12 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
+    use crate::core::types::AppTab;
     use crate::ui::console::testing::{
-        Bench, Driver, assert_labels_apart, assert_region_fits, supply_benches,
+        Bench, Driver, assert_labels_apart, assert_region_fits, others, supply_benches, supply_ids,
     };
 
-    const HINT: &str = "No trend data yet";
+    const HINT: &str = "No readings yet";
 
     fn plot() -> Rect {
         Rect::from_min_max(pos2(50.0, 100.0), pos2(550.0, 400.0))
@@ -469,8 +475,8 @@ mod tests {
 
         // Voltage: around the data, at least 0.6 V.
         for (min, max, low, step) in [
-            (12.0, 12.0, 11.7, 0.1),  // the mockup's HM310T axis
-            (4.862, 5.003, 4.6, 0.1), // the mockup's IPS3608 axis
+            (12.0, 12.0, 11.7, 0.1),  // an HM310T held at 12 V
+            (4.862, 5.003, 4.6, 0.1), // an IPS3608 sagging below 5 V
             (0.0, 0.0, 0.0, 0.1),
             (0.0, 30.0, 0.0, 5.0),
             (3.3, 24.0, 0.0, 5.0),
@@ -503,7 +509,7 @@ mod tests {
         ] {
             assert_eq!(label_decimals(step), decimals, "{step}");
         }
-        // The mockup's IPS3608 current axis.
+        // The current axis for at most 1.2 A, an IPS3608 in constant current.
         let axis = axis_from_zero(1.2);
         let labels: Vec<String> = (0..=ROWS)
             .map(|row| {
@@ -681,75 +687,75 @@ mod tests {
         );
     }
 
-    fn selection(bench: &Bench, kind: SupplyKind) -> (TrendMode, TrendWindow) {
-        let ui = &bench.app.console.supplies[kind.index()];
+    fn selection(bench: &Bench, id: &str) -> (TrendMode, TrendWindow) {
+        let ui = &bench.inst(id).ui;
         (ui.trend, ui.window)
-    }
-
-    fn other(kind: SupplyKind) -> SupplyKind {
-        match kind {
-            SupplyKind::Hanmatek => SupplyKind::Fnirsi,
-            SupplyKind::Fnirsi => SupplyKind::Hanmatek,
-        }
     }
 
     #[test]
     fn the_trend_controls_work_without_a_connection() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[DemoState::SupplyOff]);
-            assert!(!bench.app.supply_live(kind));
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[DemoState::SupplyOff]);
+            assert!(!bench.inst(id).live());
             bench.click_item("supply.trend.mode", 1);
             bench.click_item("supply.trend.window", 0);
             assert_eq!(
-                selection(&bench, kind),
+                selection(&bench, id),
                 (TrendMode::Power, TrendWindow::Min1),
-                "{kind:?}"
+                "{id}"
             );
-            for each in SupplyKind::ALL {
-                assert_eq!(bench.sent_to(each), Vec::<String>::new(), "{kind:?}");
+            for each in supply_ids() {
+                assert_eq!(bench.sent_to(each), Vec::<String>::new(), "{id}");
             }
-            assert_eq!(bench.app.supply_history(kind).len(), 1800, "{kind:?}");
+            assert_eq!(bench.inst(id).history.len(), 1800, "{id}");
             assert!(
                 !bench.painted_texts().iter().any(|text| text == HINT),
-                "{kind:?}"
+                "{id}"
             );
         }
     }
 
     #[test]
     fn mode_and_window_are_session_state_and_send_nothing() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
             assert_eq!(
-                selection(&bench, kind),
+                selection(&bench, id),
                 (TrendMode::VoltsAmps, TrendWindow::Min5)
             );
             bench.click_item("supply.trend.mode", 1);
-            assert_eq!(selection(&bench, kind).0, TrendMode::Power, "{kind:?}");
+            assert_eq!(selection(&bench, id).0, TrendMode::Power, "{id}");
             bench.click_item("supply.trend.window", 2);
-            assert_eq!(selection(&bench, kind).1, TrendWindow::Min15, "{kind:?}");
-            assert_eq!(bench.hanmatek_sent(), Vec::new(), "{kind:?}");
-            assert_eq!(bench.fnirsi_sent(), Vec::new(), "{kind:?}");
-            assert_eq!(
-                selection(&bench, other(kind)),
-                (TrendMode::VoltsAmps, TrendWindow::Min5),
-                "{kind:?}"
-            );
-            // A frame on the other page keeps both selections.
-            bench.app.settings.selected_tab = other(kind).tab();
+            assert_eq!(selection(&bench, id).1, TrendWindow::Min15, "{id}");
+            for each in supply_ids() {
+                assert_eq!(bench.sent_to(each), Vec::<String>::new(), "{id}");
+            }
+            for other in others(id) {
+                assert_eq!(
+                    selection(&bench, other),
+                    (TrendMode::VoltsAmps, TrendWindow::Min5),
+                    "{id}: {other}"
+                );
+            }
+            // A frame on another supply's page keeps every selection.
+            for other in others(id) {
+                bench.app.selected = AppTab::Device(other);
+                bench.frames(2);
+            }
+            bench.app.selected = AppTab::Device(id);
             bench.frames(2);
-            bench.app.settings.selected_tab = kind.tab();
-            bench.frames(2);
             assert_eq!(
-                selection(&bench, kind),
+                selection(&bench, id),
                 (TrendMode::Power, TrendWindow::Min15),
-                "{kind:?}"
+                "{id}"
             );
-            assert_eq!(
-                selection(&bench, other(kind)),
-                (TrendMode::VoltsAmps, TrendWindow::Min5),
-                "{kind:?}"
-            );
+            for other in others(id) {
+                assert_eq!(
+                    selection(&bench, other),
+                    (TrendMode::VoltsAmps, TrendWindow::Min5),
+                    "{id}: {other}"
+                );
+            }
         }
     }
 
@@ -771,11 +777,11 @@ mod tests {
             &[DemoState::SupplyPower][..],
             &[DemoState::SupplyOff][..],
         ] {
-            for (label, kind, mut bench) in supply_benches(states) {
+            for (label, id, mut bench) in supply_benches(states) {
                 let what = format!("{label} {states:?}");
                 assert_region_fits(&mut bench, region, &names, &what);
                 for window in TrendWindow::ALL {
-                    bench.app.console.supplies[kind.index()].window = window;
+                    bench.inst_mut(id).ui.window = window;
                     bench.frame();
                     let at = format!("{what} {window:?}");
                     assert_labels_apart(&bench, &["supply.trend.plot"], &times, &[HINT], &at);

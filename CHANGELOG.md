@@ -1,4 +1,785 @@
 # Changelog
+## 2026-12-04
+
+### Version 1.0.0
+
+- The version is 1.0.0, was 0.12.0.
+
+### The pipeline's advisories job
+
+- The job `advisories` has to pass now. `deny.toml` accepts seven
+  advisories, each with its reason, all in crates that come with eframe
+  0.31: two in `quick-xml` 0.30.0, which runs only when `atspi-common` is
+  built for Linux, and the unmaintained `paste`, `ttf-parser`,
+  `zbus_names`, `zvariant` and `zvariant_derive`. An advisory that is not
+  accepted there fails the pipeline.
+
+### Dependencies
+
+- The lock file takes `url` 2.5.9 and `form_urlencoded` 1.2.3, for the
+  advisory RUSTSEC-2026-0592 in `url` 2.5.8, a stack overflow in
+  `Url::origin()`. `url` comes with eframe's `webbrowser`; the app opens
+  no link.
+
+### The oscilloscope's firmware
+
+- The README and the DHO924S's page name firmware 00.01.05, the firmware
+  of the scope's reply to `*IDN?` on 2026-11-15, 2026-11-16 and
+  2026-11-19; they named 00.01.02, from a code comment of 2026-04-03. The
+  page says that the rule of one query per connection was found with
+  00.01.02 and that nobody recorded whether 00.01.05 still needs it.
+
+### The first four instruments and the comparison rule
+
+- `CONTRIBUTING.md` says that the four instruments the project started
+  with were `verified` before the rule that a page compares each value
+  with a reference, and what their pages record of such a comparison so
+  far.
+
+### What a 1.x version keeps
+
+- `CONTRIBUTING.md` says what every 1.x version keeps: profiles of format
+  1, settings files written by 1.x, the `BCP_` variables and the ids of
+  the repository's devices.
+
+### The website
+
+- The README and the package (`homepage` in `Cargo.toml`) name the
+  website, https://benchcontrolplatform.com, and the package description
+  leads with adding your own instruments. `AGENTS.md`, `CONTRIBUTING.md`
+  and the README count the maintainer's five instruments, the DM858 among
+  them, as examples.
+
+### Merge requests for instruments
+
+- The guides ask for every instrument back as a merge request, also when
+  it is not finished, and no longer wait for 1.0: `README.md`,
+  `CONTRIBUTING.md`, `docs/profiles.md`,
+  `docs/contributing/adding-a-device.md` and the `Instrument-request` issue
+  template. They no longer link the roadmap on the website.
+
+### The multimeter: the Rigol DM858 is verified
+
+- The Rigol DM858 is `verified`: each value its page shows was compared
+  with a reference on every range on 2026-11-18, and each write the page
+  offers was read at the multimeter. At the bench on 2026-12-04, on the
+  same DM858 (firmware 00.01.00.00.22, system version 1.5.5 as it shows
+  it), nothing on its leads, the app on macOS 26.7.3: the 30 fixed ranges
+  of the page's lists that had not been picked in the check below were
+  each picked, and the display's range and the range chip agreed, without
+  a notice, so all 37 fixed ranges the page offers have been read at the
+  multimeter. In remote, its keys locked, `*IDN?` with Query showed its
+  reply, and `VOLTage:DC:NPLC 0.4` and `20` with Send made the display's
+  rate go to Fast and back, without a beep, the keys staying locked. The
+  app quit while connected: the display showed "unlocked", the keys were
+  free, and a new start of the app connected again.
+- The DM858's page has no lock any more: it sets function, range and rate
+  and sends the console's lines from the first click, and the block
+  Control has no Unlock. A multimeter with the status `experimental` still
+  starts locked, behind Unlock, and the unlock is still kept until
+  `WRITES_REVISION` changes. What the app sends to the multimeter, and
+  when, has not changed.
+- The demo state `multimeter-locked`, the page locked as an experimental
+  multimeter starts, replaces `multimeter-unlocked`; `multimeter-list`
+  and `multimeter-console` no longer unlock, and the demo's page itself
+  is free.
+- Still open: whether hold and relative stay on after a write, and what
+  `DATA:LAST?` answers in hold and with relative on.
+
+### The multimeter: the Rigol DM858's control at the bench
+
+- At the bench on 2026-12-04 the app, version 0.12.0 started normally,
+  set one DM858 from its page, nothing on its leads. Locked, the chips
+  opened no list, and two clicks on Unlock unlocked. Each of the eight
+  functions, `AUTO` in each of the six functions with a range, the fixed
+  ranges 10 V, 750 V, 100 uA, 1 mA, 100 Ohm, 50 MOhm and 1 nF, and FAST,
+  MEDIUM and SLOW in DC voltage, DC current and resistance were each
+  taken and showed on the display, the functions without a beep, the
+  functions and ranges without a notice; these were the first
+  `<node>:RANGe <value>` lines to reach the multimeter. The display calls
+  the rates Fast, Medium and Slow.
+- Remote brought the remote icon and the key lock back after Local, and
+  the page kept its statistics and its trend. After Local, `*IDN?` and
+  `VOLTage:DC:NPLC 0.4` and `20` from the console did what they say, and
+  the proof's `*IDN?` gave no beep and left the keys free. The
+  multimeter's error queue was empty after the check; before it, it held
+  eight `-108,"Parameter not allowed"` of unknown origin. A range picked
+  while hold was on at the multimeter, and a function while relative was
+  on, showed nothing unusual on the display and the page.
+- Left open by this check and closed later the same day, in the section
+  above: the other fixed ranges of the lists and the console in remote.
+  Still open: whether hold and relative stay on after such a write, and
+  what `DATA:LAST?` answers in hold and with relative on.
+
+## 2026-11-19
+
+### Version 0.12.0
+
+- The version is 0.12.0, was 0.11.0.
+
+### The multimeter: control of the Rigol DM858
+
+- The chips of the multimeter's function, range and rate are lists while
+  control is unlocked: the eight functions; `AUTO` and the function's
+  ranges; SLOW, MEDIUM and FAST, 20, 5 and 0.4 power line cycles, in DC
+  voltage, DC current and resistance. A pick sends `FUNCtion "<name>"`,
+  `<node>:RANGe:AUTO ON`, `<node>:RANGe <value>` or `<node>:NPLC <cycles>`
+  at once, between two polls, and the app reads the setup back right
+  after it; the chip shows what the multimeter reports and is never
+  amber. A setting the multimeter did not take is a line after the chips,
+  `The multimeter did not take ...`, and a warning on the Logs page. A
+  test pins the 60 lines the page can send.
+- Every write and every line of the console waits behind a lock of the
+  multimeter's own while the DM858 is `experimental`: the page starts
+  locked and only reads, and Unlock in the block Control, which replaces
+  Read only, unlocks it with two clicks. The settings keep the unlock in
+  `[devices.rigol-dm858]` as `unlocked = "revision 1"` until
+  `WRITES_REVISION` changes. A test shows that no write and no console
+  line leaves while it is locked.
+- Remote, right of Connect and Disconnect, closes the connection and opens
+  it again, which locks the multimeter's keys after Local: no command
+  does that, since the firmware does not know `SYSTem:REMote`. It works
+  while locked, keeps the statistics and the trend, and a second click
+  within 0.5 s does nothing.
+- Console, at the right of the trend's head, opens a SCPI console under
+  the trend: Query, Send and Enter, the lines sent on Up and Down, and a
+  log of each line with its reply, its late replies and its error. It
+  refuses a line break, a question mark with Send and `SYSTem:REMote`.
+  After each line the app asks `*IDN?` and reads until the multimeter's
+  identity comes, dropping late replies, so that no reply of the console
+  is taken for a reading; without the identity the connection ends.
+- Three demo states: `multimeter-unlocked`, `multimeter-list` with the
+  function chip's list open and `multimeter-console` with the console's
+  drawer and four entries. The demo's page itself is locked.
+- At the bench on 2026-11-19 a script that polled as the app does sent the
+  multimeter `FUNCtion "VOLTage:DC"`, `VOLTage:DC:RANGe:AUTO ON`,
+  `VOLTage:DC:NPLC 0.4` and `20`, besides `CONFigure` writes that the app
+  does not send; each was taken, showed on the display and left no error.
+  Never sent at the bench: every `<node>:RANGe <value>`, `FUNCtion` with
+  the seven other names, `RANGe:AUTO ON` and `NPLC` on the other
+  functions, and 5 PLC. The app itself had not written to the multimeter
+  then; what the app's own writes, Remote and console did at the bench
+  is under 2026-12-04.
+- The DM858 stays `experimental`. Its device page and the manual describe
+  the control, the console and what the bench has not confirmed.
+- The shared controls gain `chip_menu`, a chip that opens a list; the
+  scope's console and the multimeter's share the two keyboard helpers of
+  `widgets.rs`; `ScpiClient` reads a line without a send (`read_line`)
+  and drops what arrives within 100 ms (`drain`).
+
+### Oscilloscope: Rigol DHO924S
+
+- +Duty, -Duty, Overshoot and Preshoot show in percent: the scope answers
+  them as a ratio, and the app showed the ratio as a percentage, so a duty
+  of 50 % read "0.50 %". The driver now multiplies the four by 100; a
+  reply the scope marks as no value still shows as `--`. Compared against
+  the scope's Result panel for +Duty, Overshoot and Preshoot.
+- A scope that goes away no longer stays "Connected": a status read stops
+  and fails at the first query whose connection does not open, and at its
+  first query when that gets no reply within the timeout; it also fails
+  when no query got a reply. Three failed reads in a row end the session
+  with the error; only the next Connect opens it again. A read that
+  reaches the scope sets the count back to zero. During Live no status
+  read runs, so a scope that goes away then shows as failed waveform
+  fetches, and the session ends only once Live is off and three reads
+  have failed.
+- While connected, the status is read after one second without a
+  command, as before: each waveform fetch puts the next status read off,
+  so during Live the measurements, run state, trigger and timebase stand
+  still. A command sent during a slow read is taken when the read ends,
+  before the next one. Reading the status also between live waveform
+  fetches, one second after the end of the read before, was taken back
+  the same day: in the first session with it the scope crashed; the cause
+  was not established.
+- After Disconnect and after a failed Connect, nothing reaches the scope:
+  the worker forgets its address and answers each command with "Rigol is
+  not connected", stepped values not sent yet are dropped, and the SCPI
+  console's Query, Send and Enter are disabled, with a hover text that
+  says why. The console still opens to read its log.
+- The SCPI console sends one command at a time: a pasted text with a line
+  break stays in the field, and the log says why.
+- A reply line longer than 64 KiB, or one that does not arrive whole
+  within the timeout, is an error; so is a screenshot block longer than
+  8 MiB or a waveform block longer than 64000 bytes, before any of it is
+  read. Before, a peer on the LAN could make the app wait or allocate
+  without a bound. The multimeter shares the line limit and the deadline.
+- An instrument whose `*IDN?` model does not start with `DHO9` ends the
+  connect with an error that names it, and gets no other command.
+- With channels on but none shown, the empty plot names the chips that
+  show them, instead of asking to switch a channel on.
+- After a failed waveform fetch, the traces of the last good one are drawn
+  dimmed until the next good one, and the age of the last waveform reads
+  in seconds from 1 s on, no longer in milliseconds up to 99999.
+- A test of the identity reply uses the made-up serial number of the other
+  tests.
+
+### Supplies: Hanmatek HM310T, FNIRSI IPS3608 and every profile
+
+- "All outputs off" is disabled while every supply with its output on is
+  in readings only; its hover text names them and says to switch them off
+  at the supply itself. While no connected supply has its output on, the
+  hover says so and names each supply whose connection ended while its
+  output was last reported on. The tab of a connected supply in readings
+  only carries the chip `R/O`.
+- One failed poll no longer ends a supply's connection: it is logged as
+  `Poll failed: <error>` and the page dims the readings of the last good
+  poll; the third failed poll in a row ends the connection with its error.
+  The IPS3608's driver drops what is left of a failed read, in the port and
+  in its parser, before the next request, so a reply that arrives after
+  its deadline is no longer taken for the next read and every later
+  reading stays in step.
+- The output switch of a supply that is not connected reads
+  `last reported state` under the state it showed last.
+- A memory recall writes the current first when the preset's current is
+  below the present current setpoint, so the new voltage never comes out
+  under the old, higher limit; else the voltage first. A profile reads the
+  current setpoint for that. If the second write fails, the log says which
+  of the two the supply got.
+- A profile refuses `words = 2` on a value of `[set]`: two single-register
+  writes would leave the supply between them with a mix of the old and the
+  new value. `[measured]` keeps two words.
+- The HM310T's profile expects model 3010 in its Model row, the model the
+  supply at the bench showed on 2026-11-18: connect refuses another.
+- A connection number from `settings.toml` outside the range of its field
+  loads as the nearer end of it, for the supplies (slave 0, the Modbus
+  broadcast address, loads as 1) and the scope's timeout; the scope's port
+  0 loads as its default.
+
+### Pages and tab bar
+
+- A tab never loses the instrument's name: where a trip's bits do not fit
+  beside it, as five bits at 1200 px, the tab shows one chip `TRIP`
+  without the regulation mode, and the page shows the bits. The test of
+  five tabs at 1200 px now covers a trip, also in readings only.
+- A tab whose connection failed shows the cause of the error first, such
+  as `No such file or directory (os error 2)`, cut at its end; the whole
+  text stays on hover and in the log.
+- At the bench on 2026-11-19 the USB plugs of both supplies were pulled
+  while the app was connected. The same event read differently: the
+  IPS3608's tab showed `Broken pipe`, the HM310T's `No such device or
+  address`, and the HM310T's header showed `serial I/O on` and the port,
+  cut before the cause. A failed serial read or write now reads `serial
+  I/O failed: <cause>` on every supply, without the port's name, and
+  where the system says the port's device is gone, as for these two
+  texts, the cause reads `the port is gone (<system text>)`, such as
+  `serial I/O failed: the port is gone (Broken pipe)`. The headers of the
+  supply and meter pages and the multimeter's line under Connect show the
+  cause of an error first, as the tab does, cut at its end, with the whole
+  text on hover; before, they showed the whole text and cut it at its end.
+- A supply in readings only says why under its connection buttons, in two
+  lines: `Readings only: nobody has confirmed yet that the` / `app sets
+  this supply right. All outputs off skips it.` Unlocked, the lines read
+  `Control unlocked. Check each value you set at` / `the supply: nobody
+  has confirmed them yet.` Unlock says on hover what it allows and to
+  check each value at the supply.
+- An armed memory tile keeps its voltage and current, in amber with a
+  thicker amber outline, and says `Click again within 3 s to recall ...`
+  on hover; before, "Click again to recall" took the place of the values.
+- The multimeter says in its band, after the chips, that a reading shown
+  as sent is not counted, and for a frequency that its unit, Hz or kHz, is
+  read on the multimeter's display. While such a reading is shown and
+  nothing was counted, Samples reads `not counted` and the trend `A
+  reading shown as sent is not counted`.
+- The multimeter's note under "Read only" says that Local at the
+  multimeter or Disconnect frees its keys, and that the page follows the
+  function and range set there; before, it said to set them before
+  Connect. At the bench on 2026-11-19, Local freed the keys while the app
+  stayed connected and read on.
+- One form for one thing: the FNB58's tab writes the recording's time as
+  its header does (`REC 00:03:12`, `REC 123:45:59`); the IPS3608's Device
+  section writes its limits as its header does (`36 V / 8 A`); while no
+  meter was found the meter's tab offers Connect, as its header, in place
+  of Scan; the IPS3608's line `Disconnect hands control back to the front
+  panel.` shows only while it is connected; the supply's empty trend reads
+  "No readings yet", as the meter's and the multimeter's; a narrow scope
+  channel tile labels the offset "Ofs", no longer "Off".
+
+### Guides, docs and the pipeline
+
+- The recipe (`docs/contributing/adding-a-device.md`) says with what the
+  agent reads at the bench before the code exists: a throwaway script of
+  its own under `target/`, never committed, that only reads and sends each
+  query only after you agreed to it. The reads come before the design;
+  the writes are checked once the code exists, by you in a normal start.
+  Way 1 and way 2 start with the bench and the device page's skeleton.
+- The recipe also says what happens to a Modbus supply that format 1
+  cannot describe, where a keep-alive goes in a supply driver, who decides
+  the design of a new kind without a maintainer's answer, that the first
+  version of a new kind writes nothing and how a kind that writes locks
+  its writes, and who names the kind of a second oscilloscope, meter or
+  multimeter. Its search of the places that name each kind is narrower.
+- Sentences that were no longer true were fixed: the recipe's demo start
+  (`BCP_DEMO=1`), the DM858 page it cites and who sets the status
+  `verified`; the code style's `_as_<source>_documents` form, which a
+  DM858 test has; `CONTRIBUTING.md` on captured bytes, which the
+  oscilloscope's driver has none of yet.
+- `docs/platforms.md` and the README say that the pipeline runs the four
+  checks on Linux at every push, and `docs/platforms.md` says which run
+  gave the 401 tests of 0.6.0 and which the 394.
+- The `Bug` template asks to mask serial numbers, hosts and port names in
+  the log lines.
+- The pipeline has a fifth job, `advisories`, which runs
+  `cargo deny check advisories bans sources` and is allowed to fail: it
+  shows an advisory in a dependency without blocking a merge request.
+- The lock file takes `anyhow` 1.0.104, `webbrowser` 1.2.7, and
+  `quick-xml` 0.41.0 with `wayland-scanner` 0.31.11, which clears the
+  advisories on `anyhow` and `webbrowser` and those on that copy of
+  `quick-xml`. Seven advisories stay, all on crates that come with eframe
+  0.31: `quick-xml` 0.30.0 (two) and the unmaintained `paste`,
+  `ttf-parser`, `zbus_names`, `zvariant` and `zvariant_derive`.
+- This changelog files the changes of 2026-11-18 under that date, no
+  longer under version 0.11.0 of 2026-11-17.
+
+## 2026-11-18
+
+### The multimeter's units per range
+
+- The multimeter's reading is in its base unit on every range. The DM858
+  sends the number in the unit its display uses on the current range, not
+  in V, A, Ohm or F: 45 mV on the 100 mV range came as `4.51280214E+01 VDC`
+  and the page showed 45 V. Each poll now asks `CONFigure?`, `DATA:LAST?`
+  and `CONFigure?` again. It drops the reading when the two setups differ,
+  or when the function of the reading's token and the function of the
+  setup are both known and differ; it scales the reading by the unit of
+  the range when both are known and the same, measured at one DM858 for
+  every range of DC and AC voltage, DC and AC current, resistance and
+  capacitance; when either is unknown, it shows the reading as sent. A
+  poll that drops its reading shows nothing new and is no failed poll. A
+  range the bench did not measure is shown as sent.
+- Capacitance is shown in nF, uF or mF and enters the statistics and the
+  trend. A frequency is shown as sent, without a unit, and enters neither:
+  the multimeter sends it in the unit of its display, Hz or kHz, and no
+  reply says which.
+  Its hover text says to read the unit there. `multimeter-raw` shows a
+  frequency.
+- The range chip follows auto range within one poll, and the largest
+  resistance range reads `50 MOhm`, as the panel names it; `CONFigure?`
+  answers it as `1.00000000E+08`. A reply that comes so late that the
+  replies are out of step now ends the connection at the next poll, or
+  the one after for a late reply to a range switch or a rate, not within
+  ten polls.
+- The DM858 stays `experimental`. The app was connected to it, its
+  hardware test, `dm858_hardware_reads`, passed there, and the page was
+  compared with its display in ten settings, which matched; a cable
+  pulled while connected behaved as intended; a closed app while
+  connected is not tried yet.
+
+### The HM310T without OPP
+
+- The HM310T no longer offers OPP: its OPP row reads "not available", the
+  power readout's bar goes up to 300 W, and the app neither reads nor
+  writes registers `0x0022` and `0x0023`, which pyHM310T names as OPP. At
+  the bench, OPP set from the app to 2.00 W did not trip the supply at a
+  load of 2.55 W; the supply's own menu has no OPP setting to compare.
+  Whether the registers act at another scale is not known. OVP and OCP set
+  from the app showed the same values in the supply's menu.
+
+### Values against a reference
+
+- The recipe (`docs/contributing/adding-a-device.md`) says how a value is
+  confirmed: against the instrument's display or menu or a source whose
+  value is known, on every range or setting that can change its scale or
+  unit, with the steps you and your agent take at the bench. A `verified`
+  device's page holds that comparison; `CONTRIBUTING.md`,
+  `docs/profiles.md`, the `Device` template and the agent guides ask for
+  it. The DM858's units per range and the HM310T's OPP are its two cases.
+
+## 2026-11-17
+
+### Version 0.11.0
+
+- The version is 0.11.0, was 0.10.0.
+
+### The first multimeter: Rigol DM858
+
+- A new kind of instrument, the bench multimeter, with the Rigol DM858
+  (`rigol-dm858`) as its first device and a page of its own: the reading
+  in large digits with chips of its function, range and rate as the
+  multimeter reports them; minimum, maximum, average and the number of
+  samples, kept by the app and restarted by a Reset of two clicks; and a
+  trend of the last 1, 5 or 15 minutes. `docs/manual/multimeter.md`
+  describes the page, `docs/devices/rigol-dm858.md` the device.
+- The app reaches the multimeter over LAN only, SCPI over TCP on port 5025
+  by default: one connection from Connect to Disconnect and a poll twice a
+  second; three failed polls in a row end the connection, and a reply that
+  shows the multimeter's replies out of step ends it at once. Host, port
+  and reply deadline are kept in the table `[devices.rigol-dm858]` of
+  `settings.toml`.
+- The app only reads. It sends the multimeter twelve queries and nothing
+  else, all from one list that a test pins. While the app is connected,
+  the multimeter locks its keys and shows its remote icon; Disconnect
+  frees them, so the function and the range are set at the multimeter
+  before Connect or after Disconnect.
+- The page names eight functions: DC and AC voltage, DC and AC current,
+  2-wire resistance, continuity, capacitance and frequency. A reading in
+  any other function is shown as the multimeter sent it, number and token,
+  and so is a capacitance, whose scale is not confirmed; neither enters
+  the statistics or the trend. The multimeter's value for no reading shows
+  `--` for up to ten polls after Connect or a change of function, then
+  OVERLOAD, or OPEN in continuity.
+- The DM858 is `experimental`: written from Rigol's programming guide and
+  from replies a script captured from one DM858; nobody has tried the app
+  on the instrument yet. Its hardware test, `dm858_hardware_reads`, only
+  reads and is ignored by default; the manual gives its command.
+- The multimeter is not among the devices the app starts with and has no
+  row in the README's table: it gets a tab when `BCP_DEVICES` or
+  `active_devices` in the settings names `rigol-dm858`, for example
+  `BCP_DEMO=1 BCP_DEVICES=rigol-dm858 cargo run`.
+- In demo mode it is connected and shows five minutes of a DC voltage near
+  10 V; `BCP_DEMO=mixed` shows its failed connect. Its `BCP_STATE` tokens:
+  `multimeter-off`, `multimeter-overload`, `multimeter-ac`,
+  `multimeter-ohm`, `multimeter-raw`, `multimeter-waiting`,
+  `multimeter-wide` and `multimeter-armed`.
+- The recipe's way for an instrument of its own
+  (`docs/contributing/adding-a-device.md`) was walked for the first time.
+  It gained the DM858 as the example of an instrument on the network that
+  is polled over SCPI; which of its steps the first commit that passes the
+  checks holds together; a device page for replies captured without the
+  app; a driver that checks the model at connect and sends only the texts
+  of one pinned list, and whose device page says what a late SCPI reply
+  does to a session; a polling worker that takes its interval as a
+  parameter, and a fake whose answers keep state; the widest demo state
+  and the mixed demo in the page design; and the steps for a device
+  outside the starter devices (its state tokens, its test bench) and for
+  one with a hardware test.
+- `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/architecture.md`, the
+  manual and the other guides name the multimeter beside the oscilloscope,
+  the supplies and the meter.
+- Over LAN, a command and the line feed the app adds to it leave in one
+  write, for the oscilloscope as for the multimeter: the DM858 beeped at
+  every query whose line feed arrived in a packet of its own.
+
+## 2026-11-16
+
+### Version 0.10.0
+
+- The version is 0.10.0, was 0.9.0.
+
+### Guides for adding your own instrument
+
+- A recipe, `docs/contributing/adding-a-device.md`, takes each of the three
+  ways from the device's page to the checks, and settles what the sources
+  leave open.
+- `docs/contributing/code-style.md` holds what neither `cargo fmt` nor
+  clippy checks.
+- `docs/contributing/testing.md` says how to test without an instrument.
+- `docs/contributing/reuse-catalog.md` lists what to reuse, and what the
+  tree lacks.
+- `docs/contributing/ui-rules.md` says how a page looks and behaves.
+- The folder guides `src/devices/AGENTS.md` and `src/ui/console/AGENTS.md`
+  hold the device and page code's local rules.
+- `AGENTS.md` is the agents' short start, with the files each way touches.
+- New tests check the docs' links and paths, each real device page's eight
+  sections, the drivers' order and folder names, the reuse catalog, the
+  length of `AGENTS.md`, the folder guides and the architecture, and that
+  `AGENTS.md` links every guide. They refuse an internal plan number, a
+  CLAUDE.md, and a normal start or a hardware test in `AGENTS.md`, the
+  folder guides and `docs/contributing/`.
+- `CONTRIBUTING.md` asks a test from captured bytes of a `verified` driver
+  only; an `experimental` one written without the instrument tests its
+  protocol document's bytes. It and the merge request templates write the
+  checks with `--locked`. The `Device` template also has a supply try
+  unlocking control and, where it has them, presets, the buzzer and a trip;
+  other kinds list their own operations. The `AGENTS.md` section on adding
+  a supply is now "You want to add a device". `docs/profiles.md` says the
+  debug log's start loads and saves your settings, and `docs/platforms.md`
+  gives both results a version and a date.
+
+### Version 0.9.0
+
+- The version is 0.9.0, was 0.8.0.
+
+### Guard rails for the shell and the device pages
+
+- New tests keep the instruments where they belong: the shell (`src/app/`,
+  the console's own files and `src/core/` but the settings) names no device,
+  in any case; each device page takes only its own device's modules (the
+  scope's and the meter's their model, their instrument also its worker and
+  demo data; the supply page none); `src/app/` takes no device, transport or
+  protocol; and no file of `src/devices/`, `src/kinds/` or `src/core/` names
+  egui. Every device of the list, started alone in demo mode, gets its
+  instrument and a tab with its name, a green dot and its values; a start
+  outside demo mode starts exactly the workers of the active devices, and the
+  scope's opens no connection before Connect. An instrument's `apply_state`
+  returns nothing any more. What the app shows and sends stays the same.
+
+### The scope's settings in a table of its own
+
+- The oscilloscope keeps its settings in the table `[devices.rigol-dho924s]`
+  of `settings.toml` (`host`, `port`, `timeout_ms`, `measurement_slots`,
+  `waveform_rate_hz`), as the supplies do: each value comes from the table,
+  then from the older key (`rigol_host` and the like), then from its default,
+  and every save while the oscilloscope is active writes both with the same
+  values, so that a build of 0.8.0 or older loads the file as before. A
+  build of 0.7.0 or 0.8.0 keeps the table and saves a change of the scope's
+  settings in the older keys only, which this app then does not see and
+  overwrites while the oscilloscope is active; the manual says how to keep
+  such a change. A
+  `rigol_measurement_slots` of the wrong type no longer costs the whole
+  file: the scope takes its next value. The settings code (`src/core/`)
+  holds no type of a device any more.
+
+### The supplies' instrument next to their page
+
+- A supply's instrument (`SupplyInstrument`) and its tab's summary
+  (`supply::summary`) live next to the supply page, in
+  `src/ui/console/supply/`, as the scope's and the meter's do; `src/app/`
+  holds the shell alone. What the app shows and what it sends to the
+  supplies stay the same.
+
+### The scope as an instrument
+
+- The oscilloscope and the FNB58 are instruments of the app's shell, as
+  the supplies are: the scope's worker handle, its readings, waveforms,
+  screenshot, console, stepped values, settings and the state of its page
+  live in `ScopeInstrument`, next to its page, which draws from it; the
+  shell keeps no device state. What the app shows and what it sends to the
+  scope stay the same.
+- In demo mode the scope's "Waveform CH1, CH2 updated" now comes with the
+  scope's other lines: the Logs page lists each device's lines in tab
+  order, after the demo's own line.
+
+### The meter as an instrument
+
+- The FNB58 is an instrument of the app's shell, as the supplies are: its
+  worker's handle, its readings, trend and recordings and the state of its
+  page live in `MeterInstrument`, next to its page, which draws from it;
+  the shell lends every instrument the save dialog. What the app shows and
+  what it sends to the meter stay the same.
+
+### One handle for every worker
+
+- The workers of the oscilloscope, the FNB58 and the supplies share one
+  handle (`WorkerHandle`, `src/core/worker.rs`), and the oscilloscope's and
+  the FNB58's wake the UI through a callback, as the supplies' did, instead
+  of egui's `Context`. What they send to the instruments, in which order
+  and how often stays the same.
+
+### The scope and the meter in the log
+
+- The Logs page and the status bar name the oscilloscope and the FNB58 by
+  their device ids, `rigol-dho924s` and `fnirsi-fnb58`, were `rigol` and
+  `fnb58`; every device's lines now carry its id, as the supplies' did.
+
+## 2026-11-15
+
+### Version 0.8.0
+
+- The version is 0.8.0, was 0.7.0.
+
+### The profile reference
+
+- `docs/profiles.md` explains supply profiles: what a profile is and what
+  it cannot say, how to add one, every key of the format with its default
+  and its check, what the engine reads when, how it writes, what connect
+  sends, the demo values, and the HM310T's profile as the worked example.
+  Two tests keep it true: it shows `profiles/hanmatek-hm310t.toml` as it
+  is, and it names every key of the full test profile.
+- `README.md`, `AGENTS.md`, `CONTRIBUTING.md` and `docs/architecture.md`
+  point at the profile first: a Modbus RTU supply with plain registers is
+  a profile and its page in `docs/devices/`, a supply with a protocol of
+  its own a driver folder like `src/devices/sim_psu/`. `CONTRIBUTING.md`
+  says that an `experimental` supply starts in readings only until the
+  user unlocks control at the bench, and that the unlock is kept until the
+  profile's values or the driver's `revision` change.
+- The guides that say to copy a supply also say to set the copy's status to
+  `experimental` (`status = "experimental"` in a profile,
+  `Status::Experimental` in a driver's `ENTRY`): the HM310T's profile is
+  `verified` and `sim-psu` is `simulated`, so a copy left as it is would
+  not start in readings only.
+- The `Device` merge request template asks for "Captured bytes": a
+  driver's test, or a profile's debug log of one session with the
+  instrument; its checklist has a line for a profile's two files.
+- `docs/architecture.md` lists `src/ui/console/logs.rs` among the files
+  that name the IPS3608 (in a test), which it left out before.
+
+### The supply page in readings only
+
+- The page of a supply in readings only says so: the line `Readings only.
+  All outputs off skips it.` in the Connection section and the caption
+  `readings only` on the output switch. Every control that writes is
+  disabled (the output switch, the setpoint and protection rows, the memory
+  tiles and their store buttons, the buzzer), with the hover text
+  `Readings only: unlock control in the Connection section`; its readings
+  show as on any other supply. No value of such a supply becomes pending,
+  so no "did not confirm" warning follows a value it was never sent.
+- Unlock, right of Connect, unlocks control with the page's two-click
+  arming (`Click again`, a second click 0.5 to 3 s after the previous one)
+  while the supply is connected and has reported; then it reads `Unlocked`
+  and the line `Control unlocked.` Nothing on the page moves on unlock; the
+  Device section of such a supply sits one line lower than on a free one.
+- The demo state `supply-locked` puts every active supply into readings
+  only.
+
+### Readings only for an experimental supply
+
+- A supply whose device nobody has confirmed on the instrument
+  (`experimental`) starts in readings only: no write leaves the app for it,
+  whatever asks for one (output, set values, memory, buzzer); Refresh, Scan,
+  Connect and Disconnect still go out. It is unlocked only while its
+  settings table holds `unlocked` with the mark of what it runs on now
+  (`profile` and 16 hex digits, or `revision` and a number for a driver); a
+  mark that no longer matches locks it again and stays in the table until
+  the next unlock writes the new one.
+- "All outputs off" skips a supply in readings only, never silently: its
+  hover text names whom it would skip, and its one log line, which the
+  status bar shows, names whom it skipped (`All outputs off; skipped
+  <names>: readings only`, or `All outputs off switched nothing; skipped
+  <names>: readings only` when no other output was on). It stays enabled
+  while such a supply's output is on.
+- No supply of the list is experimental, so nothing changes for them.
+
+### The HM310T runs from its profile
+
+- The HM310T runs from its profile `profiles/hanmatek-hm310t.toml` through
+  the profile engine; its hand-written driver (`src/devices/hanmatek/`) is
+  gone. The build finds each file in `profiles/` and checks it: a profile
+  that fails a check fails the build with its file and key. Every write is
+  the same as before, byte for byte; its settings, its tab names and its
+  `BCP_TAB` name `hanmatek` stay.
+- The checks bound the limits to what the supply page can show:
+  `limits.voltage` and `limits.current` below 100, also as a memory tile
+  shows them (99.995 V at a preset scale of 100 is `100.00 V` and refused),
+  and every limit in at most seven characters as each of its set fields
+  shows it, the set voltage and current, OVP, OCP and OPP (below 10000 W at
+  an OPP scale of 100). The two offsets of a preset slot span at most 125
+  registers, the most one read gets. The HM310T's profile passes them as it
+  is.
+- The supply page's header shows a name or a line of maker and limits too
+  long for its place cut, with the whole text on hover; one that fits is
+  drawn as before. Every other text that a slot cuts still fails the page's
+  fit tests.
+- Its poll no longer reads the comm address. The full read (on connect, on
+  Refresh and after a buzzer or preset command) reads it right after the
+  model, and the Device section shows it as read, also above 255, where the
+  driver failed the read.
+- Connect no longer reads the output register first: the first exchange is
+  the full read.
+
+### Supplies that lack a part
+
+- A supply's contract (`SupplyInfo`) can say that the supply lacks OVP, OCP
+  or OPP (`missing`), memory slots (`slots` 0) or a protection status
+  (`has_trips`). Its page keeps everything in its place: a missing
+  protection field keeps its row with "not available" in place of the
+  stepper and its readout's bar goes up to the supply's limit (`max 30 V`
+  under the digits), a supply without slots shows "not available" in the
+  memory strip, and one without a protection status shows no protection
+  chip.
+  Nothing is sent for a field or a slot the supply lacks. No supply of the
+  list lacks anything, so their pages stay as they were.
+
+### Version 0.7.0
+
+- The version is 0.7.0, was 0.6.0.
+
+### Merge requests for an instrument
+
+- The guides say that the project is on its way to 1.0 and that a merge
+  request for an instrument makes sense from 1.0 on, since until then the
+  code an instrument builds on changes with every step. Until then an
+  instrument request as an issue is welcome (`README.md`, `CONTRIBUTING.md`,
+  the `Instrument-request` issue template).
+
+### The simulated supply sim-psu
+
+- `sim-psu` is a power supply in memory, with no instrument and no port:
+  voltage and current setpoints, OVP, OCP and OPP, an output, six presets
+  and a fixed 10 ohm load, in CV or CC, and a trip when a reading goes above
+  a protection value. It is `simulated`, has its page
+  `docs/devices/sim-psu.md`, and gets a tab only when `BCP_DEVICES` or
+  `active_devices` names it, for example
+  `BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run`.
+- The guides point at `src/devices/sim_psu/` as the supply to copy: a new
+  supply is its folder, its page in `docs/devices/` and two lines in
+  `src/devices/mod.rs` (`README.md`, `AGENTS.md`, `CONTRIBUTING.md`,
+  `docs/architecture.md`). Tests check the device list against the device
+  pages' head tables, the README rows of the four starter devices, the
+  names the shell may not mention, the imports between the layers and each
+  supply's contract. The `Device` merge request template asks for the
+  device page.
+- `CONTRIBUTING.md`: a change to the registers or writes of a `verified`
+  device needs the `Device` template's evidence again, or sets the device
+  back to `experimental`. The maintainer adds a new device's line here when
+  merging.
+
+### The active devices
+
+- `BCP_DEVICES` names the devices that get a tab, by id and in tab order,
+  for example `BCP_DEVICES=fnirsi-ips3608,fnirsi-fnb58`, also in a normal
+  start. Without it the app takes `active_devices` from `settings.toml`, else
+  the four of before. A device that is not active has no tab, no worker, no
+  port scan and no demo data, and "All outputs off" leaves it alone; its
+  settings stay as they are.
+- In `BCP_DEVICES` an unknown or repeated id, commas without any id or more
+  than five ids end the start with exit code 2 and one line; an empty
+  `BCP_DEVICES` counts as unset. In `active_devices` an unknown or
+  repeated id, and any after the fifth, is left out with a warning on the
+  Logs page.
+- A mistyped `active_devices` (anything but a list of strings, the device
+  ids), an entry of `devices` that is not a table, and a `devices` that is
+  not one, no longer cost the whole `settings.toml`: each is left out with a
+  warning on the Logs page and the rest of the file loads. The next save does
+  not write a left-out value back; an active supply writes its own table in
+  its place.
+- `BCP_TAB` takes a device id, and still the old names (`rigol`, `hanmatek`,
+  `fnirsi`, `fnb58`) and `logs`. A page of a device that is not active ends
+  the start with exit code 2, and so does a `BCP_STATE` state that no active
+  device takes.
+- `settings.toml` gets the key `tab`, the open page's id or `logs`, which the
+  app reads before `selected_tab`; a `tab` of a device that is not active
+  falls back to `selected_tab`, then to the first page. `selected_tab` keeps
+  the old names for builds of before.
+- `scripts/screenshots.sh` names its pages by id.
+
+### A settings table per supply
+
+- `settings.toml` keeps each supply's connection settings in a table of its
+  own: `[devices.hanmatek-hm310t]` with `port`, `baud`, `slave` and
+  `timeout_ms`, `[devices.fnirsi-ips3608]` with `port` and `timeout_ms`. The
+  app reads the table first, a missing or mistyped value from the older keys
+  (`hanmatek_port` to `fnirsi_timeout_ms`), then the default, so a file of
+  before loads with every value. It writes the older keys alongside with the
+  same values, so a build of before still loads the file. Tables with other
+  names are kept as read. A build of before drops the tables when it saves,
+  and with them every value only a table holds, such as `slave = 300`.
+
+### One supply instrument per supply
+
+- The Logs page and the status bar name a supply by its device id,
+  `hanmatek-hm310t` and `fnirsi-ips3608`, were `hanmatek` and `fnirsi`; the
+  oscilloscope keeps `rigol`, the FNB58 `fnb58`. The Logs page cuts no
+  source: the space for it grows with the widest one.
+- Connect without a port logs "Choose a serial port for the HM310T first."
+  and "Choose a serial port for the IPS3608 first.", were "Choose a Hanmatek
+  serial port first." and "Choose an IPS3608 serial port first.".
+- The app keeps each supply's state, worker handle and connection settings in
+  one supply instrument (`src/app/supply.rs`), and each supply's demo data
+  comes from its device folder (`demo.rs`). `settings.toml` keeps its keys
+  and values.
+
+### The device list
+
+- `src/devices/mod.rs` lists the devices, one entry per device folder. The
+  tabs are those of its starter list, in the order of before, and a page is
+  selected by the device's id.
+- A `settings.toml` without `selected_tab`, or with a value no build writes,
+  loads and opens the first page, the oscilloscope; before, the whole file
+  gave way to the defaults. The app still writes only `Rigol`, `Hanmatek`,
+  `Fnirsi`, `Fnb58` or `Logs` there, which a build of before reads.
+
+### One worker for both supplies
+
+- The HM310T and the IPS3608 run on one supply worker
+  (`src/kinds/supply/worker.rs`), a thread per supply, instead of a worker
+  of their own each. What they send, in which order and how often stays the
+  same: a poll after 500 ms without a command while connected, a read-back
+  after every write. A Connect while connected, which no control sends,
+  ends the HM310T's old connection before it opens the new one, as for the
+  IPS3608.
+- A command that reaches the HM310T's worker without a connection logs
+  "HM310T is not connected", was "Hanmatek is not connected".
+
 ## 2026-11-14
 
 ### Version 0.6.0

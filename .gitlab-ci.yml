@@ -44,3 +44,11 @@ licenses:
   script:
     - test -x "$CARGO_HOME/bin/cargo-deny" || cargo install cargo-deny --locked --version 0.20.2
     - cargo deny check licenses
+
+# Fails on an advisory, a ban or a source cargo-deny reports in a dependency, unless
+# `deny.toml` accepts the advisory with its reason.
+advisories:
+  stage: check
+  script:
+    - test -x "$CARGO_HOME/bin/cargo-deny" || cargo install cargo-deny --locked --version 0.20.2
+    - cargo deny check advisories bans sources

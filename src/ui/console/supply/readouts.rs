@@ -1,5 +1,6 @@
 //! The readouts of a supply page: voltage, current and power as large digits with headroom bars,
-//! the CV and CC lamps and the energy and charge of the IPS3608, and the output switch.
+//! the CV and CC lamps of a supply that reports its regulation mode, the energy and charge of one
+//! that counts them, and the output switch.
 
 use std::sync::Arc;
 
@@ -9,12 +10,13 @@ use eframe::egui::{
     UiBuilder, pos2, vec2,
 };
 
+use super::instrument::SupplyInstrument;
 use super::layout::{self, Size};
 use super::setpoint;
-use super::values::{self, field_spec};
-use super::{NOT_CONNECTED, ui_of};
-use crate::app::BenchControlApp;
-use crate::app::supplies::{Regulation, SupplyAction, SupplyData, SupplyField, SupplyKind};
+use super::values;
+use super::write_blocked;
+use crate::app::instrument::Shell;
+use crate::kinds::supply::{Regulation, SupplyAction, SupplyData, SupplyField, SupplyInfo};
 use crate::ui::console::arming;
 use crate::ui::console::controls::{self, DigitSlot, tip};
 use crate::ui::console::format::reading;
@@ -53,17 +55,19 @@ pub struct Readout {
     pub unit: &'static str,
     /// Characters the slot is made for: 6 (voltage, current), 7 (power).
     pub slot_chars: usize,
-    /// The supply is not live: last values in `text3`.
+    /// The supply is not live, or its last poll failed: last values in `text3`.
     pub dim: bool,
-    /// IPS3608 only: ("CV" or "CC", lit).
+    /// A supply with a regulation mode only: ("CV" or "CC", lit).
     pub lamp: Option<(&'static str, bool)>,
-    /// `values::headroom` of the measured value in the protection value.
+    /// `values::headroom` of the measured value in the protection value, or in the limit of the
+    /// quantity for a supply that lacks the protection field.
     pub fill: f32,
     /// Where the setpoint sits in the bar, 0 to 1; none for power or without data.
     pub tick: Option<f32>,
-    /// The current bar while the IPS3608 limits the current.
+    /// The current bar while the supply limits the current (CC).
     pub amber: bool,
-    /// "OVP 13.00 V", "OCP 2.50 A", "OPP 60.00 W"; empty without data.
+    /// "OVP 13.00 V", "OCP 2.50 A", "OPP 60.00 W"; "max 30 V" for a supply that lacks the
+    /// protection field; empty without data.
     pub scale: String,
 }
 
@@ -72,12 +76,15 @@ pub struct ReadoutsModel {
     pub voltage: Readout,
     pub current: Readout,
     pub power: Readout,
-    /// IPS3608: [("Energy", "2.1045 Wh"), ("Charge", "0.4213 Ah")]; HM310T: empty.
+    /// A supply with totals: [("Energy", "2.1045 Wh"), ("Charge", "0.4213 Ah")]; else empty.
     pub stats: Vec<(&'static str, String)>,
     /// "ON", "OFF" or "--".
     pub output: &'static str,
-    /// Solid green: live and reported on.
+    /// Solid green: live and reported on, also in readings only.
     pub output_lit: bool,
+    /// What a click does: "click to switch off" or "click to switch on"; while the supply is not
+    /// live "last reported state" under the state it reported before, else "not connected";
+    /// "readings only" while it is live and locked.
     pub caption: &'static str,
 }
 
@@ -92,28 +99,27 @@ struct Measure {
     setpoint: Option<SupplyField>,
 }
 
-pub fn model(app: &BenchControlApp, kind: SupplyKind) -> ReadoutsModel {
-    let data = app.supply_data(kind);
-    let live = app.supply_live(kind);
-    // Lamps and the amber bar only while the output of a live supply is on (deviation 13).
+pub(crate) fn model(supply: &SupplyInstrument) -> ReadoutsModel {
+    let info = supply.info();
+    let data = supply.data.clone();
+    let live = supply.live();
+    // Lamps and the amber bar only while the output of a live supply is on: with the output off
+    // nothing regulates.
     let mode = data
         .as_ref()
         .filter(|data| live && data.output_on)
         .and_then(|data| data.regulation.clone());
-    let fnirsi = kind == SupplyKind::Fnirsi;
+    let lamps = info.has_regulation;
     let cv = mode == Some(Regulation::Cv);
     let cc = mode == Some(Regulation::Cc);
-    let voltage_decimals = match kind {
-        SupplyKind::Hanmatek => 2,
-        SupplyKind::Fnirsi => 3,
-    };
+    let [voltage_decimals, current_decimals, power_decimals] = info.readout_decimals;
 
     let readout = |measure: Measure, lamp: Option<(&'static str, bool)>, amber: bool| {
         let mut readout = Readout {
             digits: "--".to_string(),
             unit: measure.unit,
             slot_chars: measure.slot_chars,
-            dim: !live,
+            dim: !live || supply.stale,
             lamp,
             fill: 0.0,
             tick: None,
@@ -121,12 +127,13 @@ pub fn model(app: &BenchControlApp, kind: SupplyKind) -> ReadoutsModel {
             scale: String::new(),
         };
         if let Some(data) = &data {
+            let top = bar_top(info, data, measure.protection);
             readout.digits = reading(measure.measured, measure.decimals);
-            readout.fill = values::headroom(measure.measured, data.value(measure.protection));
-            readout.tick = measure.setpoint.map(|setpoint| {
-                values::headroom(data.value(setpoint), data.value(measure.protection))
-            });
-            readout.scale = scale(kind, data, measure.protection);
+            readout.fill = values::headroom(measure.measured, top);
+            readout.tick = measure
+                .setpoint
+                .map(|setpoint| values::headroom(data.value(setpoint), top));
+            readout.scale = scale(info, data, measure.protection);
         }
         readout
     };
@@ -141,25 +148,25 @@ pub fn model(app: &BenchControlApp, kind: SupplyKind) -> ReadoutsModel {
             protection: SupplyField::Ovp,
             setpoint: Some(SupplyField::Voltage),
         },
-        fnirsi.then_some(("CV", cv)),
+        lamps.then_some(("CV", cv)),
         false,
     );
     let current = readout(
         Measure {
             measured: measured(|data| data.current),
-            decimals: 3,
+            decimals: current_decimals,
             unit: "A",
             slot_chars: 6,
             protection: SupplyField::Ocp,
             setpoint: Some(SupplyField::Current),
         },
-        fnirsi.then_some(("CC", cc)),
+        lamps.then_some(("CC", cc)),
         cc,
     );
     let power = readout(
         Measure {
             measured: measured(|data| data.power),
-            decimals: 3,
+            decimals: power_decimals,
             unit: "W",
             slot_chars: 7,
             protection: SupplyField::Opp,
@@ -169,27 +176,23 @@ pub fn model(app: &BenchControlApp, kind: SupplyKind) -> ReadoutsModel {
         false,
     );
 
-    let stats = match kind {
-        SupplyKind::Hanmatek => Vec::new(),
-        SupplyKind::Fnirsi => {
-            let snapshot = app.fnirsi_snapshot.as_ref();
-            let metered = |value: Option<f32>, unit| {
-                value.map_or_else(
-                    || "--".to_string(),
-                    |value| values::metered(f64::from(value), unit),
-                )
-            };
-            vec![
-                (
-                    "Energy",
-                    metered(snapshot.map(|snapshot| snapshot.energy_wh), "Wh"),
-                ),
-                (
-                    "Charge",
-                    metered(snapshot.map(|snapshot| snapshot.capacity_ah), "Ah"),
-                ),
-            ]
-        }
+    let stats = if info.has_totals {
+        let totals = data.as_ref().and_then(|data| data.totals);
+        let metered = |value: Option<f64>, unit| {
+            value.map_or_else(|| "--".to_string(), |value| values::metered(value, unit))
+        };
+        vec![
+            (
+                "Energy",
+                metered(totals.map(|totals| totals.energy_wh), "Wh"),
+            ),
+            (
+                "Charge",
+                metered(totals.map(|totals| totals.charge_ah), "Ah"),
+            ),
+        ]
+    } else {
+        Vec::new()
     };
 
     let on = data.as_ref().map(|data| data.output_on);
@@ -203,19 +206,36 @@ pub fn model(app: &BenchControlApp, kind: SupplyKind) -> ReadoutsModel {
             Some(false) => "OFF",
             None => "--",
         },
-        // Deviation 14: green only for what a live supply reports.
+        // Green only for what a live supply reports: a last state from before a disconnect is
+        // no output that is on now.
         output_lit: live && on == Some(true),
-        caption: match (live, on) {
-            (true, Some(true)) => "click to switch off",
-            (true, _) => "click to switch on",
-            (false, _) => "not connected",
+        caption: match (live, supply.writable(), on) {
+            (false, _, Some(_)) => "last reported state",
+            (false, _, None) => "not connected",
+            (true, false, _) => "readings only",
+            (true, true, Some(true)) => "click to switch off",
+            (true, true, _) => "click to switch on",
         },
     }
 }
 
-/// "OVP 13.00 V": the protection value `field` with the decimals of its field.
-fn scale(kind: SupplyKind, data: &SupplyData, field: SupplyField) -> String {
-    let spec = field_spec(kind, field, data.limits);
+/// What a bar fills up to: the protection value `field`, or the limit of its quantity that the
+/// data reports for a supply that lacks the field.
+fn bar_top(info: &SupplyInfo, data: &SupplyData, field: SupplyField) -> f64 {
+    if info.has(field) {
+        data.value(field)
+    } else {
+        info.field_spec(field, data.limits).max
+    }
+}
+
+/// "OVP 13.00 V": the protection value `field` with the decimals of its field; "max 30 V", the
+/// limit of its quantity as the header writes it, for a supply that lacks the field.
+fn scale(info: &SupplyInfo, data: &SupplyData, field: SupplyField) -> String {
+    let spec = info.field_spec(field, data.limits);
+    if !info.has(field) {
+        return format!("max {} {}", values::plain(spec.max, 2), spec.unit);
+    }
     format!(
         "{} {}",
         field.label(),
@@ -223,9 +243,11 @@ fn scale(kind: SupplyKind, data: &SupplyData, field: SupplyField) -> String {
     )
 }
 
-/// What a click on the switch at `now` sends (deviation 27): `None` if `last_click`, the previous
-/// click on the switch (sent or not), was less than `arming::CLICK_HOLD` ago (`arming::too_soon`);
-/// otherwise the opposite of what the supply reports.
+/// What a click on the switch at `now` sends: `None` if `last_click`, the previous click on the
+/// switch (sent or not), was less than `arming::CLICK_HOLD` ago (`arming::too_soon`); otherwise
+/// the opposite of what the supply reports. So a double click counts once, whenever the readback
+/// arrives: without the hold, a readback between its clicks would let the second toggle back, and
+/// a double click from off would send a short pulse to the load.
 pub fn output_click(reported_on: bool, last_click: Option<f64>, now: f64) -> Option<bool> {
     if arming::too_soon(last_click, now) {
         None
@@ -267,7 +289,7 @@ fn rows(column: Rect, size: Size) -> Rows {
     }
 }
 
-/// Font size, slot width, unit size and unit slot of the digits ("Sizes").
+/// Font size, slot width, unit size and unit slot of the digits.
 fn slot_of(size: Size, power: bool) -> DigitSlot {
     let slot = |size, width, unit_size, unit_width| DigitSlot {
         size,
@@ -292,8 +314,8 @@ fn state_size(size: Size) -> f32 {
 
 /// The readouts in `ui.max_rect()`: Voltage, Current and Power columns and the output switch, at
 /// the size step `size` of the page (`layout::size` of the page width, from `supply::show`).
-pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, size: Size) {
-    let model = model(app, kind);
+pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui, size: Size) {
+    let model = model(inst);
     let p = palette();
     let columns = layout::columns(ui.max_rect(), size);
 
@@ -324,10 +346,10 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui, kind: SupplyKind, size: Size
                 continue;
             }
         };
-        setpoint::row(app, ui, kind, field, label, SETPOINT_LABEL, rows.setpoint);
+        setpoint::row(inst, shell, ui, field, label, SETPOINT_LABEL, rows.setpoint);
     }
 
-    output_switch(app, ui, columns.output, size, kind, &model);
+    output_switch(inst, shell, ui, columns.output, size, &model);
 }
 
 /// The section label at the left, the lamp at the right.
@@ -379,8 +401,8 @@ fn digits(ui: &Ui, row: Rect, slot: &DigitSlot, baseline: f32, name: &str, reado
 }
 
 /// The colors of the fill and of the setpoint tick of a headroom bar. A supply that is not live
-/// shows its last values dimmed (spec 8.8): the tick as the digits (`text` to `text3`), the fill
-/// one step below it.
+/// shows its last values dimmed, so that they do not pass for current ones: the tick as the digits
+/// (`text` to `text3`), the fill one step below it.
 pub fn bar_colors(readout: &Readout) -> (Color32, Color32) {
     let p = palette();
     match (readout.dim, readout.amber) {
@@ -434,7 +456,7 @@ fn scale_row(ui: &Ui, rect: Rect, readout: &Readout) {
     ui.painter().galley(pos, scale, p.text3);
 }
 
-/// Energy and charge of the IPS3608 under the power readout: a section label over each value.
+/// Energy and charge under the power readout: a section label over each value.
 fn stats(ui: &mut Ui, row: Rect, stats: &[(&'static str, String)], dim: bool) {
     let p = palette();
     let color = if dim { p.text3 } else { p.text };
@@ -455,22 +477,23 @@ fn stats(ui: &mut Ui, row: Rect, stats: &[(&'static str, String)], dim: bool) {
     }
 }
 
-/// The output switch: `supply.output`. A click on it while the supply is live sends what
-/// `output_click` says.
+/// The output switch: `supply.output`. A click on it while the supply is writable sends what
+/// `output_click` says; in readings only it shows the reported state and does nothing.
 fn output_switch(
-    app: &mut BenchControlApp,
+    inst: &mut SupplyInstrument,
+    shell: &mut Shell<'_>,
     ui: &mut Ui,
     column: Rect,
     size: Size,
-    kind: SupplyKind,
     model: &ReadoutsModel,
 ) {
     let p = palette();
-    let live = app.supply_live(kind);
+    let live = inst.live();
+    let writable = inst.writable();
     let rect = column.shrink(OUTPUT_INSET);
     let name = "supply.output";
     let mut response = ui.interact(rect, controls::id(name), Sense::CLICK);
-    if live {
+    if writable {
         response = response.on_hover_cursor(CursorIcon::PointingHand);
     }
 
@@ -478,7 +501,7 @@ fn output_switch(
         (p.ok, p.ok, p.ok_ink)
     } else if !live {
         (p.bg2, p.line, p.text3)
-    } else if response.hovered() {
+    } else if writable && response.hovered() {
         (p.bg3, p.line, p.text2)
     } else {
         (p.bg2, p.line, p.text2)
@@ -510,23 +533,23 @@ fn output_switch(
         ui.painter().galley(pos, galley, Color32::PLACEHOLDER);
         y += height + OUTPUT_GAP;
     }
-    tip(ui, &[controls::id(name)], (!live).then_some(NOT_CONNECTED));
+    tip(ui, &[controls::id(name)], write_blocked(inst));
 
-    if !response.clicked() || !live {
+    if !response.clicked() || !writable {
         return;
     }
-    let Some(data) = app.supply_data(kind) else {
+    let Some(output_on) = inst.data.as_ref().map(|data| data.output_on) else {
         return;
     };
     let now = ui.input(|input| input.time);
-    let state = ui_of(app, kind);
-    let send = output_click(data.output_on, state.output_clicked, now);
+    let state = &mut inst.ui;
+    let send = output_click(output_on, state.output_clicked, now);
     state.output_clicked = Some(now);
     if let Some(on) = send {
         if on {
             state.switched_on = Some(now);
         }
-        app.supply_act(kind, SupplyAction::Output(on));
+        inst.act(shell, SupplyAction::Output(on));
     }
 }
 
@@ -534,14 +557,16 @@ fn output_switch(
 mod tests {
     use super::*;
     use crate::app::capture::DemoState;
+    use crate::core::logging::LogLevel;
+    use crate::kinds::supply::worker::SupplyEvent;
     use crate::ui::console::supply::layout;
-    use crate::ui::console::testing::{Bench, Driver, assert_region_fits, supply_benches};
+    use crate::ui::console::testing::{
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PROFILE, TEST_PSU,
+        assert_region_fits, supply_benches, supply_ids,
+    };
 
-    const HM: SupplyKind = SupplyKind::Hanmatek;
-    const IPS: SupplyKind = SupplyKind::Fnirsi;
-
-    fn model_of(kind: SupplyKind, states: &[DemoState]) -> ReadoutsModel {
-        model(&Bench::supply(kind, [1440.0, 900.0], states).app, kind)
+    fn model_of(id: &str, states: &[DemoState]) -> ReadoutsModel {
+        model(Bench::supply(id, [1440.0, 900.0], states).inst(id))
     }
 
     fn digits(model: &ReadoutsModel) -> [&str; 3] {
@@ -573,8 +598,10 @@ mod tests {
         assert!(close(hm.current.fill, 0.482 / 2.5), "{}", hm.current.fill);
         assert!(close(hm.current.tick.unwrap(), 2.0 / 2.5));
         assert_eq!(hm.current.scale, "OCP 2.50 A");
+        // The HM310T has no OPP: the power's bar goes up to its 300 W limit.
         assert_eq!(hm.power.tick, None);
-        assert_eq!(hm.power.scale, "OPP 60.00 W");
+        assert!(close(hm.power.fill, 5.784 / 300.0), "{}", hm.power.fill);
+        assert_eq!(hm.power.scale, "max 300 W");
         assert!(hm.stats.is_empty());
         assert_eq!(hm.output, "ON");
         assert!(hm.output_lit);
@@ -600,44 +627,85 @@ mod tests {
     }
 
     #[test]
+    fn a_bar_whose_protection_field_the_supply_lacks_reaches_up_to_the_limit() {
+        // The bare supply lacks OVP and OPP and has OCP: 12 V set and measured, 1 A limit, 0.5 A
+        // measured, OCP 1.5 A, 6 W; it reports the limits 30 V, 5 A and 150 W.
+        let id = TEST_BARE.id;
+        let mut bench = Bench::with_extra(&TEST_BARE, [1440.0, 900.0], &[]);
+        let bare = model(bench.inst(id));
+        let volts = &bare.voltage;
+        assert_eq!(volts.scale, "max 30 V");
+        assert!(close(volts.fill, 12.0 / 30.0), "{}", volts.fill);
+        assert!(close(volts.tick.unwrap(), 12.0 / 30.0));
+        assert_eq!(bare.power.scale, "max 150 W");
+        assert!(close(bare.power.fill, 6.0 / 150.0), "{}", bare.power.fill);
+        assert_eq!(bare.power.tick, None);
+        // The OCP it has scales its bar as on every other supply.
+        assert_eq!(bare.current.scale, "OCP 1.500 A");
+        assert!(close(bare.current.fill, 0.5 / 1.5), "{}", bare.current.fill);
+        assert!(close(bare.current.tick.unwrap(), 1.0 / 1.5));
+
+        // The limit is the one the data reports.
+        bench.inst_mut(id).data.as_mut().unwrap().limits.voltage = 24.5;
+        let bare = model(bench.inst(id));
+        let volts = &bare.voltage;
+        assert_eq!(volts.scale, "max 24.5 V");
+        assert!(close(volts.fill, 12.0 / 24.5), "{}", volts.fill);
+        assert!(close(volts.tick.unwrap(), 12.0 / 24.5));
+    }
+
+    #[test]
+    fn the_readouts_take_their_decimals_from_the_contract() {
+        for (id, voltage) in [(HM, "12.00"), (IPS, "4.862")] {
+            let bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            assert_eq!(model(bench.inst(id)).voltage.digits, voltage, "{id}");
+        }
+        // A made-up supply with decimals of its own for all three: 1, 2 and 2.
+        let bench = Bench::with_extra(&TEST_PSU, [1440.0, 900.0], &[]);
+        assert_eq!(
+            digits(&model(bench.inst(TEST_PSU.id))),
+            ["5.0", "0.25", "1.25"]
+        );
+    }
+
+    #[test]
     fn a_supply_that_is_not_connected_shows_its_last_values_dimmed_and_no_green() {
-        for kind in SupplyKind::ALL {
-            let demo = model_of(kind, &[]);
-            let off = model_of(kind, &[DemoState::SupplyOff]);
-            assert_eq!(digits(&off), digits(&demo), "{kind:?}");
-            assert!(
-                off.voltage.dim && off.current.dim && off.power.dim,
-                "{kind:?}"
-            );
+        for id in REAL_SUPPLIES {
+            let demo = model_of(id, &[]);
+            let off = model_of(id, &[DemoState::SupplyOff]);
+            assert_eq!(digits(&off), digits(&demo), "{id}");
+            assert!(off.voltage.dim && off.current.dim && off.power.dim, "{id}");
             // The bars are dimmed with the digits: the tick as the digits, the fill below it.
             let p = palette();
             for readout in [&off.voltage, &off.current, &off.power] {
-                assert_eq!(bar_colors(readout), (p.bg4, p.text3), "{kind:?}");
+                assert_eq!(bar_colors(readout), (p.bg4, p.text3), "{id}");
             }
-            assert_eq!(bar_colors(&demo.voltage), (p.text2, p.text), "{kind:?}");
-            assert_eq!(off.output, "ON", "{kind:?}");
-            assert!(!off.output_lit, "{kind:?}");
-            assert_eq!(off.caption, "not connected", "{kind:?}");
-            if kind == IPS {
+            assert_eq!(bar_colors(&demo.voltage), (p.text2, p.text), "{id}");
+            assert_eq!(off.output, "ON", "{id}");
+            assert!(!off.output_lit, "{id}");
+            // The state is the one reported before the connection ended.
+            assert_eq!(off.caption, "last reported state", "{id}");
+            if id == IPS {
                 assert_eq!(off.voltage.lamp, Some(("CV", false)));
                 assert_eq!(off.current.lamp, Some(("CC", false)));
                 assert!(!off.current.amber);
             }
 
-            let mixed = Bench::supply_mixed(kind, [1440.0, 900.0]);
-            let none = model(&mixed.app, kind);
-            assert_eq!(digits(&none), ["--", "--", "--"], "{kind:?}");
+            let mixed = Bench::supply_mixed(id, [1440.0, 900.0]);
+            let none = model(mixed.inst(id));
+            assert_eq!(digits(&none), ["--", "--", "--"], "{id}");
             for readout in [&none.voltage, &none.current, &none.power] {
-                assert_eq!(readout.scale, "", "{kind:?}");
-                assert_eq!(readout.tick, None, "{kind:?}");
-                assert_eq!(readout.fill, 0.0, "{kind:?}");
+                assert_eq!(readout.scale, "", "{id}");
+                assert_eq!(readout.tick, None, "{id}");
+                assert_eq!(readout.fill, 0.0, "{id}");
             }
-            assert_eq!(none.output, "--", "{kind:?}");
+            assert_eq!(none.output, "--", "{id}");
+            assert_eq!(none.caption, "not connected", "{id}");
         }
 
         let mut bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
         bench.report_output(IPS, false);
-        let switched_off = model(&bench.app, IPS);
+        let switched_off = model(bench.inst(IPS));
         assert_eq!(switched_off.voltage.lamp, Some(("CV", false)));
         assert_eq!(switched_off.current.lamp, Some(("CC", false)));
         assert!(!switched_off.current.amber);
@@ -646,19 +714,20 @@ mod tests {
     }
 
     /// Readings a supply should not be able to report.
-    fn garbage(bench: &mut Bench, kind: SupplyKind) {
-        match kind {
-            SupplyKind::Hanmatek => {
-                let hm = bench.app.hanmatek_snapshot.as_mut().unwrap();
-                hm.voltage_display = 655.35;
-                hm.power_display = 123_456.79;
+    fn garbage(bench: &mut Bench, id: &str) {
+        match id {
+            HM => {
+                let hm = bench.inst_mut(HM).data.as_mut().unwrap();
+                hm.voltage = f64::from(655.35_f32);
+                hm.power = f64::from(123_456.79_f32);
             }
-            SupplyKind::Fnirsi => {
-                let ips = bench.app.fnirsi_snapshot.as_mut().unwrap();
-                ips.current_output = -0.002;
-                ips.voltage_output = f32::NAN;
-                ips.power_output = f32::INFINITY;
+            IPS => {
+                let ips = bench.inst_mut(IPS).data.as_mut().unwrap();
+                ips.current = f64::from(-0.002_f32);
+                ips.voltage = f64::NAN;
+                ips.power = f64::INFINITY;
             }
+            _ => unreachable!("{id}"),
         }
     }
 
@@ -666,28 +735,28 @@ mod tests {
     fn a_reading_beyond_its_slot_shrinks_and_garbage_shows_dashes() {
         let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
         garbage(&mut bench, HM);
-        let hm = model(&bench.app, HM);
+        let hm = model(bench.inst(HM));
         assert_eq!(hm.voltage.digits, "655.35");
         assert_eq!(hm.power.digits.chars().count(), 10, "{}", hm.power.digits);
         assert_eq!(hm.power.slot_chars, 7);
 
         let mut bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
         garbage(&mut bench, IPS);
-        let ips = model(&bench.app, IPS);
+        let ips = model(bench.inst(IPS));
         assert_eq!(ips.current.digits, "-0.002");
         assert_eq!(ips.voltage.digits, "--");
         assert_eq!(ips.power.digits, "--");
 
-        for kind in SupplyKind::ALL {
+        for id in REAL_SUPPLIES {
             for size in [[1200.0, 740.0], [1440.0, 900.0]] {
                 for scale in [1.0, 2.0] {
-                    let mut bench = Bench::supply_at(kind, size, &[], scale);
-                    garbage(&mut bench, kind);
+                    let mut bench = Bench::supply_at(id, size, &[], scale);
+                    garbage(&mut bench, id);
                     bench.frame();
                     assert_eq!(
                         bench.clipped(),
                         Vec::<String>::new(),
-                        "{kind:?} {size:?} scale {scale}"
+                        "{id} {size:?} scale {scale}"
                     );
                 }
             }
@@ -710,8 +779,8 @@ mod tests {
         assert_eq!(output_click(false, Some(9.8), 10.0), None);
     }
 
-    fn switched_on(bench: &Bench, kind: SupplyKind) -> Option<f64> {
-        bench.app.console.supplies[kind.index()].switched_on
+    fn switched_on(bench: &Bench, id: &str) -> Option<f64> {
+        bench.inst(id).ui.switched_on
     }
 
     fn now(bench: &Bench) -> f64 {
@@ -720,31 +789,33 @@ mod tests {
 
     #[test]
     fn a_click_on_output_sends_the_opposite_of_what_the_supply_reports() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, true); // as its worker reports it; a demo may have it off
             bench.click("supply.output");
-            assert_eq!(bench.sent_to(kind), ["SetOutput(false)"], "{kind:?}");
-            assert_eq!(switched_on(&bench, kind), None, "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id}");
+            assert_eq!(switched_on(&bench, id), None, "{id}");
 
-            bench.report_output(kind, false);
+            bench.report_output(id, false);
             bench.wait(1.0);
             bench.click("supply.output");
-            assert_eq!(bench.sent_to(kind), ["SetOutput(true)"], "{kind:?}");
-            assert_eq!(switched_on(&bench, kind), Some(now(&bench)), "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(true)"], "{id}");
+            assert_eq!(switched_on(&bench, id), Some(now(&bench)), "{id}");
         }
     }
 
     #[test]
     fn two_clicks_before_the_readback_send_the_same_state_twice() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, true); // as its worker reports it; a demo may have it off
             bench.click("supply.output");
             bench.wait(0.6);
             bench.click("supply.output");
             assert_eq!(
-                bench.sent_to(kind),
+                bench.sent_to(id),
                 ["SetOutput(false)", "SetOutput(false)"],
-                "{kind:?}"
+                "{id}"
             );
         }
     }
@@ -763,90 +834,148 @@ mod tests {
 
     #[test]
     fn a_double_click_on_the_switch_counts_once() {
-        for kind in SupplyKind::ALL {
+        for id in supply_ids() {
             // Reported on; the readback arrives between the clicks.
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, true); // as its worker reports it; a demo may have it off
             bench.click("supply.output");
-            bench.report_output(kind, false);
+            bench.report_output(id, false);
             bench.frame();
             click_soon(&mut bench);
-            assert_eq!(bench.sent_to(kind), ["SetOutput(false)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id}");
             click_later(&mut bench);
-            assert_eq!(bench.sent_to(kind), ["SetOutput(true)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(true)"], "{id}");
 
             // Reported off; the readback arrives between the clicks.
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            bench.report_output(kind, false);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, false);
             bench.frame();
             bench.click("supply.output");
-            bench.report_output(kind, true);
+            bench.report_output(id, true);
             bench.frame();
             click_soon(&mut bench);
-            assert_eq!(bench.sent_to(kind), ["SetOutput(true)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(true)"], "{id}");
             click_later(&mut bench);
-            assert_eq!(bench.sent_to(kind), ["SetOutput(false)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id}");
 
             // Two clicks without a readback, from on and from off.
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, true); // as its worker reports it; a demo may have it off
             bench.click("supply.output");
             click_soon(&mut bench);
-            assert_eq!(bench.sent_to(kind), ["SetOutput(false)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id}");
 
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            bench.report_output(kind, false);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, false);
             bench.frame();
             bench.click("supply.output");
             click_soon(&mut bench);
-            assert_eq!(bench.sent_to(kind), ["SetOutput(true)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(true)"], "{id}");
         }
     }
 
     #[test]
     fn an_ignored_click_on_the_switch_counts_as_the_previous_one() {
-        for kind in SupplyKind::ALL {
+        for id in supply_ids() {
             // Reported on, no readback. A click is three frames (0.05 s): "x s after the click
             // before" is a wait of x - 0.05 s and a click.
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.report_output(id, true); // as its worker reports it; a demo may have it off
             bench.click("supply.output");
-            assert_eq!(bench.sent_to(kind), ["SetOutput(false)"], "{kind:?}");
+            assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id}");
             // 0.2 s after: ignored.
             bench.wait(0.15);
             bench.click("supply.output");
-            assert_eq!(
-                bench.sent_to(kind),
-                Vec::<String>::new(),
-                "{kind:?} at 0.2 s"
-            );
-            // 0.4 s after the ignored click, 0.6 s after the first: ignored as well (deviation 27).
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id} at 0.2 s");
+            // 0.4 s after the ignored click, 0.6 s after the first: ignored as well, since an
+            // ignored click counts as the previous one.
             bench.wait(0.35);
             bench.click("supply.output");
-            assert_eq!(
-                bench.sent_to(kind),
-                Vec::<String>::new(),
-                "{kind:?} at 0.6 s"
-            );
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id} at 0.6 s");
             // 0.6 s after that one: sent once more.
             bench.wait(0.55);
             bench.click("supply.output");
-            assert_eq!(
-                bench.sent_to(kind),
-                ["SetOutput(false)"],
-                "{kind:?} at 1.2 s"
+            assert_eq!(bench.sent_to(id), ["SetOutput(false)"], "{id} at 1.2 s");
+        }
+    }
+
+    #[test]
+    fn a_failed_poll_dims_the_readings_until_the_next_data() {
+        for id in REAL_SUPPLIES {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            let logged = bench.app.logs.entries().len();
+            let failed = "no answer from the supply".to_string();
+            bench.deliver(id, SupplyEvent::PollFailed(failed));
+            bench.frames(2);
+            // Still connected, with the readings of the last good poll, dimmed.
+            assert!(bench.inst(id).live(), "{id}");
+            let stale = model(bench.inst(id));
+            assert_eq!(digits(&stale), digits(&model_of(id, &[])), "{id}");
+            assert!(
+                stale.voltage.dim && stale.current.dim && stale.power.dim,
+                "{id}"
+            );
+            let entries = bench.app.logs.entries().iter().skip(logged);
+            let lines: Vec<(&str, LogLevel, &str)> = entries
+                .map(|entry| (entry.source.as_str(), entry.level, entry.message.as_str()))
+                .collect();
+            let line = "Poll failed: no answer from the supply";
+            assert_eq!(lines, [(id, LogLevel::Error, line)], "{id}");
+
+            bench.deliver_same_data(id);
+            bench.frames(2);
+            let fresh = model(bench.inst(id));
+            assert!(
+                !fresh.voltage.dim && !fresh.current.dim && !fresh.power.dim,
+                "{id}"
             );
         }
     }
 
     #[test]
     fn the_output_switch_does_nothing_while_the_supply_is_not_live() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[DemoState::SupplyOff]);
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[DemoState::SupplyOff]);
             bench.click("supply.output");
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?} off");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id} off");
 
-            let mut bench = Bench::supply_mixed(kind, [1440.0, 900.0]);
+            let mut bench = Bench::supply_mixed(id, [1440.0, 900.0]);
             bench.click("supply.output");
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{kind:?} mixed");
+            assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id} mixed");
         }
+    }
+
+    #[test]
+    fn the_switch_says_readings_only_while_locked() {
+        let id = TEST_PROFILE.id;
+        let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
+        let locked = model(bench.inst(id));
+        // The state is a reading: "ON" in green while the supply is live.
+        assert_eq!((locked.output, locked.caption), ("ON", "readings only"));
+        assert!(locked.output_lit);
+        let switch = bench.rect("supply.output");
+        let texts = bench.texts_in(switch);
+        assert!(
+            texts.iter().any(|text| text == "readings only"),
+            "{texts:?}"
+        );
+        // A click sends nothing and counts as no click on the switch.
+        bench.click("supply.output");
+        assert_eq!(bench.sent_to(id), Vec::<String>::new());
+        assert_eq!(bench.inst(id).ui.output_clicked, None);
+
+        bench.report_output(id, false);
+        assert_eq!(model(bench.inst(id)).caption, "readings only");
+        bench.with_supply(id, |inst, shell| inst.unlock(shell));
+        assert_eq!(model(bench.inst(id)).caption, "click to switch on");
+        bench.report_output(id, true);
+        assert_eq!(model(bench.inst(id)).caption, "click to switch off");
+
+        // Not live, locked: "last reported state", as every supply that is not live.
+        let off = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[DemoState::SupplyOff]);
+        let off = model(off.inst(id));
+        assert_eq!((off.output, off.caption), ("ON", "last reported state"));
+        assert!(!off.output_lit);
     }
 
     #[test]
@@ -865,6 +994,7 @@ mod tests {
             &[DemoState::SupplyWide][..],
             &[DemoState::SupplyTrip][..],
             &[DemoState::SupplyOff][..],
+            &[DemoState::SupplyLocked][..],
         ] {
             for (label, _, mut bench) in supply_benches(states) {
                 let what = format!("{label} {states:?}");

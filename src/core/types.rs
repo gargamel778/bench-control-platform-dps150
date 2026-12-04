@@ -1,12 +1,13 @@
-use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Asks the UI to draw a frame, so that it drains the new event. Every worker calls it after
+/// each event it sends.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// A page of the app: a device's, by its id in the device list, or the Logs page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppTab {
-    #[serde(alias = "Overview")]
-    Rigol,
-    Hanmatek,
-    Fnirsi,
-    Fnb58,
+    Device(&'static str),
     Logs,
 }
 

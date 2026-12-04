@@ -1,6 +1,8 @@
-//! The FNB58 page of the new interface: the USB meter's console.
+//! The FNB58 page of the new interface: the USB meter's console, drawn from its instrument
+//! (`instrument.rs`).
 
 pub mod header;
+pub mod instrument;
 pub mod layout;
 pub mod readouts;
 pub mod side;
@@ -8,11 +10,15 @@ pub mod trend;
 
 use eframe::egui::{self, Context, Frame};
 
-use crate::app::BenchControlApp;
+use crate::app::instrument::{Instrument, Shell};
 use crate::core::types::ConnectionState;
-use crate::ui::console::arming;
+use crate::devices::DeviceEntry;
+use crate::devices::fnb58::model::{Fnb58Reading, RecordingStatus};
+use crate::ui::console::tab_bar::{self, NOT_CONNECTED, TabAction, TabSummary, chip};
 use crate::ui::console::theme::palette;
-use crate::ui::console::widgets::{self, Edges, region};
+use crate::ui::console::widgets::{self, ChipKind, Edges, region};
+use crate::ui::console::{arming, format};
+use instrument::MeterInstrument;
 
 /// Session state of the meter page. Not saved.
 #[derive(Debug, Default)]
@@ -43,13 +49,14 @@ impl MeterUi {
     }
 }
 
-/// The FNB58 page: fixed regions, each in its own child `Ui`. Later tasks fill them.
-pub fn show(app: &mut BenchControlApp, ctx: &Context) {
-    app.console.meter.begin_show(ctx.cumulative_pass_nr());
+/// The FNB58 page: fixed regions, each in its own child `Ui`.
+pub(crate) fn show(inst: &mut MeterInstrument, shell: &mut Shell<'_>, ctx: &Context) {
+    inst.ui.begin_show(ctx.cumulative_pass_nr());
     let now = ctx.input(|input| input.time);
-    let connected = app.fnb58_connection == ConnectionState::Connected;
-    let meter = &mut app.console.meter;
-    // Reset stays armed only while the meter is connected (deviation 5), for at most `ARM_SECS`.
+    let connected = inst.connection == ConnectionState::Connected;
+    let meter = &mut inst.ui;
+    // Reset stays armed only while the meter is connected, for at most `ARM_SECS`: an arming from
+    // earlier must not turn a later single click into a reset.
     if !connected {
         meter.reset_armed = None;
     }
@@ -75,7 +82,7 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
             };
             let none = Edges::default();
             region(ui, r.header, "meter.region.header", p.bg1, bottom, |ui| {
-                header::show(app, ui)
+                header::show(inst, shell, ui)
             });
             region(
                 ui,
@@ -83,81 +90,119 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context) {
                 "meter.region.readouts",
                 p.bg1,
                 bottom,
-                |ui| readouts::show(app, ui, size),
+                |ui| readouts::show(inst, ui, size),
             );
             region(ui, r.trend, "meter.region.trend", p.bg1, none, |ui| {
-                trend::show(app, ui)
+                trend::show(inst, ui)
             });
             region(ui, r.side, "meter.region.side", p.bg1, left, |ui| {
-                side::show(app, ui)
+                side::show(inst, ui)
             });
         });
 }
 
+/// The tab of the meter `entry`: REC with the recording's time while one runs, and the reading's
+/// voltage, current and power; without a connection Connect, with "No meter found" while the last
+/// scan found none.
+pub fn summary(
+    entry: &'static DeviceEntry,
+    connection: &ConnectionState,
+    meter_found: bool,
+    reading: Option<&Fnb58Reading>,
+    recording: Option<&RecordingStatus>,
+) -> TabSummary {
+    let data = reading.map(|reading| {
+        let chips = recording
+            .map(|status| {
+                chip(
+                    &format!("REC {}", format::hms(status.elapsed_s())),
+                    ChipKind::Rec,
+                )
+            })
+            .into_iter()
+            .collect();
+        (
+            chips,
+            vec![
+                format!("{:.4} V", reading.voltage),
+                format!("{:.4} A", reading.current),
+                format!("{:.3} W", reading.power),
+            ],
+        )
+    });
+    let idle = if meter_found {
+        NOT_CONNECTED
+    } else {
+        ("No meter found", TabAction::Connect)
+    };
+    tab_bar::summary(entry, connection, idle, data)
+}
+
 /// A click on Connect / Disconnect at `now`: nothing if `arming::too_soon(connect_clicked, now)`;
-/// else `disconnect_fnb58()` while connected, nothing while connecting, else `connect_fnb58()`.
+/// else `disconnect()` while connected, nothing while connecting, else `connect(shell)`.
 /// `connect_clicked = Some(now)` in every case.
-pub(crate) fn connect_click(app: &mut BenchControlApp, now: f64) {
-    let last = app.console.meter.connect_clicked.replace(now);
+pub(crate) fn connect_click(inst: &mut MeterInstrument, shell: &mut Shell<'_>, now: f64) {
+    let last = inst.ui.connect_clicked.replace(now);
     if arming::too_soon(last, now) {
         return;
     }
-    match app.fnb58_connection {
-        ConnectionState::Connected => app.disconnect_fnb58(),
+    match inst.connection {
+        ConnectionState::Connected => inst.disconnect(),
         ConnectionState::Connecting => {}
-        ConnectionState::Disconnected | ConnectionState::Error(_) => app.connect_fnb58(),
+        ConnectionState::Disconnected | ConnectionState::Error(_) => inst.connect(shell),
     }
 }
 
-/// A click on Record / Stop recording at `now`: nothing if too soon; else `stop_fnb58_recording()`
-/// while the worker reports a recording, `start_fnb58_recording()` while connected, else nothing.
+/// A click on Record / Stop recording at `now`: nothing if too soon; else `stop_recording()`
+/// while the worker reports a recording, `start_recording(shell)` while connected, else nothing.
 /// `record_clicked = Some(now)` in every case.
-pub(crate) fn record_click(app: &mut BenchControlApp, now: f64) {
-    let last = app.console.meter.record_clicked.replace(now);
+pub(crate) fn record_click(inst: &mut MeterInstrument, shell: &mut Shell<'_>, now: f64) {
+    let last = inst.ui.record_clicked.replace(now);
     if arming::too_soon(last, now) {
         return;
     }
-    if app.fnb58_recording.is_some() {
-        app.stop_fnb58_recording();
-    } else if app.fnb58_connection == ConnectionState::Connected {
-        app.start_fnb58_recording();
+    if inst.recording.is_some() {
+        inst.stop_recording();
+    } else if inst.connection == ConnectionState::Connected {
+        inst.start_recording(shell);
     }
 }
 
 /// A click on Reset at `now`: nothing unless connected; else `arming::arm_click` on `reset_armed`
-/// (deviation 3), and on act `reset_fnb58_totals()`.
-pub(crate) fn reset_click(app: &mut BenchControlApp, now: f64) {
-    if app.fnb58_connection != ConnectionState::Connected {
+/// (two clicks, since nothing brings the totals of a long run back), and on act `reset_totals()`.
+pub(crate) fn reset_click(inst: &mut MeterInstrument, now: f64) {
+    if inst.connection != ConnectionState::Connected {
         return;
     }
-    let (armed, act) = arming::arm_click(app.console.meter.reset_armed, now);
-    app.console.meter.reset_armed = armed;
+    let (armed, act) = arming::arm_click(inst.ui.reset_armed, now);
+    inst.ui.reset_armed = armed;
     if act {
-        app.reset_fnb58_totals();
+        inst.reset_totals();
     }
 }
 
-/// A click on Scan: `refresh_fnb58_devices()`, whatever the connection (deviation 8).
-pub(crate) fn scan_click(app: &mut BenchControlApp) {
-    app.refresh_fnb58_devices();
+/// A click on Scan: `scan()`, whatever the connection: a scan opens no device.
+pub(crate) fn scan_click(inst: &mut MeterInstrument) {
+    inst.scan();
 }
 
-/// A click on Clear: `fnb58_history.clear()`, one click (ruling P1). Sends nothing.
-pub(crate) fn clear_click(app: &mut BenchControlApp) {
-    app.fnb58_history.clear();
+/// A click on Clear: `history.clear()`, one click: the trend refills by itself, and clearing it
+/// before a measurement is its ordinary use. Sends nothing.
+pub(crate) fn clear_click(inst: &mut MeterInstrument) {
+    inst.history.clear();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::supplies::SupplyKind;
     use crate::core::types::AppTab;
     use crate::devices::fnb58::runtime::{Fnb58Command, Fnb58Event};
     use crate::devices::rigol::runtime::RigolCommand;
+    use crate::devices::{fnb58, fnirsi, rigol};
     use crate::ui::console::controls;
     use crate::ui::console::testing::{
-        Bench, Driver, FRAME_DT, SIZES, TempDir, focused, meter_benches, tab,
+        Bench, Driver, FRAME_DT, HM, SIZES, TempDir, focused, meter_benches, supply_ids, tab,
     };
     use eframe::egui::{Event, Key, Modifiers, Pos2, Rect, vec2};
 
@@ -186,6 +231,48 @@ mod tests {
     }
 
     #[test]
+    fn meter_tab_covers_no_meter_recording_and_readings() {
+        use crate::ui::console::tab_bar::TabLine;
+        const ON: ConnectionState = ConnectionState::Connected;
+        let off = ConnectionState::Disconnected;
+        assert_eq!(
+            summary(&fnb58::ENTRY, &off, false, None, None).line,
+            TabLine::Action {
+                note: "No meter found".into(),
+                action: TabAction::Connect
+            }
+        );
+        assert_eq!(
+            summary(&fnb58::ENTRY, &off, true, None, None).line,
+            TabLine::Action {
+                note: "Not connected".into(),
+                action: TabAction::Connect
+            }
+        );
+
+        let readings = fnb58::demo::readings();
+        let recording = fnb58::demo::recording();
+        let s = summary(&fnb58::ENTRY, &ON, true, readings.last(), Some(&recording));
+        assert_eq!(
+            (s.tab, s.name, s.role, s.units),
+            (AppTab::Device("fnirsi-fnb58"), "FNB58", "USB meter", true)
+        );
+        assert_eq!(s.chips, vec![chip("REC 00:03:12", ChipKind::Rec)]);
+        let values = ["5.0812 V", "0.4213 A", "2.141 W"].map(String::from);
+        assert_eq!(s.line, TabLine::Values(values.to_vec()));
+        assert_eq!(
+            summary(&fnb58::ENTRY, &ON, true, None, None).line,
+            TabLine::Note("Waiting for data...".into())
+        );
+
+        // The tab writes the recording's time as the header does, also past 99 minutes.
+        use crate::app::instrument::Instrument;
+        let bench = Bench::meter([1440.0, 900.0], &[DemoState::MeterWide]);
+        let chips = Instrument::summary(bench.meter_inst()).chips;
+        assert_eq!(chips, vec![chip("REC 123:45:59", ChipKind::Rec)]);
+    }
+
+    #[test]
     fn the_meter_page_draws_its_regions_where_the_layout_puts_them() {
         for (label, bench) in meter_benches(&[]) {
             let expected = expected_regions(&bench);
@@ -202,16 +289,17 @@ mod tests {
     #[test]
     fn only_the_fnb58_tab_shows_the_meter_page() {
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
-        for (tab, shown) in [
-            (AppTab::Fnb58, true),
-            (AppTab::Rigol, false),
-            (AppTab::Hanmatek, false),
-            (AppTab::Fnirsi, false),
-            (AppTab::Logs, false),
+        let meter = AppTab::Device(fnb58::ENTRY.id);
+        for tab in [
+            meter,
+            AppTab::Device(rigol::ENTRY.id),
+            AppTab::Device(HM),
+            AppTab::Device(fnirsi::ENTRY.id),
+            AppTab::Logs,
         ] {
-            bench.app.settings.selected_tab = tab;
+            bench.app.selected = tab;
             bench.frame();
-            assert_eq!(bench.shown("meter.region.header"), shown, "{tab:?}");
+            assert_eq!(bench.shown("meter.region.header"), tab == meter, "{tab:?}");
         }
     }
 
@@ -248,11 +336,11 @@ mod tests {
     const CLEAR: &str = "meter.trend.clear";
     const RESET: &str = "meter.totals.reset";
 
-    /// The named controls of the page by region, as the fit tests of Tasks 5 to 8 name them: the
-    /// REC chip of the header and the chip of the Recording section where their models have one.
+    /// The named controls of the page by region, as `assert_page_fits` checks them: the REC chip
+    /// of the header and the chip of the Recording section where their models have one.
     fn page_controls(bench: &Bench) -> Vec<(&'static str, Vec<&'static str>)> {
         let mut header_names = vec!["meter.header.box", "meter.connect", "meter.record"];
-        if header::model(&bench.app).rec.is_some() {
+        if header::model(bench.meter_inst()).rec.is_some() {
             header_names.push("meter.header.rec");
         }
         let readout_names = vec![
@@ -277,7 +365,7 @@ mod tests {
             "meter.device.product",
             "meter.device.serial",
         ];
-        if side::recording(&bench.app).chip.is_some() {
+        if side::recording(bench.meter_inst()).chip.is_some() {
             side_names.push("meter.recording.chip");
         }
         let names = [header_names, readout_names, trend_names, side_names];
@@ -377,9 +465,9 @@ mod tests {
             Vec::<RigolCommand>::new(),
             "{what}: the scope"
         );
-        for kind in SupplyKind::ALL {
-            let sent = bench.sent_to(kind);
-            assert_eq!(sent, Vec::<String>::new(), "{what}: {}", kind.name());
+        for id in supply_ids() {
+            let sent = bench.sent_to(id);
+            assert_eq!(sent, Vec::<String>::new(), "{what}: {id}");
         }
     }
 
@@ -395,15 +483,15 @@ mod tests {
             for states in [&[][..], &[DemoState::MeterArmed][..]] {
                 let what = format!("{}x{} {states:?}", size[0], size[1]);
                 let mut bench = Bench::meter(size, states);
-                let tab_before = bench.app.settings.selected_tab;
-                let armed = bench.app.console.meter.reset_armed;
+                let tab_before = bench.app.selected;
+                let armed = bench.meter_inst().ui.reset_armed;
                 for press in 1..=8 {
                     tab(&mut bench);
                     assert_eq!(focused(&bench), None, "{what}, press {press}");
                 }
                 assert_nothing_sent(&mut bench, &what);
-                assert_eq!(bench.app.settings.selected_tab, tab_before, "{what}");
-                assert_eq!(bench.app.console.meter.reset_armed, armed, "{what}");
+                assert_eq!(bench.app.selected, tab_before, "{what}");
+                assert_eq!(bench.meter_inst().ui.reset_armed, armed, "{what}");
             }
         }
     }
@@ -420,8 +508,8 @@ mod tests {
             for key in [Key::Space, Key::Enter] {
                 let what = format!("{states:?} {key:?}");
                 let mut bench = Bench::meter([1440.0, 900.0], states);
-                let history = bench.app.fnb58_history.clone();
-                let armed = bench.app.console.meter.reset_armed;
+                let history = bench.meter_inst().history.clone();
+                let armed = bench.meter_inst().ui.reset_armed;
                 let logged = bench.app.logs.entries().len();
                 bench.key(Key::Tab);
                 bench.frames(2);
@@ -429,10 +517,10 @@ mod tests {
                 bench.frames(2);
                 assert_nothing_sent(&mut bench, &what);
                 assert!(
-                    bench.app.fnb58_history == history,
+                    bench.meter_inst().history == history,
                     "{what}: the history changed"
                 );
-                assert_eq!(bench.app.console.meter.reset_armed, armed, "{what}");
+                assert_eq!(bench.meter_inst().ui.reset_armed, armed, "{what}");
                 assert_eq!(bench.app.logs.entries().len(), logged, "{what}");
             }
         }
@@ -477,9 +565,9 @@ mod tests {
         targets
     }
 
-    /// What a click on `name` sends to the meter with the demo data (connected, recording), as
-    /// "What each control does" says. Reset arms and sends nothing; Clear and the window send
-    /// nothing; neither does a name that only carries a hover text.
+    /// What a click on `name` sends to the meter with the demo data (connected, recording). Reset
+    /// arms and sends nothing; Clear and the window send nothing; neither does a name that only
+    /// carries a hover text.
     fn table_row(name: &str) -> Vec<Fnb58Command> {
         match name {
             "meter.connect" => vec![Fnb58Command::Disconnect],
@@ -496,35 +584,40 @@ mod tests {
         for target in all {
             let what = format!("{target:?}");
             let mut bench = Bench::meter(size, &[]);
-            let reading = bench.app.fnb58_reading;
-            let recording = bench.app.fnb58_recording.clone();
-            let history = bench.app.fnb58_history.len();
-            let window = bench.app.fnb58_trend_window_s;
+            let reading = bench.meter_inst().reading;
+            let recording = bench.meter_inst().recording.clone();
+            let history = bench.meter_inst().history.len();
+            let window = bench.meter_inst().trend_window_s;
             let logged = bench.app.logs.entries().len();
             target.click(&mut bench);
             bench.frames(2);
             assert_eq!(bench.meter_sent(), table_row(target.name()), "{what}");
             assert_others_got_nothing(&mut bench, &what);
-            let armed = bench.app.console.meter.reset_armed.is_some();
+            let armed = bench.meter_inst().ui.reset_armed.is_some();
             assert_eq!(armed, target.name() == RESET, "{what}: Reset armed");
             match target {
                 Target::Centre(CLEAR) => {
-                    assert!(bench.app.fnb58_history.is_empty(), "{what}: the history");
+                    assert!(bench.meter_inst().history.is_empty(), "{what}: the history");
                 }
                 Target::Window(index) => {
                     let (seconds, _) = trend::WINDOWS[index];
-                    assert_eq!(bench.app.fnb58_trend_window_s, seconds, "{what}");
-                    assert_eq!(bench.app.fnb58_history.len(), history, "{what}");
+                    assert_eq!(bench.meter_inst().trend_window_s, seconds, "{what}");
+                    assert_eq!(bench.meter_inst().history.len(), history, "{what}");
                 }
                 Target::Centre(_) => {
-                    assert_eq!(bench.app.fnb58_history.len(), history, "{what}");
-                    assert_eq!(bench.app.fnb58_trend_window_s, window, "{what}: the window");
+                    assert_eq!(bench.meter_inst().history.len(), history, "{what}");
+                    assert_eq!(
+                        bench.meter_inst().trend_window_s,
+                        window,
+                        "{what}: the window"
+                    );
                 }
             }
             // The totals come with the reading; Clear and every other click leave both alone.
-            assert_eq!(bench.app.fnb58_reading, reading, "{what}: the totals");
+            assert_eq!(bench.meter_inst().reading, reading, "{what}: the totals");
             assert_eq!(
-                bench.app.fnb58_recording, recording,
+                bench.meter_inst().recording,
+                recording,
                 "{what}: the recording"
             );
             assert_eq!(bench.app.logs.entries().len(), logged, "{what}: the log");
@@ -559,10 +652,10 @@ mod tests {
                 bench.meter_events.send(event).unwrap();
                 bench.frame();
             }
-            let connecting = bench.app.fnb58_connection == ConnectionState::Connecting;
+            let connecting = bench.meter_inst().connection == ConnectionState::Connecting;
             assert_eq!(connecting, variant == "connecting", "{variant}");
             assert_ne!(
-                bench.app.fnb58_connection,
+                bench.meter_inst().connection,
                 ConnectionState::Connected,
                 "{variant}: the meter must not be connected"
             );
@@ -571,7 +664,7 @@ mod tests {
                 let what = format!("{variant}: {target:?}");
                 target.click(&mut bench);
                 // Before the next frame, which disarms while not connected, could hide it.
-                assert_eq!(bench.app.console.meter.reset_armed, None, "{what}: armed");
+                assert_eq!(bench.meter_inst().ui.reset_armed, None, "{what}: armed");
                 bench.wait(0.5);
                 let expected = match target.name() {
                     "meter.connect" if !connecting => vec![Fnb58Command::Connect],
@@ -584,11 +677,11 @@ mod tests {
                 assert_eq!(bench.app.logs.entries().len(), logged, "{what}: the log");
                 match target {
                     Target::Centre(CLEAR) => {
-                        assert!(bench.app.fnb58_history.is_empty(), "{what}: the history");
+                        assert!(bench.meter_inst().history.is_empty(), "{what}: the history");
                     }
                     Target::Window(index) => {
                         let (seconds, _) = trend::WINDOWS[index];
-                        assert_eq!(bench.app.fnb58_trend_window_s, seconds, "{what}");
+                        assert_eq!(bench.meter_inst().trend_window_s, seconds, "{what}");
                     }
                     Target::Centre(_) => {}
                 }
@@ -599,8 +692,8 @@ mod tests {
     #[test]
     fn the_wheel_over_the_page_changes_nothing() {
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
-        let window = bench.app.fnb58_trend_window_s;
-        let history = bench.app.fnb58_history.len();
+        let window = bench.meter_inst().trend_window_s;
+        let history = bench.meter_inst().history.len();
         // The centre of each region, and of the window, the only control with several values.
         let mut places: Vec<(&str, Pos2)> = REGIONS
             .iter()
@@ -615,9 +708,9 @@ mod tests {
                     bench.wheel(at, delta, modifiers);
                     bench.frame();
                     assert_nothing_sent(&mut bench, &what);
-                    assert_eq!(bench.app.fnb58_trend_window_s, window, "{what}");
-                    assert_eq!(bench.app.console.meter.reset_armed, None, "{what}");
-                    assert_eq!(bench.app.fnb58_history.len(), history, "{what}");
+                    assert_eq!(bench.meter_inst().trend_window_s, window, "{what}");
+                    assert_eq!(bench.meter_inst().ui.reset_armed, None, "{what}");
+                    assert_eq!(bench.meter_inst().history.len(), history, "{what}");
                 }
             }
         }
@@ -626,7 +719,8 @@ mod tests {
 
     #[test]
     fn a_pointer_over_the_strips_shows_no_values() {
-        // Deviation 13: no time or value under the pointer.
+        // The strips are a painted scene, not an interactive plot: no time or value under the
+        // pointer.
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
         let trend = bench.rect("meter.region.trend");
         let texts = |bench: &Bench| -> Vec<String> {
@@ -654,7 +748,8 @@ mod tests {
     fn a_click_that_did_nothing_still_restarts_the_hold() {
         // A click is three frames of 1/60 s, so each `wait(0.3)` and click put the next click
         // 0.35 s after the one before. The third click comes 0.7 s after the first, which acted,
-        // and 0.35 s after the second, which did nothing: it does nothing either (deviation 1).
+        // and 0.35 s after the second, which did nothing: it does nothing either, since every click
+        // counts as the previous one, also one that did nothing.
         let none = Vec::<Fnb58Command>::new();
 
         // The probe has no worker: the meter stays disconnected and the button reads "Connect".

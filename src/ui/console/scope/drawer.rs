@@ -2,15 +2,16 @@
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{
-    self, Align, EventFilter, Key, Label, Layout, Margin, Rect, RichText, ScrollArea, Stroke,
-    TextEdit, Ui, UiBuilder, pos2, vec2,
+    self, Align, Key, Label, Layout, Margin, Rect, RichText, ScrollArea, Stroke, TextEdit, Ui,
+    UiBuilder, pos2, vec2,
 };
 use egui_material_icons::icons::ICON_CLOSE;
 
+use super::instrument::ScopeInstrument;
 use super::slot;
-use crate::app::BenchControlApp;
 use crate::ui::console::controls;
 use crate::ui::console::theme::{self, MONO, UI, palette};
+use crate::ui::console::widgets::{hold_keyboard_while_pressed, keep_keyboard};
 
 /// Height of the header row.
 const HEADER: f32 = 30.0;
@@ -38,6 +39,8 @@ const SEND_WIDTH: f32 = 48.0;
 const CLEAR_WIDTH: f32 = 48.0;
 /// Width of `icon_button`.
 const ICON_SIZE: f32 = 26.0;
+/// What the disabled Query and Send say while the scope is not connected.
+const NOT_CONNECTED: &str = "Not connected: connect the scope to send";
 
 /// One entry of the console as the drawer shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -50,8 +53,8 @@ pub struct Line {
 
 /// The console history, oldest first. `reply` is the response, or the error
 /// if the command failed.
-pub fn lines(app: &BenchControlApp) -> Vec<Line> {
-    app.rigol_console_history
+pub(crate) fn lines(inst: &ScopeInstrument) -> Vec<Line> {
+    inst.console_history
         .iter()
         .map(|entry| Line {
             time: entry.timestamp.clone(),
@@ -63,7 +66,7 @@ pub fn lines(app: &BenchControlApp) -> Vec<Line> {
 }
 
 /// The drawer: header, log and input row in the region `ui.max_rect()`.
-pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
+pub(crate) fn show(inst: &mut ScopeInstrument, ui: &mut Ui) {
     let area = ui.max_rect();
     let stroke = Stroke::new(1.0, palette().line2);
     let header = Rect::from_min_size(area.min, vec2(area.width(), HEADER));
@@ -73,18 +76,18 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
     ui.painter()
         .hline(input.x_range(), input.top() + 0.5, stroke);
 
-    header_row(app, ui, header);
+    header_row(inst, ui, header);
     let body = Rect::from_min_max(
         pos2(area.left(), header.bottom()),
         pos2(area.right(), input.top()),
     );
     if body.height() > 0.0 {
-        log(app, ui, body);
+        log(inst, ui, body);
     }
-    input_row(app, ui, input);
+    input_row(inst, ui, input);
 }
 
-fn header_row(app: &mut BenchControlApp, ui: &mut Ui, header: Rect) {
+fn header_row(inst: &mut ScopeInstrument, ui: &mut Ui, header: Rect) {
     let label = Rect::from_min_max(pos2(header.left() + PADDING, header.top()), header.max);
     slot(ui, label, "drawer.label", true, |ui| {
         controls::section_label(ui, "SCPI console")
@@ -99,19 +102,19 @@ fn header_row(app: &mut BenchControlApp, ui: &mut Ui, header: Rect) {
     );
     slot(ui, clear, "drawer.clear", true, |ui| {
         if controls::small_button(ui, "scope.drawer.clear", "Clear", CLEAR_WIDTH).clicked() {
-            app.rigol_console_history.clear();
+            inst.console_history.clear();
         }
     });
     slot(ui, close, "drawer.close", true, |ui| {
         if controls::icon_button(ui, "scope.drawer.close", ICON_CLOSE, false).clicked() {
-            app.console.scope.drawer_open = false;
+            inst.ui.drawer_open = false;
         }
     });
 }
 
 /// The entries in a scroll area that sticks to the newest one. The labels
 /// are selectable.
-fn log(app: &BenchControlApp, ui: &mut Ui, body: Rect) {
+fn log(inst: &ScopeInstrument, ui: &mut Ui, body: Rect) {
     let p = palette();
     let mut child = ui.new_child(
         UiBuilder::new()
@@ -122,7 +125,7 @@ fn log(app: &BenchControlApp, ui: &mut Ui, body: Rect) {
     // The scroll area would paint its content 3 px beyond its rect.
     child.set_clip_rect(body.intersect(ui.clip_rect()));
     child.style_mut().interaction.selectable_labels = true;
-    let entries = lines(app);
+    let entries = lines(inst);
     let mono = theme::font(MONO, 11.5);
     ScrollArea::vertical()
         .id_salt("scope.drawer.log")
@@ -185,7 +188,8 @@ fn log(app: &BenchControlApp, ui: &mut Ui, body: Rect) {
 
 /// The command field and the Query and Send buttons. Enter sends a query if
 /// the text ends in "?", else a command, and the field keeps the keyboard.
-fn input_row(app: &mut BenchControlApp, ui: &mut Ui, row: Rect) {
+/// While the scope is not connected, neither the buttons nor Enter send.
+fn input_row(inst: &mut ScopeInstrument, ui: &mut Ui, row: Rect) {
     let inner = row.shrink2(vec2(PADDING, 0.0));
     let send = Rect::from_min_max(pos2(inner.right() - SEND_WIDTH, inner.top()), inner.max);
     let query = Rect::from_min_max(
@@ -200,37 +204,42 @@ fn input_row(app: &mut BenchControlApp, ui: &mut Ui, row: Rect) {
     let id = controls::id("scope.drawer.input");
     // A window too narrow for the field leaves it out; the buttons stay.
     if field.width() >= FIELD_MIN_WIDTH {
-        command_field(app, ui, field, id);
+        command_field(inst, ui, field, id);
     }
 
-    slot(ui, query, "drawer.query", true, |ui| {
+    // Nothing goes out while the scope is not connected; the log stays to be read.
+    let connected = inst.connection.is_connected();
+    let off = (!connected).then_some(NOT_CONNECTED);
+    slot(ui, query, "drawer.query", connected, |ui| {
         let button = controls::small_button(ui, "scope.drawer.query", "Query", QUERY_WIDTH);
         hold_keyboard_while_pressed(ui, &button, id);
         if button.clicked() {
-            app.send_rigol_query();
+            inst.send_query();
             keep_keyboard(ui, id);
         }
+        controls::tip(ui, &[controls::id("scope.drawer.query")], off);
     });
-    slot(ui, send, "drawer.send", true, |ui| {
+    slot(ui, send, "drawer.send", connected, |ui| {
         let button = controls::small_button(ui, "scope.drawer.send", "Send", SEND_WIDTH);
         hold_keyboard_while_pressed(ui, &button, id);
         if button.clicked() {
-            app.send_rigol_command();
+            inst.send_command();
             keep_keyboard(ui, id);
         }
+        controls::tip(ui, &[controls::id("scope.drawer.send")], off);
     });
 }
 
 /// The command field `id` in `field`: Enter sends, Up and Down step through
 /// the history. It asks for the keyboard in the drawer's first frame.
-fn command_field(app: &mut BenchControlApp, ui: &mut Ui, field: Rect, id: egui::Id) {
-    if !app.console.scope.drawer_was_open {
+fn command_field(inst: &mut ScopeInstrument, ui: &mut Ui, field: Rect, id: egui::Id) {
+    if !inst.ui.drawer_was_open {
         keep_keyboard(ui, id);
     }
     let mut child = ui.new_child(UiBuilder::new().id_salt("drawer.input").max_rect(field));
     let response = child.add_sized(
         field.size(),
-        TextEdit::singleline(&mut app.rigol_console_input)
+        TextEdit::singleline(&mut inst.console_input)
             .id(id)
             .font(theme::font(MONO, 12.0))
             .hint_text(RichText::new("SCPI command").color(palette().text3))
@@ -244,14 +253,14 @@ fn command_field(app: &mut BenchControlApp, ui: &mut Ui, field: Rect, id: egui::
             )
         });
         if up {
-            app.console_history_up();
+            inst.console_history_up();
         }
         if down {
-            app.console_history_down();
+            inst.console_history_down();
         }
         if up || down {
             // The field itself moved the caret to the start or the end.
-            let end = app.rigol_console_input.chars().count();
+            let end = inst.console_input.chars().count();
             let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
             state
                 .cursor
@@ -259,43 +268,15 @@ fn command_field(app: &mut BenchControlApp, ui: &mut Ui, field: Rect, id: egui::
             state.store(ui.ctx(), id);
         }
     }
-    if response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
-        if app.rigol_console_input.trim().ends_with('?') {
-            app.send_rigol_query();
+    let enter = response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+    if enter && inst.connection.is_connected() {
+        if inst.console_input.trim().ends_with('?') {
+            inst.send_query();
         } else {
-            app.send_rigol_command();
+            inst.send_command();
         }
         keep_keyboard(ui, id);
     }
-}
-
-/// While `button` is pressed, the field `id` keeps the keyboard if it had it
-/// in the frame before: the press takes the focus away from the field, and
-/// on release the lock of `keep_keyboard` only takes if the field still had
-/// the focus in the frame before.
-fn hold_keyboard_while_pressed(ui: &Ui, button: &egui::Response, id: egui::Id) {
-    if button.is_pointer_button_down_on() && ui.memory(|memory| memory.had_focus_last_frame(id)) {
-        keep_keyboard(ui, id);
-    }
-}
-
-/// Give the keyboard to the field `id` and keep the arrow keys in it.
-/// egui creates the focus without a key filter, and the field only sets its
-/// own in the next frame; without the lock an arrow key in between would move
-/// the focus to another control. The lock takes only if the field had the
-/// focus in the frame before: after Enter, and after a click on Query or Send
-/// started while the field had the focus (`hold_keyboard_while_pressed`). In
-/// the drawer's first frame the field sets it one frame later.
-fn keep_keyboard(ui: &Ui, id: egui::Id) {
-    let filter = EventFilter {
-        horizontal_arrows: true,
-        vertical_arrows: true,
-        ..EventFilter::default()
-    };
-    ui.memory_mut(|memory| {
-        memory.request_focus(id);
-        memory.set_focus_lock_filter(id, filter);
-    });
 }
 
 #[cfg(test)]
@@ -303,15 +284,16 @@ mod tests {
     use eframe::egui::{Event, Key};
 
     use super::*;
-    use crate::app::ConsoleEntry;
     use crate::app::capture::DemoState;
     use crate::devices::rigol::runtime::RigolCommand;
+    use crate::ui::console::scope::instrument::ConsoleEntry;
     use crate::ui::console::testing::{Bench, Driver, SCALES, assert_laid_out};
 
     #[test]
     fn the_console_lists_the_oldest_entry_first() {
-        let mut app = Bench::scope([1440.0, 900.0], &[DemoState::Drawer]).app;
-        let shown = lines(&app);
+        let mut bench = Bench::scope([1440.0, 900.0], &[DemoState::Drawer]);
+        let inst = bench.scope_inst_mut();
+        let shown = lines(inst);
         assert_eq!(shown.len(), 4);
         assert_eq!(
             (
@@ -323,13 +305,13 @@ mod tests {
         );
         assert_eq!(shown[3].command, "*IDN?");
 
-        app.rigol_console_history.push_back(ConsoleEntry {
+        inst.console_history.push_back(ConsoleEntry {
             timestamp: "12:00:00".to_string(),
             command: ":BAD".to_string(),
             response: None,
             error: Some("timed out".to_string()),
         });
-        let last = lines(&app).pop().unwrap();
+        let last = lines(inst).pop().unwrap();
         assert_eq!(
             (last.command.as_str(), last.reply.as_deref(), last.failed),
             (":BAD", Some("timed out"), true)
@@ -351,7 +333,7 @@ mod tests {
             bench.sent(),
             vec![RigolCommand::QueryScpi("*IDN?".to_string())]
         );
-        assert!(bench.app.rigol_console_input.is_empty());
+        assert!(bench.scope_inst().console_input.is_empty());
         bench.type_into("scope.drawer.input", ":RUN");
         assert_eq!(
             bench.sent(),
@@ -365,7 +347,7 @@ mod tests {
         assert!(bench.sent().is_empty());
         // Up brings back the last command; the buttons send whatever the field holds.
         bench.key(Key::ArrowUp);
-        assert_eq!(bench.app.rigol_console_input, ":RUN");
+        assert_eq!(bench.scope_inst().console_input, ":RUN");
         bench.click("scope.drawer.query");
         assert_eq!(
             bench.sent(),
@@ -374,7 +356,27 @@ mod tests {
 
         bench.click("scope.drawer.close");
         bench.frame();
-        assert!(!bench.app.console.scope.drawer_open && !bench.shown("scope.region.drawer"));
+        assert!(!bench.scope_inst().ui.drawer_open && !bench.shown("scope.region.drawer"));
+    }
+
+    #[test]
+    fn the_console_sends_nothing_while_the_scope_is_not_connected() {
+        for state in [DemoState::ScopeOff, DemoState::ScopeFailed] {
+            let mut bench = Bench::scope([1440.0, 900.0], &[state, DemoState::Drawer]);
+            // The log stays to be read.
+            assert_eq!(lines(bench.scope_inst()).len(), 4);
+            type_text(&mut bench, "*IDN?");
+            bench.key(Key::Enter);
+            bench.click("scope.drawer.query");
+            bench.click("scope.drawer.send");
+            assert_eq!(bench.sent(), Vec::<RigolCommand>::new(), "{state:?}");
+            assert_eq!(bench.scope_inst().console_input, "*IDN?");
+            for button in ["scope.drawer.query", "scope.drawer.send"] {
+                let over = bench.rect(button).center();
+                let said = bench.hover_texts(over);
+                assert!(said.iter().any(|text| text == NOT_CONNECTED), "{said:?}");
+            }
+        }
     }
 
     #[test]
@@ -397,7 +399,7 @@ mod tests {
         // The plot keeps 290 px above the open drawer.
         assert_eq!(bench.rect("scope.region.plot").height(), 290.0);
         bench.click("scope.drawer.clear");
-        assert!(bench.app.rigol_console_history.is_empty());
+        assert!(bench.scope_inst().console_history.is_empty());
     }
 
     /// Whether the command field has the keyboard focus.
@@ -459,7 +461,7 @@ mod tests {
         bench.type_into("scope.drawer.input", ":CHAN1:DISP");
         bench.key(Key::ArrowUp);
         bench.step(vec![Event::Text(" ON".to_string())], 1.0 / 60.0);
-        assert_eq!(bench.app.rigol_console_input, ":CHAN1:DISP ON");
+        assert_eq!(bench.scope_inst().console_input, ":CHAN1:DISP ON");
     }
 
     #[test]

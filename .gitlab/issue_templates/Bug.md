@@ -24,6 +24,7 @@
 ## Logs
 
 <!-- Paste the lines of the Logs tab from around the time it happened. -->
+<!-- Mask the serial numbers, hosts and port names in them: an issue is public. -->
 
 ```text
 

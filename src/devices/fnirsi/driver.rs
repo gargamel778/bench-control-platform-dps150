@@ -14,7 +14,7 @@ use thiserror::Error;
 
 use crate::devices::fnirsi::model::{FnirsiSnapshot, MemoryPreset, PRESET_COUNT};
 use crate::protocol::fnirsi::{self, Frame, FrameParser};
-use crate::transport::serial::{SerialConfig, SerialError, format_bytes, open_port};
+use crate::transport::serial::{SerialConfig, SerialError, format_bytes, io_cause, open_port};
 
 const REG_VOLTAGE_SETPOINT: u8 = 0xC1;
 const REG_CURRENT_SETPOINT: u8 = 0xC2;
@@ -43,7 +43,8 @@ const WRITE_GAP: Duration = Duration::from_millis(50);
 pub enum DeviceError {
     #[error(transparent)]
     Serial(#[from] SerialError),
-    #[error("serial I/O failed: {0}")]
+    /// The same text as `SerialError::Io`.
+    #[error("serial I/O failed: {}", io_cause(.0))]
     Io(#[from] std::io::Error),
     #[error("no reply for register {register:#04x} within {timeout:?}")]
     Timeout { register: u8, timeout: Duration },
@@ -59,6 +60,9 @@ pub struct FnirsiIps3608<P: Read + Write> {
     parser: FrameParser,
     timeout: Duration,
     model: String,
+    /// The last read failed: what is left of it, in the port and in the parser, goes before the
+    /// next request, so that a late reply is never taken for that request's.
+    failed: bool,
 }
 
 impl FnirsiIps3608<Box<dyn SerialPort>> {
@@ -77,12 +81,14 @@ impl<P: Read + Write> FnirsiIps3608<P> {
             parser: FrameParser::default(),
             timeout,
             model: String::new(),
+            failed: false,
         }
     }
 
     /// Opens the PC session and reads the model name. Other IPS3608 tools
     /// report the front panel stays locked until the session is closed (see
-    /// `Drop`).
+    /// `Drop`); at the bench on 2026-11-19 it did nothing while the app was
+    /// connected.
     pub fn open_session(&mut self) -> Result<(), DeviceError> {
         self.send(&fnirsi::session_request(true))?;
         thread::sleep(SESSION_SETTLE);
@@ -166,8 +172,41 @@ impl<P: Read + Write> FnirsiIps3608<P> {
     }
 
     /// Requests one register and waits for its reply, discarding the
-    /// telemetry frames the device pushes in between.
+    /// telemetry frames the device pushes in between. After a failed read it
+    /// first drops what is left of that one.
     fn read_register(&mut self, register: u8) -> Result<Frame, DeviceError> {
+        if self.failed {
+            self.drop_leftovers()?;
+        }
+        let read = self.exchange(register);
+        self.failed = read.is_err();
+        read
+    }
+
+    /// The bytes the port holds now and the parser's bytes and frames: nothing
+    /// in them answers a request still to be sent. Reads until the port has
+    /// nothing within `READ_SLICE`, or for at most the reply timeout while the
+    /// device keeps pushing.
+    fn drop_leftovers(&mut self) -> Result<(), DeviceError> {
+        self.parser = FrameParser::default();
+        let deadline = Instant::now() + self.timeout;
+        let mut scratch = [0_u8; 512];
+        while Instant::now() < deadline {
+            match self.port.read(&mut scratch) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) =>
+                {
+                    break;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    }
+
+    fn exchange(&mut self, register: u8) -> Result<Frame, DeviceError> {
         self.send(&fnirsi::read_request(register))?;
         let deadline = Instant::now() + self.timeout;
         let mut scratch = [0_u8; 512];
@@ -203,61 +242,11 @@ impl<P: Read + Write> Drop for FnirsiIps3608<P> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::collections::VecDeque;
-    use std::io::{ErrorKind, Read, Write};
-    use std::rc::Rc;
     use std::time::Duration;
 
     use super::{DeviceError, FnirsiIps3608};
+    use crate::devices::fnirsi::fake::{device_frame, fake_device};
     use crate::devices::fnirsi::model::{MemoryPreset, sample_dump_bytes};
-    use crate::protocol::fnirsi::{DEVICE_HEADER, TYPE_READ, checksum};
-
-    /// Serves pre-recorded device bytes and records everything written.
-    struct FakePort {
-        incoming: VecDeque<u8>,
-        written: Rc<RefCell<Vec<u8>>>,
-    }
-
-    impl Read for FakePort {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            if self.incoming.is_empty() {
-                return Err(ErrorKind::TimedOut.into());
-            }
-            let count = buf.len().min(self.incoming.len());
-            for (slot, byte) in buf.iter_mut().zip(self.incoming.drain(..count)) {
-                *slot = byte;
-            }
-            Ok(count)
-        }
-    }
-
-    impl Write for FakePort {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.written.borrow_mut().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    fn device_frame(register: u8, data: &[u8]) -> Vec<u8> {
-        let mut frame = vec![DEVICE_HEADER, TYPE_READ, register, data.len() as u8];
-        frame.extend_from_slice(data);
-        frame.push(checksum(register, data));
-        frame
-    }
-
-    fn fake_device(incoming: Vec<u8>) -> (FnirsiIps3608<FakePort>, Rc<RefCell<Vec<u8>>>) {
-        let written = Rc::new(RefCell::new(Vec::new()));
-        let port = FakePort {
-            incoming: incoming.into(),
-            written: Rc::clone(&written),
-        };
-        (FnirsiIps3608::new(port, Duration::from_millis(50)), written)
-    }
 
     #[test]
     fn reads_model_and_dump_between_pushed_telemetry() {
@@ -273,12 +262,37 @@ mod tests {
         assert!((snapshot.ovp - 36.0).abs() < 1e-3);
 
         assert_eq!(
-            *written.borrow(),
+            *written.lock(),
             vec![
                 0xF1, 0xC1, 0x00, 0x01, 0x01, 0x02, // open session
                 0xF1, 0xA1, 0xDE, 0x01, 0x00, 0xDF, // read model
                 0xF1, 0xA1, 0xFF, 0x01, 0x00, 0x00, // read state dump
             ]
+        );
+    }
+
+    #[test]
+    fn a_failed_read_or_write_has_the_text_of_the_serial_transport() {
+        use std::io::{Error, ErrorKind};
+
+        use crate::transport::serial::SerialError;
+
+        let cases = [
+            (ErrorKind::BrokenPipe, "Broken pipe"),
+            (ErrorKind::Other, "No such device or address"),
+            (ErrorKind::TimedOut, "Operation timed out"),
+        ];
+        for (kind, text) in cases {
+            let device = DeviceError::Io(Error::new(kind, text)).to_string();
+            let source = Error::new(kind, text);
+            assert_eq!(device, SerialError::Io { source }.to_string(), "{text}");
+        }
+        // The text of the IPS3608's log at the bench on 2026-11-19, "serial I/O failed: Broken
+        // pipe", now says what happened.
+        let pulled = DeviceError::Io(Error::new(ErrorKind::BrokenPipe, "Broken pipe"));
+        assert_eq!(
+            pulled.to_string(),
+            "serial I/O failed: the port is gone (Broken pipe)"
         );
     }
 
@@ -289,12 +303,36 @@ mod tests {
         assert!(matches!(err, DeviceError::Timeout { register: 0xFF, .. }));
     }
 
+    /// A dump that arrives after its deadline is dropped before the next request: the next read
+    /// gets its own reply, and every later one too.
+    #[test]
+    fn a_reply_after_its_deadline_is_not_taken_for_the_next_one() {
+        let dump = |voltage: f32| {
+            let mut dump = sample_dump_bytes();
+            // The voltage setpoint at byte 4 of the dump (`DUMP_VOLTAGE_SETPOINT` in model.rs).
+            dump[4..8].copy_from_slice(&voltage.to_le_bytes());
+            device_frame(0xFF, &dump)
+        };
+        let (mut device, _) = fake_device(Vec::new());
+        assert!(matches!(
+            device.read_snapshot(),
+            Err(DeviceError::Timeout { register: 0xFF, .. })
+        ));
+        // The late reply arrives, half a frame of the next push after it; then each request gets
+        // its own reply.
+        device.port.incoming.extend(dump(1.0));
+        device.port.incoming.extend(&dump(9.9)[..5]);
+        device.port.answers.extend([dump(2.0), dump(3.0)]);
+        assert_eq!(device.read_snapshot().unwrap().voltage_setpoint, 2.0);
+        assert_eq!(device.read_snapshot().unwrap().voltage_setpoint, 3.0);
+    }
+
     #[test]
     fn voltage_writes_are_clamped_to_limit() {
         let (mut device, written) = fake_device(Vec::new());
         assert_eq!(device.set_voltage_setpoint(40.0).unwrap(), 36.0);
         assert_eq!(
-            *written.borrow(),
+            *written.lock(),
             vec![0xF1, 0xB1, 0xC1, 0x04, 0x00, 0x00, 0x10, 0x42, 0x17]
         );
     }
@@ -310,7 +348,7 @@ mod tests {
                 ..
             }
         ));
-        assert!(written.borrow().is_empty());
+        assert!(written.lock().is_empty());
     }
 
     #[test]
@@ -326,7 +364,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            *written.borrow(),
+            *written.lock(),
             vec![
                 0xF1, 0xB1, 0xCF, 0x04, 0x00, 0x00, 0xA0, 0x40, 0xB3, // M6 voltage
                 0xF1, 0xB1, 0xD0, 0x04, 0x00, 0x00, 0x80, 0x3F, 0x93, // M6 current
@@ -338,7 +376,7 @@ mod tests {
     fn drop_closes_the_session() {
         let (device, written) = fake_device(Vec::new());
         drop(device);
-        assert_eq!(*written.borrow(), vec![0xF1, 0xC1, 0x00, 0x01, 0x00, 0x01]);
+        assert_eq!(*written.lock(), vec![0xF1, 0xC1, 0x00, 0x01, 0x00, 0x01]);
     }
 
     /// Talks to a real IPS3608:

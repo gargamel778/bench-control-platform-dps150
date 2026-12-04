@@ -2,15 +2,23 @@
 
 [README](../../README.md)
 
+| Maker | Model | Kind | Status | Transport |
+|---|---|---|---|---|
+| FNIRSI | IPS3608 | power supply | `verified` | USB CDC serial, FNIRSI binary protocol |
+
 Bench power supply over USB CDC with FNIRSI's binary protocol, the one of
 the DPS-150. The driver is `FnirsiIps3608` in
 `src/devices/fnirsi/driver.rs`; it uses the frame codec
 `src/protocol/fnirsi.rs` on a serial port from `src/transport/serial.rs`.
-How the page works is in the [manual](../manual/supplies.md).
+`src/devices/fnirsi/supply.rs` implements the supply contract
+`SupplyDriver` of `src/kinds/supply/` on the driver itself, both reads
+with the state dump; the supply worker shared by both supplies
+(`src/kinds/supply/worker.rs`) drives it. How the page works is in the
+[manual](../manual/supplies.md).
 
 ## Status
 
-`verified`: the project's owner runs this instrument with the app.
+`verified`: the maintainer runs this instrument with the app.
 
 ## What was tested
 
@@ -21,22 +29,22 @@ How the page works is in the [manual](../manual/supplies.md).
 | Operating system | macOS, version 26.7.3 at the time of writing (2026-11-14); earlier runs may have used an earlier version |
 | Hardware tests | `hardware_round_trip` in `src/devices/fnirsi/driver.rs`, ignored by default; how to run it is in the [manual](../manual/README.md#hardware-tests) |
 
-Hardware revision and firmware are not recorded yet; the owner adds them
-later.
+Hardware revision and firmware are not recorded yet; the maintainer adds
+them later.
 
 ## Transport parameters
 
 | Parameter | Value | In the code |
 |---|---|---|
 | Link | USB CDC serial port | `src/devices/fnirsi/driver.rs` |
-| USB ID | `2E3C:5740`, the Artery AT32 CDC bridge in the IPS3608 (shared with the DPS-150); a port scan detects the supply by it and prefers the `/dev/cu.*` port that macOS lists next to `/dev/tty.*` | `src/devices/fnirsi/runtime.rs` |
+| USB ID | `2E3C:5740`, the Artery AT32 CDC bridge in the IPS3608 (shared with the DPS-150); a port scan detects the supply by it and prefers the `/dev/cu.*` port that macOS lists next to `/dev/tty.*` | `INFO` in `src/devices/fnirsi/supply.rs`, `scan` in `src/kinds/supply/worker.rs` |
 | Line | 9600 baud, 8N1; CDC ignores the rate, 9600 matches the vendor software | `BAUD` in `src/devices/fnirsi/driver.rs`, `open_port` in `src/transport/serial.rs` |
 | Reads | in slices of at most 20 ms | `READ_SLICE` in `src/devices/fnirsi/driver.rs` |
-| Reply timeout | 1000 ms by default (200 to 5000 ms on the page) | `src/core/settings.rs`, `src/ui/console/supply/side.rs` |
+| Reply timeout | 1000 ms by default (200 to 5000 ms on the page; a value outside loads as the nearer bound) | `INFO.connection` in `src/devices/fnirsi/supply.rs` |
 | Session | opened on connect, then 100 ms pause and a read of the model name | `open_session` in `src/devices/fnirsi/driver.rs` |
-| Polling | the state dump of register `0xFF` every 500 ms while connected | `src/devices/fnirsi/runtime.rs` |
+| Polling | the state dump of register `0xFF` after 500 ms without a command while connected, by the shared supply worker | `src/kinds/supply/worker.rs` |
 | Writes | 50 ms pause after each write | `WRITE_GAP` in `src/devices/fnirsi/driver.rs` |
-| End | the session is closed on disconnect, after a failed poll, before a new connect and when the worker stops | `Drop` in `src/devices/fnirsi/driver.rs`, `src/devices/fnirsi/runtime.rs` |
+| End | the session is closed on disconnect, after the third failed poll in a row, before a new connect and when the worker stops | `Drop` in `src/devices/fnirsi/driver.rs`, `src/kinds/supply/worker.rs` |
 
 ## Protocol
 
@@ -84,24 +92,32 @@ bytes is refused. Protection codes as decoded: 0 OK, 1 OVP, 2 OCP, 3 OPP,
 4 OTP, 5 LVP, 6 REP, others as "code N". Regulation mode: 0 CC, 1 CV,
 others as "mode N".
 
-A recall reads the preset from the state dump and writes it as the
-voltage and current setpoints.
+A recall reads the preset and the current setpoint from the state dump and
+writes the preset as the voltage and current setpoints: the current first
+when the preset's is below the current setpoint, else the voltage first.
 
 ## Quirks and timing
 
 - The front panel: other IPS3608 tools report that it stays locked until
   the session is closed (comment in the driver), so the app closes the
-  session whenever the connection ends.
+  session whenever the connection ends. At the bench on 2026-11-19 the
+  front panel did nothing while the app was connected, and Disconnect
+  gave it back.
 - Once the session is open, the supply pushes telemetry frames on its own,
   about every 550 ms. The driver skips them and waits for the reply to its
   own read; replies arrive between them.
 - A frame with a bad checksum is dropped; the parser picks up again at
   the next header byte.
 - Writes are not acknowledged: after each, the driver waits 50 ms (other
-  IPS3608 tools use 50 to 100 ms), and the runtime reads the state dump
-  back, so the page shows any clamping by the supply.
+  IPS3608 tools use 50 to 100 ms), and the shared supply worker reads the
+  state dump back, so the page shows any clamping by the supply; a command
+  restarts the 500 ms wait for the next poll.
 - The factory OPP setting is 295.2 W, 36 V x 8.2 A.
-- A failed poll ends the connection with an error.
+- A failed poll is logged and the page dims the readings of the last good
+  poll; the third failed poll in a row ends the connection with an error.
+  After a read that failed, the driver drops the bytes the port holds and
+  what its parser kept before its next request, so a reply that came after
+  its deadline is not taken for the next one.
 
 ## Limits
 
@@ -115,7 +131,7 @@ voltage and current setpoints.
 A negative or non-finite value is refused; a larger one is clamped to the
 limit. The page's fields go up to the maximum voltage and current the
 supply reports in its state dump, and never above the driver's limits
-(`supply_limits` in `src/app/supplies.rs`).
+(`limits` in `src/devices/fnirsi/supply.rs`).
 
 ## Not supported or not confirmed
 

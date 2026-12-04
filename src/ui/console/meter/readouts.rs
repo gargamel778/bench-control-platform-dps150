@@ -3,8 +3,8 @@
 
 use eframe::egui::{Color32, Rangef, Rect, Sense, Stroke, Ui, pos2};
 
+use super::instrument::MeterInstrument;
 use super::layout::{self, Size};
-use crate::app::BenchControlApp;
 use crate::core::types::ConnectionState;
 use crate::devices::fnb58::model::Fnb58Reading;
 use crate::ui::console::controls::{self, DigitSlot};
@@ -50,7 +50,7 @@ pub struct Readout {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReadoutsModel {
-    /// 4, 4 and 3 decimals (spec 9.2).
+    /// 4, 4 and 3 decimals.
     pub voltage: Readout,
     pub current: Readout,
     pub power: Readout,
@@ -60,8 +60,8 @@ pub struct ReadoutsModel {
     pub dim: bool,
 }
 
-pub fn model(app: &BenchControlApp) -> ReadoutsModel {
-    let shown = app.fnb58_reading.as_ref();
+pub(crate) fn model(inst: &MeterInstrument) -> ReadoutsModel {
+    let shown = inst.reading.as_ref();
     // Without a reading every value is NaN, which `reading` writes as "--".
     let value = |pick: fn(&Fnb58Reading) -> f64| shown.map_or(f64::NAN, pick);
     let readout = |pick, decimals, unit| Readout {
@@ -80,7 +80,7 @@ pub fn model(app: &BenchControlApp) -> ReadoutsModel {
                 with_unit(value(|r| r.temperature), 1, "\u{00B0}C"),
             ),
         ],
-        dim: shown.is_some() && app.fnb58_connection != ConnectionState::Connected,
+        dim: shown.is_some() && inst.connection != ConnectionState::Connected,
     }
 }
 
@@ -96,8 +96,8 @@ fn with_unit(value: f64, decimals: usize, unit: &str) -> String {
 /// The readouts in `ui.max_rect()`: Voltage, Current and Power columns, each with a line at its
 /// right edge, and the extra column, at the size step `size` of the page (`layout::size` of the
 /// page width, from `meter::show`).
-pub fn show(app: &BenchControlApp, ui: &mut Ui, size: Size) {
-    let model = model(app);
+pub(crate) fn show(inst: &MeterInstrument, ui: &mut Ui, size: Size) {
+    let model = model(inst);
     let p = palette();
     let digit_slot = match size {
         Size::Large => &LARGE,
@@ -131,7 +131,7 @@ pub fn show(app: &BenchControlApp, ui: &mut Ui, size: Size) {
         let digits_and_unit = Rect::from_x_y_ranges(left..=left + digit_slot.span(), line);
         let id = controls::id(&format!("meter.readout.{name}"));
         ui.interact(digits_and_unit, id, Sense::hover());
-        // A reading of more than `SLOT_CHARS` characters is drawn smaller (deviation 15).
+        // A reading of more than `SLOT_CHARS` characters is drawn smaller, never cut.
         let at = pos2(left, baseline);
         let (digits, unit) = (&readout.digits, readout.unit);
         controls::digits_and_unit(ui, at, digit_slot, SLOT_CHARS, digits, unit, color);
@@ -192,7 +192,7 @@ mod tests {
     const LARGEST: f64 = 42949.67295;
 
     fn model_of(states: &[DemoState]) -> ReadoutsModel {
-        model(&Bench::meter([1440.0, 900.0], states).app)
+        model(Bench::meter([1440.0, 900.0], states).meter_inst())
     }
 
     fn digits(model: &ReadoutsModel) -> [&str; 3] {
@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn without_a_reading_the_readouts_show_dashes() {
-        let none = model(&Bench::meter_mixed([1440.0, 900.0]).app);
+        let none = model(Bench::meter_mixed([1440.0, 900.0]).meter_inst());
         assert_eq!(digits(&none), ["--", "--", "--"]);
         assert_eq!(
             [none.voltage.unit, none.current.unit, none.power.unit],
@@ -263,8 +263,8 @@ mod tests {
             ConnectionState::Error("FNB58 stream stalled".into()),
             ConnectionState::Connecting,
         ] {
-            bench.app.fnb58_connection = state.clone();
-            let shown = model(&bench.app);
+            bench.meter_inst_mut().connection = state.clone();
+            let shown = model(bench.meter_inst());
             assert_eq!(digits(&shown), digits(&demo), "{state:?}");
             assert_eq!(shown.extra, demo.extra, "{state:?}");
             assert!(shown.dim, "{state:?}");
@@ -279,14 +279,18 @@ mod tests {
         for size in SIZES {
             let what = format!("{}x{}, scale 2", size[0], size[1]);
             let mut bench = Bench::meter_at(size, &[], 2.0);
-            let mut reading = bench.app.fnb58_reading.expect("the demo has a reading");
+            let mut reading = bench.meter_inst().reading.expect("the demo has a reading");
             reading.voltage = LARGEST;
             bench
                 .meter_events
                 .send(Fnb58Event::Reading(reading))
                 .unwrap();
             bench.frame();
-            assert_eq!(model(&bench.app).voltage.digits, "42949.6730", "{what}");
+            assert_eq!(
+                model(bench.meter_inst()).voltage.digits,
+                "42949.6730",
+                "{what}"
+            );
             assert_eq!(bench.clipped(), Vec::<String>::new(), "{what}");
             let slot = bench.rect("meter.readout.voltage");
             // The tab bar paints the same digits; the readout's are the ones in the readouts.

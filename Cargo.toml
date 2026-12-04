@@ -1,10 +1,11 @@
 [package]
 name = "bench-control-platform"
-version = "0.6.0"
+version = "1.0.0"
 edition = "2024"
-description = "Desktop app that controls bench instruments: an oscilloscope, power supplies and a USB power meter"
+description = "Desktop app that controls bench instruments, such as an oscilloscope, power supplies, a USB power meter and a bench multimeter, and an open source base for adding your own"
 license = "MIT OR Apache-2.0"
 repository = "https://gitlab.com/commanderk33n/bench-control-platform"
+homepage = "https://benchcontrolplatform.com"
 keywords = ["oscilloscope", "power-supply", "scpi", "modbus", "instrument"]
 categories = ["hardware-support", "gui", "science"]
 publish = false
@@ -26,3 +27,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 hidapi = "2.6.7"
+
+[build-dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"

@@ -1,6 +1,8 @@
-//! The supply pages of the new interface: the HM310T and the IPS3608.
+//! The supply page, one for every supply of the device list. It draws the state of its supply
+//! instrument and asks the supply's contract (`SupplyInfo`, `SupplyData`) what to show.
 
 pub mod header;
+pub mod instrument;
 pub mod layout;
 pub mod memory;
 pub mod pending;
@@ -10,20 +12,25 @@ pub mod side;
 pub mod trend;
 pub mod values;
 
-use eframe::egui::{self, Context, Event, Frame, Key};
+use eframe::egui::{self, Color32, Context, Event, FontId, Frame, Key, Rect, Ui};
 
-use crate::app::BenchControlApp;
-use crate::app::supplies::{SupplyAction, SupplyField, SupplyKind, supply_limits};
+use crate::app::instrument::Shell;
 use crate::core::types::ConnectionState;
-use crate::ui::console::controls::Edit;
-use crate::ui::console::theme::palette;
-use crate::ui::console::widgets::{self, Edges, region};
+use crate::devices::DeviceEntry;
+use crate::kinds::supply::{
+    FieldSpec, Regulation, SupplyAction, SupplyData, SupplyField, SupplyInfo,
+};
+use crate::ui::console::controls::{self, Edit};
+use crate::ui::console::tab_bar::{self, TabSummary, chip};
+use crate::ui::console::theme::{self, UI, palette};
+use crate::ui::console::widgets::{self, Chip, ChipKind, Edges, region};
 // The page's modules take these through `super::`.
 use crate::ui::console::widgets::{NOT_CONNECTED, paint_from};
+use instrument::SupplyInstrument;
 use pending::Pending;
-use values::{FieldSpec, StepSize, field_spec};
+use values::StepSize;
 
-/// Session state of one supply page. Not saved. Later tasks add fields.
+/// Session state of one supply page. Not saved.
 #[derive(Debug, Default)]
 pub struct SupplyUi {
     /// The value being typed, if any.
@@ -36,10 +43,13 @@ pub struct SupplyUi {
     pub shown_in: Option<u64>,
     /// The egui time of the last click on the output switch, also of one that sent nothing.
     pub output_clicked: Option<f64>,
-    /// The egui time at which the page last sent `SetOutput(true)`.
+    /// The egui time at which the page last switched the output on: `SupplyAction::Output(true)`,
+    /// which goes to the worker as `Write::Output(true)`.
     pub switched_on: Option<f64>,
-    /// The memory tile (0 to 5) armed by a first click, and the egui time of that click.
+    /// The memory tile (counted from 0) armed by a first click, and the egui time of that click.
     pub armed: Option<(usize, f64)>,
+    /// The egui time of the click that armed Unlock, while it is armed.
+    pub unlock_armed: Option<f64>,
     /// What the trend shows: V + I or power. Kept by `leave` and `reset`.
     pub trend: trend::TrendMode,
     /// How far back the trend reaches. Kept by `leave` and `reset`.
@@ -48,10 +58,12 @@ pub struct SupplyUi {
 
 impl SupplyUi {
     /// The page was not shown: drop what is not sent (text, `Edited` values, the active field) and
-    /// disarm the memory tile. The times of the output switch stay: they are no pending input.
+    /// disarm the memory tile and Unlock. The times of the output switch stay: they are no pending
+    /// input.
     pub fn leave(&mut self) {
         self.edit = None;
         self.armed = None;
+        self.unlock_armed = None;
         for pending in &mut self.pending {
             if matches!(pending, Some(Pending::Edited(_))) {
                 *pending = None;
@@ -71,9 +83,11 @@ impl SupplyUi {
     }
 
     /// The connection ended: drop the text, every pending value, the active field, the times of
-    /// the output switch and the armed tile. `shown_in` and the trend's mode and window stay.
+    /// the output switch, the armed tile and the arming of Unlock. `shown_in` and the trend's mode
+    /// and window stay.
     pub fn reset(&mut self) {
         self.armed = None;
+        self.unlock_armed = None;
         self.edit = None;
         self.pending = [None; 5];
         self.active = None;
@@ -82,10 +96,10 @@ impl SupplyUi {
     }
 }
 
-/// The page of `kind`: fixed regions, each in its own child `Ui`. Later tasks fill them.
-pub fn show(app: &mut BenchControlApp, ctx: &Context, kind: SupplyKind) {
-    ui_of(app, kind).begin_show(ctx.cumulative_pass_nr());
-    keys(app, ctx, kind);
+/// The page of the supply `inst`: fixed regions, each in its own child `Ui`.
+pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ctx: &Context) {
+    inst.ui.begin_show(ctx.cumulative_pass_nr());
+    keys(inst, shell, ctx);
     let p = palette();
     egui::CentralPanel::default()
         .frame(Frame::new().fill(p.bg1))
@@ -109,7 +123,7 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context, kind: SupplyKind) {
             };
             let none = Edges::default();
             region(ui, r.header, "supply.region.header", p.bg1, bottom, |ui| {
-                header::show(app, ui, kind)
+                header::show(inst, shell, ui)
             });
             region(
                 ui,
@@ -117,34 +131,36 @@ pub fn show(app: &mut BenchControlApp, ctx: &Context, kind: SupplyKind) {
                 "supply.region.readouts",
                 p.bg1,
                 none,
-                |ui| readouts::show(app, ui, kind, size),
+                |ui| readouts::show(inst, shell, ui, size),
             );
             let memory = "supply.region.memory";
             region(ui, r.memory, memory, p.bg1, top_and_bottom, |ui| {
-                memory::show(app, ui, kind)
+                memory::show(inst, shell, ui)
             });
             region(ui, r.trend, "supply.region.trend", p.bg1, none, |ui| {
-                trend::show(app, ui, kind)
+                trend::show(inst, ui)
             });
             region(ui, r.side, "supply.region.side", p.bg1, left, |ui| {
-                side::show(app, ui, kind)
+                side::show(inst, shell, ui)
             });
         });
 }
 
-/// Enter and Esc of the page: apply and discard of the active field (table "The confirm step").
-/// An open list, or the keyboard with anything but a text field of the page's steppers, ends the
-/// active field (deviation 28). The keys do nothing while a list is open, in the frame of a Tab
-/// press and the frame after it (deviation 30), while anything has the keyboard or a text field
-/// of the page is open, in a frame in which a pointer button is pressed (deviation 38: this runs
-/// before the rows see the press, which may end the active field), and for repeats and presses
-/// with a modifier.
-fn keys(app: &mut BenchControlApp, ctx: &Context, kind: SupplyKind) {
+/// Enter and Esc of the page: apply and discard of the active field, the one stepped or opened
+/// last. An open list, or the keyboard with anything but a text field of the page's steppers, ends
+/// the active field, as it would end a keyboard focus: a stepped value must not go out by an Enter
+/// meant for something else. The keys do nothing while a list is open (egui closes it on Esc, and
+/// that Esc must not also discard a value), in the frame of a Tab press and the frame after it
+/// (nothing has the focus yet when the page looks), while anything has the keyboard or a text
+/// field of the page is open, in a frame in which a pointer button is pressed (this runs before
+/// the rows see the press, which may end the active field), and for repeats and presses with a
+/// modifier.
+fn keys(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ctx: &Context) {
     let list_open = ctx.memory(|memory| memory.any_popup_open());
     let focused = ctx.memory(|memory| memory.focused()).is_some();
     let pointer_pressed = ctx.input(|input| input.pointer.any_pressed());
-    let paused = app.console.keys_paused;
-    let state = ui_of(app, kind);
+    let paused = shell.keys_paused;
+    let state = &mut inst.ui;
     let typing = state.edit.is_some();
     if list_open || (focused && !typing) {
         state.active = None;
@@ -174,38 +190,135 @@ fn keys(app: &mut BenchControlApp, ctx: &Context, kind: SupplyKind) {
     });
     for key in pressed {
         match key {
-            Key::Enter => apply_field(app, kind, field, now),
-            Key::Escape => discard_field(app, kind, field),
+            Key::Enter => apply_field(inst, shell, field, now),
+            Key::Escape => discard_field(inst, field),
             _ => {}
         }
     }
 }
 
-/// The spec of `field` with the limits the supply reports, or the driver's before the first snapshot.
-pub(crate) fn spec_of(app: &BenchControlApp, kind: SupplyKind, field: SupplyField) -> FieldSpec {
-    let limits = app
-        .supply_data(kind)
-        .map_or_else(|| supply_limits(kind, None), |data| data.limits);
-    field_spec(kind, field, limits)
+fn output_chip(enabled: bool) -> Chip {
+    if enabled {
+        chip("ON", ChipKind::OkSolid)
+    } else {
+        chip("OFF", ChipKind::Neutral)
+    }
 }
 
-fn ui_of(app: &mut BenchControlApp, kind: SupplyKind) -> &mut SupplyUi {
-    &mut app.console.supplies[kind.index()]
+/// The chip of a supply in readings only: the page's Unlock unlocks it.
+const LOCKED_CHIP: &str = "R/O";
+
+/// A supply's chips (R/O in readings only, its trips, its regulation mode if it reports one,
+/// the output) and its readings with `decimals` (voltage, current, power).
+fn supply_values(
+    data: &SupplyData,
+    decimals: [usize; 3],
+    readings_only: bool,
+) -> (Vec<Chip>, Vec<String>) {
+    let mut chips = Vec::new();
+    if readings_only {
+        chips.push(chip(LOCKED_CHIP, ChipKind::Neutral));
+    }
+    if !data.trips.is_empty() {
+        chips.push(chip(&data.trips.join(" | "), ChipKind::Bad));
+    }
+    if let Some(regulation) = &data.regulation {
+        chips.push(match regulation {
+            Regulation::Cv => chip("CV", ChipKind::Ok),
+            Regulation::Cc => chip("CC", ChipKind::Warn),
+            Regulation::Unknown(mode) => chip(mode, ChipKind::Neutral),
+        });
+    }
+    chips.push(output_chip(data.output_on));
+    let [volts, amps, watts] = decimals;
+    (
+        chips,
+        vec![
+            format!("{:.volts$} V", data.voltage),
+            format!("{:.amps$} A", data.current),
+            format!("{:.watts$} W", data.power),
+        ],
+    )
+}
+
+/// The chip of a trip in a tab too narrow for its bits, which the page shows.
+const TRIP_CHIP: &str = "TRIP";
+
+/// The tab of the supply `entry`: R/O while it is in readings only (`readings_only`), its
+/// trips, regulation mode and output, and its readings with the decimals of `info`. With a trip
+/// its short chips are R/O, `TRIP` in place of the trip's bits, and the output, without the
+/// regulation mode.
+pub fn summary(
+    entry: &'static DeviceEntry,
+    info: &SupplyInfo,
+    connection: &ConnectionState,
+    data: Option<&SupplyData>,
+    readings_only: bool,
+) -> TabSummary {
+    let decimals = info.readout_decimals;
+    let mut summary = tab_bar::summary(
+        entry,
+        connection,
+        tab_bar::NOT_CONNECTED,
+        data.map(|data| supply_values(data, decimals, readings_only)),
+    );
+    let tripped = data.filter(|data| !data.trips.is_empty());
+    if let Some(data) = tripped.filter(|_| !summary.chips.is_empty()) {
+        let mut short = Vec::new();
+        if readings_only {
+            short.push(chip(LOCKED_CHIP, ChipKind::Neutral));
+        }
+        short.push(chip(TRIP_CHIP, ChipKind::Bad));
+        short.push(output_chip(data.output_on));
+        summary.short_chips = Some(short);
+    }
+    summary
+}
+
+/// What the page shows in place of a part the supply lacks.
+const NOT_AVAILABLE: &str = "not available";
+
+/// The look of `NOT_AVAILABLE`: faded UI text.
+fn not_available_look() -> (FontId, Color32) {
+    (theme::font(UI, 12.0), palette().text3)
+}
+
+/// `NOT_AVAILABLE` from the left edge of `rect`, vertically centred.
+fn not_available(ui: &Ui, rect: Rect) {
+    let (font, color) = not_available_look();
+    let galley = controls::fitted(ui, NOT_AVAILABLE, font, color, rect.width());
+    paint_from(ui, rect, galley);
+}
+
+/// The hover text of a control that writes while a supply in readings only is live.
+const LOCKED_TIP: &str = "Readings only: unlock control in the Connection section";
+
+/// Why a control that writes does nothing now: the supply is not live (`NOT_CONNECTED`) or in
+/// readings only (`LOCKED_TIP`); `None` while it is writable.
+fn write_blocked(inst: &SupplyInstrument) -> Option<&'static str> {
+    if !inst.live() {
+        Some(NOT_CONNECTED)
+    } else if !inst.writable() {
+        Some(LOCKED_TIP)
+    } else {
+        None
+    }
 }
 
 /// A click on Connect / Disconnect, in the header or in the Connection section ("What each
 /// control does"): `Disconnect` while connected, nothing while connecting, else `Connect`.
-pub(crate) fn connect_or_disconnect(app: &mut BenchControlApp, kind: SupplyKind) {
-    let action = match app.supply_connection(kind) {
+pub(crate) fn connect_or_disconnect(inst: &mut SupplyInstrument, shell: &mut Shell<'_>) {
+    let action = match inst.connection {
         ConnectionState::Connecting => return,
         ConnectionState::Connected => SupplyAction::Disconnect,
         ConnectionState::Disconnected | ConnectionState::Error(_) => SupplyAction::Connect,
     };
-    app.supply_act(kind, action);
+    inst.act(shell, action);
 }
 
 /// `value` as it may go out: finite, not below zero and at most half a resolution step above the
-/// limit (then the limit); `None` if not (deviation 32). A zero is `+0.0`.
+/// limit (then the limit); `None` if not. Checked again here, where the value is sent, whatever
+/// control produced it. A zero is `+0.0`.
 fn sendable(value: f64, spec: &FieldSpec) -> Option<f64> {
     if !value.is_finite() || value < 0.0 || (value - spec.max) / spec.resolution > 0.5 {
         return None;
@@ -217,63 +330,63 @@ fn sendable(value: f64, spec: &FieldSpec) -> Option<f64> {
 /// Sends `value` as `field` if it passes `sendable`: then `Sent`. If not, nothing is sent and an
 /// `Edited` value of the field is dropped; a `Sent` one keeps its 3 s check.
 fn send_checked(
-    app: &mut BenchControlApp,
-    kind: SupplyKind,
+    inst: &mut SupplyInstrument,
+    shell: &mut Shell<'_>,
     field: SupplyField,
     value: f64,
     now: f64,
 ) {
-    let spec = spec_of(app, kind, field);
+    let spec = inst.spec(field);
     let slot = match sendable(value, &spec) {
         Some(value) => {
-            app.supply_act(kind, SupplyAction::Set(field, value));
+            inst.act(shell, SupplyAction::Set(field, value));
             Some(Pending::Sent { value, at: now })
         }
-        None => match ui_of(app, kind).pending[field.index()] {
+        None => match inst.ui.pending[field.index()] {
             sent @ Some(Pending::Sent { .. }) => sent,
             _ => None,
         },
     };
-    ui_of(app, kind).pending[field.index()] = slot;
+    inst.ui.pending[field.index()] = slot;
 }
 
-// The four operations on a field. Each does nothing unless the supply is live.
+// The four operations on a field. The three that lead to a write do nothing unless the supply
+// is writable (live and not in readings only), so that no value of a locked supply becomes
+// pending; discard needs it live.
 
 /// Steps the shown value of `field` (`pending::step`) and makes it the active field. Sends nothing.
 pub(crate) fn step_field(
-    app: &mut BenchControlApp,
-    kind: SupplyKind,
+    inst: &mut SupplyInstrument,
     field: SupplyField,
     steps: i32,
     size: StepSize,
 ) {
-    if !app.supply_live(kind) {
+    if !inst.writable() {
         return;
     }
-    let Some(data) = app.supply_data(kind) else {
+    let Some(reported) = inst.data.as_ref().map(|data| data.value(field)) else {
         return;
     };
-    let spec = field_spec(kind, field, data.limits);
-    let ui = ui_of(app, kind);
-    let slot = &mut ui.pending[field.index()];
-    *slot = pending::step(*slot, data.value(field), steps, size, &spec);
-    ui.active = Some(field);
+    let spec = inst.spec(field);
+    let slot = &mut inst.ui.pending[field.index()];
+    *slot = pending::step(*slot, reported, steps, size, &spec);
+    inst.ui.active = Some(field);
 }
 
 /// `Edited` becomes `Sent` and its command goes out. Nothing in any other state. A value that is
-/// not finite, below zero or more than half a resolution step above `spec_of(..).max` is not sent:
-/// the pending value is dropped (deviation 32).
+/// not finite, below zero or more than half a resolution step above `inst.spec(..).max` is not
+/// sent: the pending value is dropped (`sendable`).
 pub(crate) fn apply_field(
-    app: &mut BenchControlApp,
-    kind: SupplyKind,
+    inst: &mut SupplyInstrument,
+    shell: &mut Shell<'_>,
     field: SupplyField,
     now: f64,
 ) {
-    if !app.supply_live(kind) {
+    if !inst.writable() {
         return;
     }
-    if let Some(Pending::Edited(value)) = ui_of(app, kind).pending[field.index()] {
-        send_checked(app, kind, field, value, now);
+    if let Some(Pending::Edited(value)) = inst.ui.pending[field.index()] {
+        send_checked(inst, shell, field, value, now);
     }
 }
 
@@ -281,24 +394,24 @@ pub(crate) fn apply_field(
 /// fails the check of `apply_field` all the same is not sent; an `Edited` value of the field is
 /// dropped, a `Sent` one stays.
 pub(crate) fn send_typed(
-    app: &mut BenchControlApp,
-    kind: SupplyKind,
+    inst: &mut SupplyInstrument,
+    shell: &mut Shell<'_>,
     field: SupplyField,
     value: f64,
     now: f64,
 ) {
-    if !app.supply_live(kind) {
+    if !inst.writable() {
         return;
     }
-    send_checked(app, kind, field, value, now);
+    send_checked(inst, shell, field, value, now);
 }
 
 /// Drops an `Edited` value; a `Sent` one stays.
-pub(crate) fn discard_field(app: &mut BenchControlApp, kind: SupplyKind, field: SupplyField) {
-    if !app.supply_live(kind) {
+pub(crate) fn discard_field(inst: &mut SupplyInstrument, field: SupplyField) {
+    if !inst.live() {
         return;
     }
-    let slot = &mut ui_of(app, kind).pending[field.index()];
+    let slot = &mut inst.ui.pending[field.index()];
     if matches!(slot, Some(Pending::Edited(_))) {
         *slot = None;
     }
@@ -310,25 +423,48 @@ mod tests {
     use super::values::StepSize;
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::supplies::{SupplyField, SupplyKind};
     use crate::core::logging::LogLevel;
     use crate::core::types::{AppTab, ConnectionState};
-    use crate::devices::fnirsi::runtime::FnirsiEvent;
-    use crate::devices::hanmatek::runtime::HanmatekEvent;
+    use crate::devices::{fnb58, rigol};
+    use crate::guards::{device_names, lines_naming, production_part_of, production_parts_under};
+    use crate::kinds::supply::{ParamKind, SupplyField, SupplyInfo};
     use crate::ui::console::controls;
-    use crate::ui::console::testing::{Bench, Driver, SIZES, focused, supply_benches, tab};
+    use crate::ui::console::supply::instrument::Control;
+    use crate::ui::console::testing::{
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, SCALES, SIZES, TEST_PSU, focused, others,
+        supply_benches, supply_ids, tab, toward_room,
+    };
     use eframe::egui::{Id, Pos2, Rect, TextEdit};
 
-    /// The demo setpoint of `kind`, the text and the command after one step up of the voltage.
-    pub(super) fn up(kind: SupplyKind) -> (f64, &'static str, &'static str) {
-        match kind {
-            SupplyKind::Hanmatek => (12.0, "12.10 V", "SetVoltage(12.1)"),
-            SupplyKind::Fnirsi => (5.0, "5.10 V", "SetVoltage(5.1)"),
+    #[test]
+    fn the_supply_page_and_the_supply_code_name_no_device() {
+        let mut files = production_parts_under("src/ui/console/supply");
+        files.extend(production_parts_under("src/kinds"));
+        files.push(production_part_of("src/app/instrument.rs"));
+        // The supply's instrument lives in the page's folder, so the scan reads it.
+        let instrument = std::path::Path::new("src/ui/console/supply/instrument.rs");
+        let scanned = files.iter().any(|(file, _)| file == instrument);
+        assert!(scanned, "{instrument:?} is not scanned");
+
+        // Every id, name and maker of the list, and every folder of a device.
+        let names = device_names();
+        assert!(!names.is_empty(), "the list names no device");
+        let found = lines_naming(&files, &names);
+        assert!(found.is_empty(), "names of devices:\n{}", found.join("\n"));
+    }
+
+    /// The demo setpoint of the supply `id`, the text and the command after one step up of the
+    /// voltage.
+    pub(super) fn up(id: &str) -> (f64, &'static str, &'static str) {
+        match id {
+            HM => (12.0, "12.10 V", "SetVoltage(12.1)"),
+            IPS => (5.0, "5.10 V", "SetVoltage(5.1)"),
+            _ => unreachable!("{id}"),
         }
     }
 
-    pub(super) fn pending(bench: &Bench, kind: SupplyKind, field: SupplyField) -> Option<Pending> {
-        bench.app.console.supplies[kind.index()].pending[field.index()]
+    pub(super) fn pending(bench: &Bench, id: &str, field: SupplyField) -> Option<Pending> {
+        bench.inst(id).ui.pending[field.index()]
     }
 
     /// The messages of the log entries at `LogLevel::Warn`.
@@ -340,149 +476,130 @@ mod tests {
 
     #[test]
     fn a_step_sends_nothing_apply_sends_it_and_the_report_confirms_it() {
-        for kind in SupplyKind::ALL {
-            let (set, _, command) = up(kind);
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            step_field(
-                &mut bench.app,
-                kind,
-                SupplyField::Voltage,
-                1,
-                StepSize::Normal,
-            );
+        for id in REAL_SUPPLIES {
+            let (set, _, command) = up(id);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.with_supply(id, |inst, _| {
+                step_field(inst, SupplyField::Voltage, 1, StepSize::Normal)
+            });
             bench.frames(3);
             assert!(matches!(
-                pending(&bench, kind, SupplyField::Voltage),
+                pending(&bench, id, SupplyField::Voltage),
                 Some(Pending::Edited(_))
             ));
-            assert_eq!(
-                bench.app.console.supplies[kind.index()].active,
-                Some(SupplyField::Voltage)
-            );
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
+            assert_eq!(bench.inst(id).ui.active, Some(SupplyField::Voltage));
+            assert_eq!(bench.sent_to(id), Vec::<String>::new());
 
             let now = bench.ctx().input(|input| input.time);
-            apply_field(&mut bench.app, kind, SupplyField::Voltage, now);
-            apply_field(&mut bench.app, kind, SupplyField::Voltage, now); // a second apply sends nothing
-            assert_eq!(bench.sent_to(kind), [command]);
+            bench.with_supply(id, |inst, shell| {
+                apply_field(inst, shell, SupplyField::Voltage, now)
+            });
+            bench.with_supply(id, |inst, shell| {
+                apply_field(inst, shell, SupplyField::Voltage, now)
+            }); // a second apply sends nothing
+            assert_eq!(bench.sent_to(id), [command]);
             assert!(matches!(
-                pending(&bench, kind, SupplyField::Voltage),
+                pending(&bench, id, SupplyField::Voltage),
                 Some(Pending::Sent { .. })
             ));
             bench.frame();
-            assert!(pending(&bench, kind, SupplyField::Voltage).is_some());
+            assert!(pending(&bench, id, SupplyField::Voltage).is_some());
 
-            bench.report(kind, SupplyField::Voltage, set + 0.1);
+            bench.report(id, SupplyField::Voltage, set + 0.1);
             bench.frame();
-            assert_eq!(pending(&bench, kind, SupplyField::Voltage), None);
+            assert_eq!(pending(&bench, id, SupplyField::Voltage), None);
             assert_eq!(warnings(&bench), Vec::<String>::new());
         }
     }
 
     #[test]
     fn a_sent_value_the_supply_does_not_report_falls_back_after_3_s_with_one_warning() {
-        for kind in SupplyKind::ALL {
-            let (_, text, _) = up(kind);
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            step_field(
-                &mut bench.app,
-                kind,
-                SupplyField::Voltage,
-                1,
-                StepSize::Normal,
-            );
+        for id in REAL_SUPPLIES {
+            let (_, text, _) = up(id);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.with_supply(id, |inst, _| {
+                step_field(inst, SupplyField::Voltage, 1, StepSize::Normal)
+            });
             let now = bench.ctx().input(|input| input.time);
-            apply_field(&mut bench.app, kind, SupplyField::Voltage, now);
-            let _ = bench.sent_to(kind);
+            bench.with_supply(id, |inst, shell| {
+                apply_field(inst, shell, SupplyField::Voltage, now)
+            });
+            let _ = bench.sent_to(id);
             bench.wait(2.9);
-            assert!(pending(&bench, kind, SupplyField::Voltage).is_some());
+            assert!(pending(&bench, id, SupplyField::Voltage).is_some());
             bench.wait(0.2);
             bench.frames(3);
-            assert_eq!(pending(&bench, kind, SupplyField::Voltage), None);
-            let expected = format!(
-                "{} did not confirm the voltage setpoint {text} within 3 s",
-                kind.name()
-            );
+            assert_eq!(pending(&bench, id, SupplyField::Voltage), None);
+            let name = bench.inst(id).entry.name;
+            let expected = format!("{name} did not confirm the voltage setpoint {text} within 3 s");
             assert_eq!(warnings(&bench), [expected]);
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
+            assert_eq!(bench.sent_to(id), Vec::<String>::new());
         }
     }
 
     #[test]
     fn losing_the_connection_drops_all_pending_values() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            step_field(
-                &mut bench.app,
-                kind,
-                SupplyField::Voltage,
-                1,
-                StepSize::Normal,
-            );
-            step_field(&mut bench.app, kind, SupplyField::Ocp, 1, StepSize::Normal);
+        for id in REAL_SUPPLIES {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.with_supply(id, |inst, _| {
+                step_field(inst, SupplyField::Voltage, 1, StepSize::Normal)
+            });
+            bench.with_supply(id, |inst, _| {
+                step_field(inst, SupplyField::Ocp, 1, StepSize::Normal)
+            });
             let now = bench.ctx().input(|input| input.time);
-            apply_field(&mut bench.app, kind, SupplyField::Ocp, now);
-            let _ = bench.sent_to(kind);
-            match kind {
-                SupplyKind::Hanmatek => {
-                    bench.app.hanmatek_connection = ConnectionState::Error("gone".into())
-                }
-                SupplyKind::Fnirsi => bench.app.fnirsi_connection = ConnectionState::Disconnected,
-            }
+            bench.with_supply(id, |inst, shell| {
+                apply_field(inst, shell, SupplyField::Ocp, now)
+            });
+            let _ = bench.sent_to(id);
+            let lost = match id {
+                HM => ConnectionState::Error("gone".into()),
+                IPS => ConnectionState::Disconnected,
+                _ => unreachable!("{id}"),
+            };
+            bench.deliver_connection(id, lost);
             bench.frame();
-            let ui = &bench.app.console.supplies[kind.index()];
+            let ui = &bench.inst(id).ui;
             assert!(
                 ui.pending.iter().all(Option::is_none) && ui.active.is_none() && ui.edit.is_none()
             );
             bench.wait(3.5);
             assert_eq!(warnings(&bench), Vec::<String>::new());
             // Nothing works on a supply that is not live.
-            step_field(
-                &mut bench.app,
-                kind,
-                SupplyField::Voltage,
-                1,
-                StepSize::Normal,
-            );
-            send_typed(&mut bench.app, kind, SupplyField::Voltage, 3.3, 0.0);
-            assert!(
-                bench.app.console.supplies[kind.index()]
-                    .pending
-                    .iter()
-                    .all(Option::is_none)
-            );
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
+            bench.with_supply(id, |inst, _| {
+                step_field(inst, SupplyField::Voltage, 1, StepSize::Normal)
+            });
+            bench.with_supply(id, |inst, shell| {
+                send_typed(inst, shell, SupplyField::Voltage, 3.3, 0.0)
+            });
+            assert!(bench.inst(id).ui.pending.iter().all(Option::is_none));
+            assert_eq!(bench.sent_to(id), Vec::<String>::new());
         }
     }
 
     #[test]
     fn typed_values_go_out_at_once_and_supplies_do_not_share_pending_values() {
-        let (hm, ips) = (SupplyKind::Hanmatek, SupplyKind::Fnirsi);
-        let mut bench = Bench::supply(hm, [1440.0, 900.0], &[]);
-        send_typed(&mut bench.app, hm, SupplyField::Current, 1.5, 0.0);
-        assert_eq!(bench.sent_to(hm), ["SetCurrent(1.5)"]);
+        let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
+        bench.with_supply(HM, |inst, shell| {
+            send_typed(inst, shell, SupplyField::Current, 1.5, 0.0)
+        });
+        assert_eq!(bench.sent_to(HM), ["SetCurrent(1.5)"]);
         assert!(matches!(
-            pending(&bench, hm, SupplyField::Current),
+            pending(&bench, HM, SupplyField::Current),
             Some(Pending::Sent { .. })
         ));
-        step_field(
-            &mut bench.app,
-            hm,
-            SupplyField::Voltage,
-            1,
-            StepSize::Normal,
-        );
-        discard_field(&mut bench.app, hm, SupplyField::Voltage);
-        discard_field(&mut bench.app, hm, SupplyField::Current); // a sent value cannot be discarded
-        assert_eq!(pending(&bench, hm, SupplyField::Voltage), None);
-        assert!(pending(&bench, hm, SupplyField::Current).is_some());
-        assert!(
-            bench.app.console.supplies[ips.index()]
-                .pending
-                .iter()
-                .all(Option::is_none)
-        );
-        assert_eq!(bench.sent_to(ips), Vec::<String>::new());
+        bench.with_supply(HM, |inst, _| {
+            step_field(inst, SupplyField::Voltage, 1, StepSize::Normal)
+        });
+        bench.with_supply(HM, |inst, _| discard_field(inst, SupplyField::Voltage));
+        bench.with_supply(HM, |inst, _| discard_field(inst, SupplyField::Current)); // a sent value cannot be discarded
+        assert_eq!(pending(&bench, HM, SupplyField::Voltage), None);
+        assert!(pending(&bench, HM, SupplyField::Current).is_some());
+        for other in others(HM) {
+            let pending = &bench.inst(other).ui.pending;
+            assert!(pending.iter().all(Option::is_none), "{other}");
+            assert_eq!(bench.sent_to(other), Vec::<String>::new(), "{other}");
+        }
 
         let mut left = SupplyUi {
             pending: [
@@ -507,32 +624,43 @@ mod tests {
 
     #[test]
     fn a_value_outside_the_limits_is_not_sent() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            let max = spec_of(&bench.app, kind, SupplyField::Voltage).max; // 30 V; 36 V
-            for bad in [max + 0.01, 99.0, -0.01, f64::NAN, f64::INFINITY] {
-                send_typed(&mut bench.app, kind, SupplyField::Voltage, bad, 0.0);
-                assert_eq!(pending(&bench, kind, SupplyField::Voltage), None, "{bad}");
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            let spec = bench.inst(id).spec(SupplyField::Voltage);
+            let max = spec.max; // 30 V; 36 V
+            // One resolution step above the limit (0.01 V), and 99 V, or ten times the limit of a
+            // supply that takes 99 V.
+            let far = if max < 99.0 { 99.0 } else { 10.0 * max };
+            for bad in [max + spec.resolution, far, -0.01, f64::NAN, f64::INFINITY] {
+                bench.with_supply(id, |inst, shell| {
+                    send_typed(inst, shell, SupplyField::Voltage, bad, 0.0)
+                });
+                assert_eq!(pending(&bench, id, SupplyField::Voltage), None, "{bad}");
                 // A pending value that did not come from a step (a fault elsewhere) does not go out either.
-                bench.app.console.supplies[kind.index()].pending[0] = Some(Pending::Edited(bad));
-                apply_field(&mut bench.app, kind, SupplyField::Voltage, 0.0);
-                assert_eq!(pending(&bench, kind, SupplyField::Voltage), None, "{bad}");
+                bench.inst_mut(id).ui.pending[0] = Some(Pending::Edited(bad));
+                bench.with_supply(id, |inst, shell| {
+                    apply_field(inst, shell, SupplyField::Voltage, 0.0)
+                });
+                assert_eq!(pending(&bench, id, SupplyField::Voltage), None, "{bad}");
             }
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
+            assert_eq!(bench.sent_to(id), Vec::<String>::new());
             // The limit itself goes out.
-            send_typed(&mut bench.app, kind, SupplyField::Voltage, max, 0.0);
-            assert_eq!(bench.sent_to(kind).len(), 1);
+            bench.with_supply(id, |inst, shell| {
+                send_typed(inst, shell, SupplyField::Voltage, max, 0.0)
+            });
+            assert_eq!(bench.sent_to(id).len(), 1);
         }
         // The IPS3608's limit is what it reports: the demo reports 8 A, the driver would take 8.2 A.
-        let ips = SupplyKind::Fnirsi;
-        let mut bench = Bench::supply(ips, [1440.0, 900.0], &[]);
-        send_typed(&mut bench.app, ips, SupplyField::Current, 8.1, 0.0);
-        assert_eq!(bench.sent_to(ips), Vec::<String>::new());
+        let mut bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
+        bench.with_supply(IPS, |inst, shell| {
+            send_typed(inst, shell, SupplyField::Current, 8.1, 0.0)
+        });
+        assert_eq!(bench.sent_to(IPS), Vec::<String>::new());
     }
 
     #[test]
     fn a_value_just_above_the_limit_goes_out_as_exactly_the_limit() {
-        for kind in SupplyKind::ALL {
+        for id in supply_ids() {
             for field in SupplyField::ALL {
                 let command = match field {
                     SupplyField::Voltage => "SetVoltage",
@@ -541,71 +669,104 @@ mod tests {
                     SupplyField::Ocp => "SetOcp",
                     SupplyField::Opp => "SetOpp",
                 };
-                let what = format!("{kind:?} {field:?}");
-                let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-                let spec = spec_of(&bench.app, kind, field);
+                let what = format!("{id} {field:?}");
+                let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+                let spec = bench.inst(id).spec(field);
                 // HM310T 30 V, 10 A, 300 W; the demo IPS3608 36 V, 8 A, 295.2 W.
                 let expected = format!("{command}({:?})", spec.max as f32);
                 let above = spec.max + 0.4 * spec.resolution;
 
-                send_typed(&mut bench.app, kind, field, above, 0.0);
+                bench.with_supply(id, |inst, shell| send_typed(inst, shell, field, above, 0.0));
+                if !bench.inst(id).info().has(field) {
+                    // Nothing goes out for a field the supply lacks, typed or applied.
+                    assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{what} typed");
+                    let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+                    bench.inst_mut(id).ui.pending[field.index()] = Some(Pending::Edited(above));
+                    bench.with_supply(id, |inst, shell| apply_field(inst, shell, field, 0.0));
+                    assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{what} applied");
+                    continue;
+                }
                 assert_eq!(
-                    bench.sent_to(kind),
+                    bench.sent_to(id),
                     std::slice::from_ref(&expected),
                     "{what} typed"
                 );
                 assert_eq!(
-                    pending(&bench, kind, field).map(Pending::value),
+                    pending(&bench, id, field).map(Pending::value),
                     Some(spec.max),
                     "{what} typed"
                 );
 
-                let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-                bench.app.console.supplies[kind.index()].pending[field.index()] =
-                    Some(Pending::Edited(above));
-                apply_field(&mut bench.app, kind, field, 0.0);
-                assert_eq!(bench.sent_to(kind), [expected], "{what} applied");
+                let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+                bench.inst_mut(id).ui.pending[field.index()] = Some(Pending::Edited(above));
+                bench.with_supply(id, |inst, shell| apply_field(inst, shell, field, 0.0));
+                assert_eq!(bench.sent_to(id), [expected], "{what} applied");
             }
         }
     }
 
     #[test]
     fn a_refused_value_leaves_a_sent_value_of_its_field() {
-        for kind in SupplyKind::ALL {
-            let (_, text, command) = up(kind);
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            step_field(
-                &mut bench.app,
-                kind,
-                SupplyField::Voltage,
-                1,
-                StepSize::Normal,
-            );
+        for id in REAL_SUPPLIES {
+            let (_, text, command) = up(id);
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            bench.with_supply(id, |inst, _| {
+                step_field(inst, SupplyField::Voltage, 1, StepSize::Normal)
+            });
             let now = bench.ctx().input(|input| input.time);
-            apply_field(&mut bench.app, kind, SupplyField::Voltage, now);
-            assert_eq!(bench.sent_to(kind), [command]);
-            let sent = pending(&bench, kind, SupplyField::Voltage);
+            bench.with_supply(id, |inst, shell| {
+                apply_field(inst, shell, SupplyField::Voltage, now)
+            });
+            assert_eq!(bench.sent_to(id), [command]);
+            let sent = pending(&bench, id, SupplyField::Voltage);
             assert!(matches!(sent, Some(Pending::Sent { at, .. }) if at == now));
 
-            let max = spec_of(&bench.app, kind, SupplyField::Voltage).max;
+            let max = bench.inst(id).spec(SupplyField::Voltage).max;
             bench.frame();
             let later = bench.ctx().input(|input| input.time);
             for bad in [max + 1.0, -0.01, f64::NAN] {
-                send_typed(&mut bench.app, kind, SupplyField::Voltage, bad, later);
-                assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{bad}");
-                assert_eq!(pending(&bench, kind, SupplyField::Voltage), sent, "{bad}");
+                bench.with_supply(id, |inst, shell| {
+                    send_typed(inst, shell, SupplyField::Voltage, bad, later)
+                });
+                assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{bad}");
+                assert_eq!(pending(&bench, id, SupplyField::Voltage), sent, "{bad}");
             }
 
             bench.wait(3.1);
             bench.frames(3);
-            assert_eq!(pending(&bench, kind, SupplyField::Voltage), None);
-            let expected = format!(
-                "{} did not confirm the voltage setpoint {text} within 3 s",
-                kind.name()
-            );
+            assert_eq!(pending(&bench, id, SupplyField::Voltage), None);
+            let name = bench.inst(id).entry.name;
+            let expected = format!("{name} did not confirm the voltage setpoint {text} within 3 s");
             assert_eq!(warnings(&bench), [expected]);
-            assert_eq!(bench.sent_to(kind), Vec::<String>::new());
+            assert_eq!(bench.sent_to(id), Vec::<String>::new());
         }
+    }
+
+    #[test]
+    fn a_value_for_a_locked_supply_never_becomes_pending() {
+        let id = TEST_PSU.id;
+        let mut bench = Bench::with_extra(&TEST_PSU, [1440.0, 900.0], &[DemoState::SupplyLocked]);
+        assert!(bench.inst(id).live() && !bench.inst(id).writable());
+        // Through the page: a typed value and Enter, a step and Enter.
+        bench.type_into("supply.set.voltage", "3.3");
+        bench.frames(2);
+        bench.click_part("supply.set.current", "plus");
+        bench.key(Key::Enter);
+        // Through the field operations, as the page calls them.
+        let now = bench.ctx().input(|input| input.time);
+        for field in SupplyField::ALL {
+            bench.with_supply(id, |inst, shell| send_typed(inst, shell, field, 1.0, now));
+            bench.with_supply(id, |inst, _| step_field(inst, field, 1, StepSize::Normal));
+            bench.with_supply(id, |inst, shell| apply_field(inst, shell, field, now));
+        }
+        let ui = &bench.inst(id).ui;
+        assert!(ui.pending.iter().all(Option::is_none), "{:?}", ui.pending);
+        assert_eq!((ui.active, ui.edit.as_ref()), (None, None));
+        // No value waits for a report: no warning after 3 s.
+        bench.wait(3.1);
+        bench.frames(3);
+        assert_eq!(warnings(&bench), Vec::<String>::new());
+        assert_eq!(bench.sent_to(id), Vec::<String>::new());
     }
 
     const REGIONS: [&str; 5] = [
@@ -648,22 +809,19 @@ mod tests {
 
     #[test]
     fn both_supply_tabs_show_the_console_and_the_other_pages_do_not() {
-        let mut bench = Bench::supply(SupplyKind::Hanmatek, [1440.0, 900.0], &[]);
+        let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
+        let scope = AppTab::Device(rigol::ENTRY.id);
         for (tab, shown) in [
-            (AppTab::Hanmatek, true),
-            (AppTab::Fnirsi, true),
-            (AppTab::Rigol, false),
-            (AppTab::Fnb58, false),
+            (AppTab::Device(HM), true),
+            (AppTab::Device(IPS), true),
+            (scope, false),
+            (AppTab::Device(fnb58::ENTRY.id), false),
             (AppTab::Logs, false),
         ] {
-            bench.app.settings.selected_tab = tab;
+            bench.app.selected = tab;
             bench.frame();
             assert_eq!(bench.shown("supply.region.header"), shown, "{tab:?}");
-            assert_eq!(
-                bench.shown("scope.region.plot"),
-                tab == AppTab::Rigol,
-                "{tab:?}"
-            );
+            assert_eq!(bench.shown("scope.region.plot"), tab == scope, "{tab:?}");
         }
     }
 
@@ -685,32 +843,40 @@ mod tests {
         assert_eq!(ui.shown_in, Some(10));
     }
 
-    /// Steps the voltage and the OCP, applies the OCP and drops what was sent.
-    fn step_both_and_send_ocp(bench: &mut Bench, kind: SupplyKind) {
-        step_field(
-            &mut bench.app,
-            kind,
-            SupplyField::Voltage,
-            1,
-            StepSize::Normal,
-        );
-        step_field(&mut bench.app, kind, SupplyField::Ocp, 1, StepSize::Normal);
-        let now = bench.ctx().input(|input| input.time);
-        apply_field(&mut bench.app, kind, SupplyField::Ocp, now);
-        let _ = bench.sent_to(kind);
+    /// The field `step_both_and_send_ocp` sends: the OCP, or the current of a supply without one.
+    fn sent_field(bench: &Bench, id: &str) -> SupplyField {
+        if bench.inst(id).info().has(SupplyField::Ocp) {
+            SupplyField::Ocp
+        } else {
+            SupplyField::Current
+        }
     }
 
-    /// The voltage is dropped, no field is active, the OCP is still `Sent` and times out once.
-    fn assert_left(bench: &mut Bench, kind: SupplyKind, what: &str) {
-        assert_eq!(pending(bench, kind, SupplyField::Voltage), None, "{what}");
-        assert_eq!(
-            bench.app.console.supplies[kind.index()].active,
-            None,
-            "{what}"
-        );
+    /// Steps the voltage and the OCP (`sent_field`), each one step up where it has room
+    /// (`toward_room`), applies the OCP and drops what was sent.
+    fn step_both_and_send_ocp(bench: &mut Bench, id: &str) {
+        let sent = sent_field(bench, id);
+        bench.with_supply(id, |inst, _| {
+            let steps = toward_room(inst, SupplyField::Voltage, 1);
+            step_field(inst, SupplyField::Voltage, steps, StepSize::Normal)
+        });
+        bench.with_supply(id, |inst, _| {
+            let steps = toward_room(inst, sent, 1);
+            step_field(inst, sent, steps, StepSize::Normal)
+        });
+        let now = bench.ctx().input(|input| input.time);
+        bench.with_supply(id, |inst, shell| apply_field(inst, shell, sent, now));
+        let _ = bench.sent_to(id);
+    }
+
+    /// The voltage is dropped, no field is active, the OCP (`sent_field`) is still `Sent` and times
+    /// out once.
+    fn assert_left(bench: &mut Bench, id: &str, what: &str) {
+        assert_eq!(pending(bench, id, SupplyField::Voltage), None, "{what}");
+        assert_eq!(bench.inst(id).ui.active, None, "{what}");
         assert!(
             matches!(
-                pending(bench, kind, SupplyField::Ocp),
+                pending(bench, id, sent_field(bench, id)),
                 Some(Pending::Sent { .. })
             ),
             "{what}"
@@ -721,21 +887,21 @@ mod tests {
 
     #[test]
     fn the_page_notices_that_it_was_not_shown() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [1440.0, 900.0], &[]);
-            step_both_and_send_ocp(&mut bench, kind);
-            bench.app.settings.selected_tab = AppTab::Logs;
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            step_both_and_send_ocp(&mut bench, id);
+            bench.app.selected = AppTab::Logs;
             bench.frame();
-            bench.app.settings.selected_tab = kind.tab();
+            bench.app.selected = AppTab::Device(id);
             bench.frame();
-            assert_left(&mut bench, kind, &format!("{} after Logs", kind.name()));
+            assert_left(&mut bench, id, &format!("{id} after Logs"));
         }
     }
 
     #[test]
     fn a_window_far_below_the_minimum_panics_nowhere() {
-        for kind in SupplyKind::ALL {
-            let mut bench = Bench::supply(kind, [308.0, 200.0], &[DemoState::SupplyWide]);
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [308.0, 200.0], &[DemoState::SupplyWide]);
             bench.frames(3);
         }
     }
@@ -750,19 +916,69 @@ mod tests {
         "supply.set.opp",
     ];
 
-    fn other(kind: SupplyKind) -> SupplyKind {
-        match kind {
-            SupplyKind::Hanmatek => SupplyKind::Fnirsi,
-            SupplyKind::Fnirsi => SupplyKind::Hanmatek,
+    /// The controls of the supply's connection parameters: the Port list, the Path field and the
+    /// Scan button with a port, a field `supply.<key>` per number.
+    pub(super) fn connection_controls(info: &SupplyInfo) -> Vec<String> {
+        let mut names = Vec::new();
+        if info.has_port() {
+            names.extend(["supply.port", "supply.path", "supply.scan"].map(String::from));
+        }
+        for param in info.connection {
+            if matches!(param.kind, ParamKind::Number { .. }) {
+                names.push(format!("supply.{}", param.key));
+            }
+        }
+        names
+    }
+
+    /// The buzzer switch is drawn: the supply has a buzzer and its data exposes it.
+    pub(super) fn buzzer_shown(supply: &SupplyInstrument) -> bool {
+        supply.info().has_buzzer && side::buzzer(supply).is_some()
+    }
+
+    /// The protection fields the supply lacks.
+    pub(super) fn lacking(info: &SupplyInfo) -> Vec<SupplyField> {
+        let protection = [SupplyField::Ovp, SupplyField::Ocp, SupplyField::Opp];
+        protection
+            .into_iter()
+            .filter(|field| !info.has(*field))
+            .collect()
+    }
+
+    /// What the page of the supply `id` shows for each protection field it lacks: no control, and
+    /// "not available" in its row of the side column, right of its label.
+    pub(super) fn assert_lacking_rows(bench: &Bench, id: &str, what: &str) {
+        let side = bench.rect("supply.region.side");
+        let painted = bench.painted_rects().into_iter();
+        let in_side: Vec<(String, Rect)> = painted
+            .filter(|(_, rect)| side.contains_rect(*rect))
+            .collect();
+        for field in lacking(bench.inst(id).info()) {
+            let name = format!("supply.set.{}", field.key());
+            assert!(!bench.shown(&name), "{what}: {name} was drawn");
+            let label = field.label();
+            let mut labels = in_side.iter().filter(|(text, _)| text == label);
+            let in_its_row = labels.any(|(_, label)| {
+                in_side.iter().any(|(text, rect)| {
+                    text == NOT_AVAILABLE
+                        && rect.left() > label.right()
+                        && label.y_range().contains(rect.center().y)
+                })
+            });
+            assert!(
+                in_its_row,
+                "{what}: the {label} row does not read {NOT_AVAILABLE}"
+            );
         }
     }
 
-    /// The named controls of the page by region, as the fit tests of Tasks 6 to 11 name them: the
-    /// apply and discard buttons of every `Edited` field, the store buttons of the tiles, the chips
-    /// the header model has and the buzzer where the HM310T exposes it.
-    fn page_controls(bench: &Bench, kind: SupplyKind) -> Vec<(&'static str, Vec<String>)> {
+    /// The named controls of the page by region, as `assert_page_fits` checks them: the apply and
+    /// discard buttons of every `Edited` field, a tile and its store button per slot, the chips
+    /// the header model has, the controls of the connection parameters and the buzzer where the
+    /// supply exposes it.
+    fn page_controls(bench: &Bench, id: &str) -> Vec<(&'static str, Vec<String>)> {
         let edited =
-            |field: SupplyField| matches!(pending(bench, kind, field), Some(Pending::Edited(_)));
+            |field: SupplyField| matches!(pending(bench, id, field), Some(Pending::Edited(_)));
         let with_buttons = |names: &mut Vec<String>, field: SupplyField, name: &str| {
             names.push(name.to_string());
             if edited(field) {
@@ -778,7 +994,7 @@ mod tests {
         };
 
         let mut header_names = strings(&["supply.refresh", "supply.connect", "supply.header.box"]);
-        let model = header::model(&bench.app, kind);
+        let model = header::model(bench.inst(id));
         if model.mode.is_some() {
             header_names.push("supply.header.mode".to_string());
         }
@@ -807,7 +1023,7 @@ mod tests {
         );
 
         let mut memory_names = Vec::new();
-        for n in 1..=6 {
+        for n in 1..=bench.inst(id).info().slots {
             memory_names.push(format!("supply.memory.{n}"));
             memory_names.push(format!("supply.memory.{n}.store"));
         }
@@ -819,21 +1035,24 @@ mod tests {
         ]);
 
         let mut side_names = Vec::new();
-        with_buttons(&mut side_names, SupplyField::Ovp, "supply.set.ovp");
-        with_buttons(&mut side_names, SupplyField::Ocp, "supply.set.ocp");
-        with_buttons(&mut side_names, SupplyField::Opp, "supply.set.opp");
-        side_names.extend(strings(&[
-            "supply.port",
-            "supply.path",
-            "supply.timeout",
-            "supply.scan",
-            "supply.side.connect",
-        ]));
-        if kind == SupplyKind::Hanmatek {
-            side_names.extend(strings(&["supply.baud", "supply.slave"]));
-            if side::buzzer(&bench.app).is_some() {
-                side_names.push("supply.buzzer".to_string());
+        let info = bench.inst(id).info();
+        for (field, name) in [
+            (SupplyField::Ovp, "supply.set.ovp"),
+            (SupplyField::Ocp, "supply.set.ocp"),
+            (SupplyField::Opp, "supply.set.opp"),
+        ] {
+            // A field the supply lacks has no control (`assert_lacking_rows`).
+            if info.has(field) {
+                with_buttons(&mut side_names, field, name);
             }
+        }
+        side_names.extend(connection_controls(bench.inst(id).info()));
+        side_names.push("supply.side.connect".to_string());
+        if bench.inst(id).control != Control::Free {
+            side_names.push("supply.unlock".to_string());
+        }
+        if buzzer_shown(bench.inst(id)) {
+            side_names.push("supply.buzzer".to_string());
         }
 
         let names = [
@@ -847,15 +1066,16 @@ mod tests {
     }
 
     /// Every named control of the page, region by region.
-    fn all_controls(bench: &Bench, kind: SupplyKind) -> Vec<String> {
-        let controls = page_controls(bench, kind).into_iter();
+    pub(super) fn all_controls(bench: &Bench, id: &str) -> Vec<String> {
+        let controls = page_controls(bench, id).into_iter();
         controls.flat_map(|(_, names)| names).collect()
     }
 
     /// The regions are where the layout puts them, every named control lies inside its own region
     /// and reaches into no other, no two controls of a region overlap (a store button lies inside
-    /// its tile), no text is cut and every hover text found its control.
-    fn assert_page_fits(bench: &mut Bench, kind: SupplyKind, what: &str) {
+    /// its tile), no text is cut but a name or maker line with its hover, and every hover text
+    /// found its control.
+    fn assert_page_fits(bench: &mut Bench, id: &str, what: &str) {
         let regions: Vec<(&str, Rect)> = REGIONS.into_iter().zip(expected_regions(bench)).collect();
         for (name, expected) in &regions {
             let drawn = bench.rect(name);
@@ -864,7 +1084,7 @@ mod tests {
                 "{what}: {name} at {drawn:?}, expected {expected:?}"
             );
         }
-        for (region, names) in page_controls(bench, kind) {
+        for (region, names) in page_controls(bench, id) {
             let own = bench.rect(region);
             let mut rects = Vec::new();
             for name in &names {
@@ -903,17 +1123,29 @@ mod tests {
                 }
             }
         }
-        // The names that only carry a hover text lie inside the side column where they are drawn.
+        // The names that only carry a hover text lie inside the side column or the header where
+        // they are drawn.
         let side = bench.rect("supply.region.side");
-        for name in HOVER_ONLY_SIDE {
-            if bench.shown(name) {
-                let rect = bench.rect(name);
+        for name in hover_only_side(bench.inst(id).info()) {
+            if bench.shown(&name) {
+                let rect = bench.rect(&name);
                 assert!(
                     side.contains_rect(rect),
                     "{what}: {name} at {rect:?} leaves the side column at {side:?}"
                 );
             }
         }
+        let header = bench.rect("supply.region.header");
+        for name in ["supply.header.name", "supply.header.sub"] {
+            if bench.shown(name) {
+                let rect = bench.rect(name);
+                assert!(
+                    header.contains_rect(rect),
+                    "{what}: {name} at {rect:?} leaves the header at {header:?}"
+                );
+            }
+        }
+        assert_lacking_rows(bench, id, what);
         controls::take_untipped();
         assert_eq!(bench.clipped(), Vec::<String>::new(), "{what}: cut texts");
         assert_eq!(
@@ -923,24 +1155,42 @@ mod tests {
         );
     }
 
-    /// Names in the side column that only carry a hover text; each is drawn in some states only.
-    const HOVER_ONLY_SIDE: [&str; 4] = [
-        "supply.side.protection",
-        "supply.side.connection",
-        "supply.side.opp",
-        "supply.side.model",
-    ];
+    /// Names in the side column that only carry a hover text, a Device row that may be cut among
+    /// them; each is drawn in some states only.
+    fn hover_only_side(info: &SupplyInfo) -> Vec<String> {
+        let mut names = [
+            "supply.side.protection",
+            "supply.side.connection",
+            "supply.side.opp",
+        ]
+        .map(String::from)
+        .to_vec();
+        for (index, row) in info.device_rows.iter().enumerate() {
+            if row.cut {
+                names.push(format!("supply.side.cut.{index}"));
+            }
+        }
+        names
+    }
 
     /// With `SupplyPending` every field but the OCP shows its apply and discard buttons, each in
-    /// the row of its stepper and right of it.
-    fn assert_buttons_beside_their_steppers(bench: &Bench, kind: SupplyKind, what: &str) {
-        let names = all_controls(bench, kind);
-        for stepper in [
-            "supply.set.voltage",
-            "supply.set.current",
-            "supply.set.ovp",
-            "supply.set.opp",
+    /// the row of its stepper and right of it; a field the supply lacks shows neither.
+    fn assert_buttons_beside_their_steppers(bench: &Bench, id: &str, what: &str) {
+        let names = all_controls(bench, id);
+        let info = bench.inst(id).info();
+        for (field, stepper) in [
+            (SupplyField::Voltage, "supply.set.voltage"),
+            (SupplyField::Current, "supply.set.current"),
+            (SupplyField::Ovp, "supply.set.ovp"),
+            (SupplyField::Opp, "supply.set.opp"),
         ] {
+            if !info.has(field) {
+                for suffix in [".apply", ".discard"] {
+                    let name = format!("{stepper}{suffix}");
+                    assert!(!bench.shown(&name), "{what}: {name} was drawn");
+                }
+                continue;
+            }
             let row = bench.rect(stepper);
             let mut left = row.right();
             for suffix in [".apply", ".discard"] {
@@ -967,7 +1217,7 @@ mod tests {
     #[test]
     fn the_whole_page_fits_in_every_state_at_every_size() {
         use DemoState::*;
-        let state_sets: [&[DemoState]; 8] = [
+        let state_sets: [&[DemoState]; 10] = [
             &[],
             &[SupplyWide],
             &[SupplyTrip],
@@ -976,67 +1226,103 @@ mod tests {
             &[SupplyArmed],
             &[SupplyPower],
             &[SupplyWide, SupplyPending, SupplyArmed, SupplyPower],
+            &[SupplyLocked],
+            &[SupplyWide, SupplyPending, SupplyLocked],
         ];
         for states in state_sets {
-            for (label, kind, mut bench) in supply_benches(states) {
+            for (label, id, mut bench) in supply_benches(states) {
                 let what = format!("{label} {states:?}");
-                assert_page_fits(&mut bench, kind, &what);
+                assert_page_fits(&mut bench, id, &what);
                 if states.contains(&SupplyPending) {
-                    assert_buttons_beside_their_steppers(&bench, kind, &what);
+                    assert_buttons_beside_their_steppers(&bench, id, &what);
                 }
             }
         }
-        for kind in SupplyKind::ALL {
+        for id in supply_ids() {
             for size in SIZES {
-                let mut bench = Bench::supply_mixed(kind, size);
-                let what = format!("{} mixed at {}x{}", kind.name(), size[0], size[1]);
-                assert_page_fits(&mut bench, kind, &what);
+                let mut bench = Bench::supply_mixed(id, size);
+                let what = format!("{id} mixed at {}x{}", size[0], size[1]);
+                assert_page_fits(&mut bench, id, &what);
             }
         }
     }
 
-    /// The number of distinct Tab stops of the page of `kind`.
-    fn stops(kind: SupplyKind) -> usize {
-        match kind {
-            SupplyKind::Hanmatek => 4, // Path, Baud, Slave, Timeout
-            SupplyKind::Fnirsi => 2,   // Path, Timeout
+    #[test]
+    fn a_made_up_supply_fits_the_page_in_every_state_at_every_size_and_scale() {
+        use DemoState::*;
+        let state_sets: [&[DemoState]; 7] = [
+            &[],
+            &[SupplyWide],
+            &[SupplyTrip],
+            &[SupplyOff],
+            &[SupplyWide, SupplyPending, SupplyArmed, SupplyPower],
+            &[SupplyLocked],
+            &[SupplyWide, SupplyPending, SupplyLocked],
+        ];
+        for states in state_sets {
+            for size in SIZES {
+                for scale in SCALES {
+                    let mut bench = Bench::with_extra_at(&TEST_PSU, size, states, scale);
+                    let at = format!("{}x{}, scale {scale}", size[0], size[1]);
+                    let what = format!("{} at {at} {states:?}", TEST_PSU.name);
+                    assert_page_fits(&mut bench, TEST_PSU.id, &what);
+                    if states.contains(&SupplyPending) {
+                        assert_buttons_beside_their_steppers(&bench, TEST_PSU.id, &what);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The number of distinct Tab stops of the page of the supply `id`.
+    fn stops(id: &str) -> usize {
+        match id {
+            HM => 4,  // Path, Baud, Slave, Timeout
+            IPS => 2, // Path, Timeout
+            _ => unreachable!("{id}"),
         }
     }
 
     #[test]
     fn tab_reaches_only_the_text_and_number_fields_of_the_page() {
-        for kind in SupplyKind::ALL {
+        for id in REAL_SUPPLIES {
             for size in [[1440.0, 900.0], [1200.0, 740.0]] {
                 for states in [&[][..], &[DemoState::SupplyPending][..]] {
-                    let what = format!("{} at {}x{} {states:?}", kind.name(), size[0], size[1]);
-                    let mut bench = Bench::supply(kind, size, states);
-                    let tab_before = bench.app.settings.selected_tab;
+                    let what = format!("{id} at {}x{} {states:?}", size[0], size[1]);
+                    let mut bench = Bench::supply(id, size, states);
+                    let tab_before = bench.app.selected;
                     let start = bench.ctx().input(|input| input.time);
                     let mut seen: Vec<Id> = Vec::new();
                     for press in 0..24 {
                         tab(&mut bench);
-                        let Some(id) = focused(&bench) else {
+                        let Some(focus) = focused(&bench) else {
                             continue;
                         };
                         assert!(
-                            TextEdit::load_state(bench.ctx(), id).is_some(),
-                            "{what}, press {press}: the focus is on {id:?}, no text input"
+                            TextEdit::load_state(bench.ctx(), focus).is_some(),
+                            "{what}, press {press}: the focus is on {focus:?}, no text input"
                         );
-                        let name = controls::name_of(id);
+                        let name = controls::name_of(focus);
                         assert!(
                             name.is_none() || name.as_deref() == Some("supply.path"),
                             "{what}, press {press}: the focus is on {name:?}"
                         );
-                        if !seen.contains(&id) {
-                            seen.push(id);
+                        if !seen.contains(&focus) {
+                            seen.push(focus);
                         }
                     }
                     let elapsed = bench.ctx().input(|input| input.time) - start;
                     assert!(elapsed < 2.0, "{what}: {elapsed} s of bench time");
-                    assert_eq!(seen.len(), stops(kind), "{what}: stops {seen:?}");
-                    assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{what}");
-                    assert_eq!(bench.sent_to(other(kind)), Vec::<String>::new(), "{what}");
-                    assert_eq!(bench.app.settings.selected_tab, tab_before, "{what}");
+                    assert_eq!(seen.len(), stops(id), "{what}: stops {seen:?}");
+                    assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{what}");
+                    for other in others(id) {
+                        assert_eq!(
+                            bench.sent_to(other),
+                            Vec::<String>::new(),
+                            "{what}: {other}"
+                        );
+                    }
+                    assert_eq!(bench.app.selected, tab_before, "{what}");
                 }
             }
         }
@@ -1044,10 +1330,10 @@ mod tests {
 
     #[test]
     fn space_and_enter_at_every_stop_send_nothing() {
-        for kind in SupplyKind::ALL {
-            for stop in 1..=stops(kind) {
-                let what = format!("{} at stop {stop}", kind.name());
-                let mut bench = Bench::supply(kind, [1440.0, 900.0], &[DemoState::SupplyPending]);
+        for id in REAL_SUPPLIES {
+            for stop in 1..=stops(id) {
+                let what = format!("{id} at stop {stop}");
+                let mut bench = Bench::supply(id, [1440.0, 900.0], &[DemoState::SupplyPending]);
                 let logged = bench.app.logs.entries().len();
                 for _ in 0..stop {
                     tab(&mut bench);
@@ -1058,11 +1344,17 @@ mod tests {
                 bench.frames(2);
                 bench.key(Key::Enter);
                 bench.frames(2);
-                assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{what}");
-                assert_eq!(bench.sent_to(other(kind)), Vec::<String>::new(), "{what}");
+                assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{what}");
+                for other in others(id) {
+                    assert_eq!(
+                        bench.sent_to(other),
+                        Vec::<String>::new(),
+                        "{what}: {other}"
+                    );
+                }
                 assert!(
                     matches!(
-                        pending(&bench, kind, SupplyField::Voltage),
+                        pending(&bench, id, SupplyField::Voltage),
                         Some(Pending::Edited(_))
                     ),
                     "{what}"
@@ -1095,9 +1387,9 @@ mod tests {
     }
 
     /// The centre of every named control and the three parts of every stepper.
-    fn targets(bench: &Bench, kind: SupplyKind) -> Vec<Target> {
+    fn targets(bench: &Bench, id: &str) -> Vec<Target> {
         let mut targets = Vec::new();
-        for name in all_controls(bench, kind) {
+        for name in all_controls(bench, id) {
             if STEPPERS.contains(&name.as_str()) {
                 for part in ["minus", "plus"] {
                     targets.push(Target::Part(name.clone(), part));
@@ -1109,15 +1401,10 @@ mod tests {
     }
 
     /// The controls that work while the supply is not live (disconnected, failed, connecting, or
-    /// connected and not reported yet): the Connection section, Connect / Disconnect in the header
-    /// and the trend's mode and window. Refresh works once the supply is connected.
-    const WORK_DISCONNECTED: [&str; 10] = [
-        "supply.port",
-        "supply.path",
-        "supply.baud",
-        "supply.slave",
-        "supply.timeout",
-        "supply.scan",
+    /// connected and not reported yet): the Connection section (`connection_controls` and
+    /// Connect / Disconnect), Connect / Disconnect in the header and the trend's mode and window.
+    /// Refresh works once the supply is connected.
+    const WORK_DISCONNECTED: [&str; 4] = [
         "supply.connect",
         "supply.side.connect",
         "supply.trend.mode",
@@ -1127,38 +1414,47 @@ mod tests {
     #[test]
     fn before_the_supply_reports_only_the_connection_controls_and_the_trend_work() {
         let size = [1440.0, 900.0];
-        for kind in SupplyKind::ALL {
-            type WayToOpen = (&'static str, fn(SupplyKind, [f32; 2]) -> Bench);
+        for id in supply_ids() {
+            type WayToOpen = (&'static str, fn(&str, [f32; 2]) -> Bench);
             let open: [WayToOpen; 4] = [
-                ("SupplyOff", |kind, size| {
-                    Bench::supply(kind, size, &[DemoState::SupplyOff])
+                ("SupplyOff", |id, size| {
+                    Bench::supply(id, size, &[DemoState::SupplyOff])
                 }),
                 ("mixed", Bench::supply_mixed),
-                ("connecting", |kind, size| {
-                    announced(kind, size, ConnectionState::Connecting)
+                ("connecting", |id, size| {
+                    announced(id, size, ConnectionState::Connecting)
                 }),
-                ("connected, not reported", |kind, size| {
-                    announced(kind, size, ConnectionState::Connected)
+                ("connected, not reported", |id, size| {
+                    announced(id, size, ConnectionState::Connected)
                 }),
             ];
             for (variant, open) in open {
-                let bench = open(kind, size);
-                assert!(!bench.app.supply_live(kind), "{variant}");
+                let bench = open(id, size);
+                assert!(!bench.inst(id).live(), "{variant}");
+                assert_lacking_rows(&bench, id, &format!("{id} {variant}"));
                 // Refresh works once the supply is connected, before it reported.
+                let parameters = connection_controls(bench.inst(id).info());
                 let works = |name: &str| {
                     WORK_DISCONNECTED.contains(&name)
+                        || parameters.iter().any(|parameter| parameter == name)
                         || (variant == "connected, not reported" && name == "supply.refresh")
                 };
-                let all = targets(&bench, kind);
+                let all = targets(&bench, id);
                 let targets = all.into_iter().filter(|target| !works(target.name()));
                 for target in targets {
-                    let what = format!("{} {variant}: {target:?}", kind.name());
-                    let mut bench = open(kind, size);
+                    let what = format!("{id} {variant}: {target:?}");
+                    let mut bench = open(id, size);
                     target.click(&mut bench);
                     bench.frames(2);
-                    assert_eq!(bench.sent_to(kind), Vec::<String>::new(), "{what}");
-                    assert_eq!(bench.sent_to(other(kind)), Vec::<String>::new(), "{what}");
-                    let ui = &bench.app.console.supplies[kind.index()];
+                    assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{what}");
+                    for other in others(id) {
+                        assert_eq!(
+                            bench.sent_to(other),
+                            Vec::<String>::new(),
+                            "{what}: {other}"
+                        );
+                    }
+                    let ui = &bench.inst(id).ui;
                     assert!(
                         ui.pending.iter().all(Option::is_none),
                         "{what}: {:?}",
@@ -1173,56 +1469,53 @@ mod tests {
                 ("supply.connect", "Disconnect"),
                 ("supply.side.connect", "Disconnect"),
             ] {
-                let mut bench = announced(kind, size, ConnectionState::Connected);
+                let mut bench = announced(id, size, ConnectionState::Connected);
                 bench.click(name);
-                assert_eq!(bench.sent_to(kind), [sent], "{} {name}", kind.name());
+                assert_eq!(bench.sent_to(id), [sent], "{id} {name}");
             }
-            // Scan ports works while connecting and while connected, not reported yet.
+            // Scan ports, of a supply with a port, works while connecting and while connected,
+            // not reported yet.
             for state in [ConnectionState::Connecting, ConnectionState::Connected] {
-                let mut bench = announced(kind, size, state.clone());
+                let mut bench = announced(id, size, state.clone());
+                if !bench.inst(id).info().has_port() {
+                    assert!(!bench.shown("supply.scan"), "{id} {state:?}");
+                    continue;
+                }
                 bench.click("supply.scan");
-                assert_eq!(
-                    bench.sent_to(kind),
-                    ["RefreshPorts"],
-                    "{} {state:?}",
-                    kind.name()
-                );
+                assert_eq!(bench.sent_to(id), ["RefreshPorts"], "{id} {state:?}");
             }
             // Connecting: Connect is off in the header and in the column.
             for name in ["supply.connect", "supply.side.connect"] {
-                let mut bench = announced(kind, size, ConnectionState::Connecting);
+                let mut bench = announced(id, size, ConnectionState::Connecting);
                 bench.click(name);
-                assert_eq!(
-                    bench.sent_to(kind),
-                    Vec::<String>::new(),
-                    "{} {name}",
-                    kind.name()
-                );
+                assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id} {name}");
             }
         }
     }
 
-    /// The demo page of `kind` after its worker announced `state` and no snapshot followed; what
-    /// was sent before is dropped.
-    fn announced(kind: SupplyKind, size: [f32; 2], state: ConnectionState) -> Bench {
-        let mut bench = Bench::supply(kind, size, &[]);
-        match kind {
-            SupplyKind::Hanmatek => bench
-                .hanmatek_events
-                .send(HanmatekEvent::ConnectionStateChanged(state))
-                .unwrap(),
-            SupplyKind::Fnirsi => bench
-                .fnirsi_events
-                .send(FnirsiEvent::ConnectionStateChanged(state))
-                .unwrap(),
-        }
+    /// The demo page of the supply `id` after its worker announced `state` and no snapshot
+    /// followed; what was sent before is dropped.
+    fn announced(id: &str, size: [f32; 2], state: ConnectionState) -> Bench {
+        let mut bench = Bench::supply(id, size, &[]);
+        bench.deliver_connection(id, state);
         bench.frames(2);
-        let _ = bench.sent_to(kind);
+        let _ = bench.sent_to(id);
         bench
     }
 
-    /// What a click on `name` sends to the supply with the demo data (output on, buzzer on), as
-    /// "What each control does" says; a store sends `SavePreset(n - 1, ..)`, given as its start.
+    /// Switches on, as the worker of the supply `id` would report it, what `table_row` takes as on:
+    /// the output, and the buzzer of a supply that exposes one. A profile's demo may have them off.
+    fn switch_on_as_the_table_says(bench: &mut Bench, id: &str) {
+        bench.report_output(id, true);
+        let data = bench.inst_mut(id).data.as_mut();
+        let data = data.unwrap_or_else(|| panic!("{id} has no data"));
+        if let Some(buzzer) = data.buzzer.as_mut() {
+            *buzzer = true;
+        }
+    }
+
+    /// What a click on `name` sends to the supply with the demo data (output on, buzzer on:
+    /// `switch_on_as_the_table_says`); a store sends `SavePreset(n - 1, ..)`, given as its start.
     fn table_row(name: &str) -> Vec<String> {
         let sent = match name {
             "supply.output" => "SetOutput(false)",
@@ -1263,21 +1556,29 @@ mod tests {
 
     #[test]
     fn a_click_on_every_control_sends_only_what_its_table_row_says() {
-        for kind in SupplyKind::ALL {
+        for id in supply_ids() {
             let size = [1440.0, 900.0];
-            let bench = Bench::supply(kind, size, &[]);
-            let all = targets(&bench, kind);
+            let bench = Bench::supply(id, size, &[]);
+            assert_lacking_rows(&bench, id, id);
+            let all = targets(&bench, id);
             for target in all {
-                let what = format!("{}: {target:?}", kind.name());
-                let mut bench = Bench::supply(kind, size, &[]);
+                let what = format!("{id}: {target:?}");
+                let mut bench = Bench::supply(id, size, &[]);
+                switch_on_as_the_table_says(&mut bench, id);
                 target.click(&mut bench);
                 bench.frames(2);
-                assert_table_row(&bench.sent_to(kind), target.name(), &what);
-                assert_eq!(bench.sent_to(other(kind)), Vec::<String>::new(), "{what}");
-                // With the demo output on, a click on a tile arms it.
+                assert_table_row(&bench.sent_to(id), target.name(), &what);
+                for other in others(id) {
+                    assert_eq!(
+                        bench.sent_to(other),
+                        Vec::<String>::new(),
+                        "{what}: {other}"
+                    );
+                }
+                // With the output on, a click on a tile arms it.
                 let tile = target.name().strip_prefix("supply.memory.");
                 if let Some(n) = tile.and_then(|n| n.parse::<usize>().ok()) {
-                    let armed = bench.app.console.supplies[kind.index()].armed;
+                    let armed = bench.inst(id).ui.armed;
                     assert_eq!(armed.map(|(slot, _)| slot), Some(n - 1), "{what}");
                 }
             }
@@ -1286,20 +1587,22 @@ mod tests {
 
     #[test]
     fn enter_after_a_click_anywhere_else_sends_only_what_the_click_sent() {
-        for kind in SupplyKind::ALL {
+        for id in supply_ids() {
             let size = [1440.0, 900.0];
-            let bench = Bench::supply(kind, size, &[]);
-            let names = all_controls(&bench, kind);
-            let others = names
+            let bench = Bench::supply(id, size, &[]);
+            assert_lacking_rows(&bench, id, id);
+            let names = all_controls(&bench, id);
+            let rest = names
                 .into_iter()
                 .filter(|name| !name.starts_with("supply.set.voltage"));
-            for name in others {
-                let what = format!("{}: {name}", kind.name());
-                let mut bench = Bench::supply(kind, size, &[]);
-                bench.click_part("supply.set.voltage", "plus");
+            for name in rest {
+                let what = format!("{id}: {name}");
+                let mut bench = Bench::supply(id, size, &[]);
+                switch_on_as_the_table_says(&mut bench, id);
+                bench.click_step(id, SupplyField::Voltage, "plus");
                 assert!(
                     matches!(
-                        pending(&bench, kind, SupplyField::Voltage),
+                        pending(&bench, id, SupplyField::Voltage),
                         Some(Pending::Edited(_))
                     ),
                     "{what}: the step"
@@ -1308,16 +1611,22 @@ mod tests {
                 bench.click(&name);
                 bench.key(Key::Enter);
                 bench.frames(2);
-                let sent = bench.sent_to(kind);
+                let sent = bench.sent_to(id);
                 assert!(
                     !sent.iter().any(|sent| sent.starts_with("SetVoltage")),
                     "{what}: {sent:?}"
                 );
                 assert_table_row(&sent, &name, &what);
-                assert_eq!(bench.sent_to(other(kind)), Vec::<String>::new(), "{what}");
+                for other in others(id) {
+                    assert_eq!(
+                        bench.sent_to(other),
+                        Vec::<String>::new(),
+                        "{what}: {other}"
+                    );
+                }
                 assert!(
                     matches!(
-                        pending(&bench, kind, SupplyField::Voltage),
+                        pending(&bench, id, SupplyField::Voltage),
                         Some(Pending::Edited(_))
                     ),
                     "{what}: the voltage is no longer Edited"

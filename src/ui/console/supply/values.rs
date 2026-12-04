@@ -1,39 +1,10 @@
-//! Values of the supply page: the field table, rounding and stepping, typed
+//! Values of the supply page: rounding and stepping by a field's spec, typed
 //! values and the texts of readings. Pure; no drawing, no app state.
 
 use eframe::egui;
 
-use crate::app::supplies::{Limits, SupplyField, SupplyKind};
+use crate::kinds::supply::FieldSpec;
 use crate::ui::console::format::{parse_value, reading};
-
-/// How a field of a supply is stepped, limited and written (spec 8.4).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FieldSpec {
-    pub resolution: f64,
-    pub step: f64,
-    pub max: f64,
-    pub decimals: usize,
-    pub unit: &'static str,
-}
-
-pub fn field_spec(kind: SupplyKind, field: SupplyField, limits: Limits) -> FieldSpec {
-    let spec = |resolution, step, max, decimals, unit| FieldSpec {
-        resolution,
-        step,
-        max,
-        decimals,
-        unit,
-    };
-    match (kind, field) {
-        (_, SupplyField::Voltage) => spec(0.01, 0.1, limits.voltage, 2, "V"),
-        (_, SupplyField::Current) => spec(0.001, 0.01, limits.current, 3, "A"),
-        (_, SupplyField::Ovp) => spec(0.01, 0.1, limits.voltage, 2, "V"),
-        (SupplyKind::Hanmatek, SupplyField::Ocp) => spec(0.01, 0.01, limits.current, 2, "A"),
-        (SupplyKind::Fnirsi, SupplyField::Ocp) => spec(0.001, 0.01, limits.current, 3, "A"),
-        (SupplyKind::Hanmatek, SupplyField::Opp) => spec(0.01, 1.0, limits.power, 2, "W"),
-        (SupplyKind::Fnirsi, SupplyField::Opp) => spec(0.1, 1.0, limits.power, 1, "W"),
-    }
-}
 
 /// One resolution step, one step, ten steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +14,7 @@ pub enum StepSize {
     Coarse,
 }
 
-/// Alt: `Fine`; else Shift: `Coarse`; else `Normal` (deviation 22).
+/// Alt: `Fine`; else Shift: `Coarse`; else `Normal`. Alt wins when both are held.
 pub fn step_size(modifiers: egui::Modifiers) -> StepSize {
     if modifiers.alt {
         StepSize::Fine
@@ -102,8 +73,9 @@ pub fn number(value: f64, spec: &FieldSpec) -> String {
 }
 
 /// A typed value: `parse_value(text, spec.unit)`, rounded to the resolution. `None` if it is not a
-/// number in that unit, negative after rounding, or more than half a resolution step above `max`
-/// (deviation 2: rejected, not clamped).
+/// number in that unit, negative after rounding, or more than half a resolution step above `max`:
+/// rejected, not clamped, since a typed value goes out on Enter and a clamped one would never have
+/// been shown (`50` typed for `5.0` would send the limit).
 pub fn typed(text: &str, spec: &FieldSpec) -> Option<f64> {
     let value = parse_value(text, spec.unit)?;
     let rounded = (value / spec.resolution).round() * spec.resolution;
@@ -124,8 +96,8 @@ pub fn headroom(measured: f64, limit: f64) -> f32 {
 }
 
 /// Energy or charge: four decimals below 100, three below 1000, two below 10000, one below 100000,
-/// else none, judged by the value rounded to those decimals, so at most six significant digits
-/// (deviation 12): 99.99996 is "100.000".
+/// else none, judged by the value rounded to those decimals, so at most six significant digits,
+/// which fit the fixed slot under the power readout: 99.99996 is "100.000".
 pub fn metered(value: f64, unit: &str) -> String {
     if !value.is_finite() {
         return "--".to_string();
@@ -145,32 +117,42 @@ pub fn metered(value: f64, unit: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::supplies::{SupplyField, SupplyKind, supply_limits};
+    use crate::devices::fnirsi;
+    use crate::kinds::supply::{SupplyField, SupplyInfo};
     use crate::ui::console::format::digit_size;
+    use crate::ui::console::testing::{self, supply_entry};
 
-    fn spec(kind: SupplyKind, field: SupplyField) -> FieldSpec {
-        field_spec(kind, field, supply_limits(kind, None))
+    const IPS: &SupplyInfo = &fnirsi::INFO;
+
+    /// The HM310T's info, as its profile gives it.
+    fn hm() -> &'static SupplyInfo {
+        supply_entry(testing::HM).info
+    }
+
+    /// The spec of `field` with the limits of `info`.
+    fn spec(info: &SupplyInfo, field: SupplyField) -> FieldSpec {
+        info.field_spec(field, info.limits)
     }
 
     #[test]
     fn field_specs_follow_the_table() {
         use SupplyField::*;
-        use SupplyKind::*;
         let ips_a = f64::from(8.2_f32);
         let ips_w = f64::from(36.0_f32 * 8.2_f32);
         let rows = [
-            (Hanmatek, Voltage, 0.01, 0.1, 30.0, 2, "V"),
-            (Hanmatek, Current, 0.001, 0.01, 10.0, 3, "A"),
-            (Hanmatek, Ovp, 0.01, 0.1, 30.0, 2, "V"),
-            (Hanmatek, Ocp, 0.01, 0.01, 10.0, 2, "A"),
-            (Hanmatek, Opp, 0.01, 1.0, 300.0, 2, "W"),
-            (Fnirsi, Voltage, 0.01, 0.1, 36.0, 2, "V"),
-            (Fnirsi, Current, 0.001, 0.01, ips_a, 3, "A"),
-            (Fnirsi, Ovp, 0.01, 0.1, 36.0, 2, "V"),
-            (Fnirsi, Ocp, 0.001, 0.01, ips_a, 3, "A"),
-            (Fnirsi, Opp, 0.1, 1.0, ips_w, 1, "W"),
+            ("HM310T", hm(), Voltage, 0.01, 0.1, 30.0, 2, "V"),
+            ("HM310T", hm(), Current, 0.001, 0.01, 10.0, 3, "A"),
+            ("HM310T", hm(), Ovp, 0.01, 0.1, 30.0, 2, "V"),
+            ("HM310T", hm(), Ocp, 0.01, 0.01, 10.0, 2, "A"),
+            // The HM310T has no OPP: the format of a field the supply lacks.
+            ("HM310T", hm(), Opp, 1.0, 1.0, 300.0, 0, "W"),
+            ("IPS3608", IPS, Voltage, 0.01, 0.1, 36.0, 2, "V"),
+            ("IPS3608", IPS, Current, 0.001, 0.01, ips_a, 3, "A"),
+            ("IPS3608", IPS, Ovp, 0.01, 0.1, 36.0, 2, "V"),
+            ("IPS3608", IPS, Ocp, 0.001, 0.01, ips_a, 3, "A"),
+            ("IPS3608", IPS, Opp, 0.1, 1.0, ips_w, 1, "W"),
         ];
-        for (kind, field, resolution, step, max, decimals, unit) in rows {
+        for (name, info, field, resolution, step, max, decimals, unit) in rows {
             let expected = FieldSpec {
                 resolution,
                 step,
@@ -178,14 +160,14 @@ mod tests {
                 decimals,
                 unit,
             };
-            assert_eq!(spec(kind, field), expected, "{kind:?} {field:?}");
+            assert_eq!(spec(info, field), expected, "{name} {field:?}");
         }
     }
 
     #[test]
     fn steps_round_to_the_resolution_and_stop_at_the_limits() {
         use StepSize::*;
-        let v = spec(SupplyKind::Hanmatek, SupplyField::Voltage);
+        let v = spec(hm(), SupplyField::Voltage);
         // What is sent is the f32 the driver encodes.
         assert_eq!(stepped(12.0, 1, Normal, &v) as f32, 12.1_f32);
         assert_eq!(stepped(12.0, -1, Normal, &v) as f32, 11.9_f32);
@@ -209,13 +191,13 @@ mod tests {
             assert_eq!(stepped(garbage, -1, Coarse, &v), 0.0, "{garbage}");
         }
 
-        let a = spec(SupplyKind::Hanmatek, SupplyField::Current);
+        let a = spec(hm(), SupplyField::Current);
         assert_eq!(stepped(2.0, 1, Normal, &a) as f32, 2.01_f32);
         assert_eq!(stepped(2.0, 1, Coarse, &a) as f32, 2.1_f32);
         assert_eq!(stepped(2.0, 1, Fine, &a) as f32, 2.001_f32);
         assert_eq!(stepped(9.995, 1, Normal, &a), 10.0);
 
-        let opp = spec(SupplyKind::Fnirsi, SupplyField::Opp);
+        let opp = spec(IPS, SupplyField::Opp);
         assert_eq!(stepped(50.0, 1, Normal, &opp) as f32, 51.0_f32);
         assert_eq!(stepped(50.0, 1, Fine, &opp) as f32, 50.1_f32);
         // The limit is the driver's f32 product, and that is what goes out.
@@ -223,7 +205,7 @@ mod tests {
         assert_eq!(text(stepped(295.0, 1, Normal, &opp), &opp), "295.2 W");
 
         // The HM310T's OCP has a step of one resolution step: Alt changes nothing there.
-        let ocp = spec(SupplyKind::Hanmatek, SupplyField::Ocp);
+        let ocp = spec(hm(), SupplyField::Ocp);
         assert_eq!(stepped(2.5, 1, Normal, &ocp) as f32, 2.51_f32);
         assert_eq!(stepped(2.5, 1, Fine, &ocp) as f32, 2.51_f32);
 
@@ -236,38 +218,36 @@ mod tests {
 
     #[test]
     fn values_are_compared_at_the_resolution() {
-        let v = spec(SupplyKind::Fnirsi, SupplyField::Voltage);
+        let v = spec(IPS, SupplyField::Voltage);
         assert!(same(5.1, f64::from(5.1_f32), &v));
         assert!(same(5.1, 5.104, &v));
         assert!(!same(5.1, 5.106, &v));
         assert!(!same(5.1, 5.11, &v));
-        let a = spec(SupplyKind::Fnirsi, SupplyField::Current);
+        let a = spec(IPS, SupplyField::Current);
         assert!(same(1.2, f64::from(1.2_f32), &a));
         assert!(!same(1.2, 1.201, &a));
-        let opp = spec(SupplyKind::Fnirsi, SupplyField::Opp);
+        let opp = spec(IPS, SupplyField::Opp);
         assert!(same(opp.max, 295.2, &opp));
     }
 
     #[test]
     fn texts_have_the_decimals_of_the_field() {
         use SupplyField::*;
-        use SupplyKind::*;
-        let v = spec(Hanmatek, Voltage);
+        let v = spec(hm(), Voltage);
         assert_eq!(
             (text(12.0, &v), number(12.0, &v)),
             ("12.00 V".to_string(), "12.00".to_string())
         );
         assert_eq!(text(f64::NAN, &v), "--");
-        assert_eq!(text(2.0, &spec(Hanmatek, Current)), "2.000 A");
-        assert_eq!(text(2.5, &spec(Hanmatek, Ocp)), "2.50 A");
-        assert_eq!(text(1.5, &spec(Fnirsi, Ocp)), "1.500 A");
-        assert_eq!(text(60.0, &spec(Hanmatek, Opp)), "60.00 W");
-        assert_eq!(text(50.0, &spec(Fnirsi, Opp)), "50.0 W");
+        assert_eq!(text(2.0, &spec(hm(), Current)), "2.000 A");
+        assert_eq!(text(2.5, &spec(hm(), Ocp)), "2.50 A");
+        assert_eq!(text(1.5, &spec(IPS, Ocp)), "1.500 A");
+        assert_eq!(text(50.0, &spec(IPS, Opp)), "50.0 W");
     }
 
     #[test]
     fn typed_values_reject_what_is_not_a_value_in_range() {
-        let v = spec(SupplyKind::Hanmatek, SupplyField::Voltage);
+        let v = spec(hm(), SupplyField::Voltage);
         for (input, expected) in [
             ("12", 12.0_f32),
             ("12.5", 12.5),
@@ -295,13 +275,13 @@ mod tests {
         assert!(typed("-0", &v).unwrap().is_sign_positive());
         assert!(typed("-0.004", &v).unwrap().is_sign_positive());
 
-        let opp = spec(SupplyKind::Fnirsi, SupplyField::Opp);
+        let opp = spec(IPS, SupplyField::Opp);
         assert_eq!(
             typed("295.2", &opp).map(|x| x as f32),
             Some(36.0_f32 * 8.2_f32)
         );
         assert_eq!(typed("295.3", &opp), None);
-        let a = spec(SupplyKind::Fnirsi, SupplyField::Current);
+        let a = spec(IPS, SupplyField::Current);
         assert_eq!(typed("8.2", &a).map(|x| x as f32), Some(8.2_f32));
         assert_eq!(typed("8.201", &a), None);
         assert_eq!(typed("1200m", &a).map(|x| x as f32), Some(1.2_f32));

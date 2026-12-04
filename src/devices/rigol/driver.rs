@@ -17,7 +17,7 @@ use tracing::warn;
 use crate::devices::rigol::model::{
     AcquireType, BandwidthLimit, ChannelCoupling, InstrumentIdentity, MeasurementKind,
     MeasurementResult, MemoryDepth, RigolWaveform, RunState, TriggerSlope, TriggerSource,
-    TriggerSweep, WaveformPreamble, build_waveform,
+    TriggerSweep, WaveformPreamble, build_waveform, is_invalid_measurement_value,
 };
 use crate::protocol::scpi::{ScpiClient, ScpiError};
 use crate::transport::tcp::TcpError;
@@ -32,6 +32,9 @@ pub enum RigolError {
     MalformedResponse(String),
     #[error("file I/O error: {0}")]
     FileIo(String),
+    /// The instrument at the address is not of the DHO900 series.
+    #[error("the instrument names itself '{0}', not a DHO900")]
+    OtherModel(String),
 }
 
 pub type Result<T> = std::result::Result<T, RigolError>;
@@ -41,6 +44,15 @@ pub const MAX_PLOT_POINTS: usize = 1800;
 /// Points in a NORMal-mode (screen) waveform read; the scope rejects a larger
 /// `:WAVeform:STOP`.
 const SCREEN_WAVEFORM_POINTS: u32 = 1000;
+
+/// The longest screenshot the driver takes. The DHO900's screen has 1024 x 600 pixels (Rigol's
+/// datasheet); as a PNG of three bytes a pixel that is at most about 1.8 MB, a bit more for the
+/// PNG's own bytes, and 8 MiB leaves room for four bytes a pixel and more.
+const MAX_SCREENSHOT_BYTES: usize = 8 * 1024 * 1024;
+
+/// The longest waveform block the driver takes: the screen record, `SCREEN_WAVEFORM_POINTS`
+/// points of one byte each (`:WAVeform:FORMat BYTE`), with room for 64 times as many.
+const MAX_WAVEFORM_BYTES: usize = 64 * SCREEN_WAVEFORM_POINTS as usize;
 
 /// Thin typed wrapper around a SCPI client for the supported Rigol feature set.
 pub struct Dho900 {
@@ -319,17 +331,24 @@ impl Dho900 {
     ) -> Result<MeasurementResult> {
         validate_channel(channel)?;
         let cmd = format!(":MEASure:ITEM? {},CHANnel{channel}", kind.scpi_name());
+        let value = parse_f64(&self.client.query_text(&cmd)?)?;
+        // The scope's "no value" marker stays as sent, so it still shows as "--".
+        let value = if kind.is_answered_as_ratio() && !is_invalid_measurement_value(value) {
+            value * 100.0
+        } else {
+            value
+        };
         Ok(MeasurementResult {
             kind,
             channel,
-            value: parse_f64(&self.client.query_text(&cmd)?)?,
+            value,
         })
     }
 
     pub fn capture_screenshot(&mut self) -> Result<Vec<u8>> {
         self.client
             .with_timeout(Duration::from_secs(20), |client| {
-                client.query_binary_block(":DISPlay:DATA? PNG")
+                client.query_binary_block(":DISPlay:DATA? PNG", MAX_SCREENSHOT_BYTES)
             })
             .map_err(Into::into)
     }
@@ -374,7 +393,7 @@ impl Dho900 {
 
         self.client
             .with_timeout(Duration::from_secs(10), |client| {
-                client.query_binary_block(":WAVeform:DATA?")
+                client.query_binary_block(":WAVeform:DATA?", MAX_WAVEFORM_BYTES)
             })
             .map_err(Into::into)
     }
@@ -478,6 +497,9 @@ pub fn trigger_sweep_to_scpi(sweep: TriggerSweep) -> Result<&'static str> {
     }
 }
 
+/// Maker, model, serial number and firmware, at the first three commas of the `*IDN?` reply. The
+/// model has to start with `DHO9`, the DHO900 series, so that the scope's commands go to no other
+/// instrument.
 pub fn parse_identity_response(resp: &str) -> Result<InstrumentIdentity> {
     let parts: Vec<&str> = resp.splitn(4, ',').collect();
     if parts.len() < 4 {
@@ -485,6 +507,10 @@ pub fn parse_identity_response(resp: &str) -> Result<InstrumentIdentity> {
             "*IDN? returned {} fields, expected 4: '{resp}'",
             parts.len()
         )));
+    }
+    let model = parts[1].trim();
+    if !model.starts_with("DHO9") {
+        return Err(RigolError::OtherModel(model.to_string()));
     }
 
     Ok(InstrumentIdentity {
@@ -667,24 +693,41 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Dho900, MAX_PLOT_POINTS, acquire_type_to_scpi, channel_coupling_to_scpi,
-        parse_acquire_type_response, parse_identity_response, parse_memory_depth_response,
-        parse_run_state_response, parse_trigger_source_response, parse_trigger_sweep_response,
-        parse_waveform_preamble, trigger_source_to_scpi, trigger_sweep_to_scpi,
+        Dho900, MAX_PLOT_POINTS, MAX_SCREENSHOT_BYTES, MAX_WAVEFORM_BYTES, RigolError,
+        acquire_type_to_scpi, channel_coupling_to_scpi, parse_acquire_type_response,
+        parse_identity_response, parse_memory_depth_response, parse_run_state_response,
+        parse_trigger_source_response, parse_trigger_sweep_response, parse_waveform_preamble,
+        trigger_source_to_scpi, trigger_sweep_to_scpi,
     };
     use crate::devices::rigol::model::{
-        AcquireType, ChannelCoupling, MemoryDepth, RunState, TriggerSource, TriggerSweep,
+        AcquireType, ChannelCoupling, MeasurementKind, MemoryDepth, RunState, TriggerSource,
+        TriggerSweep, format_measurement_value,
     };
     use crate::protocol::scpi::ScpiClient;
     use crate::transport::tcp::TcpConnection;
 
     #[test]
     fn parses_identity_response() {
-        let id = parse_identity_response("RIGOL,DHO924S,DHO9S262702630,00.01.02").unwrap();
+        let id = parse_identity_response("RIGOL,DHO924S,DHO9S254400123,00.01.02").unwrap();
         assert_eq!(id.manufacturer, "RIGOL");
         assert_eq!(id.model, "DHO924S");
-        assert_eq!(id.serial, "DHO9S262702630");
+        assert_eq!(id.serial, "DHO9S254400123");
         assert_eq!(id.firmware, "00.01.02");
+    }
+
+    #[test]
+    fn an_identity_of_another_model_is_an_error_that_names_it() {
+        let other =
+            parse_identity_response("Rigol Technologies,DM858,DM8A000000000,00.01.00.00.22");
+        assert!(
+            matches!(&other, Err(RigolError::OtherModel(model)) if model == "DM858"),
+            "{other:?}"
+        );
+        assert!(other.unwrap_err().to_string().contains("DM858"));
+        // Every model of the DHO900 series is taken in.
+        assert!(
+            parse_identity_response("RIGOL TECHNOLOGIES,DHO914,DHO9A000000000,00.01.04").is_ok()
+        );
     }
 
     #[test]
@@ -755,6 +798,95 @@ mod tests {
         assert_eq!(parse_run_state_response("SINGLE"), RunState::Single);
     }
 
+    /// Serves one connection: each line gets the reply `reply` gives it, a line without one
+    /// gets none. Its thread ends when the client closes the connection or after 10 s without
+    /// a line.
+    fn spawn_fake_scope_replying(reply: fn(&str) -> Option<&'static str>) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            for line in BufReader::new(stream).lines() {
+                let Ok(line) = line else {
+                    break;
+                };
+                if let Some(text) = reply(&line) {
+                    writeln!(writer, "{text}").unwrap();
+                }
+            }
+        });
+        port
+    }
+
+    fn scope_on(port: u16) -> Dho900 {
+        let conn = TcpConnection::connect("127.0.0.1", port, Duration::from_secs(2)).unwrap();
+        Dho900::new(ScpiClient::new(conn))
+    }
+
+    // The replies below are written for these tests: the form of the scope's reply was not
+    // captured, and they come from no document. The factor 100 was compared at the scope
+    // against its Result panel on 2026-11-19 (docs/devices/rigol-dho924s.md).
+
+    #[test]
+    fn duty_overshoot_and_preshoot_are_read_as_a_ratio_and_kept_in_percent() {
+        let port = spawn_fake_scope_replying(|line| match line {
+            ":MEASure:ITEM? PDUTy,CHANnel1" => Some("5.000000E-01"),
+            ":MEASure:ITEM? NDUTy,CHANnel1" => Some("5.000000E-01"),
+            ":MEASure:ITEM? OVERshoot,CHANnel1" => Some("1.200000E-02"),
+            ":MEASure:ITEM? PREShoot,CHANnel1" => Some("1.000000E-02"),
+            _ => None,
+        });
+        let mut scope = scope_on(port);
+        for (kind, percent) in [
+            (MeasurementKind::DutyCycle, 50.0),
+            (MeasurementKind::NegativeDuty, 50.0),
+            (MeasurementKind::Overshoot, 1.2),
+            (MeasurementKind::Preshoot, 1.0),
+        ] {
+            let value = scope.query_measurement(kind, 1).unwrap().value;
+            assert!((value - percent).abs() < 1e-9, "{kind}: {value}");
+        }
+    }
+
+    #[test]
+    fn other_measurements_are_kept_as_the_scope_sends_them() {
+        let port = spawn_fake_scope_replying(|line| match line {
+            ":MEASure:ITEM? VPP,CHANnel1" => Some("3.036800E+00"),
+            ":MEASure:ITEM? FREQuency,CHANnel1" => Some("1.000000E+03"),
+            _ => None,
+        });
+        let mut scope = scope_on(port);
+        for (kind, sent) in [
+            (MeasurementKind::Vpp, 3.0368),
+            (MeasurementKind::Frequency, 1000.0),
+        ] {
+            let value = scope.query_measurement(kind, 1).unwrap().value;
+            assert!((value - sent).abs() < 1e-9, "{kind}: {value}");
+        }
+    }
+
+    #[test]
+    fn a_duty_the_scope_marks_as_invalid_still_shows_as_no_value() {
+        let port = spawn_fake_scope_replying(|line| match line {
+            ":MEASure:ITEM? PDUTy,CHANnel1" => Some("9.9E37"),
+            _ => None,
+        });
+        let mut scope = scope_on(port);
+        let value = scope
+            .query_measurement(MeasurementKind::DutyCycle, 1)
+            .unwrap()
+            .value;
+        assert_eq!(value, 9.9e37);
+        assert_eq!(
+            format_measurement_value(MeasurementKind::DutyCycle, value),
+            "--"
+        );
+    }
+
     /// Serves one connection like a DHO924S in NORMal waveform mode: STOP
     /// starts stale at 12, POINts? echoes STOP - STARt + 1, and a STOP past
     /// the 1000-point screen record is rejected, keeping the old value.
@@ -808,6 +940,49 @@ mod tests {
         let (start, end) = waveform.time_range().unwrap();
         assert!((start - -0.5).abs() < 1e-9);
         assert!((end - -0.0005).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_screenshot_or_a_waveform_longer_than_its_cap_is_an_error() {
+        // Each block query gets only the header of a block one byte longer than its cap.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let fake = thread::spawn(move || {
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                // No read waits for ever, also when the client under test changes.
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
+                let mut writer = stream.try_clone().unwrap();
+                for line in BufReader::new(stream).lines() {
+                    let Ok(line) = line else {
+                        break;
+                    };
+                    let length = match line.as_str() {
+                        ":DISPlay:DATA? PNG" => MAX_SCREENSHOT_BYTES + 1,
+                        ":WAVeform:DATA?" => MAX_WAVEFORM_BYTES + 1,
+                        _ => continue,
+                    };
+                    write!(writer, "#9{length:09}").unwrap();
+                }
+            }
+        });
+        let connect = || {
+            let conn = TcpConnection::connect("127.0.0.1", port, Duration::from_secs(5)).unwrap();
+            Dho900::new(ScpiClient::new(conn))
+        };
+        let screenshot = connect().capture_screenshot();
+        assert!(
+            matches!(&screenshot, Err(error) if error.to_string().contains(&format!("{}", MAX_SCREENSHOT_BYTES + 1))),
+            "{screenshot:?}"
+        );
+        let waveform = connect().capture_waveform_raw(1);
+        assert!(
+            matches!(&waveform, Err(error) if error.to_string().contains(&format!("{}", MAX_WAVEFORM_BYTES + 1))),
+            "{waveform:?}"
+        );
+        fake.join().unwrap();
     }
 
     #[test]

@@ -1,0 +1,68 @@
+# acme-ps6010.toml: a made-up supply that uses every key of format 1.
+format = 1
+id = "acme-ps6010"
+name = "PS6010"
+maker = "Acme"
+status = "verified"
+protocol = "modbus-rtu"
+transport = "USB serial, Modbus RTU"
+note = "A made-up supply for the tests"
+
+[serial]
+baud = 19200
+slave = 7
+timeout_ms = 300
+
+[limits]
+voltage = 60.0
+current = 10.0
+power = 600.0
+
+[output]
+register = 0x0100
+
+[measured]
+voltage = { register = 0x0110, scale = 1000, words = 2 }
+current = { register = 0x0112, scale = 1000 }
+power = { register = 0x0113, scale = 100, words = 2 }
+
+[set]
+voltage = { register = 0x0120, scale = 100 }
+current = { register = 0x0121, scale = 1000 }
+ovp = { register = 0x0122, scale = 100, step = 0.5 }
+ocp = { register = 0x0123, scale = 1000 }
+opp = { register = 0x0124, scale = 10, step = 10.0 }
+
+[protection]
+register = 0x0101
+bits = ["OVP", "OCP", "OTP"]
+
+[presets]
+count = 4
+base = 0x0200
+stride = 4
+voltage = { offset = 0, scale = 100 }
+current = { offset = 2, scale = 1000 }
+
+[buzzer]
+register = 0x0102
+
+[[info]]
+label = "Model"
+register = 0x0000
+expect = 6010
+
+[[info]]
+label = "Firmware"
+register = 0x0001
+
+[demo]
+port = "/dev/cu.usbserial-AC01"
+wide_port = "/dev/cu.usbserial-AC0123456789"
+output = true
+measured = { voltage = 24.0, current = 1.25, power = 30.0 }
+set = { voltage = 24.0, current = 2.0, ovp = 26.0, ocp = 2.5, opp = 100.0 }
+presets = [[5.0, 1.0], [12.0, 2.0], [24.0, 2.0], [48.0, 1.0]]
+buzzer = false
+info = [6010, 112]
+trend = { current_before = 0.5, at = 0.25 }

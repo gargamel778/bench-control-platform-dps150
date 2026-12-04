@@ -239,8 +239,8 @@ const UNIT_GAP: f32 = 8.0;
 /// Letter spacing of a reading's large digits, times their size.
 const DIGIT_SPACING: f32 = -0.03;
 
-/// The large digits of a reading and their unit ("Sizes"): the size of the digits and the width
-/// of their slot, the size of the unit and the width of its slot.
+/// The large digits of a reading and their unit: the size of the digits and the width of their
+/// slot, the size of the unit and the width of its slot.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DigitSlot {
     pub size: f32,
@@ -738,6 +738,55 @@ pub fn dropdown(
     );
     paint_to(ui, rect, rect.right() - 7.0, icon);
     menu(ui, name, &response, rows, selected)
+}
+
+/// The height of `chip_menu`, that of `widgets::big_chip`.
+const CHIP_MENU_HEIGHT: f32 = 22.0;
+/// From the chip's left edge to its text, as in `widgets::big_chip`.
+const CHIP_MENU_PAD: f32 = 8.0;
+/// Between the text and the expand mark, and from the mark to the right edge.
+const CHIP_MENU_MARK_GAP: f32 = 4.0;
+const CHIP_MENU_MARK_PAD: f32 = 5.0;
+/// The width of the expand mark.
+const CHIP_MENU_MARK: f32 = 14.0;
+
+/// A chip under a large reading that opens a list: 22 high in the shape of `widgets::big_chip`
+/// with the expand mark of `dropdown` at its right, as wide as its text and the mark. `text2` on
+/// `bg3`, on `bg4` while hovered, and in no state amber: it shows what the instrument reports. A
+/// click opens `menu` with `rows` and `selected`; returns the row picked this frame. Its id is
+/// `id(name)`, its rows `id(name).with(index)`.
+pub fn chip_menu(
+    ui: &mut Ui,
+    name: &str,
+    text: &str,
+    rows: &[String],
+    selected: Option<usize>,
+) -> Option<usize> {
+    let p = palette();
+    let font = theme::font(UI_SEMIBOLD, 11.0);
+    let text_slot = text_width(ui, text, font.clone());
+    let width =
+        CHIP_MENU_PAD + text_slot + CHIP_MENU_MARK_GAP + CHIP_MENU_MARK + CHIP_MENU_MARK_PAD;
+    let (rect, response) = clickable(ui, name, vec2(width, CHIP_MENU_HEIGHT));
+    let fill = if response.hovered() { p.bg4 } else { p.bg3 };
+    ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+    let galley = fitted(ui, text, font, p.text2, text_slot);
+    paint_from(ui, rect, rect.left() + CHIP_MENU_PAD, galley);
+    let mark = fitted(
+        ui,
+        ICON_EXPAND_MORE,
+        theme::font(ICONS, 14.0),
+        p.text3,
+        CHIP_MENU_MARK,
+    );
+    paint_to(ui, rect, rect.right() - CHIP_MENU_MARK_PAD, mark);
+    menu(ui, name, &response, rows, selected)
+}
+
+/// Opens the list of the menu `name`, as a click on its anchor does; for a demo state.
+pub fn open_menu(ui: &Ui, name: &str) {
+    let popup = id(name).with("popup");
+    ui.memory_mut(|memory| memory.open_popup(popup));
 }
 
 fn is_open(edit: &Option<Edit>, name: &str) -> bool {
@@ -1318,6 +1367,99 @@ mod tests {
         stage.frame();
         assert!(!popup_open(&stage));
         assert_eq!(stage.state.picked, None);
+    }
+
+    /// A chip with a list and a button beside it.
+    struct ChipSeen {
+        text: &'static str,
+        disabled: bool,
+        /// Opens the list with `open_menu` in the next frame, once.
+        open: bool,
+        /// What the chip returned in the last frame.
+        last: Option<usize>,
+    }
+
+    fn chip_stage(text: &'static str) -> Stage<ChipSeen> {
+        let state = ChipSeen {
+            text,
+            disabled: false,
+            open: false,
+            last: None,
+        };
+        Stage::new(state, |ui, seen| {
+            if seen.disabled {
+                ui.disable();
+            }
+            if std::mem::take(&mut seen.open) {
+                open_menu(ui, "t.chip_menu");
+            }
+            ui.horizontal(|ui| {
+                let rows: Vec<String> = ["AUTO", "100 mV", "1 V", "10 V"]
+                    .iter()
+                    .map(|row| row.to_string())
+                    .collect();
+                seen.last = chip_menu(ui, "t.chip_menu", seen.text, &rows, Some(3));
+                button(ui, "t.beside", "Beside", 58.0, Look::Plain);
+            });
+        })
+    }
+
+    #[test]
+    fn a_chip_menu_is_as_wide_as_its_text_and_22_high() {
+        take_clipped();
+        let narrow = chip_stage("RANGE 10 V");
+        let wide = chip_stage("RANGE 100 kOhm");
+        assert_eq!(take_clipped(), Vec::<String>::new());
+        let (narrow, wide) = (narrow.rect("t.chip_menu"), wide.rect("t.chip_menu"));
+        assert_eq!((narrow.height(), wide.height()), (22.0, 22.0));
+        assert!(wide.width() > narrow.width(), "{narrow:?} {wide:?}");
+    }
+
+    #[test]
+    fn a_chip_menu_opens_its_rows_and_reports_the_pick() {
+        let mut stage = chip_stage("RANGE 10 V");
+        stage.pick("t.chip_menu", 2);
+        assert_eq!(stage.state.last, Some(2));
+        stage.frame();
+        assert_eq!(stage.state.last, None);
+        assert!(!stage.ctx().memory(|memory| memory.any_popup_open()));
+
+        // A click on the chip and then outside closes the list without a pick.
+        stage.click("t.chip_menu");
+        stage.frames(2);
+        assert!(stage.ctx().memory(|memory| memory.any_popup_open()));
+        let row = stage.item("t.chip_menu", 0);
+        assert!(row.width() > 0.0);
+        stage.click("t.beside");
+        stage.frame();
+        assert!(!stage.ctx().memory(|memory| memory.any_popup_open()));
+        assert_eq!(stage.state.last, None);
+
+        // A disabled one opens nothing.
+        stage.state.disabled = true;
+        stage.frame();
+        stage.click("t.chip_menu");
+        stage.frames(2);
+        assert!(!stage.ctx().memory(|memory| memory.any_popup_open()));
+        assert_eq!(stage.state.last, None);
+    }
+
+    #[test]
+    fn open_menu_shows_the_rows_without_a_click() {
+        let mut stage = chip_stage("RANGE 10 V");
+        // Whether the row `index` of the list was drawn in the last frame.
+        let shown = |stage: &Stage<ChipSeen>, index: usize| {
+            let row = id("t.chip_menu").with(index);
+            stage
+                .ctx()
+                .viewport(|viewport| viewport.prev_pass.widgets.get(row).is_some())
+        };
+        assert!(!shown(&stage, 0));
+        stage.state.open = true;
+        stage.frame();
+        stage.frame();
+        assert!(shown(&stage, 0) && shown(&stage, 3));
+        assert_eq!(stage.state.last, None);
     }
 
     #[test]

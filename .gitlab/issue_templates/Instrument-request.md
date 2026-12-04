@@ -17,6 +17,6 @@
 - [ ] Yes
 - [ ] No
 
-If you already have code for this instrument, it is welcome as a merge request, also when it is not finished.
+If you already have code for this instrument, please send it as a merge request with the Device template, also when it is not finished (`CONTRIBUTING.md`, "Your instrument").
 
 /label ~"device wanted"

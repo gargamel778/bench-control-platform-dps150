@@ -1,0 +1,46 @@
+# acme-ps0305.toml: a made-up 3 V supply with two slots and an OCP, without OVP, OPP, buzzer
+# and [demo], so that its demo puts the OCP at its limit.
+format = 1
+id = "acme-ps0305"
+name = "PS0305"
+maker = "Acme"
+status = "verified"
+protocol = "modbus-rtu"
+transport = "USB serial, Modbus RTU"
+note = "A made-up supply without OVP and OPP"
+
+[serial]
+baud = 9600
+slave = 3
+timeout_ms = 500
+
+[limits]
+voltage = 3.0
+current = 5.0
+
+[output]
+register = 0x0010
+
+[measured]
+voltage = { register = 0x0020, scale = 100 }
+current = { register = 0x0021, scale = 1000 }
+
+[set]
+voltage = { register = 0x0030, scale = 100 }
+current = { register = 0x0031, scale = 1000 }
+ocp = { register = 0x0032, scale = 1000 }
+
+[protection]
+register = 0x0011
+bits = ["OCP", "OTP"]
+
+[presets]
+count = 2
+base = 0x0040
+stride = 2
+voltage = { offset = 0, scale = 100 }
+current = { offset = 1, scale = 1000 }
+
+[[info]]
+label = "Model"
+register = 0x0000

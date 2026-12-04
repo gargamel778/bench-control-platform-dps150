@@ -3,14 +3,17 @@
 
 use eframe::egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
+use super::instrument::MeterInstrument;
 use super::{connect_click, record_click};
-use crate::app::BenchControlApp;
+use crate::app::instrument::Shell;
 use crate::core::types::ConnectionState;
-use crate::devices::fnb58::driver::{USB_PID, USB_VID};
+use crate::devices::fnb58::model::{USB_PID, USB_VID};
 use crate::ui::console::controls::{self, Look, tip};
 use crate::ui::console::format;
 use crate::ui::console::theme::{self, UI, UI_SEMIBOLD, palette};
-use crate::ui::console::widgets::{self, Chip, ChipKind, Dot, NOT_CONNECTED, paint_from, slot};
+use crate::ui::console::widgets::{
+    self, Chip, ChipKind, Dot, NOT_CONNECTED, error_cause, paint_from, slot,
+};
 
 /// Space at both ends of the header.
 const PADDING: f32 = 16.0;
@@ -44,8 +47,10 @@ pub struct HeaderModel {
     /// "Connected", "Connecting...", "Not connected", "Error".
     pub state: &'static str,
     /// Connected: "2E3C:5558, FN58A2301147" (the first scanned meter's serial; "2E3C:5558" without one);
-    /// failed: the error text; else empty.
+    /// failed: the cause of the error (`error_cause`); else empty.
     pub detail: String,
+    /// The connection box's hover text: the detail, or the whole error text after a failure.
+    pub hover: String,
     /// "REC 00:03:12" (`ChipKind::Rec`, hours from `format::hms`) while the worker reports a recording.
     pub rec: Option<Chip>,
     /// "Stop recording" with `Look::Danger` while the worker reports a recording, else "Record" with `Look::Plain`.
@@ -59,16 +64,20 @@ pub struct HeaderModel {
     pub connect_enabled: bool,
 }
 
-pub fn model(app: &BenchControlApp) -> HeaderModel {
-    let connection = &app.fnb58_connection;
+pub(crate) fn model(inst: &MeterInstrument) -> HeaderModel {
+    let connection = &inst.connection;
     let connected = *connection == ConnectionState::Connected;
     let (dot, state, detail) = match connection {
-        ConnectionState::Connected => (Dot::Ok, "Connected", usb_id_and_serial(app)),
+        ConnectionState::Connected => (Dot::Ok, "Connected", usb_id_and_serial(inst)),
         ConnectionState::Connecting => (Dot::Busy, "Connecting...", String::new()),
         ConnectionState::Disconnected => (Dot::Off, "Not connected", String::new()),
-        ConnectionState::Error(error) => (Dot::Error, "Error", error.clone()),
+        ConnectionState::Error(error) => (Dot::Error, "Error", error_cause(error).to_string()),
     };
-    let recording = app.fnb58_recording.as_ref();
+    let hover = match connection {
+        ConnectionState::Error(error) => error.clone(),
+        _ => detail.clone(),
+    };
+    let recording = inst.recording.as_ref();
     let rec = recording.map(|status| Chip {
         text: format!("REC {}", format::hms(status.elapsed_s())),
         kind: ChipKind::Rec,
@@ -82,6 +91,7 @@ pub fn model(app: &BenchControlApp) -> HeaderModel {
         dot,
         state,
         detail,
+        hover,
         rec,
         record_label,
         record_look,
@@ -91,11 +101,12 @@ pub fn model(app: &BenchControlApp) -> HeaderModel {
     }
 }
 
-/// "2E3C:5558, <serial>" with the serial of the first meter the last scan found (deviation 19);
-/// the USB ID alone if the scan found none or the meter reports no serial (the scan gives "").
-fn usb_id_and_serial(app: &BenchControlApp) -> String {
+/// "2E3C:5558, <serial>" with the serial of the first meter the last scan found, the one the
+/// Device section says is used (with two meters the worker may have opened the other one); the
+/// USB ID alone if the scan found none or the meter reports no serial (the scan gives "").
+fn usb_id_and_serial(inst: &MeterInstrument) -> String {
     let usb_id = format!("{USB_VID:04X}:{USB_PID:04X}");
-    match app.fnb58_devices.first() {
+    match inst.found.first() {
         Some(device) if !device.serial.is_empty() => format!("{usb_id}, {}", device.serial),
         _ => usb_id,
     }
@@ -114,8 +125,8 @@ fn record_tip(model: &HeaderModel) -> &'static str {
 
 /// The header in `ui.max_rect()`: from the left name, maker, the connection box and the note; at
 /// the right the REC chip, Record / Stop recording and Connect / Disconnect.
-pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
-    let model = model(app);
+pub(crate) fn show(inst: &mut MeterInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
+    let model = model(inst);
     let p = palette();
     let area = ui.max_rect();
     let column =
@@ -136,7 +147,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
         vec2(BOX_WIDTH, BOX_HEIGHT),
     );
     let (dot, state, detail) = (model.dot, model.state, &model.detail);
-    widgets::connection_box(ui, boxed, BOX, dot, state, detail);
+    widgets::connection_box(ui, boxed, BOX, dot, state, detail, &model.hover);
     let note = column(boxed.right() + GAP, NOTE_SLOT);
     let font = theme::font(UI, 12.0);
     paint_from(
@@ -170,7 +181,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
             let (label, look) = (model.record_label, model.record_look);
             let clicked = controls::button(ui, RECORD, label, RECORD_WIDTH, look).clicked();
             if clicked && model.record_enabled {
-                record_click(app, now);
+                record_click(inst, shell, now);
             }
         },
     );
@@ -186,7 +197,7 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
             let clicked =
                 controls::button(ui, CONNECT, label, CONNECT_WIDTH, Look::Plain).clicked();
             if clicked && model.connect_enabled {
-                connect_click(app, now);
+                connect_click(inst, shell, now);
             }
         },
     );
@@ -206,7 +217,7 @@ mod tests {
         "cannot open USB HID device 2E3C:5558: hidapi error: failed to open device";
 
     fn model_of(states: &[DemoState]) -> HeaderModel {
-        model(&Bench::meter([1440.0, 900.0], states).app)
+        model(Bench::meter([1440.0, 900.0], states).meter_inst())
     }
 
     fn chip(text: &str, kind: ChipKind) -> Chip {
@@ -236,7 +247,7 @@ mod tests {
         assert!(idle.record_enabled);
 
         let off = model_of(&[DemoState::MeterOff]);
-        let mixed = model(&Bench::meter_mixed([1440.0, 900.0]).app);
+        let mixed = model(Bench::meter_mixed([1440.0, 900.0]).meter_inst());
         for (what, head) in [("MeterOff", off), ("mixed", mixed)] {
             assert_eq!(head.state, "Not connected", "{what}");
             assert_eq!(head.dot, Dot::Off, "{what}");
@@ -248,23 +259,25 @@ mod tests {
         }
 
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
-        bench.app.fnb58_connection = ConnectionState::Error(OPEN_FAILED.into());
-        let failed = model(&bench.app);
+        bench.meter_inst_mut().connection = ConnectionState::Error(OPEN_FAILED.into());
+        let failed = model(bench.meter_inst());
         assert_eq!(failed.state, "Error");
         assert_eq!(failed.dot, Dot::Error);
-        assert_eq!(failed.detail, OPEN_FAILED);
+        // The cause first, the whole text on hover.
+        assert_eq!(failed.detail, "failed to open device");
+        assert_eq!(failed.hover, OPEN_FAILED);
         assert_eq!(failed.connect_label, "Connect");
 
-        bench.app.fnb58_connection = ConnectionState::Connecting;
-        let connecting = model(&bench.app);
+        bench.meter_inst_mut().connection = ConnectionState::Connecting;
+        let connecting = model(bench.meter_inst());
         assert_eq!(connecting.state, "Connecting...");
         assert!(!connecting.connect_enabled);
 
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
-        bench.app.fnb58_devices[0].serial = String::new(); // the meter reports no serial
-        assert_eq!(model(&bench.app).detail, "2E3C:5558");
-        bench.app.fnb58_devices.clear();
-        assert_eq!(model(&bench.app).detail, "2E3C:5558");
+        bench.meter_inst_mut().found[0].serial = String::new(); // the meter reports no serial
+        assert_eq!(model(bench.meter_inst()).detail, "2E3C:5558");
+        bench.meter_inst_mut().found.clear();
+        assert_eq!(model(bench.meter_inst()).detail, "2E3C:5558");
 
         let wide = model_of(&[DemoState::MeterWide]);
         assert_eq!(
@@ -286,7 +299,7 @@ mod tests {
         assert_eq!(bench.meter_sent(), [Fnb58Command::Connect]);
 
         let mut bench = Bench::meter([1440.0, 900.0], &[]);
-        bench.app.fnb58_connection = ConnectionState::Connecting;
+        bench.meter_inst_mut().connection = ConnectionState::Connecting;
         bench.frame();
         bench.click("meter.connect");
         assert_eq!(bench.meter_sent(), none);
@@ -320,7 +333,7 @@ mod tests {
             .send(Fnb58Event::ConnectionStateChanged(off))
             .unwrap();
         bench.frame();
-        assert_eq!(model(&bench.app).connect_label, "Connect");
+        assert_eq!(model(bench.meter_inst()).connect_label, "Connect");
         bench.click("meter.connect");
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
         // That click counts as the previous one; a click 0.5 s after it connects.
@@ -358,7 +371,7 @@ mod tests {
             .send(Fnb58Event::Recording(None))
             .unwrap();
         bench.frame();
-        assert_eq!(model(&bench.app).record_label, "Record");
+        assert_eq!(model(bench.meter_inst()).record_label, "Record");
         bench.app.save_file_answer = Some(None); // a dialog would be answered with Cancel
         bench.click("meter.record");
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
@@ -415,7 +428,7 @@ mod tests {
             .send(Fnb58Event::Notice(notice.into()))
             .unwrap();
         bench.frame();
-        let head = model(&bench.app);
+        let head = model(bench.meter_inst());
         assert_eq!(
             (head.rec, head.record_label, head.record_enabled),
             (None, "Record", true)
@@ -459,12 +472,12 @@ mod tests {
         let mut bench = Bench::meter_mixed([1200.0, 740.0]);
         assert_header_fits(&mut bench, false, "FNB58 mixed at 1200x740");
 
-        // The demo still records: the chip and "Stop recording" next to the longest detail.
+        // The demo still records: the chip and "Stop recording" next to an error.
         let mut bench = Bench::meter([1200.0, 740.0], &[]);
-        bench.app.fnb58_connection = ConnectionState::Error(OPEN_FAILED.into());
+        bench.meter_inst_mut().connection = ConnectionState::Error(OPEN_FAILED.into());
         bench.frame();
         assert_eq!(
-            model(&bench.app).detail,
+            model(bench.meter_inst()).hover,
             OPEN_FAILED,
             "the box has a hover text"
         );

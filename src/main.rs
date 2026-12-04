@@ -1,6 +1,11 @@
 mod app;
 mod core;
 mod devices;
+#[cfg(test)]
+mod frozen;
+#[cfg(test)]
+mod guards;
+mod kinds;
 mod protocol;
 mod transport;
 mod ui;

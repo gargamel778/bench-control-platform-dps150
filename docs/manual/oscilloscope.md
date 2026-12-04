@@ -63,7 +63,22 @@ the SCPI console opens as a drawer under the plot.
   frame after each Tab, until the focus has settled.
 - The SCPI field keeps the keyboard after Enter and after Query or Send; Up
   and Down recall earlier commands with the caret at the end, Esc leaves
-  the field.
+  the field. It sends one command at a time: a pasted text with a line
+  break stays in the field and the log says why. While the scope is not
+  connected, Query, Send and Enter send nothing; the drawer still opens to
+  read the log.
+- While connected, the status is read after one second without a
+  command. Live waveforms put it off: during Live the measurements, the
+  run state, the trigger values and the settings in the header do not
+  update. Three status reads in a row that do not reach the scope end the
+  connection with an error; Connect opens it again. During Live no status
+  read runs, so a scope that goes away shows as failed waveform fetches,
+  and the connection ends only once Live is off. A stepped value not sent
+  yet is dropped at a disconnect.
+- With channels on but none shown, the plot names the chips that show
+  them. After a failed waveform fetch, the traces of the last good one are
+  drawn dimmed until the next good one; the age of the last waveform is in
+  ms below 1 s, in s from then on.
 - The toolbar has one row from 1409 px window width. A channel tile labels
-  its offset "Offset" from 268 px tile width and "Off" below; tiles
+  its offset "Offset" from 268 px tile width and "Ofs" below; tiles
   narrower than 258 px (window below 1312 px) show V/div without "/div".

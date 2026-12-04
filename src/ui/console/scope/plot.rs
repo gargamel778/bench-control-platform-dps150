@@ -1,5 +1,5 @@
 //! The plot of the oscilloscope page: a pure scene of everything it paints
-//! for the current app state, the painting, and the empty states.
+//! for the current state of the scope's instrument, the painting, and the empty states.
 
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Galley, Layout, PointerButton, Pos2, Rect, Response, Sense,
@@ -7,9 +7,10 @@ use eframe::egui::{
 };
 use std::sync::Arc;
 
+use super::instrument::{ScopeInstrument, SteppedSetting, WaveformCursorTarget, WaveformStatus};
 use super::screen::{PlotState, Vertical, View, grid_lines, nice_step, plot_state};
 use super::{Moved, connection_fields, same_time_axis};
-use crate::app::{BenchControlApp, SteppedSetting, WaveformCursorTarget, WaveformStatus};
+use crate::app::instrument::{Instrument, Shell};
 use crate::core::types::ConnectionState;
 use crate::devices::rigol::model::format_time;
 use crate::ui::console::controls::{self, Look};
@@ -66,7 +67,7 @@ pub struct Status {
     pub hover: Option<String>,
 }
 
-/// Everything the plot paints for the current app state, in pixels of `rect`.
+/// Everything the plot paints for the current state of the instrument, in pixels of `rect`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
     pub state: PlotState,
@@ -81,6 +82,8 @@ pub struct Scene {
     pub focus: Option<Vertical>,
     /// In drawing order: the focus channel last.
     pub traces: Vec<Trace>,
+    /// The last waveform fetch failed: the traces are those of an earlier one.
+    pub dimmed: bool,
     /// 0 V of each drawn channel; Screen view only.
     pub ground: Vec<Marker>,
     /// The trigger level, if its channel is drawn.
@@ -105,10 +108,10 @@ pub struct Scene {
 }
 
 /// The mapping of `channel` in the Screen view, from what the page shows.
-fn vertical(app: &BenchControlApp, channel: u8) -> Option<Vertical> {
+fn vertical(inst: &ScopeInstrument, channel: u8) -> Option<Vertical> {
     Vertical::new(
-        app.rigol_stepped_value(SteppedSetting::ChannelScale(channel)),
-        app.rigol_stepped_value(SteppedSetting::ChannelOffset(channel)),
+        inst.stepped_value(SteppedSetting::ChannelScale(channel)),
+        inst.stepped_value(SteppedSetting::ChannelOffset(channel)),
     )
 }
 
@@ -162,10 +165,10 @@ fn divisions(origin: f64, step: f64, range: [f64; 2]) -> Vec<(i64, f64)> {
 
 /// Acquisition details of the focused waveform, shown on hover over the
 /// waveform status.
-pub(crate) fn waveform_meta_text(app: &BenchControlApp) -> Option<String> {
-    let waveform = app.primary_rigol_waveform()?;
-    let channels = app
-        .visible_rigol_waveforms()
+pub(crate) fn waveform_meta_text(inst: &ScopeInstrument) -> Option<String> {
+    let waveform = inst.primary_waveform()?;
+    let channels = inst
+        .visible_waveforms()
         .iter()
         .map(|trace| format!("CH{}", trace.channel))
         .collect::<Vec<_>>()
@@ -197,8 +200,8 @@ pub(crate) fn waveform_meta_text(app: &BenchControlApp) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-fn status(app: &BenchControlApp) -> Status {
-    match app.rigol_waveform_status {
+fn status(inst: &ScopeInstrument) -> Status {
+    match inst.waveform_status {
         WaveformStatus::Idle => Status {
             dot: Dot::Off,
             text: "No waveform yet".to_string(),
@@ -210,15 +213,15 @@ fn status(app: &BenchControlApp) -> Status {
             hover: None,
         },
         WaveformStatus::Ready => {
-            let age = app.rigol_waveform_last_fetch.map(|last| {
+            let age = inst.waveform_last_fetch.map(|last| {
                 let elapsed = last.elapsed();
-                if elapsed.as_secs() >= 100 {
+                if elapsed.as_secs() >= 1 {
                     format!("{} s", elapsed.as_secs())
                 } else {
                     format!("{} ms", elapsed.as_millis())
                 }
             });
-            let text = match (age, app.rigol_waveform_live) {
+            let text = match (age, inst.waveform_live) {
                 (Some(age), true) => format!("Live, updated {age} ago"),
                 (Some(age), false) => format!("Updated {age} ago"),
                 (None, _) => "Waveform ready".to_string(),
@@ -226,12 +229,12 @@ fn status(app: &BenchControlApp) -> Status {
             Status {
                 dot: Dot::Ok,
                 text,
-                hover: waveform_meta_text(app),
+                hover: waveform_meta_text(inst),
             }
         }
         WaveformStatus::Error => {
-            let error = app
-                .rigol_waveform_error
+            let error = inst
+                .waveform_error
                 .clone()
                 .unwrap_or_else(|| "Waveform failed".to_string());
             Status {
@@ -243,16 +246,16 @@ fn status(app: &BenchControlApp) -> Status {
     }
 }
 
-pub fn scene(app: &BenchControlApp, rect: Rect) -> Scene {
-    let connected = app.rigol_connection.is_connected();
-    let waveforms = app.visible_rigol_waveforms();
+pub(crate) fn scene(inst: &ScopeInstrument, rect: Rect) -> Scene {
+    let connected = inst.connection.is_connected();
+    let waveforms = inst.visible_waveforms();
     let state = plot_state(
         connected,
-        app.rigol_snapshot.is_some(),
-        app.visible_enabled_rigol_waveform_channels().len(),
+        inst.snapshot.is_some(),
+        inst.visible_enabled_waveform_channels().len(),
         waveforms.len(),
     );
-    let screen = app.rigol_waveform_screen_view;
+    let screen = inst.screen_view;
     let mut scene = Scene {
         state,
         screen,
@@ -260,6 +263,7 @@ pub fn scene(app: &BenchControlApp, rect: Rect) -> Scene {
         base: None,
         focus: None,
         traces: Vec::new(),
+        dimmed: false,
         ground: Vec::new(),
         trigger: None,
         trigger_x: None,
@@ -270,21 +274,22 @@ pub fn scene(app: &BenchControlApp, rect: Rect) -> Scene {
         x_labels: Vec::new(),
         y_labels: Vec::new(),
         cursors: Vec::new(),
-        status: status(app),
+        status: status(inst),
     };
     if state != PlotState::Traces {
         return scene;
     }
+    scene.dimmed = inst.waveform_status == WaveformStatus::Error;
 
-    let focus_channel = app.rigol_waveform_channel;
+    let focus_channel = inst.waveform_channel;
     // The plot coordinates: the base screen of the time axis, and how each
     // drawn channel maps volts to y.
     type ChannelMappings = Vec<(u8, Option<Vertical>)>;
     let (view, base, mapping): (Option<View>, Option<View>, ChannelMappings) = if screen {
-        let base = app.primary_rigol_waveform().and_then(View::screen);
+        let base = inst.primary_waveform().and_then(View::screen);
         let mapping = waveforms
             .iter()
-            .map(|waveform| (waveform.channel, vertical(app, waveform.channel)))
+            .map(|waveform| (waveform.channel, vertical(inst, waveform.channel)))
             .filter(|(_, mapping)| mapping.is_some())
             .collect();
         (base, base, mapping)
@@ -300,16 +305,15 @@ pub fn scene(app: &BenchControlApp, rect: Rect) -> Scene {
     };
     // A view the user dragged belongs to the view kind and the time axis it
     // was dragged on.
-    let view = app
-        .console
-        .scope
+    let view = inst
+        .ui
         .moved
         .filter(|moved| moved.belongs_to(screen, base_view))
         .map_or(base_view, |moved| moved.view);
     scene.view = Some(view);
     scene.base = Some(base_view);
     if screen {
-        scene.focus = vertical(app, focus_channel);
+        scene.focus = vertical(inst, focus_channel);
     }
     // y of `volts` of a channel drawn with `mapping`.
     let y_of = |mapping: Option<Vertical>, volts: f64| match mapping {
@@ -346,8 +350,8 @@ pub fn scene(app: &BenchControlApp, rect: Rect) -> Scene {
             .map(|(channel, map)| marker(*channel, pos([0.0, y_of(*map, 0.0)]).y, rect))
             .collect();
     }
-    let trigger_channel = app.rigol_trigger_channel();
-    let level = app.rigol_stepped_value(SteppedSetting::TriggerLevel);
+    let trigger_channel = inst.trigger_channel();
+    let level = inst.stepped_value(SteppedSetting::TriggerLevel);
     if let (Some(channel), Some(level)) = (trigger_channel, level)
         && let Some((_, map)) = mapping.iter().find(|(drawn, _)| *drawn == channel)
     {
@@ -410,10 +414,10 @@ pub fn scene(app: &BenchControlApp, rect: Rect) -> Scene {
     }
 
     // Cursors: volts through the focus channel in the Screen view.
-    let armed = app.rigol_waveform_cursor_target;
+    let armed = inst.waveform_cursor_target;
     let focus = scene.focus;
-    let [t1, t2] = app.rigol_waveform_time_cursors;
-    let [v1, v2] = app.rigol_waveform_voltage_cursors;
+    let [t1, t2] = inst.waveform_time_cursors;
+    let [v1, v2] = inst.waveform_voltage_cursors;
     let times = [
         (WaveformCursorTarget::TimeA, t1),
         (WaveformCursorTarget::TimeB, t2),
@@ -474,16 +478,16 @@ pub fn readout(scene: &Scene, rect: Rect, pos: Pos2) -> Option<String> {
     })
 }
 
-pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
+pub(crate) fn show(inst: &mut ScopeInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
     let rect = ui.max_rect();
-    let mut drawn = scene(app, rect);
+    let mut drawn = scene(inst, rect);
     ui.painter().rect_filled(rect, 0.0, palette().plot_bg);
     if drawn.state != PlotState::Traces {
-        app.console.scope.moved = None;
-        app.console.scope.drag_from = None;
+        inst.ui.moved = None;
+        inst.ui.drag_from = None;
     }
     // A moved view of another view kind or another time axis is over.
-    let scope = &mut app.console.scope;
+    let scope = &mut inst.ui;
     if let Some(moved) = scope.moved
         && !drawn
             .base
@@ -493,19 +497,19 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
     }
     match drawn.state {
         PlotState::Traces => {
-            let placed = |app: &BenchControlApp| {
+            let placed = |inst: &ScopeInstrument| {
                 (
-                    app.console.scope.moved,
-                    app.rigol_waveform_time_cursors,
-                    app.rigol_waveform_voltage_cursors,
+                    inst.ui.moved,
+                    inst.waveform_time_cursors,
+                    inst.waveform_voltage_cursors,
                 )
             };
-            let before = placed(app);
-            let response = pointer(app, ui, rect, &drawn);
-            if placed(app) != before {
-                drawn = scene(app, rect);
+            let before = placed(inst);
+            let response = pointer(inst, ui, rect, &drawn);
+            if placed(inst) != before {
+                drawn = scene(inst, rect);
             }
-            paint(app, ui, rect, &drawn);
+            paint(inst, ui, rect, &drawn);
             status_box(ui, rect, &drawn.status);
             paint_cursor_tags(ui, rect, &drawn);
             if response.contains_pointer()
@@ -515,55 +519,55 @@ pub fn show(app: &mut BenchControlApp, ui: &mut Ui) {
             }
         }
         PlotState::NoWaveform => {
-            empty(app, ui, drawn.state);
+            empty(inst, shell, ui, drawn.state);
             status_box(ui, rect, &drawn.status);
         }
-        _ => empty(app, ui, drawn.state),
+        _ => empty(inst, shell, ui, drawn.state),
     }
 }
 
 /// Turn scroll over the plot into steps: vertical scroll steps the focused
 /// channel's V/div, horizontal scroll (or Shift+wheel) the timebase.
 /// Scrolling up or left zooms in (smaller V/div or s/div).
-pub(crate) fn scroll_plot_scales(app: &mut BenchControlApp, ui: &Ui, hovered: bool) {
+pub(crate) fn scroll_plot_scales(inst: &mut ScopeInstrument, ui: &Ui, hovered: bool) {
     if !hovered {
-        app.rigol_plot_scroll = egui::Vec2::ZERO;
+        inst.plot_scroll = egui::Vec2::ZERO;
         return;
     }
     let scroll = ui.input(|input| input.raw_scroll_delta);
     if scroll == egui::Vec2::ZERO {
         return;
     }
-    app.rigol_plot_scroll += scroll;
-    let steps = app.rigol_plot_scroll / SCROLL_PER_SCALE_STEP;
+    inst.plot_scroll += scroll;
+    let steps = inst.plot_scroll / SCROLL_PER_SCALE_STEP;
     let steps = egui::vec2(steps.x.trunc(), steps.y.trunc());
-    app.rigol_plot_scroll -= steps * SCROLL_PER_SCALE_STEP;
+    inst.plot_scroll -= steps * SCROLL_PER_SCALE_STEP;
     if steps.y != 0.0 {
-        app.step_rigol_channel_scale(app.rigol_waveform_channel, -(steps.y as i32));
+        inst.step_channel_scale(inst.waveform_channel, -(steps.y as i32));
     }
     if steps.x != 0.0 {
-        app.step_rigol_timebase_scale(-(steps.x as i32));
+        inst.step_timebase_scale(-(steps.x as i32));
     }
 }
 
 /// What the pointer does on the plot: the wheel steps scales, a primary
 /// click or drag places the armed cursor or else drags the view, a middle
 /// click puts the view back.
-fn pointer(app: &mut BenchControlApp, ui: &Ui, rect: Rect, drawn: &Scene) -> Response {
+fn pointer(inst: &mut ScopeInstrument, ui: &Ui, rect: Rect, drawn: &Scene) -> Response {
     let response = ui.interact(rect, controls::id("scope.plot"), Sense::CLICK | Sense::DRAG);
-    app.rigol_waveform_plot_hovered = response.contains_pointer();
-    scroll_plot_scales(app, ui, app.rigol_waveform_plot_hovered);
+    inst.waveform_plot_hovered = response.contains_pointer();
+    scroll_plot_scales(inst, ui, inst.waveform_plot_hovered);
     let Some(view) = drawn.view else {
-        app.console.scope.drag_from = None;
+        inst.ui.drag_from = None;
         return response;
     };
     if response.clicked_by(PointerButton::Middle) {
-        app.console.scope.moved = None;
+        inst.ui.moved = None;
     }
 
     let primary =
         response.clicked_by(PointerButton::Primary) || response.dragged_by(PointerButton::Primary);
-    if let Some(target) = app.rigol_waveform_cursor_target {
+    if let Some(target) = inst.waveform_cursor_target {
         if primary && let Some(pos) = response.interact_pointer_pos() {
             let [time, y] = view.point(rect, pos);
             let volts = if drawn.screen {
@@ -577,16 +581,16 @@ fn pointer(app: &mut BenchControlApp, ui: &Ui, rect: Rect, drawn: &Scene) -> Res
             );
             // Without the focus channel's mapping there are no volts to place.
             if let Some(volts) = volts.or(time_cursor.then_some(0.0)) {
-                app.place_rigol_waveform_cursor(target, time, volts);
+                inst.place_waveform_cursor(target, time, volts);
             }
         }
     } else if response.drag_started_by(PointerButton::Primary)
         && let Some(base) = drawn.base
     {
-        app.console.scope.drag_from = Some((view, base.x));
+        inst.ui.drag_from = Some((view, base.x));
     }
 
-    let scope = &mut app.console.scope;
+    let scope = &mut inst.ui;
     // A drag that began on another time axis is over: its view belongs to
     // that axis.
     if let Some((_, from_x)) = scope.drag_from
@@ -655,7 +659,7 @@ fn trigger_line(scene: &Scene) -> Option<(u8, f32)> {
 }
 
 /// Grid, trigger line, traces, tags, trigger position and labels.
-fn paint(app: &BenchControlApp, ui: &Ui, rect: Rect, scene: &Scene) {
+fn paint(inst: &ScopeInstrument, ui: &Ui, rect: Rect, scene: &Scene) {
     let p = palette();
     let painter = ui.painter();
     let line = Stroke::new(1.0, p.plot_grid);
@@ -713,7 +717,14 @@ fn paint(app: &BenchControlApp, ui: &Ui, rect: Rect, scene: &Scene) {
     // Traces.
     for trace in &scene.traces {
         let width = if trace.focus { 2.0 } else { 1.5 };
-        let stroke = Stroke::new(width, channel_color(trace.channel));
+        let color = channel_color(trace.channel);
+        // After a failed fetch, as faint as the trigger level line.
+        let color = if scene.dimmed {
+            color.gamma_multiply(0.45)
+        } else {
+            color
+        };
+        let stroke = Stroke::new(width, color);
         painter.add(Shape::line(trace.points.clone(), stroke));
     }
 
@@ -779,9 +790,7 @@ fn paint(app: &BenchControlApp, ui: &Ui, rect: Rect, scene: &Scene) {
 
     // The trigger position at the top edge.
     if let Some(x) = scene.trigger_x {
-        let color = app
-            .rigol_trigger_channel()
-            .map_or(p.plot_text, channel_color);
+        let color = inst.trigger_channel().map_or(p.plot_text, channel_color);
         let top = rect.top();
         painter.add(Shape::convex_polygon(
             vec![pos2(x - 6.0, top), pos2(x + 6.0, top), pos2(x, top + 8.0)],
@@ -797,7 +806,7 @@ fn paint(app: &BenchControlApp, ui: &Ui, rect: Rect, scene: &Scene) {
         painter.galley(at, label, p.plot_text);
     }
     let volt_color = if scene.screen {
-        channel_color(app.rigol_waveform_channel).gamma_multiply(0.6)
+        channel_color(inst.waveform_channel).gamma_multiply(0.6)
     } else {
         p.plot_text
     };
@@ -882,13 +891,13 @@ fn status_box(ui: &mut Ui, rect: Rect, status: &Status) {
 }
 
 /// The content of a plot without traces, centred in the region.
-fn empty(app: &mut BenchControlApp, ui: &mut Ui, state: PlotState) {
+fn empty(inst: &mut ScopeInstrument, shell: &mut Shell<'_>, ui: &mut Ui, state: PlotState) {
     let p = palette();
     let note = |ui: &Ui, text: &str| galley(ui, text, UI, 13.0, p.text3);
     match state {
         PlotState::Offline => {
             let heading = galley(ui, "Not connected", UI_SEMIBOLD, 15.0, p.text2);
-            let error = match &app.rigol_connection {
+            let error = match &inst.connection {
                 ConnectionState::Error(error) => Some(ui.fonts(|fonts| {
                     fonts.layout(error.clone(), theme::font(UI, 13.0), p.bad, 420.0)
                 })),
@@ -904,8 +913,8 @@ fn empty(app: &mut BenchControlApp, ui: &mut Ui, state: PlotState) {
                 if let Some(error) = error {
                     text_row(ui, error);
                 }
-                connection_fields(app, ui, "scope.empty");
-                let connecting = matches!(app.rigol_connection, ConnectionState::Connecting);
+                connection_fields(inst, shell, ui, "scope.empty");
+                let connecting = matches!(inst.connection, ConnectionState::Connecting);
                 let label = if connecting {
                     "Connecting..."
                 } else {
@@ -918,7 +927,7 @@ fn empty(app: &mut BenchControlApp, ui: &mut Ui, state: PlotState) {
                     })
                     .inner;
                 if clicked {
-                    app.connect_rigol();
+                    inst.connect(shell);
                 }
             });
         }
@@ -927,7 +936,7 @@ fn empty(app: &mut BenchControlApp, ui: &mut Ui, state: PlotState) {
             centered(ui, &[text.size().y], |ui| text_row(ui, text));
         }
         PlotState::NoChannel => {
-            let text = note(ui, "Switch a channel on and show it in the plot");
+            let text = note(ui, &no_channel_note(inst));
             centered(ui, &[text.size().y], |ui| text_row(ui, text));
         }
         PlotState::NoWaveform => {
@@ -937,11 +946,28 @@ fn empty(app: &mut BenchControlApp, ui: &mut Ui, state: PlotState) {
                 if controls::button(ui, "scope.empty.refresh", "Refresh", 76.0, Look::Plain)
                     .clicked()
                 {
-                    app.refresh_rigol_waveform();
+                    inst.refresh_waveform();
                 }
             });
         }
         PlotState::Traces => {}
+    }
+}
+
+/// What the plot says when it shows no channel: how to show the trace of a channel that is on
+/// but hidden, else to switch one on.
+fn no_channel_note(inst: &ScopeInstrument) -> String {
+    let hidden: Vec<String> = (1..=4)
+        .filter(|channel| inst.is_channel_enabled(*channel))
+        .map(|channel| format!("CH{channel}"))
+        .collect();
+    match hidden.as_slice() {
+        [] => "Switch a channel on and show it in the plot".to_string(),
+        [one] => format!("Click the {one} chip to show its trace"),
+        [first @ .., last] => format!(
+            "Click the {} or {last} chip to show its trace",
+            first.join(", ")
+        ),
     }
 }
 
@@ -973,9 +999,11 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::app::{BenchControlApp, SteppedSetting, WaveformCursorTarget, WaveformStatus};
     use crate::devices::rigol::model::Field;
     use crate::devices::rigol::runtime::RigolCommand;
+    use crate::ui::console::scope::instrument::{
+        SteppedSetting, WaveformCursorTarget, WaveformStatus,
+    };
     use crate::ui::console::testing::{Bench, Driver};
     use crate::ui::console::widgets::Dot;
 
@@ -985,8 +1013,8 @@ mod tests {
         max: pos2(1000.0, 400.0),
     };
 
-    fn demo(states: &[DemoState]) -> BenchControlApp {
-        Bench::scope([1440.0, 900.0], states).app
+    fn demo(states: &[DemoState]) -> Bench {
+        Bench::scope([1440.0, 900.0], states)
     }
     fn near(a: f32, b: f32) {
         assert!((a - b).abs() < 0.05, "{a} is not {b}");
@@ -997,7 +1025,7 @@ mod tests {
 
     #[test]
     fn the_screen_view_draws_each_channel_in_its_own_divisions() {
-        let drawn = scene(&demo(&[]), RECT);
+        let drawn = scene(demo(&[]).scope_inst(), RECT);
         assert_eq!((drawn.state, drawn.screen), (PlotState::Traces, true));
         // The focus channel is drawn last, on top.
         let order: Vec<(u8, bool)> = drawn.traces.iter().map(|t| (t.channel, t.focus)).collect();
@@ -1039,11 +1067,12 @@ mod tests {
 
     #[test]
     fn the_fit_view_puts_all_traces_on_one_volt_axis() {
-        let app = demo(&[DemoState::Fit]);
-        let drawn = scene(&app, RECT);
+        let bench = demo(&[DemoState::Fit]);
+        let inst = bench.scope_inst();
+        let drawn = scene(inst, RECT);
         assert!(!drawn.screen && drawn.ground.is_empty() && drawn.focus.is_none());
         let view = drawn.view.unwrap();
-        assert_eq!(view, View::fit(&app.visible_rigol_waveforms()).unwrap());
+        assert_eq!(view, View::fit(&inst.visible_waveforms()).unwrap());
         // The trigger level sits at its voltage; CH2 starts at its 0.139 V.
         near(drawn.trigger.unwrap().y, view.pos(RECT, [0.0, 1.65]).y);
         near(
@@ -1081,9 +1110,10 @@ mod tests {
 
     #[test]
     fn a_channel_without_a_known_scale_is_left_out_of_the_screen_view() {
-        let mut app = demo(&[]);
-        app.rigol_snapshot.as_mut().unwrap().channels[1].scale_volts = Field::err("timeout");
-        let drawn = scene(&app, RECT);
+        let mut bench = demo(&[]);
+        let inst = bench.scope_inst_mut();
+        inst.snapshot.as_mut().unwrap().channels[1].scale_volts = Field::err("timeout");
+        let drawn = scene(inst, RECT);
         assert_eq!(
             drawn.traces.iter().map(|t| t.channel).collect::<Vec<_>>(),
             [1]
@@ -1091,9 +1121,10 @@ mod tests {
         assert_eq!(drawn.ground.len(), 1);
 
         // Without the focus channel's scale there are no volt labels; the other trace stays.
-        let mut app = demo(&[]);
-        app.rigol_snapshot.as_mut().unwrap().channels[0].scale_volts = Field::err("timeout");
-        let drawn = scene(&app, RECT);
+        let mut bench = demo(&[]);
+        let inst = bench.scope_inst_mut();
+        inst.snapshot.as_mut().unwrap().channels[0].scale_volts = Field::err("timeout");
+        let drawn = scene(inst, RECT);
         assert_eq!(
             drawn.traces.iter().map(|t| t.channel).collect::<Vec<_>>(),
             [2]
@@ -1104,10 +1135,11 @@ mod tests {
 
     #[test]
     fn an_older_waveform_keeps_its_own_time_axis() {
-        let mut app = demo(&[]);
+        let mut bench = demo(&[]);
+        let inst = bench.scope_inst_mut();
         // The scope reports a new timebase; the waveform on screen was fetched at 200 us/div.
-        app.rigol_snapshot.as_mut().unwrap().timebase.scale_seconds = Field::ok(1e-3);
-        let drawn = scene(&app, RECT);
+        inst.snapshot.as_mut().unwrap().timebase.scale_seconds = Field::ok(1e-3);
+        let drawn = scene(inst, RECT);
         assert_eq!(
             texts(&drawn.x_labels),
             ["-800 us", "-400 us", "0 s", "400 us", "800 us"]
@@ -1117,24 +1149,29 @@ mod tests {
 
     #[test]
     fn markers_outside_the_screen_stick_to_its_edge() {
-        let mut app = demo(&[]);
-        let snapshot = app.rigol_snapshot.as_mut().unwrap();
+        let mut bench = demo(&[]);
+        let inst = bench.scope_inst_mut();
+        let snapshot = inst.snapshot.as_mut().unwrap();
         snapshot.channels[1].offset_volts = Field::ok(6.0); // 0 V six divisions above the centre
         snapshot.trigger.level_volts = Field::ok(-20.0); // far below the screen
-        let drawn = scene(&app, RECT);
+        let drawn = scene(inst, RECT);
         assert!(drawn.ground[1].clamped);
         near(drawn.ground[1].y, 8.0);
         let trigger = drawn.trigger.unwrap();
         assert!(trigger.clamped);
         near(trigger.y, 392.0);
         // The wide data lies 123 ms before the trigger: no position marker.
-        assert_eq!(scene(&demo(&[DemoState::Wide]), RECT).trigger_x, None);
+        assert_eq!(
+            scene(demo(&[DemoState::Wide]).scope_inst(), RECT).trigger_x,
+            None
+        );
     }
 
     #[test]
     fn the_status_says_what_the_waveform_fetch_is_doing() {
-        let mut app = demo(&[]);
-        let status = scene(&app, RECT).status;
+        let mut bench = demo(&[]);
+        let inst = bench.scope_inst_mut();
+        let status = scene(inst, RECT).status;
         assert_eq!(status.dot, Dot::Ok);
         assert!(
             status.text.starts_with("Updated ") && status.text.ends_with(" ms ago"),
@@ -1143,22 +1180,72 @@ mod tests {
         );
         assert!(status.hover.unwrap().contains("Samples: 1000"));
 
-        app.rigol_waveform_live = true;
-        assert!(scene(&app, RECT).status.text.starts_with("Live, updated "));
-        app.rigol_waveform_status = WaveformStatus::Fetching;
-        let status = scene(&app, RECT).status;
+        inst.waveform_live = true;
+        assert!(scene(inst, RECT).status.text.starts_with("Live, updated "));
+        inst.waveform_status = WaveformStatus::Fetching;
+        let status = scene(inst, RECT).status;
         assert_eq!(
             (status.dot, status.text.as_str()),
             (Dot::Busy, "Fetching waveform...")
         );
 
-        let status = scene(&demo(&[DemoState::WaveError]), RECT).status;
+        let status = scene(demo(&[DemoState::WaveError]).scope_inst(), RECT).status;
         assert_eq!(status.dot, Dot::Error);
         assert!(status.text.starts_with("Waveform refresh failed"));
-        let status = scene(&demo(&[DemoState::NoWaveform]), RECT).status;
+        let status = scene(demo(&[DemoState::NoWaveform]).scope_inst(), RECT).status;
         assert_eq!(
             (status.dot, status.text.as_str()),
             (Dot::Off, "No waveform yet")
+        );
+    }
+
+    #[test]
+    fn the_age_of_the_last_waveform_reads_in_seconds_from_one_second_on() {
+        use std::time::{Duration, Instant};
+
+        let mut bench = demo(&[]);
+        let inst = bench.scope_inst_mut();
+        for (ago_ms, text) in [(1500, "Updated 1 s ago"), (65_000, "Updated 65 s ago")] {
+            inst.waveform_last_fetch = Some(Instant::now() - Duration::from_millis(ago_ms));
+            assert_eq!(scene(inst, RECT).status.text, text);
+        }
+        inst.waveform_last_fetch = Some(Instant::now() - Duration::from_millis(300));
+        let text = scene(inst, RECT).status.text;
+        assert!(text.ends_with(" ms ago"), "{text}");
+    }
+
+    #[test]
+    fn the_traces_are_dimmed_after_a_failed_fetch_until_the_next_good_one() {
+        let drawn = scene(demo(&[]).scope_inst(), RECT);
+        assert!(!drawn.traces.is_empty() && !drawn.dimmed);
+        let mut bench = demo(&[DemoState::WaveError]);
+        let drawn = scene(bench.scope_inst(), RECT);
+        assert!(!drawn.traces.is_empty() && drawn.dimmed);
+        bench.scope_inst_mut().waveform_status = WaveformStatus::Ready;
+        assert!(!scene(bench.scope_inst(), RECT).dimmed);
+    }
+
+    #[test]
+    fn a_plot_without_a_shown_channel_says_how_to_show_one() {
+        let mut bench = demo(&[DemoState::NoChannel]);
+        let note = "Click the CH1 or CH2 chip to show its trace";
+        assert_eq!(no_channel_note(bench.scope_inst()), note);
+        bench.frame();
+        assert!(bench.painted_texts().iter().any(|text| text == note));
+
+        let inst = bench.scope_inst_mut();
+        let snapshot = inst.snapshot.as_mut().unwrap();
+        snapshot.channels[1].enabled = Field::ok(false);
+        assert_eq!(
+            no_channel_note(bench.scope_inst()),
+            "Click the CH1 chip to show its trace"
+        );
+        let inst = bench.scope_inst_mut();
+        let snapshot = inst.snapshot.as_mut().unwrap();
+        snapshot.channels[0].enabled = Field::ok(false);
+        assert_eq!(
+            no_channel_note(bench.scope_inst()),
+            "Switch a channel on and show it in the plot"
         );
     }
 
@@ -1170,14 +1257,15 @@ mod tests {
             (&[DemoState::NoChannel][..], PlotState::NoChannel),
             (&[DemoState::NoWaveform][..], PlotState::NoWaveform),
         ] {
-            let drawn = scene(&demo(states), RECT);
+            let drawn = scene(demo(states).scope_inst(), RECT);
             assert_eq!(drawn.state, expected, "{states:?}");
             assert!(drawn.view.is_none() && drawn.traces.is_empty() && drawn.x_labels.is_empty());
         }
         // Connected, but the scope has not reported yet.
-        let mut app = demo(&[]);
-        app.rigol_snapshot = None;
-        assert_eq!(scene(&app, RECT).state, PlotState::Waiting);
+        let mut bench = demo(&[]);
+        let inst = bench.scope_inst_mut();
+        inst.snapshot = None;
+        assert_eq!(scene(inst, RECT).state, PlotState::Waiting);
 
         // The form fits above an open drawer in the smallest window. A click on Connect
         // is safe here: the bench has no worker behind its handle.
@@ -1205,14 +1293,14 @@ mod tests {
     #[test]
     fn the_trigger_level_line_is_drawn_only_where_the_level_is_on_screen() {
         // Default demo: CH1 at 1.65 V, on screen: the line runs at the marker.
-        let drawn = scene(&demo(&[]), RECT);
+        let drawn = scene(demo(&[]).scope_inst(), RECT);
         let trigger = drawn.trigger.unwrap();
         assert!(!trigger.clamped);
         assert_eq!(trigger_line(&drawn), Some((1, trigger.y)));
 
         // Wide: CH4 at -150.3 mV is 7.5 divisions below the centre. The tag stays
         // at the edge, but no line claims a level that is not there.
-        let drawn = scene(&demo(&[DemoState::Wide]), RECT);
+        let drawn = scene(demo(&[DemoState::Wide]).scope_inst(), RECT);
         let trigger = drawn.trigger.unwrap();
         assert_eq!(trigger.channel, 4);
         assert!(trigger.clamped);
@@ -1221,7 +1309,7 @@ mod tests {
 
     #[test]
     fn cursors_are_lines_and_the_armed_one_is_marked() {
-        let drawn = scene(&demo(&[DemoState::Armed]), RECT);
+        let drawn = scene(demo(&[DemoState::Armed]).scope_inst(), RECT);
         let line = |target| {
             *drawn
                 .cursors
@@ -1238,41 +1326,41 @@ mod tests {
         // V1 is the lower voltage: further down on the screen.
         assert!(line(WaveformCursorTarget::VoltageA).at > line(WaveformCursorTarget::VoltageB).at);
         // The demo data has time cursors only.
-        assert_eq!(scene(&demo(&[]), RECT).cursors.len(), 2);
+        assert_eq!(scene(demo(&[]).scope_inst(), RECT).cursors.len(), 2);
     }
 
     #[test]
     fn an_armed_cursor_is_placed_by_a_click_and_moved_by_a_drag() {
         let mut bench = Bench::scope([1440.0, 900.0], &[]);
         let rect = bench.rect("scope.plot");
-        let view = View::screen(bench.app.primary_rigol_waveform().unwrap()).unwrap();
+        let view = View::screen(bench.scope_inst().primary_waveform().unwrap()).unwrap();
         bench
-            .app
-            .set_rigol_waveform_cursor_target(Some(WaveformCursorTarget::TimeB));
+            .scope_inst_mut()
+            .set_waveform_cursor_target(Some(WaveformCursorTarget::TimeB));
 
         let pos = rect.lerp_inside(Vec2::new(0.25, 0.5));
         bench.click_at(pos);
-        let placed = bench.app.rigol_waveform_time_cursors[1].unwrap();
+        let placed = bench.scope_inst().waveform_time_cursors[1].unwrap();
         assert!((placed - view.point(rect, pos)[0]).abs() < 1e-9);
         assert!((placed + 500e-6).abs() < 2e-6, "{placed}"); // a quarter of the screen
         // It stays armed, and a drag moves the cursor, not the view.
         let to = pos + Vec2::new(rect.width() / 10.0, 0.0);
         bench.drag(pos, to, PointerButton::Primary);
-        let dragged = bench.app.rigol_waveform_time_cursors[1].unwrap();
+        let dragged = bench.scope_inst().waveform_time_cursors[1].unwrap();
         assert!((dragged - view.point(rect, to)[0]).abs() < 1e-9);
         assert_eq!(
-            bench.app.rigol_waveform_cursor_target,
+            bench.scope_inst().waveform_cursor_target,
             Some(WaveformCursorTarget::TimeB)
         );
-        assert!(bench.app.console.scope.moved.is_none());
+        assert!(bench.scope_inst().ui.moved.is_none());
 
         // Voltage cursors are volts of the focus channel: CH2, 1 V/div, offset -3.7 V.
-        bench.app.rigol_waveform_channel = 2;
+        bench.scope_inst_mut().waveform_channel = 2;
         bench
-            .app
-            .set_rigol_waveform_cursor_target(Some(WaveformCursorTarget::VoltageA));
+            .scope_inst_mut()
+            .set_waveform_cursor_target(Some(WaveformCursorTarget::VoltageA));
         bench.click_at(rect.lerp_inside(Vec2::new(0.5, 0.75))); // two divisions below the centre
-        let volts = bench.app.rigol_waveform_voltage_cursors[0].unwrap();
+        let volts = bench.scope_inst().waveform_voltage_cursors[0].unwrap();
         assert!((volts - 1.7).abs() < 0.02, "{volts}");
     }
 
@@ -1284,32 +1372,31 @@ mod tests {
         let one_division = Vec2::new(rect.width() / 10.0, 0.0);
         bench.drag(from, from + one_division, PointerButton::Primary);
         let moved = bench
-            .app
-            .console
-            .scope
+            .scope_inst()
+            .ui
             .moved
             .expect("the drag moved the view");
         assert!(moved.screen);
         // The content went one division to the right: the view starts 200 us earlier.
         assert!((moved.view.x[0] + 1.2e-3).abs() < 1e-9 && (moved.view.x[1] - 0.8e-3).abs() < 1e-9);
         assert_eq!(moved.view.y, [-4.0, 4.0]);
-        assert_eq!(scene(&bench.app, RECT).view, Some(moved.view));
+        assert_eq!(scene(bench.scope_inst(), RECT).view, Some(moved.view));
 
         bench.click_button(from, PointerButton::Middle);
-        assert!(bench.app.console.scope.moved.is_none());
+        assert!(bench.scope_inst().ui.moved.is_none());
 
         // A trackpad has no middle button: a click on "Screen / Fit" does the same.
         bench.drag(from, from + one_division, PointerButton::Primary);
-        assert!(bench.app.console.scope.moved.is_some());
+        assert!(bench.scope_inst().ui.moved.is_some());
         bench.click_item("scope.view", 0);
-        assert!(bench.app.console.scope.moved.is_none() && bench.app.rigol_waveform_screen_view);
+        assert!(bench.scope_inst().ui.moved.is_none() && bench.scope_inst().screen_view);
 
         // The grid moves with the content: after a third of a division its lines
         // sit on the plot's divisions, not where they were on the screen.
         bench.drag(from, from + one_division / 3.0, PointerButton::Primary);
-        let moved = bench.app.console.scope.moved.unwrap();
+        let moved = bench.scope_inst().ui.moved.unwrap();
         assert!((moved.view.x[1] - moved.view.x[0] - 2e-3).abs() < 1e-12);
-        let drawn = scene(&bench.app, RECT);
+        let drawn = scene(bench.scope_inst(), RECT);
         near(drawn.x_lines[0], 100.0 / 3.0);
         for x in &drawn.x_lines {
             let divisions = (moved.view.point(RECT, pos2(*x, 0.0))[0] + 1e-3) / 200e-6;
@@ -1324,13 +1411,15 @@ mod tests {
         bench.wheel(plot, Vec2::new(0.0, 40.0), Modifiers::NONE);
         assert_eq!(
             bench
-                .app
-                .rigol_stepped_value(SteppedSetting::ChannelScale(1)),
+                .scope_inst()
+                .stepped_value(SteppedSetting::ChannelScale(1)),
             Some(0.5)
         );
         bench.wheel(plot, Vec2::new(0.0, 40.0), Modifiers::SHIFT);
         assert_eq!(
-            bench.app.rigol_stepped_value(SteppedSetting::TimebaseScale),
+            bench
+                .scope_inst()
+                .stepped_value(SteppedSetting::TimebaseScale),
             Some(0.0001)
         );
 
@@ -1346,31 +1435,33 @@ mod tests {
         }
         assert_eq!(
             bench
-                .app
-                .rigol_stepped_value(SteppedSetting::ChannelScale(1)),
+                .scope_inst()
+                .stepped_value(SteppedSetting::ChannelScale(1)),
             Some(0.5)
         );
         assert_eq!(
-            bench.app.rigol_stepped_value(SteppedSetting::TimebaseScale),
+            bench
+                .scope_inst()
+                .stepped_value(SteppedSetting::TimebaseScale),
             Some(0.0001)
         );
     }
 
     #[test]
     fn the_pointer_readout_gives_time_and_volts() {
-        let drawn = scene(&demo(&[]), RECT);
+        let drawn = scene(demo(&[]).scope_inst(), RECT);
         // Three quarters across, a quarter down: +500 us, two divisions up on CH1.
         assert_eq!(
             readout(&drawn, RECT, pos2(750.0, 100.0)).as_deref(),
             Some("500.0 us  2.000 V")
         );
-        let fit = scene(&demo(&[DemoState::Fit]), RECT);
+        let fit = scene(demo(&[DemoState::Fit]).scope_inst(), RECT);
         assert!(
             readout(&fit, RECT, pos2(750.0, 100.0))
                 .unwrap()
                 .ends_with(" V")
         );
-        let off = scene(&demo(&[DemoState::ScopeOff]), RECT);
+        let off = scene(demo(&[DemoState::ScopeOff]).scope_inst(), RECT);
         assert_eq!(readout(&off, RECT, pos2(750.0, 100.0)), None);
     }
 
@@ -1379,7 +1470,7 @@ mod tests {
         bench: &mut Bench,
         change: impl Fn(&mut crate::devices::rigol::model::RigolWaveform),
     ) {
-        for waveform in bench.app.rigol_waveforms.iter_mut().flatten() {
+        for waveform in bench.scope_inst_mut().waveforms.iter_mut().flatten() {
             change(waveform);
         }
         bench.frame();
@@ -1394,9 +1485,8 @@ mod tests {
             PointerButton::Primary,
         );
         bench
-            .app
-            .console
-            .scope
+            .scope_inst()
+            .ui
             .moved
             .expect("the drag moved the view")
     }
@@ -1413,9 +1503,9 @@ mod tests {
                 point[0] *= 10.0;
             }
         });
-        assert_eq!(bench.app.console.scope.moved, None);
-        let base = View::screen(bench.app.primary_rigol_waveform().unwrap());
-        assert_eq!(scene(&bench.app, RECT).view, base);
+        assert_eq!(bench.scope_inst().ui.moved, None);
+        let base = View::screen(bench.scope_inst().primary_waveform().unwrap());
+        assert_eq!(scene(bench.scope_inst(), RECT).view, base);
     }
 
     #[test]
@@ -1433,7 +1523,7 @@ mod tests {
         let step = Vec2::new(rect.width() / 20.0, 0.0);
         bench.step(vec![Event::PointerMoved(from), press(true)], 1.0 / 60.0);
         bench.step(vec![Event::PointerMoved(from + step)], 1.0 / 60.0);
-        assert!(bench.app.console.scope.moved.is_some());
+        assert!(bench.scope_inst().ui.moved.is_some());
         // The button is still down when a waveform ten times as long arrives.
         refresh(&mut bench, |waveform| {
             waveform.x_increment *= 10.0;
@@ -1445,16 +1535,16 @@ mod tests {
         bench.step(vec![Event::PointerMoved(from + step * 2.0)], 1.0 / 60.0);
         bench.step(vec![press(false)], 1.0 / 60.0);
         bench.frame();
-        assert_eq!(bench.app.console.scope.moved, None);
-        let base = View::screen(bench.app.primary_rigol_waveform().unwrap());
-        assert_eq!(scene(&bench.app, RECT).view, base);
+        assert_eq!(bench.scope_inst().ui.moved, None);
+        let base = View::screen(bench.scope_inst().primary_waveform().unwrap());
+        assert_eq!(scene(bench.scope_inst(), RECT).view, base);
     }
 
     #[test]
     fn a_refresh_on_the_same_time_axis_keeps_a_moved_view() {
         for screen in [true, false] {
             let mut bench = Bench::scope([1440.0, 900.0], &[]);
-            bench.app.set_rigol_screen_view(screen);
+            bench.scope_inst_mut().set_screen_view(screen);
             bench.frame();
             let moved = drag_one_division(&mut bench);
             assert_eq!(moved.screen, screen);
@@ -1464,13 +1554,9 @@ mod tests {
                     point[1] += 0.5;
                 }
             });
+            assert_eq!(bench.scope_inst().ui.moved, Some(moved), "screen {screen}");
             assert_eq!(
-                bench.app.console.scope.moved,
-                Some(moved),
-                "screen {screen}"
-            );
-            assert_eq!(
-                scene(&bench.app, RECT).view,
+                scene(bench.scope_inst(), RECT).view,
                 Some(moved.view),
                 "screen {screen}"
             );
@@ -1483,20 +1569,20 @@ mod tests {
         let center = bench.rect("scope.plot").center();
         bench.hold(center, 1.2);
         bench.frame();
-        assert_eq!(bench.app.console.scope.moved, None);
-        assert_eq!(bench.app.console.scope.drag_from, None);
+        assert_eq!(bench.scope_inst().ui.moved, None);
+        assert_eq!(bench.scope_inst().ui.drag_from, None);
     }
 
     #[test]
     fn losing_the_connection_on_another_tab_ends_a_moved_view() {
         let mut bench = Bench::scope([1440.0, 900.0], &[]);
         drag_one_division(&mut bench);
-        bench.app.settings.selected_tab = crate::core::types::AppTab::Logs;
+        bench.app.selected = crate::core::types::AppTab::Logs;
         bench.frame();
         crate::app::demo::apply_states(&mut bench.app, &[DemoState::ScopeOff]);
         bench.frame();
-        assert_eq!(bench.app.console.scope.moved, None);
-        assert_eq!(bench.app.console.scope.drag_from, None);
+        assert_eq!(bench.scope_inst().ui.moved, None);
+        assert_eq!(bench.scope_inst().ui.drag_from, None);
     }
 
     #[test]
@@ -1506,11 +1592,11 @@ mod tests {
         bench.drag(from, from + Vec2::new(80.0, 20.0), PointerButton::Primary);
         bench.click("scope.timebase");
         bench.frame();
-        assert!(bench.app.console.scope.moved.is_some() && bench.app.console.scope.edit.is_some());
+        assert!(bench.scope_inst().ui.moved.is_some() && bench.scope_inst().ui.edit.is_some());
 
         crate::app::demo::apply_states(&mut bench.app, &[DemoState::ScopeOff]);
         bench.frames(2);
-        assert!(bench.app.console.scope.moved.is_none() && bench.app.console.scope.edit.is_none());
-        assert!(bench.app.console.scope.drag_from.is_none());
+        assert!(bench.scope_inst().ui.moved.is_none() && bench.scope_inst().ui.edit.is_none());
+        assert!(bench.scope_inst().ui.drag_from.is_none());
     }
 }

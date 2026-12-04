@@ -1,150 +1,141 @@
 # AGENTS.md
 
-benchControlPlatform is a desktop app (Rust 2024, eframe and egui 0.31, wgpu) that controls bench
-instruments: a Rigol DHO924S oscilloscope, the power supplies Hanmatek HM310T and FNIRSI IPS3608
-and the FNIRSI FNB58 USB meter, each on a fixed page. The binary is `bench-control-platform`.
+Add your own bench instruments to benchControlPlatform, a desktop app (Rust 2024, eframe and egui
+0.31, wgpu) that controls each on a fixed page of its kind. The maintainer's five are examples: a
+Rigol DHO924S scope, the supplies Hanmatek HM310T and FNIRSI IPS3608, the FNIRSI FNB58 USB meter and
+the Rigol DM858 bench multimeter.
 
 ## Commands
+
 ```bash
 cargo build --locked
 cargo test --locked parses_dev_options   # only the tests whose name contains the text
 # The four checks of the pipeline (.gitlab-ci.yml); each has to pass:
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked                      # every test except the three hardware tests
+cargo test --locked                      # every test except the hardware tests
 cargo deny check licenses                # cargo-deny: cargo install cargo-deny --locked
+# Demo mode: fixed sample data, no instrument reached.
+BCP_DEMO=1 cargo run                       # runs until you close the window
+BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run   # the same, only the tabs named: the simulated supply
+mkdir -p target/captures                   # a capture cannot create its folder
+BCP_DEMO=1 BCP_TAB=fnirsi-ips3608 BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/fnirsi.png cargo run
 ```
 
-Demo mode fills the app with fixed sample data and reaches no instrument; `BCP_DEMO=mixed` shows a
-disconnected, a failed and a missing instrument. Add `BCP_CAPTURE`, so that the app quits by itself:
-
-```bash
-BCP_DEMO=1 cargo run                          # demo mode; it runs until you close the window
-mkdir -p target/captures
-BCP_DEMO=1 BCP_TAB=fnirsi BCP_WINDOW=1440x900 BCP_CAPTURE=target/captures/fnirsi.png cargo run
-scripts/screenshots.sh                        # remakes the four images in docs/images/
-scripts/screenshots.sh --verify docs/images   # only checks their pixel size
-```
-
-- The capture cannot create its folder: without the `mkdir` the app prints
-  `BCP_CAPTURE: cannot write ...` and exits with 1. It saves the window 1.5 s after the start and
-  quits. Look at the PNG (read it as an image) before you say a page is right.
-- `BCP_TAB` is `rigol`, `hanmatek`, `fnirsi`, `fnb58` or `logs`. `BCP_STATE` takes comma-separated
-  demo states (`DemoState::ALL` in `src/app/capture.rs`), for example `BCP_STATE=supply-trip`.
-  Without `BCP_DEMO` these variables end the start with exit code 2.
-- The pixel size follows the scale of the display the window opens on: `BCP_WINDOW=1440x900` gives a
-  1440 x 900 PNG at scale 1, 2880 x 1800 at scale 2. Check `file target/captures/fnirsi.png` first.
-- `scripts/screenshots.sh` needs an active display with scale 1 and at least 1440 x 900 points; it
-  checks all four captures before it copies any of them.
+- A capture saves the PNG and quits; its pixel size follows the display's scale, and each PNG is
+  looked at before a page is called right:
+  [Demo states and captures](docs/contributing/testing.md#demo-states-and-captures),
+  also for the captures a new device needs and `scripts/screenshots.sh`.
+- The demo variables, states and their values: [the manual](docs/manual/README.md#demo-mode).
 
 ## Map
 
-`src/main.rs` reads the `BCP_` variables (`DevOptions`) and opens the window. Details, the imports
-between the layers and the threads: [docs/architecture.md](docs/architecture.md).
+`src/main.rs` reads the `BCP_` variables (`DevOptions`) and opens the window. Each folder in detail,
+the kinds and the threads: [docs/architecture.md](docs/architecture.md); what each layer imports:
+[the layers](docs/architecture.md#what-each-layer-imports).
 
 | Folder | Contents |
 |---|---|
-| `src/transport/` | `tcp.rs` (`TcpConnection`), `serial.rs` (`SerialTransport`, the `Transport` trait, `open_port`), `hid.rs` (`HidPort`, the `ReportPort` trait) |
-| `src/protocol/` | `scpi.rs` (`ScpiClient`), `modbus.rs` (`ModbusClient`, `FakeTransport` in test builds), `fnirsi.rs` (IPS3608 frames), `fnb58.rs` (FNB58 reports) |
-| `src/devices/` | a folder per instrument (`rigol`, `hanmatek`, `fnirsi` is the IPS3608, `fnb58`): `model.rs`, `driver.rs`, `runtime.rs` (its worker thread); the FNB58 also has `recorder.rs` |
-| `src/app/` | `mod.rs`: the state `BenchControlApp`, the commands to the workers, the event draining, the settings save; `supplies.rs` (`SupplyKind`), `demo.rs`, `capture.rs`, `consoles.rs` |
-| `src/ui/console/` | the pages (`scope/`, `supply/`, `meter/`, `logs.rs`), `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`, helpers; `testing.rs` in test builds |
-| `src/core/` | `settings.rs` (`settings.toml`), `logging.rs` (`LogStore`), `types.rs` (`AppTab`, `ConnectionState`) |
+| `src/transport/` | bytes over TCP, serial and HID: `TcpConnection`, `SerialTransport` and the `Transport` trait, `open_port`, `HidPort` and the `ReportPort` trait |
+| `src/protocol/` | wire formats: `ScpiClient`, `ModbusClient` (`FakeTransport` and `FakeModbusDevice` in test builds), the IPS3608's frames, the FNB58's reports |
+| `src/devices/` | the device list in `mod.rs` (`Kind`, `DRIVERS`, `devices()`, `find(id)`, `STARTER`) and a folder per driver: `mod.rs` (its `ENTRY`), `model.rs`, `driver.rs`, `demo.rs`, and the scope's, the meter's and the multimeter's `runtime.rs` (their worker) |
+| `profiles/`, `build.rs` | a supply profile per file, `<id>.toml`, which the build checks: [docs/profiles.md](docs/profiles.md) |
+| `src/kinds/` | `supply/`, the supply kind: the contract `SupplyDriver`, `SupplyInfo` and `SupplyData`, the one worker of every supply (`SupplyHandle`), `SupplyDemo`, and the profile format and engine (`profile/`) |
+| `src/app/` | the shell `BenchControlApp`, no device state: one instrument per active device, built by kind in `instrument_for`; the `Instrument` trait and the `Shell` it lends (`instrument.rs`); demo mode and the capture |
+| `src/ui/console/` | a page folder per kind (`scope/`, `supply/`, `meter/`, `multimeter/`), each instrument next to its page with its worker's handle, what the worker reported and the page's state; `logs.rs`, `tab_bar.rs`, `status_bar.rs`, `theme.rs`, `controls.rs`, `widgets.rs`; `testing.rs`, the test bench |
+| `src/core/` | `settings.rs` (`settings.toml`), `logging.rs` (`LogStore`), `types.rs` (`AppTab`, `ConnectionState`, `Wake`), `worker.rs` (`WorkerHandle`, the one handle of every worker) |
+| `src/guards.rs` | test builds: the guards of the definition of done |
 
 ## Hard rules
-- The UI thread never talks to an instrument. All instrument I/O runs on the instrument's worker
-  thread (`runtime.rs`); the app sends it commands over a channel and drains its events every frame
-  with `try_recv`. The UI thread does local file work itself (it copies, loads and saves
-  `settings.toml`, writes a fetched screenshot on "Save PNG" and, in demo mode, the `BCP_CAPTURE`
-  PNG) and blocks in the native save dialog (`pick_save_file`). Add no other blocking call to it.
-- Protocol details (frames, registers, SCPI commands) stay in `src/protocol/` and `src/devices/`.
-  `src/app/`, `src/ui/` and `src/core/` import nothing from `crate::protocol`; they send typed
-  commands (`RigolCommand`, `HanmatekCommand`, `FnirsiCommand`, `Fnb58Command`). The SCPI console
-  sends the text the user typed.
-- Pages draw from the app's state, which `drain_runtime_events` fills from the workers' events, and
-  write fields of it directly (settings, inputs, view flags). Only the app sends to a worker
-  (`connect_fnirsi`, `supply_act` and the like); no page holds a worker handle.
-- Colours and fonts come from `theme.rs` (`palette()`, `channel_color`, `font`, the egui style); add
-  no colour literal outside it (the one drawn today: the white knob of `controls::switch`). New
-  controls come from `controls.rs` (fixed size, named: `controls::id(name)`) and `widgets.rs`;
-  egui's own widgets remain in the tab bar (Connect or Scan, Logs, All outputs off), on the Logs
-  page (Clear, Copy All), in the connection fields of the scope and supply pages and in the SCPI
-  input. The scope, supply and meter pages keep their regions and breakpoints in their `layout.rs`.
-- Demo mode never reaches a device: `BenchControlApp::new` gives every instrument an idle handle
-  (`RigolRuntimeHandle::idle()` and the like: no worker thread). It neither reads nor writes the
-  settings and opens no file dialog.
-- Nothing switches an output without a user action. `SetOutput` is sent only by a click on a
-  supply's output switch and by "All outputs off"; a memory recall sets voltage and current only.
-- Hardware tests are `#[ignore]` (three today) and only read or restore what they change: the
-  IPS3608 test refuses to run with the output on and restores the voltage it nudges; the two FNB58
-  tests only read from the meter. Never run `--ignored` without the instrument and its owner; the
-  commands are in [the manual](docs/manual/README.md#hardware-tests).
-- Tests reach neither the real settings nor the save dialog: test builds keep `settings.toml` under
-  the temporary directory; a test answers the dialog with `save_file_answer`, and a test build that
-  would open it panics.
-- Start the app only in demo mode. A normal start loads the user's `settings.toml`, saves it when
-  a setting changes, and starts the four workers.
 
-## Reuse before you write
-- Transports: `Transport` (`src/transport/serial.rs`) with `FakeTransport`
-  (`src/protocol/modbus.rs`, test builds); `open_port` for a raw serial port; `ReportPort`
-  (`src/transport/hid.rs`); `TcpConnection` (`src/transport/tcp.rs`). The IPS3608 and FNB58 driver
-  tests have fake ports of their own; a Rigol driver test talks to a fake scope on a local TCP port.
-- Protocol clients: `ScpiClient` (`src/protocol/scpi.rs`), `ModbusClient` (`src/protocol/modbus.rs`).
-- Controls (`src/ui/console/controls.rs`): `button`, `switch`, `toggle`, `stepper`, `value_field`,
-  `dropdown`, `segmented`, `tabs`, `menu` and more. Widgets (`src/ui/console/widgets.rs`): `chip`,
-  `dot`, `region`, `kv_row`, `connection_box` and more.
-- `src/ui/console/format.rs`: number formats and `parse_value` for typed values.
-  `src/ui/console/axis.rs`: value axes of trends; `src/ui/console/plotting.rs`: the trend plots.
-- `src/ui/console/arming.rs`: the click hold and the two-click arming of an action without undo.
-- The supply page: `supply::show(app, ctx, kind)` serves every `SupplyKind` (`src/app/supplies.rs`:
-  name, limits, `SupplyData`, a command per `SupplyAction`).
-- `src/ui/console/testing.rs`: `Bench` runs the whole app on a page without a window; a test clicks
-  a control by its name and reads what went to a worker.
+- The UI thread never talks to an instrument: all instrument I/O runs on the instrument's worker
+  thread (`runtime.rs`; a supply's: `src/kinds/supply/worker.rs`); its instrument sends it
+  commands over a channel and drains its events every frame with `try_recv`. The UI thread does
+  local file work (it copies, loads and saves `settings.toml`, writes a fetched screenshot on
+  "Save PNG" and, in demo mode, the `BCP_CAPTURE` PNG) and blocks in the native save dialog
+  (`pick_save_file`); add no other blocking call to it.
+- Protocol details (frames, registers, SCPI commands) stay in `src/protocol/`, `src/devices/`,
+  `profiles/` and the profile engine in `src/kinds/supply/profile/`. `src/app/`, `src/ui/` and
+  `src/core/` import nothing from `crate::protocol`: they send typed commands (`RigolCommand`,
+  `SupplyCommand`, `Fnb58Command`, the multimeter's `Command`), and the two SCPI consoles, the
+  scope's and the multimeter's, send the text the user typed.
+- Pages draw from their instrument, which `drain` fills from its worker's events, and write its
+  fields directly (settings, inputs, view flags). Only an instrument sends to its worker; the
+  scope's, the meter's and the multimeter's handle is private: their pages call the instrument.
+- The UI takes colours and fonts from `theme.rs`, new controls from `controls.rs` and
+  `widgets.rs`, and each page its regions and breakpoints from its `layout.rs`; the exceptions and
+  the rest: [the UI rules](docs/contributing/ui-rules.md).
+- Demo mode never reaches a device, neither reads nor writes the settings, opens no file dialog:
+  `BenchControlApp::new` gives every instrument an idle handle (`WorkerHandle::idle()`, no thread).
+- Nothing switches an output without a user action. `Write::Output` is sent only by a click on a
+  supply's output switch and by "All outputs off"; a memory recall sets voltage and current only.
+  No write leaves the app for a supply in readings only; "All outputs off" skips it and names it.
+  No write and no console line leaves the app for a multimeter while its control is locked, as
+  one with the status `experimental` starts (the DM858 is `verified`); a write to it comes only
+  from a click on its page or a line typed into its console.
+- Hardware tests are `#[ignore]` (four today) and only read or restore what they change: the
+  IPS3608 test refuses to run with the output on and restores the voltage it nudges; the two FNB58
+  tests only read from the meter, and the DM858's only reads from the multimeter. Never run
+  `--ignored` or `--include-ignored` without the instrument and its owner; the commands are in
+  [the manual](docs/manual/README.md#hardware-tests).
+- Tests reach neither the real settings nor the save dialog: test builds keep `settings.toml` in
+  the temporary directory; a test answers the dialog with `save_file_answer`, else opening it
+  panics.
+- Start the app only in demo mode, also with `BCP_DEVICES`. A normal start loads the user's
+  `settings.toml`, saves it when a setting changes, and starts the workers of the active devices.
 
 ## You want to add a device
 
-Today that means changes in central files, not only a folder of its own. A guide and a simpler way
-are planned. For a supply, the IPS3608 shows where. Besides its own `src/protocol/fnirsi.rs` and
-`src/devices/fnirsi/`, this command lists other files that name it; the table adds two module lines:
+Choose the way and follow its steps in
+[the recipe](docs/contributing/adding-a-device.md#choose-the-way); a new device is `experimental`
+([CONTRIBUTING.md](CONTRIBUTING.md#devices)). The files each way adds or changes, and no others:
 
-```bash
-rg -l -e 'IPS3608|ips3608|fnirsi_|Fnirsi|devices::fnirsi|protocol::fnirsi' src | rg -v '^src/(devices/fnirsi/|protocol/fnirsi\.rs)' | sort
-```
+| Way | For | Adds | Changes |
+|---|---|---|---|
+| [1. A profile](docs/contributing/adding-a-device.md#way-1-a-profile) | a power supply over Modbus RTU that keeps what the page shows in plain registers | `profiles/<id>.toml`, `docs/devices/<id>.md` | nothing |
+| [2. A driver](docs/contributing/adding-a-device.md#way-2-a-driver) | a power supply with a protocol or timing of its own | `src/devices/<folder>/`, from a copy of `src/devices/sim_psu/`; `docs/devices/<id>.md` | `src/devices/mod.rs`: `pub mod <folder>;` where `cargo fmt` puts it (in the order of the module names) and `<folder>::ENTRY,` in `DRIVERS` (in the order of the ids) |
+| [3. An instrument of its own](docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own) | a new kind, a second oscilloscope, USB power meter or bench multimeter; planned with a maintainer in an issue before any code | `docs/devices/<id>.md`; `src/devices/<folder>/` with `mod.rs`, `model.rs`, `driver.rs`, `runtime.rs`, `demo.rs` and, where its fake has a file, `fake.rs`; `src/ui/console/<kind>/` with `mod.rs`, `layout.rs`, a file per region and `instrument.rs`; `docs/manual/<kind>.md` | `src/devices/mod.rs` (`Kind::<Kind>`, its `label` and `role`, `is_<kind>`, the arm of `Kind::supply`, the two lines of way 2); `src/ui/console/mod.rs` (`pub mod <kind>;`); `src/app/mod.rs` (its arm in `instrument_for`, its demo-mode test); `src/app/capture.rs` (its `DemoState`s); `src/ui/console/testing.rs` (its probe); `src/guards.rs` (its rows in `pages` and `OWN`); the places that name each kind: `Cargo.toml` (its `description`), `src/app/instrument.rs` (its doc comments), `docs/manual/README.md`, `README.md`, `CONTRIBUTING.md`, `docs/architecture.md`, `AGENTS.md`, `src/ui/console/AGENTS.md`, `docs/contributing/{adding-a-device,code-style,ui-rules,testing,reuse-catalog}.md` |
 
-| File | What the IPS3608 has there |
-|---|---|
-| `src/core/types.rs` | its page, `AppTab::Fnirsi` |
-| `src/core/settings.rs` | the keys `fnirsi_port` and `fnirsi_timeout_ms` |
-| `src/app/mod.rs` | handle, connection, ports, snapshot; spawn or idle handle; `connect_fnirsi` and the other commands; its events |
-| `src/app/supplies.rs` | `SupplyKind::Fnirsi`: name, limits from the driver, `SupplyData::from_fnirsi`, a `FnirsiCommand` per `SupplyAction` |
-| `src/app/capture.rs` | `BCP_TAB=fnirsi` |
-| `src/app/demo.rs` | its demo data and states |
-| `src/devices/mod.rs`, `src/protocol/mod.rs` | `pub mod fnirsi;`; in devices also `TransportKind::SerialFnirsi` and its entry in `supported_devices()`, which no code calls |
-| `src/ui/console/mod.rs` | its page: `supply::show(app, ctx, SupplyKind::Fnirsi)` |
-| `src/ui/console/tab_bar.rs` | its tab: `fnirsi_summary` and Connect |
-| `src/ui/console/supply/readouts.rs` | the CV and CC lamps, energy and charge |
-| `src/ui/console/supply/side.rs` | OTP and LVP, its Device rows, the port and timeout fields |
-| `src/ui/console/supply/header.rs` | the header without data, the saved port |
-| `src/ui/console/supply/values.rs` | the steps and decimals of its OCP and OPP |
-| `src/ui/console/supply/mod.rs` | the module comment, and tests |
-| `src/ui/console/testing.rs` | the test bench's handle and events (test builds) |
-| `src/ui/console/meter/mod.rs`, `src/ui/console/scope/mod.rs`, `src/ui/console/supply/memory.rs`, `src/ui/console/supply/setpoint.rs`, `src/ui/console/supply/trend.rs` | tests only |
-
-A device of another kind also needs a page of its own: `src/ui/console/mod.rs` picks the page by
-`AppTab`. Then the docs: its row in the README table, its page in `docs/devices/`, the manual and
-`CHANGELOG.md`. The rules for devices are in [CONTRIBUTING.md](CONTRIBUTING.md#devices).
+`BCP_DEMO=1 BCP_DEVICES=<id> cargo run` shows the new device. The tests it runs through without a
+line of its own: [testing.md](docs/contributing/testing.md#what-a-new-device-gets-for-free).
 
 ## Definition of done
-- The four checks pass.
+
+- The four checks pass, the guards of `src/guards.rs` among them; what each guard checks:
+  [testing.md](docs/contributing/testing.md#what-a-new-device-gets-for-free).
 - A capture of every page the change touches, in the demo states it changes, looked at.
-- `README.md`, `docs/manual/`, `docs/devices/` and `CHANGELOG.md` are true for the change.
-- New text is English with ASCII punctuation (`-`, `->`, straight quotes); only the degree sign
-  stays where the app shows it. A commit message is one plain sentence without prefix or trailer.
+- `README.md`, `docs/manual/`, `docs/devices/`, `docs/profiles.md` and `CHANGELOG.md` are true for
+  the change; what a new device leaves out of them: [CONTRIBUTING.md](CONTRIBUTING.md#devices).
+- New text follows [the text rules](docs/contributing/code-style.md#text), a commit
+  [the commit form](docs/contributing/code-style.md#commits-and-merge-requests).
 
 ## What an agent cannot do
 
 An agent cannot confirm that a device works. The person with the instrument does, in the merge
-request, with the `Device` template (`.gitlab/merge_request_templates/Device.md`): what was tried on
-the hardware, a capture with the real device, the source of the protocol knowledge and the test from
-captured bytes. Without all of it the device is `experimental`.
+request, with everything the template
+[.gitlab/merge_request_templates/Device.md](.gitlab/merge_request_templates/Device.md) asks for;
+without it the device stays `experimental` ([CONTRIBUTING.md](CONTRIBUTING.md#devices)).
+An agent takes no unit, scale or meaning of a register or a reply from a document alone, or from
+bytes captured with nothing known connected, as confirmed: a value is confirmed against a
+reference at the bench, with the person and the steps of
+[Values against a reference](docs/contributing/adding-a-device.md#values-against-a-reference).
+
+## Guides
+
+- [The recipe](docs/contributing/adding-a-device.md): the steps of each way, from the device page
+  to the checks.
+- [The reuse catalog](docs/contributing/reuse-catalog.md): what the tree has and lacks; look there
+  before you write a transport, a protocol client, a fake, a worker or a piece of a page.
+- [The UI rules](docs/contributing/ui-rules.md): how a page looks and behaves.
+- [The code style](docs/contributing/code-style.md): what `cargo fmt` and clippy do not check.
+- [Testing](docs/contributing/testing.md): the checks, the tests a new device gets for free, the
+  fakes, the test bench, demo states and captures.
+- [The profile format](docs/profiles.md): every key of a supply profile, the reads and the writes,
+  the debug log.
+- [The architecture](docs/architecture.md): the layers and what each knows, the kinds, the threads,
+  demo mode, the settings.
+- The local rules of the device code, [src/devices/AGENTS.md](src/devices/AGENTS.md), and of the
+  page code, [src/ui/console/AGENTS.md](src/ui/console/AGENTS.md).
+- For people: [CONTRIBUTING.md](CONTRIBUTING.md) (status, captured bytes, merge requests) and
+  [the manual](docs/manual/README.md) (the pages, the demo variables, the settings, the hardware
+  tests).

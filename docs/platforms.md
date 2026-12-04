@@ -1,8 +1,8 @@
 # Platforms
 
-Every statement here is marked. Tried: it was run (for Linux, on the date
-and at the commit named). Not tried: it was read in the code or in a
-crate's source or documentation and has not been run.
+Every statement here is marked. Tried: it was run (for Linux and for the
+four checks, on the date and at the version named). Not tried: it was read
+in the code or in a crate's source or documentation and has not been run.
 
 ## macOS
 
@@ -14,12 +14,14 @@ crate's source or documentation and has not been run.
   made the copy, the new file held every value of the old one, and the old
   file was left unchanged.
 - Serial ports: macOS lists every USB serial device twice, as `/dev/cu.*`
-  and `/dev/tty.*`. The IPS3608 auto-detection by USB ID (`2E3C:5740`)
-  prefers the `/dev/cu.*` port (`src/devices/fnirsi/runtime.rs`). Tried.
+  and `/dev/tty.*`. The IPS3608 auto-detection by USB ID (`2E3C:5740`, in
+  `INFO` of `src/devices/fnirsi/supply.rs`) prefers the `/dev/cu.*` port
+  (`scan` in `src/kinds/supply/worker.rs`). Tried.
 - FNB58: hidapi opens HID devices exclusively on macOS, its default there,
   and the code keeps it. While the app holds the meter, no other program can
-  open it: close the app before the FNB58 hardware tests and run them one at
-  a time (`cargo test fnb58_ -- --ignored --test-threads=1`). Tried.
+  open it: close the app before the FNB58 hardware tests, which need the
+  meter, and run them one at a time, as
+  [the manual](manual/README.md#hardware-tests) shows. Tried.
 
 ## Linux
 
@@ -39,13 +41,17 @@ and Wayland are loaded when the app runs (`x11-dl`, `wayland-sys` with
 instead of GTK. The image already has `libx11-dev`, so a build without the
 X11 development files was not tried.
 
-Result, tried on 2026-11-14 at commit `669de92`, in the Docker image
-`rust:1.94.1` (Debian 13.4, aarch64, target `aarch64-unknown-linux-gnu`):
-`cargo fmt --check` passed, `cargo build --locked` built, `cargo clippy
---locked --all-targets -- -D warnings` passed without a warning, and `cargo
-test --locked` gave 394 passed, 0 failed, 3 ignored (the hardware tests). The
-image has neither `rustfmt` nor `clippy`; `rustup component add rustfmt
-clippy` adds them. x86_64 was not tried. The run, from the repository root:
+Result, tried by hand on 2026-11-14 at version 0.6.0 (commit `669de92`), in the
+Docker image `rust:1.94.1` (Debian 13.4, aarch64, target
+`aarch64-unknown-linux-gnu`): `cargo fmt --check` passed, `cargo build
+--locked` built, `cargo clippy --locked --all-targets -- -D warnings` passed
+without a warning, and `cargo test --locked` gave 394 passed, 0 failed, 3
+ignored (the hardware tests). The image has neither `rustfmt` nor `clippy`;
+`rustup component add rustfmt clippy` adds them. x86_64 was not tried by
+hand. An
+earlier run the same day, at commit `3c77fb9`, before the Classic
+interface and its tests were removed, gave 401 passed, as `CHANGELOG.md`
+says under 0.6.0. The run, from the repository root:
 
 ```bash
 docker run --rm -v "$PWD":/src:ro -e CARGO_TARGET_DIR=/tmp/target -w /src rust:1.94.1 bash -c '
@@ -58,6 +64,11 @@ docker run --rm -v "$PWD":/src:ro -e CARGO_TARGET_DIR=/tmp/target -w /src rust:1
   cargo clippy --locked --all-targets -- -D warnings
   cargo test --locked'
 ```
+
+Since then the pipeline (`.gitlab-ci.yml`) runs the four checks of
+[testing.md](contributing/testing.md#the-four-checks) at every push, in the
+same Debian image with `pkg-config` and `libudev-dev`; its result is that
+of the pipeline of each commit, not recorded here.
 
 Running the app on Linux was not tried: it was started neither on a desktop
 nor under an X server, and no instrument was connected. What follows is
@@ -101,19 +112,11 @@ Not supported and not tried: no build, no test, no run.
 
 ## How to check a platform
 
-Run these four commands on the platform; each must pass:
-
-```bash
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-cargo deny check licenses
-```
-
-`cargo deny` is a tool of its own (`cargo install cargo-deny --locked`).
-The pipeline (`.gitlab-ci.yml`) runs the same four in the image
-`rust:1.94.1`. `cargo test` skips the hardware tests; they are marked
-ignored and need the instrument (see the
-[manual](manual/README.md#hardware-tests)). On macOS all four pass at
-this commit. In the Linux container the first three passed; `cargo deny`
-was not run there.
+Run the four checks of [testing.md](contributing/testing.md#the-four-checks)
+on the platform; each must pass. `cargo test` skips the hardware tests,
+which need the instrument (see the
+[manual](manual/README.md#hardware-tests)). On macOS all four passed on
+2026-11-16 at version 0.9.0 (`cargo test --locked`: 648 passed, 0
+failed, 3 ignored). In the Linux container the first three passed by hand
+on 2026-11-14 at version 0.6.0 (commit `669de92`, 394 tests); `cargo deny`
+was not run there. The pipeline runs all four on Linux at every push.
