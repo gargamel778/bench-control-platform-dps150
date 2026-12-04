@@ -21,12 +21,11 @@ SCPI client `src/protocol/scpi.rs` on the TCP transport
 | Item | Value |
 |---|---|
 | Hardware revision | not recorded |
-| Firmware | 00.01.02: the comment in `src/devices/rigol/runtime.rs:9` says "tested on DHO924S, FW 00.01.02"; commit `bf28945` wrote it on 2026-04-03 |
+| Firmware | 00.01.05, the firmware of its reply to `*IDN?` as the app showed it on 2026-11-15, 2026-11-16 and 2026-11-19; the comment in `src/devices/rigol/runtime.rs:9` says "tested on DHO924S, FW 00.01.02" (commit `bf28945`, 2026-04-03) |
 | Operating system | macOS, version 26.7.3 at the time of writing (2026-11-14); earlier runs may have used an earlier version |
 | Hardware tests | none in the code |
 
-The hardware revision is not recorded yet, and the firmware only through
-that comment; the maintainer adds both later.
+The hardware revision is not recorded yet; the maintainer adds it later.
 
 Measurements against the scope's own Result panel, on 2026-11-19: the
 scope's generator as source (square, 1 kHz) on CH1, 500 mV/div, probe 1x;
@@ -109,7 +108,8 @@ are read in the short and the long form (`NORM` and `NORMAL`).
   a reply between two queries do work (comment in
   `src/devices/rigol/runtime.rs`). So each field of the status is read on a
   connection of its own, and a waveform fetch, whose setup commands sit
-  between its queries, shares one connection.
+  between its queries, shares one connection. Whether firmware 00.01.05
+  still needs this is not recorded; the app keeps the rule.
 - 5 ms before each of these connections (`INTER_QUERY_DELAY`): the pause
   keeps the firmware from leaking replies across the quickly opened and
   closed connections ("response scrambling").

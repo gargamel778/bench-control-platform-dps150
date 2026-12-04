@@ -1,6 +1,14 @@
 # Changelog
 ## 2026-12-04
 
+### The oscilloscope's firmware
+
+- The README and the DHO924S's page name firmware 00.01.05, the firmware
+  of the scope's reply to `*IDN?` on 2026-11-15, 2026-11-16 and
+  2026-11-19; they named 00.01.02, from a code comment of 2026-04-03. The
+  page says that the rule of one query per connection was found with
+  00.01.02 and that nobody recorded whether 00.01.05 still needs it.
+
 ### The first four instruments and the comparison rule
 
 - `CONTRIBUTING.md` says that the four instruments the project started

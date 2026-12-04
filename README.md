@@ -70,7 +70,7 @@ Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
 
 | Device | Kind | Transport | Status | Tested on |
 |---|---|---|---|---|
-| [Rigol DHO924S](docs/devices/rigol-dho924s.md) | oscilloscope | LAN, SCPI over TCP | `verified` | macOS 26.7.3; firmware 00.01.02, revision not recorded |
+| [Rigol DHO924S](docs/devices/rigol-dho924s.md) | oscilloscope | LAN, SCPI over TCP | `verified` | macOS 26.7.3; firmware 00.01.05, revision not recorded |
 | [Hanmatek HM310T](docs/devices/hanmatek-hm310t.md) | power supply | USB serial, Modbus RTU | `verified` | macOS 26.7.3; revision and firmware not recorded |
 | [FNIRSI IPS3608](docs/devices/fnirsi-ips3608.md) | power supply | USB CDC serial, FNIRSI binary protocol | `verified` | macOS 26.7.3; revision and firmware not recorded |
 | [FNIRSI FNB58](docs/devices/fnirsi-fnb58.md) | USB power meter | USB HID | `verified` | macOS 26.7.3; revision and firmware not recorded |
