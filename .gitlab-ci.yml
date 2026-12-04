@@ -1,4 +1,4 @@
-# Pipeline of benchControlPlatform. Every job but `advisories` has to pass.
+# Pipeline of benchControlPlatform. Every job has to pass.
 
 stages:
   - check
@@ -45,11 +45,10 @@ licenses:
     - test -x "$CARGO_HOME/bin/cargo-deny" || cargo install cargo-deny --locked --version 0.20.2
     - cargo deny check licenses
 
-# Informs and does not block: an advisory, a ban or a source cargo-deny reports in a dependency
-# shows as a warning of the pipeline, and a merge request can still be merged.
+# Fails on an advisory, a ban or a source cargo-deny reports in a dependency, unless
+# `deny.toml` accepts the advisory with its reason.
 advisories:
   stage: check
-  allow_failure: true
   script:
     - test -x "$CARGO_HOME/bin/cargo-deny" || cargo install cargo-deny --locked --version 0.20.2
     - cargo deny check advisories bans sources

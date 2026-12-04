@@ -2,7 +2,8 @@
 #   cargo deny check licenses
 # and fails when a dependency has a license that is not listed here. The job `advisories` runs
 #   cargo deny check advisories bans sources
-# with cargo-deny's defaults for those three; it is allowed to fail.
+# with cargo-deny's defaults for bans and sources, and fails on an advisory that `[advisories]`
+# below does not accept.
 
 [graph]
 # The platforms the app is built for.
@@ -33,4 +34,21 @@ exceptions = [
     { allow = ["MPL-2.0"], crate = "option-ext" },
     # The fonts that egui ships.
     { allow = ["OFL-1.1", "Ubuntu-font-1.0"], crate = "epaint_default_fonts" },
+]
+
+[advisories]
+# The advisories the project accepts, each with its reason; `cargo tree -i <crate>` shows who
+# pulls a crate in. All seven come with eframe 0.31 and go with an upgrade of it. An advisory
+# that is not listed here fails the job `advisories`.
+ignore = [
+    # quick-xml 0.30.0 runs only when atspi-common is built for Linux: zbus-lockstep's macros
+    # read that crate's own XML files with it. The app parses no XML.
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.30.0 reads only atspi-common's own XML files, at build time, for Linux" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.30.0 reads only atspi-common's own XML files, at build time, for Linux" },
+    # Unmaintained, no known vulnerability.
+    { id = "RUSTSEC-2024-0436", reason = "paste: a proc macro of metal (wgpu), used at build time" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: ab_glyph (epaint) reads the fonts built into the app with it" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names: part of accesskit's AT-SPI adapter for Linux" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant: part of accesskit's AT-SPI adapter for Linux" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: a proc macro of zvariant, used at build time, for Linux" },
 ]

@@ -37,8 +37,11 @@ and `libudev-dev` for clippy and the tests. `cargo deny` is a tool of its
 own (`cargo install cargo-deny --locked`); the pipeline's is 0.20.2.
 `cargo test --locked` runs every test but the
 [hardware tests](#hardware-tests). A fifth job, `advisories`, runs
-`cargo deny check advisories bans sources` and is allowed to fail: it shows
-an advisory in a dependency and does not block a merge request.
+`cargo deny check advisories bans sources` and has to pass too: it fails on
+an advisory in a dependency that `deny.toml` does not accept under
+`[advisories]`. Such a failure comes from the advisory database of the day,
+not from your change: say so in the merge request, and a maintainer updates
+the dependency or accepts the advisory with its reason.
 
 One test, or a few: `cargo test --locked` and a part of the test's name.
 The name starts with its module path, so a folder's path runs every test in

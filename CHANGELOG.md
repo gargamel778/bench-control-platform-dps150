@@ -1,6 +1,15 @@
 # Changelog
 ## 2026-12-04
 
+### The pipeline's advisories job
+
+- The job `advisories` has to pass now. `deny.toml` accepts seven
+  advisories, each with its reason, all in crates that come with eframe
+  0.31: two in `quick-xml` 0.30.0, which runs only when `atspi-common` is
+  built for Linux, and the unmaintained `paste`, `ttf-parser`,
+  `zbus_names`, `zvariant` and `zvariant_derive`. An advisory that is not
+  accepted there fails the pipeline.
+
 ### Dependencies
 
 - The lock file takes `url` 2.5.9 and `form_urlencoded` 1.2.3, for the
