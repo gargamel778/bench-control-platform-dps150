@@ -82,17 +82,12 @@ request and the response in hex bytes. This is a normal start: it loads
 your settings, saves them when a setting changes, and talks to the
 instrument.
 
-### For yourself today, a merge request from 1.0 on
+### Send your profile back
 
-A profile is for your own bench today. The project is on its way to 1.0;
-the steps are on its [roadmap](https://benchcontrolplatform.com/roadmap/).
-Until then the code an instrument builds on changes with every step, so a
-merge request for an instrument makes sense from 1.0 on. Before that,
-please request an instrument in [an issue](../CONTRIBUTING.md#issues); a
-link to your profile there is welcome. From 1.0 on, please send your
-profile back as a merge request, also when it is not finished: it is
-welcome as `experimental`, and nobody has to describe the same supply a
-second time.
+Please send your profile back as a merge request, also when it is not
+finished: it is welcome as `experimental`, and nobody has to describe the
+same supply a second time
+([CONTRIBUTING.md](../CONTRIBUTING.md#your-instrument)).
 
 ## The format, version 1
 

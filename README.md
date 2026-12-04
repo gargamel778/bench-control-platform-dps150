@@ -55,13 +55,11 @@ way adds or changes, and no others:
 How one supply reaches the screen, through the files that name it:
 [docs/architecture.md](docs/architecture.md#how-a-supply-reaches-the-screen-the-ips3608).
 
-The project is on its way to 1.0; the steps are on its
-[roadmap](https://benchcontrolplatform.com/roadmap/). Until then the code an
-instrument builds on changes with every step, so a merge request for an
-instrument makes sense from 1.0 on. Before that, please request an instrument
-in [an issue](CONTRIBUTING.md#issues). From 1.0 on, please send your
-instrument back as a merge request, also when it is not finished: it is
-welcome as `experimental`, and nobody has to integrate it a second time.
+Please send your instrument back as a merge request, also when it is not
+finished: it is welcome as `experimental`, and nobody has to integrate it
+a second time ([CONTRIBUTING.md](CONTRIBUTING.md#your-instrument)). An
+instrument you would like but cannot add yourself: request it in
+[an issue](CONTRIBUTING.md#issues).
 
 Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
 

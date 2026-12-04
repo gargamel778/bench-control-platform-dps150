@@ -976,5 +976,5 @@ until then ([Comments and doc comments](code-style.md#comments-and-doc-comments)
   instrument, named as [Names](code-style.md#names) says.
 - A profile's captured bytes are the app's debug log of one session with
   the supply: [docs/profiles.md](../profiles.md#from-experimental-to-verified).
-- When a merge request for an instrument makes sense:
+- Why to send an instrument back as a merge request, also unfinished:
   [CONTRIBUTING.md](../../CONTRIBUTING.md#your-instrument).

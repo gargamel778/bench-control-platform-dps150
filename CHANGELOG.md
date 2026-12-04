@@ -1,6 +1,14 @@
 # Changelog
 ## 2026-12-04
 
+### Merge requests for instruments
+
+- The guides ask for every instrument back as a merge request, also when
+  it is not finished, and no longer wait for 1.0: `README.md`,
+  `CONTRIBUTING.md`, `docs/profiles.md`,
+  `docs/contributing/adding-a-device.md` and the `Instrument-request` issue
+  template. They no longer link the roadmap on the website.
+
 ### The multimeter: the Rigol DM858 is verified
 
 - The Rigol DM858 is `verified`: each value its page shows was compared
