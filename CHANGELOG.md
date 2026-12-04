@@ -1,6 +1,14 @@
 # Changelog
 ## 2026-12-04
 
+### The website
+
+- The README and the package (`homepage` in `Cargo.toml`) name the
+  website, https://benchcontrolplatform.com, and the package description
+  leads with adding your own instruments. `AGENTS.md`, `CONTRIBUTING.md`
+  and the README count the maintainer's five instruments, the DM858 among
+  them, as examples.
+
 ### Merge requests for instruments
 
 - The guides ask for every instrument back as a merge request, also when

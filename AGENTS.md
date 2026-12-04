@@ -1,9 +1,9 @@
 # AGENTS.md
 
 Add your own bench instruments to benchControlPlatform, a desktop app (Rust 2024, eframe and egui
-0.31, wgpu) that controls each on a fixed page of its kind. The maintainer's four are examples: a
-Rigol DHO924S scope, the supplies Hanmatek HM310T and FNIRSI IPS3608, and the FNIRSI FNB58 USB
-meter.
+0.31, wgpu) that controls each on a fixed page of its kind. The maintainer's five are examples: a
+Rigol DHO924S scope, the supplies Hanmatek HM310T and FNIRSI IPS3608, the FNIRSI FNB58 USB meter and
+the Rigol DM858 bench multimeter.
 
 ## Commands
 

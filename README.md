@@ -15,11 +15,14 @@ with: an oscilloscope, two power supplies and a USB meter.
 [pipelines]: https://gitlab.com/commanderk33n/bench-control-platform/-/pipelines
 [license-badge]: https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg
 
+Website: [benchcontrolplatform.com](https://benchcontrolplatform.com)
+
 ## Add your instrument
 
-The four instruments in the table below are examples: the ones on the
-maintainer's bench. The aim of the project is that you add yours. What there is
-to build on:
+The four instruments in the table below and the bench multimeter of
+[What it does](#what-it-does) are examples: the ones on the maintainer's
+bench. The aim of the project is that you add yours. What there is to build
+on:
 
 - Transports for TCP, serial ports and USB HID, and clients for SCPI and
   Modbus RTU.
