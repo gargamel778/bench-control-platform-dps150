@@ -49,10 +49,10 @@
   eight `-108,"Parameter not allowed"` of unknown origin. A range picked
   while hold was on at the multimeter, and a function while relative was
   on, showed nothing unusual on the display and the page.
-- Still open: the other fixed ranges of the lists, whether hold and
-  relative stay on after such a write, what `DATA:LAST?` answers in hold
-  and with relative on, and the console in remote. The DM858 stays `experimental`; its device page says
-  what the check confirmed.
+- Left open by this check and closed later the same day, in the section
+  above: the other fixed ranges of the lists and the console in remote.
+  Still open: whether hold and relative stay on after such a write, and
+  what `DATA:LAST?` answers in hold and with relative on.
 
 ## 2026-11-19
 
