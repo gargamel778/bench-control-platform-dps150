@@ -102,6 +102,26 @@ oscilloscope, USB power meter or bench multimeter, is more work than a
 supply and starts in an issue, with a maintainer:
 [way 3 of the recipe](docs/contributing/adding-a-device.md#way-3-an-instrument-of-its-own).
 
+## What a 1.x version keeps
+
+From 1.0.0 on, a change that breaks one of these comes with 2.0.0:
+
+- A profile of format 1 that 1.0.0 accepts is accepted by every 1.x
+  version ([docs/profiles.md](docs/profiles.md)), unless a later check
+  refuses it because a write it asks for could harm the supply; the
+  refusal names the key.
+- A `settings.toml` that a 1.x version wrote loads in every later 1.x
+  version.
+- The `BCP_` variables of the [manual](docs/manual/README.md#demo-mode)
+  keep their names and meanings. The demo states `BCP_STATE` takes
+  follow the pages and may change.
+- The ids of the repository's devices keep their names: `active_devices`,
+  the tables `[devices.<id>]`, `BCP_DEVICES` and `BCP_TAB` use them.
+
+The code under `src/` is not a library: the supply contract, the device
+list and every other item change when the project needs it, and such a
+change brings every device of the repository with it.
+
 ## Issues
 
 Open an issue with one of the templates:

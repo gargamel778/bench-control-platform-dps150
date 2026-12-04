@@ -1,6 +1,12 @@
 # Changelog
 ## 2026-12-04
 
+### What a 1.x version keeps
+
+- `CONTRIBUTING.md` says what every 1.x version keeps: profiles of format
+  1, settings files written by 1.x, the `BCP_` variables and the ids of
+  the repository's devices.
+
 ### The website
 
 - The README and the package (`homepage` in `Cargo.toml`) name the
