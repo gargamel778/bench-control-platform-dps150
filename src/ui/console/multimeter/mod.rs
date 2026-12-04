@@ -415,7 +415,7 @@ mod tests {
     #[test]
     fn the_whole_multimeter_page_fits_in_every_state_at_every_size() {
         use DemoState::*;
-        let state_sets: [&[DemoState]; 20] = [
+        let state_sets: [&[DemoState]; 16] = [
             &[],
             &[MultimeterOff],
             &[MultimeterOverload],
@@ -427,32 +427,32 @@ mod tests {
             &[MultimeterWide, MultimeterOff],
             &[MultimeterArmed],
             &[MultimeterWide, MultimeterArmed],
-            &[MultimeterUnlocked],
-            &[MultimeterWide, MultimeterUnlocked],
-            &[MultimeterOff, MultimeterUnlocked],
             &[MultimeterList],
             &[MultimeterWide, MultimeterList],
-            &[MultimeterAc, MultimeterUnlocked],
             &[MultimeterConsole],
             &[MultimeterWide, MultimeterConsole],
             &[MultimeterOff, MultimeterConsole],
         ];
+        // Each free, as the DM858 starts, and locked, as an experimental multimeter starts.
         for states in state_sets {
-            for (label, mut bench) in multimeter_benches(states) {
-                let what = format!("{label} {states:?}");
-                assert_page_fits(&mut bench, &what);
-                if states.contains(&MultimeterList) {
-                    // The open list: every row inside the screen.
-                    let screen = bench.ctx().screen_rect();
-                    for index in 0..8 {
-                        let row = bench.item("multimeter.band.function", index);
-                        assert!(screen.contains_rect(row), "{what}: row {index} at {row:?}");
+            for lock in [&[][..], &[MultimeterLocked][..]] {
+                let states = [states, lock].concat();
+                for (label, mut bench) in multimeter_benches(&states) {
+                    let what = format!("{label} {states:?}");
+                    assert_page_fits(&mut bench, &what);
+                    if states.contains(&MultimeterList) && lock.is_empty() {
+                        // The open list: every row inside the screen.
+                        let screen = bench.ctx().screen_rect();
+                        for index in 0..8 {
+                            let row = bench.item("multimeter.band.function", index);
+                            assert!(screen.contains_rect(row), "{what}: row {index} at {row:?}");
+                        }
                     }
-                }
-                if states.contains(&MultimeterArmed) {
-                    // The frame `clipped` ran drew the armed Reset.
-                    let painted = bench.painted_texts();
-                    assert!(painted.iter().any(|text| text == "Click again"), "{what}");
+                    if states.contains(&MultimeterArmed) {
+                        // The frame `clipped` ran drew the armed Reset.
+                        let painted = bench.painted_texts();
+                        assert!(painted.iter().any(|text| text == "Click again"), "{what}");
+                    }
                 }
             }
         }
@@ -465,7 +465,7 @@ mod tests {
 
     #[test]
     fn the_armed_unlock_fits() {
-        for (label, mut bench) in multimeter_benches(&[]) {
+        for (label, mut bench) in multimeter_benches(&[DemoState::MultimeterLocked]) {
             bench.multimeter_inst_mut().ui.unlock_armed = Some(0.0);
             assert_page_fits(&mut bench, &label);
             // The frame `clipped` ran drew the armed Unlock.
@@ -594,11 +594,14 @@ mod tests {
             assert_eq!(bench.shown(CONSOLE), open);
             bench
         };
+        // Locked by its state: the DM858 is verified, so its page starts free.
+        let locked = [DemoState::MultimeterLocked];
+        let off = [DemoState::MultimeterOff, DemoState::MultimeterLocked];
         for (states, open) in [
-            (&[][..], false),
-            (&[][..], true),
-            (&[DemoState::MultimeterOff][..], false),
-            (&[DemoState::MultimeterOff][..], true),
+            (&locked[..], false),
+            (&locked[..], true),
+            (&off[..], false),
+            (&off[..], true),
         ] {
             // A click on every target of the page, the chips, the console's toggle and the
             // drawer's buttons among them, then Enter and Space.
@@ -665,19 +668,25 @@ mod tests {
             assert!(bench.multimeter_inst().console.entries.is_empty(), "{what}");
         }
 
-        // A lock that blocks everything fails too: unlocked, a write and a console line leave.
-        let mut bench = Bench::multimeter(size, &[DemoState::MultimeterUnlocked]);
-        let write = Write::Function(Function::DcCurrent);
-        bench.with_multimeter(|multimeter, _| multimeter.set(write));
-        assert_eq!(bench.multimeter_sent(), [Command::Write(write)]);
-        bench.with_multimeter(|multimeter, _| {
-            multimeter.console.input = "*IDN?".to_string();
-            multimeter.console_query();
-        });
-        assert_eq!(
-            bench.multimeter_sent(),
-            [Command::Query("*IDN?".to_string())]
-        );
+        // A lock that blocks everything fails too: unlocked or free, a write and a console line
+        // leave.
+        let mut unlocked = Bench::multimeter(size, &locked);
+        unlocked.with_multimeter(|multimeter, shell| multimeter.unlock(shell));
+        let free = Bench::multimeter(size, &[]);
+        for (what, mut bench) in [("unlocked", unlocked), ("free", free)] {
+            let write = Write::Function(Function::DcCurrent);
+            bench.with_multimeter(|multimeter, _| multimeter.set(write));
+            assert_eq!(bench.multimeter_sent(), [Command::Write(write)], "{what}");
+            bench.with_multimeter(|multimeter, _| {
+                multimeter.console.input = "*IDN?".to_string();
+                multimeter.console_query();
+            });
+            assert_eq!(
+                bench.multimeter_sent(),
+                [Command::Query("*IDN?".to_string())],
+                "{what}"
+            );
+        }
     }
 
     #[test]
@@ -696,7 +705,7 @@ mod tests {
             (Key::F, Some("f")),
         ];
         for (key, text) in keys {
-            let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterUnlocked]);
+            let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
             assert!(bench.multimeter_inst().writable());
             assert_eq!(bench.ctx().memory(|memory| memory.focused()), None);
             bench.key(key);
@@ -709,7 +718,7 @@ mod tests {
             assert_others_got_nothing(&mut bench, &what);
         }
         // All of them one after the other on one page, twice.
-        let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterUnlocked]);
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
         for (key, text) in keys.into_iter().chain(keys) {
             bench.key(key);
             if let Some(text) = text {
@@ -724,14 +733,14 @@ mod tests {
 
     #[test]
     fn the_wheel_over_the_page_changes_nothing() {
-        for states in [&[][..], &[DemoState::MultimeterUnlocked][..]] {
+        for states in [&[DemoState::MultimeterLocked][..], &[][..]] {
             let mut bench = Bench::multimeter([1440.0, 900.0], states);
             let inst = bench.multimeter_inst();
             let window = inst.trend_window_s;
             let (stats, history) = (inst.stats, inst.history.len());
             let settings = inst.settings.clone();
             // The centre of each region, of the window, the only control with several values,
-            // and of each chip, which has a list while unlocked.
+            // and of each chip, which has a list while not locked.
             let mut places: Vec<(&str, Pos2)> = REGIONS
                 .iter()
                 .map(|region| (*region, bench.rect(region).center()))

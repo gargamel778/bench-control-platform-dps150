@@ -344,7 +344,8 @@ mod tests {
         assert_eq!(closed.bottom(), open.bottom() + 190.0);
     }
 
-    /// The page with control unlocked and the drawer open, its four entries in the log.
+    /// The page with control free, as the DM858 starts, and the drawer open, its four entries in
+    /// the log.
     fn open() -> Bench {
         Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterConsole])
     }
@@ -367,7 +368,7 @@ mod tests {
 
     #[test]
     fn the_console_sends_a_query_and_a_command_and_keeps_the_keyboard() {
-        let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterUnlocked]);
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
         bench.click("multimeter.trend.console");
         bench.frames(2);
         // The field has the focus as soon as the drawer is open.
@@ -452,9 +453,9 @@ mod tests {
 
     #[test]
     fn the_console_sends_nothing_while_locked_or_not_connected() {
-        // Locked and connected; unlocked and not connected.
+        // Locked and connected; free and not connected.
         let locked = || {
-            let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+            let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterLocked]);
             bench.multimeter_inst_mut().ui.console_open = true;
             bench.frames(2);
             bench

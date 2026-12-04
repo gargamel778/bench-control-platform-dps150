@@ -1,6 +1,34 @@
 # Changelog
 ## 2026-12-04
 
+### The multimeter: the Rigol DM858 is verified
+
+- The Rigol DM858 is `verified`: each value its page shows was compared
+  with a reference on every range on 2026-11-18, and each write the page
+  offers was read at the multimeter. At the bench on 2026-12-04, on the
+  same DM858 (firmware 00.01.00.00.22, system version 1.5.5 as it shows
+  it), nothing on its leads, the app on macOS 26.7.3: the 30 fixed ranges
+  of the page's lists that had not been picked in the check below were
+  each picked, and the display's range and the range chip agreed, without
+  a notice, so all 37 fixed ranges the page offers have been read at the
+  multimeter. In remote, its keys locked, `*IDN?` with Query showed its
+  reply, and `VOLTage:DC:NPLC 0.4` and `20` with Send made the display's
+  rate go to Fast and back, without a beep, the keys staying locked. The
+  app quit while connected: the display showed "unlocked", the keys were
+  free, and a new start of the app connected again.
+- The DM858's page has no lock any more: it sets function, range and rate
+  and sends the console's lines from the first click, and the block
+  Control has no Unlock. A multimeter with the status `experimental` still
+  starts locked, behind Unlock, and the unlock is still kept until
+  `WRITES_REVISION` changes. What the app sends to the multimeter, and
+  when, has not changed.
+- The demo state `multimeter-locked`, the page locked as an experimental
+  multimeter starts, replaces `multimeter-unlocked`; `multimeter-list`
+  and `multimeter-console` no longer unlock, and the demo's page itself
+  is free.
+- Still open: whether hold and relative stay on after a write, and what
+  `DATA:LAST?` answers in hold and with relative on.
+
 ### The multimeter: the Rigol DM858's control at the bench
 
 - At the bench on 2026-12-04 the app, version 0.12.0 started normally,

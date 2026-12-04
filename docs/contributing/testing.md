@@ -300,11 +300,15 @@ would send. Every frame runs `BenchControlApp::update`. A bench opens with:
   `ids`, as `BCP_DEVICES` gives them; each supply locked or not as the app
   makes it.
 - `Bench::with_extra(&TEST_PSU, size, states)`: the starter devices and a
-  made-up supply outside the list (`TEST_PSU`, `TEST_BARE`), on its page.
+  made-up supply outside the list (`TEST_PSU`, `TEST_BARE`), on its page;
+  also a multimeter outside the list, as the experimental copy of the
+  DM858's entry in `an_experimental_multimeter_starts_locked`.
 - `Bench::scope(size, states)`, `Bench::meter(size, states)` and
   `Bench::multimeter(size, states)`. The multimeter is not in `STARTER`,
   so its bench opens the starter devices and the multimeter
-  (`starter_and`); the bench of every device outside `STARTER` does.
+  (`starter_and`); the bench of every device outside `STARTER` does. The
+  DM858 is `verified`, so its page is free; the tests of the lock add
+  `DemoState::MultimeterLocked`, as the supply's add `SupplyLocked`.
   `supply`, `with_extra`, `scope`, `meter` and `multimeter` each have a
   form with a display scale (`Bench::supply_at`).
 
@@ -369,11 +373,12 @@ state goes to every active device of its kind: `supply-wide` to every
 supply. A new kind of instrument adds its states there, one with every
 value at its widest among them, as `wide`, `supply-wide`, `meter-wide` and
 `multimeter-wide` are ([Text that fits](ui-rules.md#text-that-fits)).
-A kind that writes adds a state for its unlocked page and one for each
-part that opens over or beside it, as the multimeter's
-`multimeter-unlocked`, `multimeter-list` (the function chip's list open)
-and `multimeter-console` (the console's drawer open with entries), and its
-fit test runs each of them alone and with the widest state
+A kind that writes adds a state for its locked page, as an experimental
+device of the kind starts, and one for each part that opens over or
+beside it, as the multimeter's `multimeter-locked`, `multimeter-list`
+(the function chip's list open) and `multimeter-console` (the console's
+drawer open with entries), and its fit test runs each state alone and
+with the widest state, each free and locked
 (`the_whole_multimeter_page_fits_in_every_state_at_every_size` in
 `src/ui/console/multimeter/mod.rs`).
 

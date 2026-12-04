@@ -415,11 +415,16 @@ mod tests {
             &[MultimeterWide],
             &[MultimeterWide, MultimeterOff],
         ];
+        // Each free, as the DM858 starts, and locked, with Unlock.
         for states in state_sets {
-            for (label, mut bench) in multimeter_benches(states) {
-                let what = format!("{label} {states:?}");
-                let names = column_controls(&bench);
-                assert_region_fits(&mut bench, SIDE, &names, &what);
+            for lock in [&[][..], &[MultimeterLocked][..]] {
+                let states = [states, lock].concat();
+                for (label, mut bench) in multimeter_benches(&states) {
+                    let what = format!("{label} {states:?}");
+                    let names = column_controls(&bench);
+                    assert_eq!(names.contains(&UNLOCK), !lock.is_empty(), "{what}");
+                    assert_region_fits(&mut bench, SIDE, &names, &what);
+                }
             }
         }
         for size in SIZES {
@@ -484,7 +489,8 @@ mod tests {
 
     #[test]
     fn unlock_takes_two_clicks_and_needs_a_connection() {
-        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let locked = [DemoState::MultimeterLocked];
+        let mut bench = Bench::multimeter([1440.0, 900.0], &locked);
         assert_eq!(bench.multimeter_inst().control, Control::Locked);
         // Its hover text says what it allows.
         let at = bench.rect(UNLOCK).center();
@@ -517,7 +523,7 @@ mod tests {
         assert_eq!(bench.multimeter_sent(), Vec::<Command>::new());
 
         // A second click 0.2 s after the first arms anew.
-        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let mut bench = Bench::multimeter([1440.0, 900.0], &locked);
         let at = bench.rect(UNLOCK).center();
         // The bench's pointer jumps onto Unlock in one `PointerMoved`: egui sees no velocity, so
         // `last_move_time` stays at minus infinity, the pointer counts as still and the hover
@@ -543,7 +549,8 @@ mod tests {
         assert_eq!(bench.multimeter_inst().ui.unlock_armed, None);
 
         // Not connected: disabled, and it says why.
-        let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterOff]);
+        let off = [DemoState::MultimeterOff, DemoState::MultimeterLocked];
+        let mut bench = Bench::multimeter([1440.0, 900.0], &off);
         let at = bench.rect(UNLOCK).center();
         let added = bench.hover_texts(at);
         assert!(
@@ -562,7 +569,7 @@ mod tests {
     #[test]
     fn remote_sits_right_of_disconnect_and_works_while_locked() {
         // Its first click in a fresh bench, without a hover before it, counts.
-        let mut bench = Bench::multimeter([1200.0, 740.0], &[]);
+        let mut bench = Bench::multimeter([1200.0, 740.0], &[DemoState::MultimeterLocked]);
         assert_eq!(bench.multimeter_inst().control, Control::Locked);
         let (connect, remote) = (bench.rect(CONNECT), bench.rect(REMOTE));
         assert_eq!(remote.y_range(), connect.y_range());
@@ -604,7 +611,7 @@ mod tests {
 
     #[test]
     fn the_block_says_what_the_lock_means_and_nothing_moves() {
-        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterLocked]);
         let side = bench.texts_in(bench.rect(SIDE));
         assert!(side.iter().any(|text| text == "CONTROL"), "{side:?}");
         let note = bench.texts_in(bench.rect(NOTE_NAME));
@@ -630,6 +637,20 @@ mod tests {
         let after: Vec<Rect> = names.iter().map(|name| bench.rect(name)).collect();
         assert_eq!(after, before);
         assert_eq!(page_rects(&bench), page);
+
+        // Free, as the DM858 starts: the header without Unlock, the same lines, nothing moved.
+        let free = Bench::multimeter([1440.0, 900.0], &[]);
+        assert_eq!(free.multimeter_inst().control, Control::Free);
+        assert!(!free.shown(UNLOCK));
+        assert_eq!(free.texts_in(free.rect(NOTE_NAME)), UNLOCKED_NOTE);
+        let side = free.texts_in(free.rect(SIDE));
+        assert!(side.iter().any(|text| text == "CONTROL"), "{side:?}");
+        let names = column_controls(&free);
+        assert!(!names.contains(&UNLOCK), "{names:?}");
+        for name in names {
+            assert_eq!(free.rect(name), bench.rect(name), "{name}");
+        }
+        assert_eq!(page_rects(&free), page);
     }
 
     /// The rects of the named controls of the page outside the side column. Of the band's chips

@@ -393,7 +393,9 @@ mod tests {
 
     #[test]
     fn the_console_toggle_opens_and_closes_the_drawer() {
-        for states in [&[][..], &[DemoState::MultimeterOff][..]] {
+        let locked = [DemoState::MultimeterLocked];
+        let off = [DemoState::MultimeterOff, DemoState::MultimeterLocked];
+        for states in [&locked[..], &off[..]] {
             let mut bench = Bench::multimeter([1440.0, 900.0], states);
             let trend = bench.rect("multimeter.region.trend");
             assert!(!bench.multimeter_inst().ui.console_open);

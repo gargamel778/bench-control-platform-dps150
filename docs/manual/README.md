@@ -53,7 +53,7 @@ included, reaches a device:
 | `BCP_TAB` | the id of an active device, e.g. `fnirsi-ips3608` (each device's id names its page in [docs/devices/](../devices/)), the old name of one that has one (`rigol`, `hanmatek`, `fnirsi`, `fnb58`) or `logs` | page to start on |
 | `BCP_WINDOW` | `<width>x<height>`, e.g. `1200x740` | window size in points |
 | `BCP_CAPTURE` | path of a `.png` file | save the window once, then quit |
-| `BCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed` (the oscilloscope), `supply-wide`, `supply-off`, `supply-trip`, `supply-pending`, `supply-armed`, `supply-power`, `supply-locked` (every supply), `meter-off`, `meter-idle`, `meter-wide`, `meter-cleared`, `meter-armed` (the FNB58), `multimeter-off`, `multimeter-overload`, `multimeter-ac`, `multimeter-ohm`, `multimeter-raw`, `multimeter-waiting`, `multimeter-wide`, `multimeter-armed`, `multimeter-unlocked`, `multimeter-list`, `multimeter-console` (the multimeter) | states of the demo data |
+| `BCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed` (the oscilloscope), `supply-wide`, `supply-off`, `supply-trip`, `supply-pending`, `supply-armed`, `supply-power`, `supply-locked` (every supply), `meter-off`, `meter-idle`, `meter-wide`, `meter-cleared`, `meter-armed` (the FNB58), `multimeter-off`, `multimeter-overload`, `multimeter-ac`, `multimeter-ohm`, `multimeter-raw`, `multimeter-waiting`, `multimeter-wide`, `multimeter-armed`, `multimeter-locked`, `multimeter-list`, `multimeter-console` (the multimeter) | states of the demo data |
 
 `BCP_TAB`, `BCP_WINDOW`, `BCP_CAPTURE` and `BCP_STATE` only work together
 with `BCP_DEMO`. In demo mode nothing is fetched from an instrument and no
@@ -209,15 +209,16 @@ It has no older keys. A value missing in the table, or of the wrong type,
 is its default (no host, port 5025, 1000 ms), and so is a port outside 1
 to 65535; a `timeout_ms` outside 200 to 5000 is brought to the nearer end.
 Every save while the multimeter is active writes the table and keeps its
-other keys. The multimeter is `experimental`, so its page starts locked:
-no write and no line of its console leaves the app. It is unlocked only
-while its table holds the key `unlocked` with the mark of the writes this
-build sends, `revision` and a number, for example
-`unlocked = "revision 1"`. Unlock on its page (see
-[Multimeter page](multimeter.md)) unlocks it, and the app writes the key
-while it is unlocked. A mark that does not match, because the writes
-changed, starts it locked again and stays in the table until the next
-unlock writes the new one.
+other keys. The DM858 is `verified`, so its page sets from the first
+click; the app ignores a key `unlocked` in its table and leaves it as it
+is. A multimeter with the status `experimental` starts locked: no write
+and no line of its console leaves the app. It is unlocked only while its
+table holds the key `unlocked` with the mark of the writes this build sends,
+`revision` and a number, for example `unlocked = "revision 1"`. Unlock on
+its page (see [Multimeter page](multimeter.md)) unlocks it, and the app
+writes the key while it is unlocked. A mark that does not match, because
+the writes changed, starts it locked again and stays in the table until
+the next unlock writes the new one.
 
 A supply whose device nobody has confirmed on the instrument
 (`experimental`; no supply of the list is one) starts in readings only: the

@@ -92,11 +92,11 @@ pub enum DemoState {
     MultimeterWide,
     /// Reset of the multimeter's statistics is armed at time 0.
     MultimeterArmed,
-    /// Control of the multimeter is unlocked, as after Unlock.
-    MultimeterUnlocked,
-    /// Control of the multimeter is unlocked and the list of its function chip is open.
+    /// Control of the multimeter is locked, as an experimental one starts.
+    MultimeterLocked,
+    /// The list of the multimeter's function chip is open.
     MultimeterList,
-    /// Control of the multimeter is unlocked and its console's drawer is open with four entries.
+    /// The drawer of the multimeter's console is open with four entries.
     MultimeterConsole,
 }
 
@@ -134,7 +134,7 @@ impl DemoState {
         ("multimeter-waiting", DemoState::MultimeterWaiting),
         ("multimeter-wide", DemoState::MultimeterWide),
         ("multimeter-armed", DemoState::MultimeterArmed),
-        ("multimeter-unlocked", DemoState::MultimeterUnlocked),
+        ("multimeter-locked", DemoState::MultimeterLocked),
         ("multimeter-list", DemoState::MultimeterList),
         ("multimeter-console", DemoState::MultimeterConsole),
     ];
@@ -179,7 +179,7 @@ impl DemoState {
             | Self::MultimeterWaiting
             | Self::MultimeterWide
             | Self::MultimeterArmed
-            | Self::MultimeterUnlocked
+            | Self::MultimeterLocked
             | Self::MultimeterList
             | Self::MultimeterConsole => kind.is_multimeter(),
         }
@@ -781,7 +781,7 @@ mod tests {
             ("fnirsi-fnb58", "meter-off"),
             ("rigol-dm858", "multimeter-off"),
             ("rigol-dm858", "multimeter-wide"),
-            ("rigol-dm858", "multimeter-unlocked"),
+            ("rigol-dm858", "multimeter-locked"),
             ("rigol-dm858", "multimeter-list"),
             ("rigol-dm858", "multimeter-console"),
         ] {
@@ -796,7 +796,7 @@ mod tests {
             ("fnirsi-fnb58", "armed"),
             ("rigol-dho924s", "meter-armed"),
             ("fnirsi-fnb58", "multimeter-off"),
-            ("fnirsi-fnb58", "multimeter-unlocked"),
+            ("fnirsi-fnb58", "multimeter-locked"),
             ("fnirsi-fnb58", "multimeter-list"),
             ("fnirsi-fnb58", "multimeter-console"),
         ] {

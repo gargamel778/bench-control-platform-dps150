@@ -8,10 +8,9 @@
   twice a second: the reading with its function, range and rate
 - Minimum, maximum, average and the number of samples, kept by the app
 - Trend of the readings over the last 1, 5 or 15 minutes
-- Function, range and rate set from the page, behind an unlock of control
-  while the DM858 is `experimental`
+- Function, range and rate set from the page
 - Remote: the app locks the multimeter's keys again after Local
-- A SCPI console for everything else, behind the same unlock
+- A SCPI console for everything else
 
 The multimeter is not among the devices the app starts with. It gets a tab
 when `BCP_DEVICES` or `active_devices` in the settings names
@@ -88,9 +87,12 @@ part of the band, the place of a second reading, stays empty.
   with the first poll, at a new function or range and every ten polls, so
   a change of them alone shows within 5 s. Until they are read for the
   function shown, its chip stands alone.
-- Control: the DM858 is `experimental`, so its page starts locked and
-  only reads. The block Control says so, and its chips open no list.
-  Unlock at the right of its header, enabled while connected, unlocks
+- Control: the DM858 is `verified`, so its page sets from the first
+  click. The block Control then has no button; its lines say what the
+  page sets and what Local and Remote do. A multimeter with the status
+  `experimental` starts locked and only reads, as `multimeter-locked`
+  shows: the block Control says so, and its chips open no list. Unlock
+  at the right of its header, enabled while connected, unlocks
   control with two clicks: the first arms it ("Click again") for 3 s, a
   second click at least 0.5 s and at most 3 s later unlocks; it then reads
   "Unlocked", disabled. Its hover text asks to check each setting on the
@@ -100,8 +102,8 @@ part of the band, the place of a second reading, stays empty.
   [Settings](README.md#settings-and-local-state)); a version whose writes
   changed starts locked again. While control is locked, no write and no
   line of the console leaves the app.
-- Unlocked, the chips of function, range and rate are lists: the eight
-  functions; `AUTO` and the ranges of the function; SLOW, MEDIUM and
+- Free or unlocked, the chips of function, range and rate are lists: the
+  eight functions; `AUTO` and the ranges of the function; SLOW, MEDIUM and
   FAST, the rate's 20, 5 and 0.4 power line cycles. The row in use is
   marked. A pick sends its setting at once, the list closes, and the chip
   goes on showing what the multimeter reports: the app reads the setup
@@ -130,7 +132,7 @@ part of the band, the place of a second reading, stays empty.
   line of reply, or with Send, for a command without a reply; Enter sends
   a line with a question mark as a query and any other as a command. Up
   and Down step through the lines sent. Query, Send and Enter send only
-  while connected and control is unlocked. The log shows each line with
+  while connected and control is not locked. The log shows each line with
   its time, its reply, a reply that came late as `late: <text>`, and an
   error in red, such as `no reply within 1000 ms`; the Logs page gets the
   reply and the errors too. The console refuses, and sends nothing, a
@@ -176,8 +178,8 @@ part of the band, the place of a second reading, stays empty.
 
 In demo mode the multimeter is connected to `192.168.1.60` and has five
 minutes of a DC voltage near 10 V on the fixed 10 V range, rate SLOW;
-with `BCP_DEMO=mixed` its connect failed. Its page is locked, as the
-DM858 is `experimental`. Demo mode reaches no multimeter, so a pick in a
+with `BCP_DEMO=mixed` its connect failed. Its page is free, as the DM858
+is `verified`. Demo mode reaches no multimeter, so a pick in a
 list of the demo's page sends nothing and shows nothing new. Its states
 for `BCP_STATE`
 ([Demo mode](README.md#demo-mode)):
@@ -194,9 +196,9 @@ for `BCP_STATE`
 - `multimeter-wide`: the widest texts of the page: reading, chips, host
   and model.
 - `multimeter-armed`: Reset armed.
-- `multimeter-unlocked`: control unlocked, as after Unlock.
-- `multimeter-list`: control unlocked and the list of the function chip
-  open.
-- `multimeter-console`: control unlocked and the console's drawer open
-  with four entries: two queries with their replies, a command, and
+- `multimeter-locked`: control locked, as a multimeter with the status
+  `experimental` starts: Unlock in the block Control, the chips without
+  lists, the console's Query and Send off.
+- `multimeter-list`: the list of the function chip open.
+- `multimeter-console`: the console's drawer open with four entries: two queries with their replies, a command, and
   `SYSTem:REMote` refused.

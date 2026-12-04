@@ -463,14 +463,18 @@ mod tests {
     #[test]
     fn the_chips_are_plain_while_locked_and_lists_while_unlocked() {
         use DemoState::*;
-        let locked = Bench::multimeter([1440.0, 900.0], &[]);
+        let locked = Bench::multimeter([1440.0, 900.0], &[MultimeterLocked]);
         assert!(chips_of(&locked).iter().all(|chip| chip.list.is_none()));
         assert_eq!(
             chip_texts(&locked),
             ["DC VOLTAGE", "RANGE 10 V", "RATE SLOW"]
         );
 
-        let unlocked = Bench::multimeter([1440.0, 900.0], &[MultimeterUnlocked]);
+        // Unlocked: the chips of a free multimeter, as the DM858 starts.
+        let mut unlocked = Bench::multimeter([1440.0, 900.0], &[MultimeterLocked]);
+        unlocked.with_multimeter(|inst, shell| inst.unlock(shell));
+        let free = Bench::multimeter([1440.0, 900.0], &[]);
+        assert_eq!(chips_of(&unlocked), chips_of(&free));
         let chips = chips_of(&unlocked);
         assert_eq!(chip_texts(&unlocked), chip_texts(&locked));
         let names: Vec<&str> = chips.iter().map(|chip| chip.name).collect();
@@ -512,7 +516,7 @@ mod tests {
         assert_eq!(rate.writes, writes);
 
         // Not connected: no list.
-        let off = Bench::multimeter([1440.0, 900.0], &[MultimeterOff, MultimeterUnlocked]);
+        let off = Bench::multimeter([1440.0, 900.0], &[MultimeterOff]);
         assert!(chips_of(&off).iter().all(|chip| chip.list.is_none()));
     }
 
@@ -524,28 +528,28 @@ mod tests {
             let chip = chips.into_iter().find(|chip| chip.name == name);
             chip.and_then(|chip| chip.list)
         };
-        let ac = Bench::multimeter([1440.0, 900.0], &[MultimeterAc, MultimeterUnlocked]);
+        let ac = Bench::multimeter([1440.0, 900.0], &[MultimeterAc]);
         let range = list(&ac, RANGE).unwrap();
         assert_eq!(range.rows.last().map(String::as_str), Some("750 V"));
         assert_eq!(range.selected, Some(5));
         assert!(!chips_of(&ac).iter().any(|chip| chip.name == RATE));
         assert_eq!(list(&ac, FUNCTION).unwrap().selected, Some(1));
 
-        let ohm = Bench::multimeter([1440.0, 900.0], &[MultimeterOhm, MultimeterUnlocked]);
+        let ohm = Bench::multimeter([1440.0, 900.0], &[MultimeterOhm]);
         let range = list(&ohm, RANGE).unwrap();
         assert_eq!(range.selected, Some(0));
         assert_eq!(range.rows.last().map(String::as_str), Some("50 MOhm"));
         assert_eq!(range.rows.len(), 8);
         assert!(list(&ohm, RATE).is_some());
 
-        let raw = Bench::multimeter([1440.0, 900.0], &[MultimeterRaw, MultimeterUnlocked]);
+        let raw = Bench::multimeter([1440.0, 900.0], &[MultimeterRaw]);
         let chips = chips_of(&raw);
         let names: Vec<&str> = chips.iter().map(|chip| chip.name).collect();
         assert_eq!(names, [FUNCTION]);
         assert_eq!(list(&raw, FUNCTION).unwrap().selected, Some(7));
 
         // A token the model does not know, and no reading: the function list, nothing selected.
-        let mut bench = Bench::multimeter([1440.0, 900.0], &[MultimeterUnlocked]);
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
         let reading = Reading {
             number: "1.0".to_string(),
             token: "FRES".to_string(),
@@ -566,7 +570,7 @@ mod tests {
     #[test]
     fn a_pick_sends_its_write_and_the_chip_shows_what_the_multimeter_reports() {
         use Function::*;
-        let unlocked = || Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterUnlocked]);
+        let free = || Bench::multimeter([1440.0, 900.0], &[]);
         let before = ["DC VOLTAGE", "RANGE 10 V", "RATE SLOW"];
         let setup = |function: Function, range: Option<f64>| Setup {
             function,
@@ -575,7 +579,7 @@ mod tests {
             nplc: Some(20.0),
         };
 
-        let mut bench = unlocked();
+        let mut bench = free();
         bench.pick(FUNCTION, 2);
         let sent = vec![Command::Write(Write::Function(DcCurrent))];
         assert_eq!(bench.multimeter_sent(), sent);
@@ -596,7 +600,7 @@ mod tests {
         bench.frame();
         assert_eq!(chip_texts(&bench)[0], "DC CURRENT");
 
-        let mut bench = unlocked();
+        let mut bench = free();
         bench.pick(RANGE, 4);
         let sent = vec![Command::Write(Write::Range(DcVoltage, 100.0))];
         assert_eq!(bench.multimeter_sent(), sent);
@@ -607,12 +611,12 @@ mod tests {
         bench.frame();
         assert_eq!(chip_texts(&bench)[1], "RANGE 100 V");
 
-        let mut bench = unlocked();
+        let mut bench = free();
         bench.pick(RANGE, 0);
         let sent = vec![Command::Write(Write::AutoRange(DcVoltage))];
         assert_eq!(bench.multimeter_sent(), sent);
 
-        let mut bench = unlocked();
+        let mut bench = free();
         bench.pick(RATE, 2);
         let sent = vec![Command::Write(Write::Rate(DcVoltage, Rate::Fast))];
         assert_eq!(bench.multimeter_sent(), sent);
@@ -620,7 +624,7 @@ mod tests {
         assert_eq!(chip_texts(&bench), before);
 
         // Two picks one after the other: two writes in their order.
-        let mut bench = unlocked();
+        let mut bench = free();
         bench.pick(RATE, 2);
         bench.frame();
         bench.pick(RANGE, 0);
@@ -631,7 +635,7 @@ mod tests {
         assert_eq!(bench.multimeter_sent(), sent);
 
         // Each chip says on hover what it sets.
-        let mut bench = unlocked();
+        let mut bench = free();
         for (name, text) in [
             (FUNCTION, FUNCTION_TIP),
             (RANGE, RANGE_TIP),
@@ -658,7 +662,7 @@ mod tests {
     fn the_widest_notice_fits_at_every_size_and_scale() {
         use DemoState::*;
         let notice = "The multimeter did not take RESISTANCE 2-WIRE";
-        for (label, mut bench) in multimeter_benches(&[MultimeterWide, MultimeterUnlocked]) {
+        for (label, mut bench) in multimeter_benches(&[MultimeterWide]) {
             bench.multimeter_inst_mut().notice = Some(notice.to_string());
             bench.frame();
             let mut names = vec![READING];

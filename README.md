@@ -98,10 +98,11 @@ device, such as the simulated supply `sim-psu`, has just its page in
   file.
 - The multimeter page reads a Rigol DM858 over LAN twice a second: the
   reading with its function, range and rate, statistics and a trend. It
-  sets function, range and rate and has a SCPI console, both behind an
-  unlock of its own while the DM858 is `experimental`, and takes the
-  multimeter's keys back with Remote. The DM858 is not one of the four and gets a tab when
-  `BCP_DEVICES` or the settings name it.
+  sets function, range and rate from the first click, has a SCPI console
+  and takes the multimeter's keys back with Remote; the DM858 is
+  `verified`, and a multimeter with the status `experimental` would start
+  locked, behind Unlock. The DM858 is not one of the four and gets a tab
+  when `BCP_DEVICES` or the settings name it.
 
 The app switches real power supplies, and it comes without any warranty
 (see the [license](#license)).

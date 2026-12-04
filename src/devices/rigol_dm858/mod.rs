@@ -17,6 +17,6 @@ pub const ENTRY: DeviceEntry = DeviceEntry {
     maker: "Rigol",
     kind: Kind::Multimeter,
     transport: "LAN, SCPI over TCP",
-    status: Status::Experimental,
+    status: Status::Verified,
     legacy: None,
 };

@@ -794,8 +794,9 @@ impl Bench {
         Self::open_with(size, states, 1.0, tab, connected, devices.collect(), false)
     }
 
-    /// The starter devices and the supply `entry`, which the list need not have, as its last tab;
-    /// all connected, on the page of `entry`, at scale 1, locked or not as the app made it.
+    /// The starter devices and the supply or multimeter `entry`, which the list need not have, as
+    /// its last tab; all connected, on the page of `entry`, at scale 1, locked or not as the app
+    /// made it.
     pub fn with_extra(entry: &'static DeviceEntry, size: [f32; 2], states: &[DemoState]) -> Self {
         Self::with_extra_at(entry, size, states, 1.0)
     }

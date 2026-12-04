@@ -532,8 +532,8 @@ impl Instrument for MultimeterInstrument {
 
     /// Off as after Disconnect, which keeps the statistics and the trend; a reading with its
     /// setup of a rarer view, which restarts them with a new function; the widest texts; Reset
-    /// armed at time 0; control unlocked, as after Unlock, without a log line, and with it the list
-    /// of the function chip open or the console's drawer open with the demo's entries.
+    /// armed at time 0; control locked, as an experimental multimeter starts; the list of the
+    /// function chip open; the console's drawer open with the demo's entries.
     fn apply_state(&mut self, shell: &mut Shell<'_>, state: DemoState) {
         match state {
             DemoState::MultimeterOff => {
@@ -553,13 +553,10 @@ impl Instrument for MultimeterInstrument {
                 self.settings.host = demo::WIDE_HOST.to_string();
             }
             DemoState::MultimeterArmed => self.ui.reset_armed = Some(0.0),
-            DemoState::MultimeterUnlocked => self.control = Control::Unlocked,
-            DemoState::MultimeterList => {
-                self.control = Control::Unlocked;
-                self.ui.open_list = Some(super::band::FUNCTION);
-            }
+            // Locked, whatever its status.
+            DemoState::MultimeterLocked => self.control = Control::Locked,
+            DemoState::MultimeterList => self.ui.open_list = Some(super::band::FUNCTION),
             DemoState::MultimeterConsole => {
-                self.control = Control::Unlocked;
                 self.ui.console_open = true;
                 for (time, line, reply, error) in demo::CONSOLE {
                     self.console.push(Entry {
@@ -604,6 +601,11 @@ mod tests {
 
     /// The source of the multimeter's log lines: its id.
     const SOURCE: &str = "rigol-dm858";
+    /// The DM858 as an experimental multimeter, which starts locked; the DM858 is verified.
+    static EXPERIMENTAL: DeviceEntry = DeviceEntry {
+        status: Status::Experimental,
+        ..rigol_dm858::ENTRY
+    };
     /// The notice of a write the multimeter did not take, in the band.
     const NOTICE: &str = "multimeter.band.notice";
 
@@ -910,24 +912,25 @@ mod tests {
 
     #[test]
     fn an_experimental_multimeter_starts_locked() {
-        let made = MultimeterInstrument::new(&rigol_dm858::ENTRY, None);
+        let made = MultimeterInstrument::new(&EXPERIMENTAL, None);
         assert_eq!(made.control, Control::Locked);
-        static VERIFIED: DeviceEntry = DeviceEntry {
-            status: Status::Verified,
-            ..rigol_dm858::ENTRY
-        };
-        let verified = MultimeterInstrument::new(&VERIFIED, None);
+        // The DM858 is verified: free.
+        assert_eq!(rigol_dm858::ENTRY.status, Status::Verified);
+        let verified = MultimeterInstrument::new(&rigol_dm858::ENTRY, None);
         assert_eq!(verified.control, Control::Free);
 
-        let bench = Bench::multimeter([1440.0, 900.0], &[]);
+        // In the app: the experimental one locked, the DM858 free, and locked by the demo state.
+        let bench = Bench::with_extra(&EXPERIMENTAL, [1440.0, 900.0], &[]);
         assert_eq!(bench.multimeter_inst().control, Control::Locked);
-        let bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterUnlocked]);
-        assert_eq!(bench.multimeter_inst().control, Control::Unlocked);
+        let bench = Bench::multimeter([1440.0, 900.0], &[]);
+        assert_eq!(bench.multimeter_inst().control, Control::Free);
+        let bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterLocked]);
+        assert_eq!(bench.multimeter_inst().control, Control::Locked);
     }
 
     #[test]
     fn the_unlock_is_kept_with_its_revision() {
-        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterLocked]);
         let logged = bench.app.logs.entries().len();
         bench.with_multimeter(|multimeter, shell| multimeter.unlock(shell));
         assert_eq!(bench.multimeter_inst().control, Control::Unlocked);
@@ -946,7 +949,7 @@ mod tests {
             assert!(table.contains_key(key), "{key}");
         }
         // Loaded from them: unlocked.
-        let mut loaded = MultimeterInstrument::new(&rigol_dm858::ENTRY, None);
+        let mut loaded = MultimeterInstrument::new(&EXPERIMENTAL, None);
         loaded.load_settings(&settings);
         assert_eq!(loaded.control, Control::Unlocked);
 
@@ -966,7 +969,7 @@ mod tests {
         ] {
             let mut settings = with(value);
             let before = settings.devices[SOURCE].get(UNLOCK_KEY).cloned();
-            let mut inst = MultimeterInstrument::new(&rigol_dm858::ENTRY, None);
+            let mut inst = MultimeterInstrument::new(&EXPERIMENTAL, None);
             inst.load_settings(&settings);
             assert_eq!(inst.control, Control::Locked, "{value}");
             inst.store_settings(&mut settings);
@@ -974,18 +977,14 @@ mod tests {
             assert_eq!(after, before, "{value}");
         }
         // A locked one loaded after an unlocked one is locked again.
-        let mut inst = MultimeterInstrument::new(&rigol_dm858::ENTRY, None);
+        let mut inst = MultimeterInstrument::new(&EXPERIMENTAL, None);
         inst.load_settings(&settings);
         inst.load_settings(&with("unlocked = \"revision 0\""));
         assert_eq!(inst.control, Control::Locked);
 
-        // A free multimeter stays free with any value there and writes no key.
-        static VERIFIED: DeviceEntry = DeviceEntry {
-            status: Status::Verified,
-            ..rigol_dm858::ENTRY
-        };
+        // A free multimeter, the DM858, stays free with any value there and writes no key.
         for value in ["unlocked = \"revision 1\"", "unlocked = 1", ""] {
-            let mut free = MultimeterInstrument::new(&VERIFIED, None);
+            let mut free = MultimeterInstrument::new(&rigol_dm858::ENTRY, None);
             free.load_settings(&with(value));
             assert_eq!(free.control, Control::Free, "{value}");
             let mut settings = AppSettings::default();
@@ -1000,7 +999,7 @@ mod tests {
     #[test]
     fn a_write_not_taken_is_a_notice_and_a_warning() {
         use Function::*;
-        let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterUnlocked]);
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
         let chips = |bench: &Bench| -> Vec<String> {
             let chips = band::chips(bench.multimeter_inst()).into_iter();
             chips.map(|chip| chip.text).collect()
@@ -1055,7 +1054,7 @@ mod tests {
     #[test]
     fn a_change_of_the_connection_drops_the_notice() {
         use ConnectionState::*;
-        let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterUnlocked]);
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
         for state in [Disconnected, Connecting, Connected, Error("x".into())] {
             let not_taken = Event::NotTaken(Write::Function(Function::DcCurrent));
             deliver(&mut bench, [not_taken]);
@@ -1068,7 +1067,7 @@ mod tests {
 
     #[test]
     fn a_reconnect_keeps_the_statistics_and_the_trend() {
-        let mut bench = Bench::multimeter([1440.0, 900.0], &[]);
+        let mut bench = Bench::multimeter([1440.0, 900.0], &[DemoState::MultimeterLocked]);
         let before = bench.multimeter_inst();
         let (reading, setup, identity) = (
             before.reading.clone(),

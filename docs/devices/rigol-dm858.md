@@ -4,12 +4,13 @@
 
 | Maker | Model | Kind | Status | Transport |
 |---|---|---|---|---|
-| Rigol | DM858 | bench multimeter | `experimental` | LAN, SCPI over TCP |
+| Rigol | DM858 | bench multimeter | `verified` | LAN, SCPI over TCP |
 
 Bench multimeter over LAN with SCPI, the first instrument of the kind
 multimeter. The app reads it, and its page sets the function, the range
-and the rate and has a SCPI console, each behind an unlock of the
-multimeter's own. Its instrument is `MultimeterInstrument` in
+and the rate and has a SCPI console, from the first click: the lock of
+the multimeter's page holds only for a multimeter with the status
+`experimental`. Its instrument is `MultimeterInstrument` in
 `src/ui/console/multimeter/instrument.rs`, next to its page; the functions,
 the readings as the multimeter sends them, the typed writes and what the
 console refuses are in `src/devices/rigol_dm858/model.rs`. The driver,
@@ -22,28 +23,40 @@ a second. The [manual](../manual/multimeter.md) describes its page.
 
 ## Status
 
-`experimental`: written from Rigol's programming guide and from replies
-captured from one DM858 with firmware 00.01.00.00.22. Its hardware test
-passed there, and the page of the app was compared with that DM858's
-display in ten settings, which matched (see "What was tested").
-The cable pulled while connected behaved as intended (see "What was
-tested"); not tried yet: the app closed while connected. The page sets
-the function, the range and the rate and sends the lines of its console;
-while the device is `experimental`, none of them leaves the app until the
-user unlocks control on the page. At the bench on 2026-12-04 the app
-set that DM858 from its page: each function, auto range in each function
-with a range, seven of the fixed ranges and each rate were taken and
-showed on the display, and Remote and the console behaved as described;
-the other fixed ranges were not picked (see "What was tested"). That is
-a bench check, not the evidence of a merge request that `verified`
-needs ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices)).
+`verified`: the maintainer runs this instrument with the app. That rests
+on the points of the
+[`Device` template](../../.gitlab/merge_request_templates/Device.md), all
+on one DM858, and "What was tested" holds the details:
+
+- Instrument: Rigol DM858, firmware 00.01.00.00.22. The multimeter shows
+  no hardware revision under that name; its system information shows
+  "system version 1.5.5" and "software version 00.01.00.00.22".
+- Operating system: macOS 26.7.3.
+- Tried on the hardware, with the multimeter's own operations: Connect;
+  every value the page shows, compared with a reference on every range on
+  2026-11-18; each of the eight functions, auto range in each of the six
+  functions with a range, all 37 fixed ranges of the page's lists and
+  each of the three rates, set from the page and read on the display on
+  2026-12-04; Local at the multimeter, and Remote; the console after
+  Local and in remote; hold and relative on at the multimeter during a
+  write; Disconnect; the cable pulled while connected; the app quit while
+  connected.
+- Capture: a capture of the page with the multimeter connected was taken
+  on 2026-12-04. It is not in the repository, because it shows the
+  multimeter's serial number and its address in the network.
+- Protocol knowledge: Rigol's programming guide and user guide, and the
+  replies captured from the multimeter (see "Sources and licenses").
+- Captured bytes: the seven tests built from bytes captured from the
+  multimeter, whose names end in `_captured_from_dm858`, listed at the end
+  of "What was tested".
 
 ## What was tested
 
 | Item | Value |
 |---|---|
-| Hardware revision | not recorded |
-| Firmware | 00.01.00.00.22 |
+| Hardware revision | not shown: the multimeter's system information has no hardware revision under that name; it shows "system version 1.5.5" |
+| Firmware | 00.01.00.00.22, the "software version" of its system information and the firmware of its reply to `*IDN?` |
+| Operating system | macOS 26.7.3 (2026-12-04) |
 | Hardware tests | `dm858_hardware_reads` in `src/devices/rigol_dm858/driver.rs`, read-only and ignored by default; it locks the multimeter's keys while it runs; how to run it is in the [manual](../manual/README.md#hardware-tests) |
 
 The app was connected to one DM858 on 2026-11-17 and read without a beep.
@@ -114,11 +127,30 @@ allowed"` and was read empty, and after one minute of the app connected
 without a click, and after the whole check, it was empty (see "Quirks and
 timing").
 
+Later at the bench on 2026-12-04, with the same DM858 and app and nothing
+on its leads, the 30 fixed ranges of the page's lists that had not been
+picked were each picked and read on the display: the display's range and
+the range chip agreed, and no notice came. So all 37 fixed ranges the
+page offers have been read at the multimeter: DC voltage 100 mV, 1 V,
+10 V, 100 V and 1000 V; AC voltage 100 mV, 1 V, 10 V, 100 V and 750 V; DC
+and AC current 100 uA, 1 mA, 10 mA, 100 mA, 1 A and 10 A; resistance
+100 Ohm, 1 kOhm, 10 kOhm, 100 kOhm, 1 MOhm, 10 MOhm and 50 MOhm;
+capacitance 1 nF, 10 nF, 100 nF, 1 uF, 10 uF, 100 uF, 1 mF and 10 mF.
+In the console, while the multimeter was in remote and its keys locked,
+`*IDN?` with Query showed its reply, and `VOLTage:DC:NPLC 0.4` and
+`VOLTage:DC:NPLC 20` with Send made the display's rate go to Fast and
+back; the multimeter did not beep, and its keys stayed locked. The app
+quit while it was connected: the display showed "unlocked", the keys were
+free, and a new start of the app connected again. The app ran on macOS
+26.7.3. A capture of the page with the multimeter connected was taken; it
+is not in the repository, because it shows the multimeter's serial
+number and its address in the network.
+
 | Write | Value | Read at the instrument |
 |---|---|---|
 | Function | `FUNCtion "<name>"`, each of the eight names | each of the eight on 2026-12-04: the display showed the function, the page followed |
 | Auto range | `<node>:RANGe:AUTO ON`, each of the six nodes | each of the six on 2026-12-04: the display's range and the range chip agreed |
-| Range | `<node>:RANGe <value>`, each range of the table under "Protocol" | on 2026-12-04 `10` on `VOLTage:DC`, `750` on `VOLTage:AC`, `0.0001` on `CURRent:DC`, `0.001` on `CURRent:AC`, `100` and `100000000` on `RESistance` and `0.000000001` on `CAPacitance`: the display's range and the range chip agreed; the other ranges of the lists were not picked |
+| Range | `<node>:RANGe <value>`, each range of the table under "Protocol" | each of the 37 ranges of the lists on 2026-12-04, first `10` on `VOLTage:DC`, `750` on `VOLTage:AC`, `0.0001` on `CURRent:DC`, `0.001` on `CURRent:AC`, `100` and `100000000` on `RESistance` and `0.000000001` on `CAPacitance`, then the other 30: the display's range and the range chip agreed, no notice |
 | Rate | `<node>:NPLC 0.4`, `5` and `20`, each of the three nodes with a rate | each of the three on each of the three nodes on 2026-12-04: taken, the display showed Fast, Medium and Slow |
 
 These tests are built from the replies:
@@ -177,9 +209,10 @@ These tests are built from the replies:
 | Remote | only while connected, also while control is locked: the worker closes the connection, opens a new one to the same host and port, asks `*IDN?` and polls at once. The readings' times go on from the first connection, and the page keeps its statistics and its trend. Another identity, or a connection that does not open, ends the connection with its error; only the next Connect opens one again | `Command::Reconnect` and `Event::Reconnected` in `src/devices/rigol_dm858/runtime.rs` |
 
 Host, port and reply deadline are kept in the settings table
-`[devices.rigol-dm858]` under `host`, `port` and `timeout_ms`, and an
-unlock of control under `unlocked` as `revision` and the number of
-`WRITES_REVISION`, `unlocked = "revision 1"`.
+`[devices.rigol-dm858]` under `host`, `port` and `timeout_ms`. The DM858
+is `verified`, so its control is free; a multimeter with the status
+`experimental` keeps an unlock of control under `unlocked` as `revision`
+and the number of `WRITES_REVISION`, `unlocked = "revision 1"`.
 
 ## Protocol
 
@@ -320,7 +353,10 @@ left (see "Transport parameters"). The app never sends `SYSTem:REMote`,
   the multimeter while the app was connected freed the keys: the app
   stayed connected and went on reading, and the page followed a function
   and a range changed at the panel afterwards. At the bench on 2026-12-04
-  the app's writes in remote kept the keys locked and gave no beep.
+  the app's writes in remote kept the keys locked and gave no beep, and so
+  did the lines of the console in remote. When the app quit while
+  connected, the display showed "unlocked" and the keys were free, as when
+  a connection closes, and a new start of the app connected again.
 - At the bench on 2026-11-19, after Local the multimeter stayed local for
   the rest of that connection: polls did not lock the keys again, a write
   was taken and did not lock them, and both the panel and the script set
@@ -402,7 +438,9 @@ left (see "Transport parameters"). The app never sends `SYSTem:REMote`,
   `a_console_query_without_a_reply_is_reported_and_the_next_poll_is_in_step`
   in `src/devices/rigol_dm858/runtime.rs`). At the bench on 2026-12-04,
   after Local, a `*IDN?` from the console and the proof's `*IDN?` after
-  it gave no beep and left the keys free.
+  it gave no beep and left the keys free; in remote, `*IDN?` with Query
+  showed its reply, and the console's lines with their proof gave no beep
+  and left the keys locked.
 
 ## Limits
 
@@ -415,18 +453,11 @@ section 1.3).
 
 ## Not supported or not confirmed
 
-- The fixed ranges of the page's lists other than the seven picked at the
-  bench on 2026-12-04 (10 V in DC voltage, 750 V in AC voltage, 100 uA in
-  DC current, 1 mA in AC current, 100 Ohm and 50 MOhm in resistance, 1 nF
-  in capacitance): their lines `<node>:RANGe <value>` have not reached the
-  multimeter.
 - Whether hold and relative stay on at the multimeter after a write: at
   the bench on 2026-12-04 a range was picked on the page while hold was
   on, and a function while relative was on, and the display and the page
   showed nothing unusual, but whether hold and relative were still on
   afterwards was not recorded.
-- A line of the console and the `*IDN?` of the proof while the multimeter
-  is in remote: compared at the bench on 2026-12-04 after Local only.
 - Typed controls for relative, the second reading, the multimeter's own
   statistics and limits, dB and dBm, trigger and sample count, the
   screenshot, saved states and the beeper: none. Each can be reached
@@ -440,6 +471,10 @@ section 1.3).
 - 4-wire resistance, diode, period and temperature: not seen at the
   instrument; a reading in one of them is shown as sent.
 - What `DATA:LAST?` answers in hold and with relative on.
+- `SYSTem:LOCal`: not tried (see "Quirks and timing").
+- The origin of the `-108,"Parameter not allowed"` in the error queue,
+  four before the script of 2026-11-19 and eight before the bench check
+  of 2026-12-04: not known (see "Quirks and timing").
 - The unit of a frequency reading: Hz or kHz, as the display shows it, and
   no reply says which. The value is shown as sent.
 - A reading on a range not in the table of "Protocol": shown as sent.
@@ -465,5 +500,7 @@ section 1.3).
   replies: the writes it took, Local and a new connection, the reply to
   `SYSTem:REMote` and the error queue.
 - The app, version 0.12.0, at the same DM858 on 2026-12-04, and its error
-  queue read by a script before and after: the writes it took, Remote,
-  the console and the proof, and the display's names of the rates.
+  queue read by a script before and after: the writes it took, every
+  fixed range of the page's lists, Remote, the console and the proof
+  after Local and in remote, the app quit while connected, and the
+  display's names of the rates.

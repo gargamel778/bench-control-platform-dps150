@@ -70,9 +70,9 @@ the kinds and the threads: [docs/architecture.md](docs/architecture.md); what ea
 - Nothing switches an output without a user action. `Write::Output` is sent only by a click on a
   supply's output switch and by "All outputs off"; a memory recall sets voltage and current only.
   No write leaves the app for a supply in readings only; "All outputs off" skips it and names it.
-  No write and no console line leaves the app for the multimeter while its control is locked, as
-  it starts while `experimental`; a write to it comes only from a click on its page or a line
-  typed into its console.
+  No write and no console line leaves the app for a multimeter while its control is locked, as
+  one with the status `experimental` starts (the DM858 is `verified`); a write to it comes only
+  from a click on its page or a line typed into its console.
 - Hardware tests are `#[ignore]` (four today) and only read or restore what they change: the
   IPS3608 test refuses to run with the output on and restores the voltage it nudges; the two FNB58
   tests only read from the meter, and the DM858's only reads from the multimeter. Never run
