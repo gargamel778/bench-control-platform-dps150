@@ -58,7 +58,11 @@ cannot carry. The files each way adds or changes, and no others:
   it writes with a reference at the instrument, as
   [the recipe](docs/contributing/adding-a-device.md#from-experimental-to-verified)
   says; captured bytes alone confirm the form of a reply, not its unit or
-  scale.
+  scale. The four instruments the project started with were `verified`
+  before this rule, since the maintainer runs each of them with the app:
+  the pages of the DHO924S and the HM310T record a part of such a
+  comparison, the pages of the IPS3608 and the FNB58 none yet. The DM858's
+  page shows what the comparison looks like.
 - A change to the registers or the writes of a `verified` device needs that
   evidence again, with the `Device` template, or sets its status back to
   `experimental`: no test can tell whether the instrument still agrees.

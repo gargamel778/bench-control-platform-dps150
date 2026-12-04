@@ -1,6 +1,13 @@
 # Changelog
 ## 2026-12-04
 
+### The first four instruments and the comparison rule
+
+- `CONTRIBUTING.md` says that the four instruments the project started
+  with were `verified` before the rule that a page compares each value
+  with a reference, and what their pages record of such a comparison so
+  far.
+
 ### What a 1.x version keeps
 
 - `CONTRIBUTING.md` says what every 1.x version keeps: profiles of format
