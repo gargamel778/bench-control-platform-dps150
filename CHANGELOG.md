@@ -1,4 +1,31 @@
 # Changelog
+## 2026-12-04
+
+### The multimeter: the Rigol DM858's control at the bench
+
+- At the bench on 2026-12-04 the app, version 0.12.0 started normally,
+  set one DM858 from its page, nothing on its leads. Locked, the chips
+  opened no list, and two clicks on Unlock unlocked. Each of the eight
+  functions, `AUTO` in each of the six functions with a range, the fixed
+  ranges 10 V, 750 V, 100 uA, 1 mA, 100 Ohm, 50 MOhm and 1 nF, and FAST,
+  MEDIUM and SLOW in DC voltage, DC current and resistance were each
+  taken and showed on the display, the functions without a beep, the
+  functions and ranges without a notice; these were the first
+  `<node>:RANGe <value>` lines to reach the multimeter. The display calls
+  the rates Fast, Medium and Slow.
+- Remote brought the remote icon and the key lock back after Local, and
+  the page kept its statistics and its trend. After Local, `*IDN?` and
+  `VOLTage:DC:NPLC 0.4` and `20` from the console did what they say, and
+  the proof's `*IDN?` gave no beep and left the keys free. The
+  multimeter's error queue was empty after the check; before it, it held
+  eight `-108,"Parameter not allowed"` of unknown origin. A range picked
+  while hold was on at the multimeter, and a function while relative was
+  on, showed nothing unusual on the display and the page.
+- Still open: the other fixed ranges of the lists, whether hold and
+  relative stay on after such a write, what `DATA:LAST?` answers in hold
+  and with relative on, and the console in remote. The DM858 stays `experimental`; its device page says
+  what the check confirmed.
+
 ## 2026-11-19
 
 ### Version 0.12.0
@@ -45,8 +72,9 @@
   does not send; each was taken, showed on the display and left no error.
   Never sent at the bench: every `<node>:RANGe <value>`, `FUNCtion` with
   the seven other names, `RANGe:AUTO ON` and `NPLC` on the other
-  functions, and 5 PLC. The app itself has not written to the multimeter
-  yet.
+  functions, and 5 PLC. The app itself had not written to the multimeter
+  then; what the app's own writes, Remote and console did at the bench
+  is under 2026-12-04.
 - The DM858 stays `experimental`. Its device page and the manual describe
   the control, the console and what the bench has not confirmed.
 - The shared controls gain `chip_menu`, a chip that opens a list; the

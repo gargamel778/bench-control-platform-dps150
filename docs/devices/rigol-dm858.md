@@ -30,9 +30,13 @@ The cable pulled while connected behaved as intended (see "What was
 tested"); not tried yet: the app closed while connected. The page sets
 the function, the range and the rate and sends the lines of its console;
 while the device is `experimental`, none of them leaves the app until the
-user unlocks control on the page. The app's writes have not been sent to
-the multimeter yet; a script sent some of their forms (see "What was
-tested").
+user unlocks control on the page. At the bench on 2026-12-04 the app
+set that DM858 from its page: each function, auto range in each function
+with a range, seven of the fixed ranges and each rate were taken and
+showed on the display, and Remote and the console behaved as described;
+the other fixed ranges were not picked (see "What was tested"). That is
+a bench check, not the evidence of a merge request that `verified`
+needs ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices)).
 
 ## What was tested
 
@@ -73,21 +77,49 @@ and `VOLTage:DC:NPLC 20`, and after Local `CONFigure:VOLTage:DC 1`. Each
 was taken, showed on the display and left no error. Of the lines the app
 sends (see "Protocol"), that run sent `FUNCtion "VOLTage:DC"`,
 `VOLTage:DC:RANGe:AUTO ON`, `VOLTage:DC:NPLC 0.4` and
-`VOLTage:DC:NPLC 20`, and nothing else. Never sent to the multimeter at
-all: every `<node>:RANGe <value>`, since
-the script set its fixed ranges with `CONFigure`, which the app does not
-send; `FUNCtion` with any of the seven names other than `VOLTage:DC`;
-`RANGe:AUTO ON` and `NPLC` on any function other than DC voltage; and 5
-PLC, the rate MEDIUM. The app itself has sent no write, no line of its
-console and no `*IDN?` of the proof to the multimeter yet, and Remote has
-not been clicked at it.
+`VOLTage:DC:NPLC 20`, and nothing else; the script set its fixed ranges
+with `CONFigure`, which the app does not send. The app itself sent
+nothing but its queries until the bench check of 2026-12-04.
+
+At the bench on 2026-12-04 the app, version 0.12.0 started normally, was
+used on the same DM858, nothing on its leads. While control was locked,
+the chips opened no list; two clicks on Unlock unlocked it. Each of the
+eight functions picked from the page's list (`FUNCtion "<name>"` with all
+eight names) showed on the display and the page followed; the multimeter
+did not beep, its keys stayed locked and the page showed no notice. In
+each function with a range, `AUTO` and fixed ranges were picked: 10 V in
+DC voltage, 750 V in AC voltage, 100 uA in DC current, 1 mA in AC
+current, 100 Ohm and 50 MOhm in resistance and 1 nF in capacitance. Each
+was taken, the display's range and the range chip agreed, and no notice
+came. These were the first lines `<node>:RANGe <value>` that reached the
+multimeter, with the values as plain decimals: `10`, `750`, `0.0001`,
+`0.001`, `100`, `100000000` and `0.000000001`. The other fixed ranges of
+the lists were not picked. FAST, MEDIUM and SLOW, picked in DC voltage,
+DC current and resistance, were each taken; the display calls them Fast,
+Medium and Slow. Local at the multimeter freed its keys, a function
+changed at the panel showed on the page, and a function picked on the
+page in local was taken with the keys staying free. A click on Remote
+made the display show "unlocked" for a moment and brought the remote icon
+and the key lock back; the page kept its statistics and its trend. In the
+console, after Local, `*IDN?` with Query showed its reply, and with the
+`*IDN?` of the proof after it the multimeter did not beep and its keys
+stayed free; `VOLTage:DC:NPLC 0.4` with Send made the display show Fast
+and the rate chip followed, and `VOLTage:DC:NPLC 20` set it back. A range
+was picked on the page while hold was on at the multimeter, and a
+function while relative was on; the display and the page showed nothing
+unusual. A script read the
+multimeter's error queue with `SYSTem:ERRor?` while the app was closed or
+disconnected: before the check it held eight `-108,"Parameter not
+allowed"` and was read empty, and after one minute of the app connected
+without a click, and after the whole check, it was empty (see "Quirks and
+timing").
 
 | Write | Value | Read at the instrument |
 |---|---|---|
-| Function | `FUNCtion "<name>"`, each of the eight names | not compared yet |
-| Auto range | `<node>:RANGe:AUTO ON`, each of the six nodes | not compared yet |
-| Range | `<node>:RANGe <value>`, each range of the table under "Protocol" | not compared yet |
-| Rate | `<node>:NPLC 0.4`, `5` and `20`, each of the three nodes with a rate | not compared yet |
+| Function | `FUNCtion "<name>"`, each of the eight names | each of the eight on 2026-12-04: the display showed the function, the page followed |
+| Auto range | `<node>:RANGe:AUTO ON`, each of the six nodes | each of the six on 2026-12-04: the display's range and the range chip agreed |
+| Range | `<node>:RANGe <value>`, each range of the table under "Protocol" | on 2026-12-04 `10` on `VOLTage:DC`, `750` on `VOLTage:AC`, `0.0001` on `CURRent:DC`, `0.001` on `CURRent:AC`, `100` and `100000000` on `RESistance` and `0.000000001` on `CAPacitance`: the display's range and the range chip agreed; the other ranges of the lists were not picked |
+| Rate | `<node>:NPLC 0.4`, `5` and `20`, each of the three nodes with a rate | each of the three on each of the three nodes on 2026-12-04: taken, the display showed Fast, Medium and Slow |
 
 These tests are built from the replies:
 
@@ -287,7 +319,8 @@ left (see "Transport parameters"). The app never sends `SYSTem:REMote`,
   display shows "unlocked". At the bench on 2026-11-19, Local pressed at
   the multimeter while the app was connected freed the keys: the app
   stayed connected and went on reading, and the page followed a function
-  and a range changed at the panel afterwards.
+  and a range changed at the panel afterwards. At the bench on 2026-12-04
+  the app's writes in remote kept the keys locked and gave no beep.
 - At the bench on 2026-11-19, after Local the multimeter stayed local for
   the rest of that connection: polls did not lock the keys again, a write
   was taken and did not lock them, and both the panel and the script set
@@ -297,11 +330,23 @@ left (see "Transport parameters"). The app never sends `SYSTem:REMote`,
   `-295,"Invalid memory access; null pointer"`, then
   `-100,"Command error"`. `SYSTem:LOCal` was not tried. A new connection brought remote
   and the key lock back, which is what Remote does; the console refuses
-  `SYSTem:REMote`.
+  `SYSTem:REMote`. At the bench on 2026-12-04 the app's Remote did so:
+  the display showed "unlocked" for a moment, then the remote icon and the
+  key lock came back.
 - `SYSTem:ERRor?` removes what it reads from the multimeter's error queue,
   so the app never sends it on its own and confirms a write by reading the
   setup back instead. Before the script of 2026-11-19 the queue held four
-  `-108,"Parameter not allowed"`, whose origin is not known.
+  `-108,"Parameter not allowed"`, whose origin is not known. Before the
+  bench check of 2026-12-04 it held eight `-108,"Parameter not allowed"`,
+  whose origin is not known either, and was read empty. The app left no
+  error there: the queue, read by a script with the app closed or
+  disconnected, was empty after one minute of the app connected without a
+  click and after the app's connecting, polls, writes, console lines and
+  Remote of the whole check.
+- The display calls the rates Fast, Medium and Slow: the app's 0.4, 5 and
+  20 power line cycles, picked as FAST, MEDIUM and SLOW on the page at the
+  bench on 2026-12-04, and `VOLTage:DC:NPLC 0.4` from the console showed
+  as Fast.
 - `FUNCtion "<name>"` changed the function and kept that function's range
   setting; `CONFigure:<function>` without a range gave auto range.
 - The multimeter beeps, as at a faulty remote command, at every query
@@ -355,7 +400,9 @@ left (see "Transport parameters"). The app never sends `SYSTem:REMote`,
   connection closes (see "Transport parameters";
   `a_late_console_reply_is_shown_as_late_and_dropped` and
   `a_console_query_without_a_reply_is_reported_and_the_next_poll_is_in_step`
-  in `src/devices/rigol_dm858/runtime.rs`).
+  in `src/devices/rigol_dm858/runtime.rs`). At the bench on 2026-12-04,
+  after Local, a `*IDN?` from the console and the proof's `*IDN?` after
+  it gave no beep and left the keys free.
 
 ## Limits
 
@@ -368,15 +415,18 @@ section 1.3).
 
 ## Not supported or not confirmed
 
-- The app's writes: none has been compared at the multimeter. Never sent
-  at the bench at all: every `<node>:RANGe <value>`, `FUNCtion` with the
-  seven names other than `VOLTage:DC`, `RANGe:AUTO ON` and `NPLC` on
-  functions other than DC voltage, and 5 PLC. Whether `<node>:RANGe`
-  takes a number on each function, and what the display calls 5 PLC, are
-  not known.
-- What a write does while the reading is on hold or relative is on.
-- Whether the `*IDN?` of the proof, in the middle of a session, changes
-  anything at the multimeter, such as a beep or local and remote.
+- The fixed ranges of the page's lists other than the seven picked at the
+  bench on 2026-12-04 (10 V in DC voltage, 750 V in AC voltage, 100 uA in
+  DC current, 1 mA in AC current, 100 Ohm and 50 MOhm in resistance, 1 nF
+  in capacitance): their lines `<node>:RANGe <value>` have not reached the
+  multimeter.
+- Whether hold and relative stay on at the multimeter after a write: at
+  the bench on 2026-12-04 a range was picked on the page while hold was
+  on, and a function while relative was on, and the display and the page
+  showed nothing unusual, but whether hold and relative were still on
+  afterwards was not recorded.
+- A line of the console and the `*IDN?` of the proof while the multimeter
+  is in remote: compared at the bench on 2026-12-04 after Local only.
 - Typed controls for relative, the second reading, the multimeter's own
   statistics and limits, dB and dBm, trigger and sample count, the
   screenshot, saved states and the beeper: none. Each can be reached
@@ -414,3 +464,6 @@ section 1.3).
 - Lines sent to the same DM858 by a script on 2026-11-19, and its
   replies: the writes it took, Local and a new connection, the reply to
   `SYSTem:REMote` and the error queue.
+- The app, version 0.12.0, at the same DM858 on 2026-12-04, and its error
+  queue read by a script before and after: the writes it took, Remote,
+  the console and the proof, and the display's names of the rates.
