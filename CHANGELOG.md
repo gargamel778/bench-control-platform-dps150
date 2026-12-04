@@ -5,6 +5,16 @@
 
 - The version is 1.0.0, was 0.12.0.
 
+### The README's table of instruments
+
+- The README's table of supported instruments lists every `verified`
+  device and has the Rigol DM858's row; it listed only the four the app
+  starts with. The guard `every_verified_device_has_its_readme_row`
+  replaces `every_starter_device_has_its_readme_row`: a device set to
+  `verified` without its row fails the tests, and so does a row of a
+  device that is not `verified`. `CONTRIBUTING.md` and the guides say that
+  the merge request that sets a device to `verified` adds the row.
+
 ### The pipeline's advisories job
 
 - The job `advisories` has to pass now. `deny.toml` accepts seven

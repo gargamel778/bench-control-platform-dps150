@@ -68,9 +68,10 @@ The guards of `src/guards.rs`:
 - `every_device_page_has_the_outline`: the page of a device that is not
   `simulated` has the sections of `OUTLINE` (`src/guards.rs`) in order,
   those of [the skeleton](adding-a-device.md#before-code-the-device-page).
-- `every_starter_device_has_its_readme_row`: each device of `STARTER`
-  (`src/devices/mod.rs`) has its row in the README's table; a new device is
-  not in `STARTER` and gets no row.
+- `every_verified_device_has_its_readme_row`: each device with the status
+  `verified` has its row in the README's table, with the entry's maker,
+  model, kind, transport and status, and the table has no row of another
+  device; a new device is `experimental` and gets no row.
 - `the_shell_names_no_device`: the shell (`src/app/`, the console's own
   files and `src/core/` but `src/core/settings.rs`) names no device's id,
   name, maker or folder, in any case.

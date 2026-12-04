@@ -412,8 +412,9 @@ profile does not do:
 
 - no line in `src/devices/mod.rs`: `build.rs` finds every file in
   `profiles/`, and `devices()` takes an entry for each;
-- no row in the README: its table has only the devices of `STARTER`
-  (`every_starter_device_has_its_readme_row`);
+- no row in the README: its table has the `verified` devices
+  (`every_verified_device_has_its_readme_row`), and a new device is
+  `experimental`;
 - no `CHANGELOG.md` line: the maintainer adds it when merging
   ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices));
 - no test of its own: `every_profile_runs_through_the_worker` runs every
@@ -966,6 +967,10 @@ until then ([Comments and doc comments](code-style.md#comments-and-doc-comments)
   asks for, and the status is set to `verified` in review
   ([CONTRIBUTING.md](../../CONTRIBUTING.md#devices)). An agent cannot:
   [AGENTS.md](../../AGENTS.md#what-an-agent-cannot-do).
+- The merge request that sets the status to `verified` adds the device's
+  row to the README's table of
+  [supported instruments](../../README.md#supported-instruments); the guard
+  `every_verified_device_has_its_readme_row` fails without it.
 - Its page's "What was tested" holds the comparison of
   [Values against a reference](#values-against-a-reference), in the
   skeleton's two tables: for each value and each range or setting, the
