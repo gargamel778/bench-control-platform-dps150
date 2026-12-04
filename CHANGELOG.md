@@ -1,6 +1,13 @@
 # Changelog
 ## 2026-12-04
 
+### Dependencies
+
+- The lock file takes `url` 2.5.9 and `form_urlencoded` 1.2.3, for the
+  advisory RUSTSEC-2026-0592 in `url` 2.5.8, a stack overflow in
+  `Url::origin()`. `url` comes with eframe's `webbrowser`; the app opens
+  no link.
+
 ### The oscilloscope's firmware
 
 - The README and the DHO924S's page name firmware 00.01.05, the firmware
