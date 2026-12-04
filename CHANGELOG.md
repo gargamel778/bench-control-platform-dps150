@@ -1,6 +1,10 @@
 # Changelog
 ## 2026-12-04
 
+### Version 1.0.0
+
+- The version is 1.0.0, was 0.12.0.
+
 ### The pipeline's advisories job
 
 - The job `advisories` has to pass now. `deny.toml` accepts seven
