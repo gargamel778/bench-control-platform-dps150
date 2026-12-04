@@ -124,9 +124,10 @@ neither reads nor writes the settings file. `mixed` shows a disconnected, a
 failed and a missing instrument. `BCP_DEVICES` names the instruments that get
 a tab, in tab order, by their ids. A device's id is the name of its page in
 [docs/devices/](docs/devices/) without `.md`, such as `fnirsi-ips3608`; a
-device outside the four of the table, such as `sim-psu`, the simulated
-supply, gets a tab only when named. The variables for the start page, the window size, a capture and the demo states
-are in the [demo section of the manual](docs/manual/README.md#demo-mode), the
+device outside the four the app starts with, such as the DM858 or
+`sim-psu`, the simulated supply, gets a tab only when named. The variables
+for the start page, the window size, a capture and the demo states are in
+the [demo section of the manual](docs/manual/README.md#demo-mode), the
 choice of instruments in [Active devices](docs/manual/README.md#active-devices).
 
 ## Build and run
