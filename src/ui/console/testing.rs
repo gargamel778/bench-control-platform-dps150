@@ -29,10 +29,11 @@ use crate::kinds::supply::demo::{SupplyDemo, history};
 use crate::kinds::supply::profile::Profile;
 use crate::kinds::supply::profile::engine::decode;
 use crate::kinds::supply::profile::tests::{ACME_PS0305, ACME_PS3005, ACME_PS6010};
+use crate::kinds::supply::sequence::RunCommand;
 use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, SupplyHandle};
 use crate::kinds::supply::{
-    ConnectionValues, FieldFormat, InfoRow, Limits, Param, ParamKind, SupplyData, SupplyDriver,
-    SupplyError, SupplyField, SupplyInfo, Totals, Write,
+    ConnectionValues, FieldFormat, InfoRow, Limits, Param, ParamKind, SettingKind, SettingSpec,
+    SettingValue, SupplyData, SupplyDriver, SupplyError, SupplyField, SupplyInfo, Totals, Write,
 };
 use crate::ui::console::controls::{self, id};
 use crate::ui::console::meter::instrument::MeterInstrument;
@@ -379,8 +380,9 @@ pub(crate) fn set_text(field: SupplyField, value: f64) -> String {
 
 /// A made-up supply for the page tests, outside the device list (so the scans for the names of
 /// the list's devices leave it alone): no port, one number, one protection row, two device rows
-/// (the first one cut), three slots, totals and a buzzer, no regulation mode, a note, and limits
-/// it reports. `Bench::with_extra` puts it after the starter devices.
+/// (the first one cut), a setting of each kind (`TEST_SETTINGS`), three slots, totals and a
+/// buzzer, no regulation mode, a note, and limits it reports. `Bench::with_extra` puts it after
+/// the starter devices.
 pub(crate) static TEST_PSU: DeviceEntry = DeviceEntry {
     id: "test-psu",
     name: "TEST",
@@ -438,6 +440,7 @@ static TEST_INFO: SupplyInfo = SupplyInfo {
             cut: false,
         },
     ],
+    settings: &TEST_SETTINGS,
     connection: &[Param {
         key: "unit",
         label: "Unit",
@@ -455,12 +458,56 @@ static TEST_INFO: SupplyInfo = SupplyInfo {
     note: Some("TEST: the protection values are made up"),
 };
 
+/// The settings of the made-up supply, in their order: a number in V from 1 to 20 whose maximum
+/// the supply reports lower (15 V in the demo), a number in degree C from 30 to 90, a level up
+/// to 10 and a toggle.
+pub(crate) static TEST_SETTINGS: [SettingSpec; 4] = [
+    SettingSpec {
+        key: "lvp",
+        label: "LVP",
+        kind: SettingKind::Number {
+            unit: "V",
+            decimals: 2,
+            step: 0.1,
+            min: 1.0,
+            max: 20.0,
+        },
+    },
+    SettingSpec {
+        key: "alarm",
+        label: "Alarm at",
+        kind: SettingKind::Number {
+            unit: "\u{00B0}C",
+            decimals: 0,
+            step: 1.0,
+            min: 30.0,
+            max: 90.0,
+        },
+    },
+    SettingSpec {
+        key: "brightness",
+        label: "Brightness",
+        kind: SettingKind::Level { max: 10 },
+    },
+    SettingSpec {
+        key: "metering",
+        label: "Metering",
+        kind: SettingKind::Toggle,
+    },
+];
+
+/// A value of a setting of the made-up supply.
+const fn setting(value: f64, max: Option<f64>) -> SettingValue {
+    SettingValue { value, max }
+}
+
 /// The test bench never connects a supply: it gives every one a probe.
 fn test_connect(_: &ConnectionValues) -> Result<Box<dyn SupplyDriver>, SupplyError> {
     Err(SupplyError("the test supply has no driver".to_string()))
 }
 
-/// 5 V at 0.25 A with the output on; everything at its limit in the wide state.
+/// 5 V at 0.25 A with the output on, the settings at 3.3 V (of at most 15 V), 60 degree C,
+/// level 7 and on; everything at its limit in the wide state, the toggle off.
 fn test_demo() -> SupplyDemo {
     let data = SupplyData {
         output_on: true,
@@ -479,6 +526,12 @@ fn test_demo() -> SupplyDemo {
         buzzer: Some(true),
         protection_values: vec!["70 \u{00B0}C".to_string()],
         device_values: vec!["TEST-1 rev B".to_string(), "1.0".to_string()],
+        settings: vec![
+            setting(3.3, Some(15.0)),
+            setting(60.0, None),
+            setting(7.0, None),
+            setting(1.0, None),
+        ],
     };
     let wide = SupplyData {
         voltage: 20.0,
@@ -494,6 +547,12 @@ fn test_demo() -> SupplyDemo {
         device_values: vec![
             "TEST-1 rev B with a name longer than its row".to_string(),
             "10.20.300".to_string(),
+        ],
+        settings: vec![
+            setting(20.0, None),
+            setting(90.0, None),
+            setting(10.0, None),
+            setting(0.0, None),
         ],
         ..data.clone()
     };
@@ -554,6 +613,7 @@ static BARE_INFO: SupplyInfo = SupplyInfo {
         label: "Model",
         cut: false,
     }],
+    settings: &[],
     connection: &[
         Param {
             key: "port",
@@ -612,6 +672,7 @@ fn bare_demo() -> SupplyDemo {
         buzzer: None,
         protection_values: Vec::new(),
         device_values: vec!["BARE-1".to_string()],
+        settings: Vec::new(),
     };
     let wide = data.clone();
     SupplyDemo {
@@ -1009,6 +1070,15 @@ impl Bench {
         }
     }
 
+    /// The commands sent to the supply `id` since the last call, as they went out; panics
+    /// "unknown supply <id>" for a supply this bench has no probe for.
+    pub fn commands_to(&mut self, id: &str) -> Vec<SupplyCommand> {
+        match self.probe(id) {
+            Some(Probe::Supply { commands, .. }) => commands.try_iter().collect(),
+            _ => panic!("unknown supply {id}"),
+        }
+    }
+
     /// Deliver `event` to the app as the worker of the supply `id` sends it.
     pub fn deliver(&mut self, id: &str, event: SupplyEvent) {
         let Some(Probe::Supply { events, .. }) = self.probe(id) else {
@@ -1374,7 +1444,8 @@ impl Drop for TempDir {
 
 /// `command` in the `Debug` text of the commands the two supplies had before their one worker,
 /// so that the page tests keep their expectations: "SetVoltage(12.1)", "RecallPreset(2)",
-/// "RefreshNow".
+/// "RefreshNow"; a sequence's command as "Sequence(Pause)", its start as "Sequence(Start)"
+/// without the program.
 fn supply_text(command: SupplyCommand) -> String {
     match command {
         SupplyCommand::RefreshPorts => "RefreshPorts".to_string(),
@@ -1404,6 +1475,11 @@ fn supply_text(command: SupplyCommand) -> String {
         }
         SupplyCommand::Write(Write::Recall(slot)) => format!("RecallPreset({slot})"),
         SupplyCommand::Write(Write::Buzzer(on)) => format!("SetBuzzer({on:?})"),
+        SupplyCommand::Write(Write::Setting { index, value }) => {
+            format!("SetSetting({index}, {:?})", value as f32)
+        }
+        SupplyCommand::Run(RunCommand::Start(_)) => "Sequence(Start)".to_string(),
+        SupplyCommand::Run(command) => format!("Sequence({command:?})"),
         SupplyCommand::Shutdown => "Shutdown".to_string(),
     }
 }

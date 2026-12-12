@@ -183,6 +183,7 @@ fn info(file: &ProfileFile) -> SupplyInfo {
         has_trips: file.protection.is_some(),
         protection_rows: &[],
         device_rows: device_rows.leak(),
+        settings: &[],
         connection: connection(&file.serial).leak(),
         usb_ids: None,
         connection_hint: None,
@@ -668,6 +669,7 @@ pub(crate) mod tests {
                     cut: false,
                 },
             ],
+            settings: &[],
             connection: &[
                 Param {
                     key: "port",
@@ -820,7 +822,8 @@ pub(crate) mod tests {
     /// registers of its demo: Connect reads the demo's data. Each write the profile allows, once,
     /// gives its notice and the data read back, and the fake then holds what the engine encodes:
     /// the output on and off, each set field at half its limit, store and recall of slot 0, the
-    /// buzzer off and on. Then Disconnect; the fake got those writes, in order, and no other.
+    /// buzzer off and on. A setting, which the format has none of, is refused with its notice.
+    /// Then Disconnect; the fake got those writes, in order, and no other.
     pub(crate) fn run_through_the_worker(profile: &'static Profile) {
         let (file, info) = (&profile.file, profile.info());
         let id = file.id.as_str();
@@ -928,6 +931,21 @@ pub(crate) mod tests {
                 assert_eq!(data.buzzer, Some(on), "{id}");
             }
         }
+
+        assert!(info.settings.is_empty(), "{id}");
+        let setting = Write::Setting {
+            index: 0,
+            value: 1.0,
+        };
+        handle.send(SupplyCommand::Write(setting));
+        let refused = loop {
+            match next_event(&handle) {
+                SupplyEvent::Notice(text) => break text,
+                SupplyEvent::DataUpdated(_) => {}
+                event => panic!("{id}: {event:?} before the refusal"),
+            }
+        };
+        assert_eq!(refused, format!("{} has no settings", file.name), "{id}");
 
         handle.send(SupplyCommand::Disconnect);
         loop {

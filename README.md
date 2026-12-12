@@ -5,7 +5,8 @@
 A desktop app that controls bench instruments, and an open source base for
 adding your own. It comes with five, the instruments on the maintainer's
 bench: an oscilloscope, two power supplies, a USB meter and a bench
-multimeter.
+multimeter. This fork adds the FNIRSI DPS-150 power supply, as
+`experimental`.
 
 <img src="docs/images/scope.png" alt="The oscilloscope page in demo mode" width="720">
 
@@ -20,9 +21,9 @@ Website: [benchcontrolplatform.com](https://benchcontrolplatform.com)
 
 ## Add your instrument
 
-The five instruments in the table below are examples: the ones on the
-maintainer's bench. The aim of the project is that you add yours. What there
-is to build on:
+The first five instruments in the table below are examples: the ones on
+the maintainer's bench. The aim of the project is that you add yours.
+What there is to build on:
 
 - Transports for TCP, serial ports and USB HID, and clients for SCPI and
   Modbus RTU.
@@ -75,16 +76,20 @@ Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
 | [FNIRSI IPS3608](docs/devices/fnirsi-ips3608.md) | power supply | USB CDC serial, FNIRSI binary protocol | `verified` | macOS 26.7.3; revision and firmware not recorded |
 | [FNIRSI FNB58](docs/devices/fnirsi-fnb58.md) | USB power meter | USB HID | `verified` | macOS 26.7.3; revision and firmware not recorded |
 | [Rigol DM858](docs/devices/rigol-dm858.md) | bench multimeter | LAN, SCPI over TCP | `verified` | macOS 26.7.3; firmware 00.01.00.00.22, revision not shown by the multimeter |
+| [FNIRSI DPS-150](docs/devices/fnirsi-dps150.md) | power supply | USB CDC serial, FNIRSI binary protocol | `experimental` | macOS 27.2; firmware V1.2, hardware V1.0; reads and the five settings' writes, no setpoint or output write tried |
 
-These five are the examples: each shows one transport and protocol at work.
-All five are `verified`: the maintainer runs each of them with the app.
-When a device counts as `verified` is a rule of
-[CONTRIBUTING.md](CONTRIBUTING.md#devices). The page of each of the five
-lists the protocol, the timing, the limits and what is not supported or not
-confirmed. The table lists every `verified` device. The first four are the
-tabs the app starts with; the DM858 gets a tab when `BCP_DEVICES` or the
-settings name it. Every other device, such as the simulated supply
-`sim-psu`, has just its page in [docs/devices/](docs/devices/).
+The first five are the examples: each shows one transport and protocol at
+work. All five are `verified`: the maintainer runs each of them with the
+app. When a device counts as `verified` is a rule of
+[CONTRIBUTING.md](CONTRIBUTING.md#devices). The page of each device lists
+the protocol, the timing, the limits and what is not supported or not
+confirmed. The table lists every `verified` device, and this fork's FNIRSI
+DPS-150, which is `experimental`: it was written from a community reference
+and FNIRSI's Windows app without the instrument, and it starts in readings
+only. The first four are the tabs the app starts with; the DM858 and the
+DPS-150 get a tab when `BCP_DEVICES` or the settings name them. Every other
+device, such as the simulated supply `sim-psu`, has just its page in
+[docs/devices/](docs/devices/).
 
 ## What it does
 
@@ -95,7 +100,11 @@ settings name it. Every other device, such as the simulated supply
 - The oscilloscope page shows live waveforms with cursors and measurements,
   saves screenshots and waveform CSV files, and has a SCPI console. The
   supply pages set voltage, current and protection limits, switch the
-  output, keep memory presets and draw a trend.
+  output, keep memory presets and draw a trend; they run a list of steps
+  or a sweep of the voltage or the current without switching the output,
+  save the trend's readings to a CSV file and record every reading to one,
+  and set what a supply declares besides, such as the DPS-150's OTP, LVP,
+  brightness, volume and metering.
 - The meter page streams voltage, current and power at 100 samples per
   second, adds up energy and capacity, and records every sample to a CSV
   file.
@@ -117,6 +126,7 @@ BCP_DEMO=1 cargo run
 BCP_DEMO=mixed cargo run
 BCP_DEMO=1 BCP_DEVICES=fnirsi-ips3608,fnirsi-fnb58 cargo run
 BCP_DEMO=1 BCP_DEVICES=sim-psu cargo run
+BCP_DEMO=1 BCP_DEVICES=fnirsi-dps150 cargo run
 ```
 
 Demo mode fills the app with fixed sample data, reaches no instrument, and
@@ -124,10 +134,10 @@ neither reads nor writes the settings file. `mixed` shows a disconnected, a
 failed and a missing instrument. `BCP_DEVICES` names the instruments that get
 a tab, in tab order, by their ids. A device's id is the name of its page in
 [docs/devices/](docs/devices/) without `.md`, such as `fnirsi-ips3608`; a
-device outside the four the app starts with, such as the DM858 or
-`sim-psu`, the simulated supply, gets a tab only when named. The variables
-for the start page, the window size, a capture and the demo states are in
-the [demo section of the manual](docs/manual/README.md#demo-mode), the
+device outside the four the app starts with, such as the DM858, the
+DPS-150 or `sim-psu`, the simulated supply, gets a tab only when named.
+The variables for the start page, the window size, a capture and the demo
+states are in the [demo section of the manual](docs/manual/README.md#demo-mode), the
 choice of instruments in [Active devices](docs/manual/README.md#active-devices).
 
 ## Build and run

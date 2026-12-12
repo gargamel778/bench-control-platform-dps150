@@ -1,0 +1,316 @@
+# FNIRSI DPS-150
+
+[README](../../README.md)
+
+| Maker | Model | Kind | Status | Transport |
+|---|---|---|---|---|
+| FNIRSI | DPS-150 | power supply | `experimental` | USB CDC serial, FNIRSI binary protocol |
+
+Bench power supply, 0 to 30 V and 0 to 5.1 A at up to 150 W from a USB-PD
+or DC input, over USB CDC with FNIRSI's binary protocol, the one the
+IPS3608 shares. The driver is `FnirsiDps150` in
+`src/devices/fnirsi_dps150/driver.rs`; it uses the frame codec
+`src/protocol/fnirsi.rs` on a serial port from `src/transport/serial.rs`.
+`src/devices/fnirsi_dps150/supply.rs` implements the supply contract
+`SupplyDriver` of `src/kinds/supply/` on the driver, and the supply worker
+shared by every supply (`src/kinds/supply/worker.rs`) drives it. How the
+page works is in the [manual](../manual/supplies.md).
+
+## Status
+
+`experimental`: written from the community reference
+[fnirsi-dps-150](https://github.com/cho45/fnirsi-dps-150) and from FNIRSI's
+Windows app, analysed statically; nobody has confirmed it on the
+instrument. At the bench, a read-only probe and this driver's hardware
+tests read the identity, a state dump and the pushed readings of one
+DPS-150, and wrote each of the five settings one step and back; no
+setpoint, preset or output write was tried (see What was tested). It
+starts in readings only until control is unlocked on its page.
+
+## What was tested
+
+The driver ran its two hardware tests on one DPS-150 at the bench, on
+macOS 27.2, with the output off:
+
+- `dps150_hardware_reads` connected, passed the model check, decoded a
+  state dump the same as the probe's, took the limits 19.96 V, 5.1 A,
+  OPP 150 W, OTP 99 and LVP 30 from it, and took a pushed reading at each
+  of six fast reads in 3 s.
+- `dps150_hardware_settings_round_trip` wrote brightness 10 to 9, volume
+  10 to 9, metering off to on, OTP 80 to 79 and LVP 5.00 to 5.10 V; the
+  next state dump held each new value, and each went back through the
+  driver's setters to the value before, read back from the dump. No echo
+  came within 500 ms for any of the five writes. The values were read
+  back from the dump only, not compared with the front panel.
+
+No setpoint, preset or output write has been tried. Before them, a read-only probe read one
+DPS-150 at the bench, with its output off: the session,
+the model, the versions, the address, one state dump and 4 s of what it
+pushed; it sent no write, only the session and reads. What it read:
+
+- The model `DPS-150`, hardware `V1.0`, firmware `V1.2`, address 1.
+- A state dump of 139 bytes, the layout below: 20.16 V input, 12 V and
+  5.1 A set, the output off, OVP 30 V, OCP 5.1 A, OPP 150 W, OTP 80, LVP
+  5 V, brightness 10, volume 10, metering off, CV, byte 110 at 1, the most
+  voltage it gives now 19.96 V (its input less 0.2 V) and 5.1 A, and the
+  tail 30, 5.1, 150, 99 and 30. It is the fixture `DPS150_DUMP` of
+  `src/devices/fnirsi_dps150/model.rs`.
+- Pushed frames of `0xC0`, `0xC3`, `0xC4`, `0xE2` and `0xE3`, each six times
+  in 4 s.
+
+The tests check it against the bytes of its sources, over the fake
+DPS-150 of `src/devices/fnirsi_dps150/mod.rs` (`fake`), which answers the
+reads, keeps the writes and can echo them:
+
+- `src/devices/fnirsi_dps150/driver.rs`: the session and the identity
+  reads (`opens_the_session_and_reads_the_identity_as_the_community_reference_documents`),
+  the output, a preset, OTP, brightness and volume as the community
+  reference writes them, metering as the Windows app writes it
+  (`switches_metering_as_the_windows_app_documents`), a write's echo taken
+  and not needed (`a_write_takes_its_echo_as_the_community_reference_documents`),
+  the pushed values a fast read takes without sending anything
+  (`a_fast_read_takes_what_the_supply_pushed_as_the_community_reference_documents`)
+  and says when it repeats the read before
+  (`a_fast_read_without_a_push_repeats_the_last_as_the_community_reference_documents`),
+  the refusal of another model, the clamping to the limits, and that no
+  frame the driver sends is a firmware upgrade or a baud rate
+  (`no_frame_the_driver_sends_is_a_firmware_upgrade_or_a_baud_rate`,
+  `send_refuses_a_frame_of_any_other_type_or_header`).
+- `src/devices/fnirsi_dps150/model.rs`: the dump's layout, its tail
+  included, on the dump captured from the DPS-150
+  (`decodes_the_dump_captured_from_dps150`) and on one captured from an
+  IPS3608 (`decodes_the_dump_layout_captured_from_ips3608`), the model it
+  gave (`accepts_the_model_captured_from_dps150`), and an energy frame of
+  the community reference (`takes_pushed_energy_as_the_community_reference_documents`).
+- `src/devices/fnirsi_dps150/supply.rs`: the frames of a session through
+  the contract (`the_dps150_contract_sends_the_pinned_frames`),
+  `writes_are_clamped_and_reported`, `a_recall_sets_voltage_and_current_only`,
+  the settings and their maxima from the captured dump
+  (`the_settings_of_the_dump_captured_from_dps150`), each setting to its
+  register and never the output
+  (`each_setting_writes_its_register_and_never_the_output`) and the rows
+  the page draws.
+- `src/devices/fnirsi_dps150/mod.rs`: the supply through the one supply
+  worker (`fnirsi_dps150_runs_end_to_end_through_the_worker`).
+
+| Item | Value |
+|---|---|
+| Hardware revision | `V1.0`, read by the probe; the driver not tried |
+| Firmware | `V1.2`, read by the probe; the driver not tried |
+| State dump | 139 bytes |
+| Operating system | not tried |
+| Hardware tests | `dps150_hardware_reads` (reads only) and `dps150_hardware_settings_round_trip` (refuses while the output is on, nudges brightness, volume, metering, OTP and LVP one step each, prints each write's echo, and restores them) in `src/devices/fnirsi_dps150/driver.rs`, ignored by default; how to run them is in the [manual](../manual/README.md#hardware-tests) |
+
+## Transport parameters
+
+| Parameter | Value | In the code |
+|---|---|---|
+| Link | USB CDC serial port | `src/devices/fnirsi_dps150/driver.rs` |
+| USB ID | `2E3C:5740`, the generic Artery AT32 CDC id, which the IPS3608 and other devices share: a port scan marks such a port as detected, and Connect then checks the model | `INFO` in `src/devices/fnirsi_dps150/supply.rs`, `scan` in `src/kinds/supply/worker.rs` |
+| Line | 115200 baud, 8N1, RTS asserted as the Windows app does; CDC ignores the rate, and the driver never sends the baud rate command | `BAUD` and `FnirsiDps150::connect` in `src/devices/fnirsi_dps150/driver.rs`, `open_port` in `src/transport/serial.rs` |
+| Reads | in slices of at most 20 ms | `READ_SLICE` in `src/devices/fnirsi_dps150/driver.rs` |
+| Reply timeout | 1000 ms by default (200 to 5000 ms on the page; a value outside loads as the nearer bound) | `INFO.connection` in `src/devices/fnirsi_dps150/supply.rs` |
+| Connect | the session opened, 100 ms pause, a read of the model (any model but a DPS-150 closes the session and fails the connect), then of the hardware version, the firmware version and the address, each "unknown" without a reply; then the worker's first read, the state dump | `open_session` and `SESSION_SETTLE` in `src/devices/fnirsi_dps150/driver.rs` |
+| Polling | every 500 ms without a command, by the shared supply worker: what the supply pushed, taken from the port for at most 100 ms with nothing sent; the state dump instead after a write, or when no reading came for 1.5 s; a poll with nothing pushed since the one before is not reported | `read_live`, `repeated`, `DRAIN_LIMIT` and `STALE_AFTER` in `src/devices/fnirsi_dps150/driver.rs`, `src/kinds/supply/worker.rs` |
+| Full reads | the state dump of register `0xFF`: at connect, on Refresh and after a store or a recall | `read_snapshot` in `src/devices/fnirsi_dps150/driver.rs` |
+| Writes | each followed by a wait of up to 50 ms, which an echo ends; none came at the bench for the settings' writes | `WRITE_GAP` in `src/devices/fnirsi_dps150/driver.rs` |
+| End | the session is closed on disconnect, after the third failed poll in a row, before a new connect and when the worker stops | `Drop` in `src/devices/fnirsi_dps150/driver.rs`, `src/kinds/supply/worker.rs` |
+
+## Protocol
+
+Frames (`src/protocol/fnirsi.rs`): header, type, register, length, data,
+checksum. The host sends header `0xF1`, the supply answers with `0xF0`.
+The checksum is the 8-bit sum of register, length and every data byte.
+Values are little-endian IEEE-754 float32 in V, A, W and degrees C; the
+states are one byte; the identity is ASCII.
+
+Types: `0xA1` read (the supply's replies and pushed frames carry it too),
+`0xB1` write, `0xC1` session (data 1 opens it, 0 closes it). The protocol
+also has `0xB0`, the baud rate, which a CDC port does not need, and
+`0xC0`, which puts the supply into its firmware upgrade: the driver sends
+neither, and its `send` refuses any frame but a read, a write or the
+session.
+
+| Frame | Bytes |
+|---|---|
+| open the session | `F1 C1 00 01 01 02` |
+| close the session | `F1 C1 00 01 00 01` |
+| read register `0xFF` (a read carries one zero byte) | `F1 A1 FF 01 00 00` |
+| set 12.3 V, and its echo | `F1 B1 C1 04 CD CC 44 41 E3`, `F0 A1 C1 04 CD CC 44 41 E3` |
+| output on, off | `F1 B1 DB 01 01 DD`, `F1 B1 DB 01 00 DC` |
+| metering on, off | `F1 B1 D8 01 01 DA`, `F1 B1 D8 01 00 D9` |
+
+Registers (`src/devices/fnirsi_dps150/model.rs`):
+
+| Register | Meaning | Access |
+|---|---|---|
+| `0xC0` | input voltage | pushed |
+| `0xC1`, `0xC2` | voltage, current setpoint | write float32 |
+| `0xC3` | measured voltage, current and power, three float32 | pushed every 0.6 to 0.8 s at the bench (500 ms in the community reference) |
+| `0xC4` | temperature | pushed |
+| `0xC5` + 2 per slot | memory presets M1 to M6: voltage, then current in the next register | write float32 |
+| `0xD1`, `0xD2`, `0xD3` | OVP, OCP, OPP | write float32 |
+| `0xD4`, `0xD5` | OTP in degrees C (steps of 1 in the Windows app), LVP in V (steps of 0.01) | write float32, a setting |
+| `0xD6`, `0xD7` | brightness, volume | write byte, a setting |
+| `0xD8` | energy and charge metering on or off | write byte, a setting |
+| `0xD9`, `0xDA` | charge in Ah, energy in Wh | pushed while metering and the output are on |
+| `0xDB` | output on or off | write byte; pushed when it changes |
+| `0xDC` | protection code | pushed when it changes |
+| `0xDD` | regulation mode | pushed when it changes |
+| `0xDE`, `0xDF`, `0xE0` | model, hardware version, firmware version | read at connect |
+| `0xE1` | address, one byte | read at connect |
+| `0xE2`, `0xE3` | the most voltage and current the supply gives now | pushed |
+| `0xFF` | full state dump | read |
+
+"A setting": the page's Settings section edits it (`INFO.settings` in
+`src/devices/fnirsi_dps150/supply.rs`), and `Write::Setting` calls the
+driver's method for it (`set_otp`, `set_lvp`, `set_brightness`,
+`set_volume`, `set_metering`); none of them writes the output.
+
+The state dump (`Snapshot::from_dump` in
+`src/devices/fnirsi_dps150/model.rs`), byte offsets into its data; float32
+unless marked as a byte:
+
+| Offset | Field | Offset | Field |
+|---|---|---|---|
+| 0 | input voltage | 96, 97 | brightness, volume (byte) |
+| 4, 8 | voltage, current setpoint | 98 | metering on or off (byte) |
+| 12, 16, 20 | output voltage, current, power | 99, 103 | charge Ah, energy Wh |
+| 24 | temperature | 107 | output on or off (byte) |
+| 28 + 8 per slot | presets M1 to M6, voltage then current | 108, 109 | protection code, regulation mode (byte) |
+| 76, 80, 84 | OVP, OCP, OPP | 110 | unknown (byte) |
+| 88, 92 | OTP, LVP | 111, 115 | the most voltage and current the supply gives now |
+| | | 119, 123, 127, 131, 135 | the maxima of OVP, OCP, OPP, OTP and LVP |
+
+The dump is 139 bytes on firmware V1.2; one shorter than 119
+bytes is refused, and one without the last 20 has no maxima. Protection
+codes: 0 OK, 1 OVP, 2 OCP, 3 OPP, 4 OTP, 5 LVP, others as "code N".
+Regulation mode: 0 CC, 1 CV, others as "mode N".
+
+The driver keeps each value the supply pushes over the last dump, and a
+dump replaces them: a fast read shows the dump's setpoints, presets and
+protection values with the latest reading, input voltage, temperature,
+energy, charge, output state, protection code, regulation mode and
+maxima. A recall reads the preset and the current setpoint from the dump
+and writes the preset as the voltage and current setpoints: the current
+first when the preset's is below the current setpoint, else the voltage
+first; never the output.
+
+## Quirks and timing
+
+- Once the session is open the supply pushes its readings on its own,
+  every 0.6 to 0.8 s at the bench, and its output state, protection code and
+  regulation mode when they change, as the community reference documents.
+  A poll takes them from the port without a request, so a trip or a
+  change between CC and CV shows at the next poll. If no reading came for
+  1.5 s, the poll reads the dump instead; that wait is not from a source.
+  A poll with nothing pushed since the poll before repeats it, and the
+  driver says so (`repeated`, the contract's `repeats`): the worker
+  reports no such poll, so the trend and a recording get each pushed
+  reading once, at the time of the poll that took it, up to 0.5 s after
+  the supply sent it.
+- After a write the community reference documents an echo, the same frame
+  with the device's header. At a DPS-150 on firmware V1.2 none came within
+  500 ms for a write of any of the five settings; a setpoint's write was
+  not tried. The driver takes an echo that comes within 50 ms and works
+  without one. The first
+  read after any write reads the dump, as FNIRSI's software reads it after
+  every write, so the page shows what the supply kept.
+- The USB id is the generic one of the Artery AT32 CDC bridge, which the
+  IPS3608 has too. Connect reads the model and refuses any but a DPS-150:
+  in upper case, without blanks, `-` and `_`, it starts with `DPS150`.
+- The most voltage the supply gives now is about its input voltage less
+  0.2 V, as the community reference says, so a 20 V USB-PD input limits
+  the setpoint to about 19.8 V.
+- A frame with a bad checksum is dropped; the parser picks up again at the
+  next header byte. The community reference's example of a pushed charge
+  frame (`F0 A1 D9 04 9B D6 34 00 81`) has such a checksum and would be
+  dropped.
+- A failed poll is logged and the page dims the readings of the last good
+  poll; the third failed poll in a row ends the connection with an error.
+  After a read that failed, the driver takes what the port holds and drops
+  a part of a frame before its next request, so a reply that came after
+  its deadline is not taken for the next one.
+
+## Limits
+
+| Limit | Value | In the code |
+|---|---|---|
+| Voltage | 30 V for the setpoint, OVP and presets | `VOLTAGE_LIMIT` in `src/devices/fnirsi_dps150/driver.rs` |
+| Current | 5.1 A for the setpoint, OCP and presets | `CURRENT_LIMIT` in `src/devices/fnirsi_dps150/driver.rs` |
+| Power | 150 W for OPP | `POWER_LIMIT` in `src/devices/fnirsi_dps150/driver.rs` |
+| OTP, LVP | 100 degrees C, 30 V, from 0; the page's steps 1 and 0.01 | `OTP_LIMIT`, `LVP_LIMIT` in `src/devices/fnirsi_dps150/driver.rs`, `SETTINGS` in `src/devices/fnirsi_dps150/supply.rs` |
+| Brightness, volume | 0 to 15 | `BRIGHTNESS_MAX`, `VOLUME_MAX` in `src/devices/fnirsi_dps150/driver.rs` |
+| Presets | 6 slots, M1 to M6 | `PRESET_COUNT` in `src/devices/fnirsi_dps150/model.rs` |
+
+The limits are lowered to what the supply reports, never raised
+(`Bounds::of` in `src/devices/fnirsi_dps150/driver.rs`): the setpoints and
+presets to the most voltage and current it gives now (dump bytes 111 and
+115, pushed in `0xE2` and `0xE3`), and each protection to its maximum in
+the dump's tail, which the Windows app takes as the maxima of its
+protection fields; a value of zero or not a number counts as none. A
+negative or non-finite value is refused; a larger one is clamped to the
+limit, and the page shows the value written. The page's fields go up to
+the lowered limits of the voltage, the current and OPP (`limits` in
+`src/devices/fnirsi_dps150/supply.rs`), and its OTP and LVP settings up to
+their maxima in the tail (`settings` there): 99 degrees C and 30 V on the
+DPS-150 the probe read.
+
+## Not supported or not confirmed
+
+- Nothing of it was confirmed at a DPS-150 against a reference: no unit or
+  scale. The unit and scale of every value come from the community
+  reference and the Windows app; the probe's dump pins the layout and the
+  length, and its values were not compared with the front panel. The five
+  settings' writes were read back from the dump only; no setpoint, preset
+  or output write was tried.
+- The model name of the DPS-150 the probe read is `DPS-150`; the check
+  takes any that starts with `DPS150` in the normalised form above, so
+  that another spelling of a later firmware passes too.
+- The echo of a write comes from the community reference only: none came
+  at the bench for the settings' writes. The probe
+  saw the pushed frames six times each in its 4 s, every 0.6 to 0.8 s
+  rather than the 500 ms of the community reference; the poll's 1.5 s
+  before it reads the dump (`STALE_AFTER`) still covers one missed push.
+- Protection code 6, "REP" in the community reference, is not in the
+  Windows app: it shows as "code 6". The meaning of dump byte 110 is not
+  known and it is not used.
+- OTP, LVP, brightness, volume and metering are set from the Settings
+  section; the driver's methods for them are tested against a fake, and
+  at the bench each went one step and back (What was tested). The range
+  of brightness and volume, 0 to 15, is not confirmed: the
+  probe read 10 for both, the community reference's page says at most 10
+  and its document writes a brightness of 12. The Windows app writes the
+  brightness but only reads the volume, so the Volume setting writes what
+  the community reference alone documents; the supply kept that write at
+  the bench. The community reference's document shows the metering switch
+  with the read type `0xA1`; its code and the Windows app write it with
+  `0xB1`, as the driver does, and the supply kept that write at the bench.
+- The Device section shows the firmware and hardware versions, the input
+  voltage and the temperature, three rows, so that the side column holds
+  them under the Settings section at 1200 x 740; the model and the limits
+  are in the page's header, and the address is read at connect but not
+  shown.
+- Whether the front panel locks while the session is open is not known;
+  the driver closes the session whenever the connection ends.
+- The buzzer: the supply has a volume, not a buzzer switch, so the page
+  has no Buzzer row.
+
+## Sources and licenses
+
+- fnirsi-dps-150 by cho45 (https://github.com/cho45/fnirsi-dps-150): the
+  frame format, the registers, the state dump's offsets, the pushed frames
+  and their period, the session, the echo of a write, and the example
+  frames the tests pin, from its `dps-150.js` and its protocol document,
+  FNIRSI_DPS-150_Protocol.md. License: MIT, as its `LICENSE` file states
+  (read 2026-12-12). No code was ported from it.
+- FNIRSI's Windows app for the DPS-150, analysed statically: the connect
+  sequence (RTS asserted, the session, then reads of the address, the
+  model, the firmware, the hardware and the dump), the metering frame, the
+  maxima in the dump's tail, the steps of OTP and LVP, CC as 0 and CV as 1,
+  the protection codes 1 to 5, and that it writes the brightness and only
+  reads the volume. License: not stated in what was analysed. No code of
+  it was copied.
+- A state dump captured from an IPS3608, which has the same layout: the
+  fixture `SAMPLE_DUMP` of `src/devices/fnirsi/model.rs`, copied as
+  `IPS3608_DUMP` into `src/devices/fnirsi_dps150/model.rs`.

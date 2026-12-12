@@ -71,7 +71,9 @@ The guards of `src/guards.rs`:
 - `every_verified_device_has_its_readme_row`: each device with the status
   `verified` has its row in the README's table, with the entry's maker,
   model, kind, transport and status, and the table has no row of another
-  device; a new device is `experimental` and gets no row.
+  device; a new device is `experimental` and gets no row. This fork's
+  table also lists its `experimental` DPS-150 (`LISTED_EXPERIMENTAL` in
+  the guard), whose row is checked the same way.
 - `the_shell_names_no_device`: the shell (`src/app/`, the console's own
   files and `src/core/` but `src/core/settings.rs`) names no device's id,
   name, maker or folder, in any case.
@@ -86,10 +88,12 @@ The guards of `src/guards.rs`:
   and its demo fit the page (`contract_problems`): at most `MAX_SLOTS`
   slots; only OVP, OCP and OPP missing, each once; each connection key
   once, `port` the key of the port and of nothing else, a parameter
-  `beside` only after one that is neither the port nor itself beside; no
-  demo trip for a supply without trips; and in the demo's data and its wide
-  data as many presets, protection values and device values as the info
-  has slots and rows.
+  `beside` only after one that is neither the port nor itself beside; each
+  setting key once, a number's bounds in order and its step above 0, a
+  level's maximum above 0; no demo trip for a supply without trips; and in
+  the demo's data and its wide data as many presets, protection values,
+  device values and setting values as the info has slots, rows and
+  settings.
 - `the_drivers_are_listed_in_id_order_and_named_by_id`: `DRIVERS` in
   `src/devices/mod.rs` has one line per driver folder, in the order of the
   ids, and a new folder is the id with `_` for `-`.
@@ -110,7 +114,7 @@ them:
 
 - `the_whole_page_fits_in_every_state_at_every_size`
   (`src/ui/console/supply/mod.rs`): the page at every size of `SIZES` and
-  every scale of `SCALES` (`supply_benches`) in ten sets of supply states,
+  every scale of `SCALES` (`supply_benches`) in thirteen sets of supply states,
   and in the mixed demo at every size at scale 1: each region where the
   layout puts it, each control inside its region and over no other, no
   text cut. The region files of `src/ui/console/supply/` run fit tests of
@@ -306,7 +310,10 @@ would send. Every frame runs `BenchControlApp::update`. A bench opens with:
 - `Bench::with_extra(&TEST_PSU, size, states)`: the starter devices and a
   made-up supply outside the list (`TEST_PSU`, `TEST_BARE`), on its page;
   also a multimeter outside the list, as the experimental copy of the
-  DM858's entry in `an_experimental_multimeter_starts_locked`.
+  DM858's entry in `an_experimental_multimeter_starts_locked`. `TEST_PSU`
+  has a setting of each kind (`TEST_SETTINGS`): the tests of the Settings
+  section (`src/ui/console/supply/settings.rs`) run on it, and the
+  DPS-150's settings run through the tests over `supply_ids()`.
 - `Bench::scope(size, states)`, `Bench::meter(size, states)` and
   `Bench::multimeter(size, states)`. The multimeter is not in `STARTER`,
   so its bench opens the starter devices and the multimeter
@@ -434,12 +441,15 @@ BCP_DEMO=mixed BCP_DEVICES=<id> BCP_TAB=<id> BCP_WINDOW=1440x900 BCP_CAPTURE=tar
 ## Hardware tests
 
 A test that needs an instrument is `#[ignore = "<what it needs>"]`, so that
-the four checks skip it. There are four: `hardware_round_trip`
+the four checks skip it. There are six: `hardware_round_trip`
 (`src/devices/fnirsi/driver.rs`, "needs an IPS3608 on FNIRSI_PORT"),
 `fnb58_hardware_stream` (`src/devices/fnb58/driver.rs`) and
 `fnb58_runtime_session` (`src/devices/fnb58/runtime.rs`), both "needs an
-FNB58 on USB", and `dm858_hardware_reads`
-(`src/devices/rigol_dm858/driver.rs`, "needs a DM858 on DM858_HOST").
+FNB58 on USB", `dm858_hardware_reads`
+(`src/devices/rigol_dm858/driver.rs`, "needs a DM858 on DM858_HOST"), and
+`dps150_hardware_reads` and `dps150_hardware_settings_round_trip`
+(`src/devices/fnirsi_dps150/driver.rs`), both "needs a DPS-150 on
+DPS150_PORT".
 
 What such a test may change and who runs it are
 [hard rules](../../AGENTS.md#hard-rules). The commands, with what each

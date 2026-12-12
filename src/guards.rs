@@ -14,8 +14,10 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::devices::{DeviceEntry, Kind, Source, Status, SupplyEntry, devices, find};
 use crate::kinds::supply::profile::tests::ACME_PS6010;
-use crate::kinds::supply::{MAX_SLOTS, ParamKind, SupplyField, SupplyInfo};
-use crate::ui::console::testing::{TEST_BARE, supply_entry, supply_ids};
+use crate::kinds::supply::{
+    MAX_SLOTS, ParamKind, SettingKind, SettingSpec, SupplyField, SupplyInfo,
+};
+use crate::ui::console::testing::{TEST_BARE, TEST_PSU, TEST_SETTINGS, supply_entry, supply_ids};
 
 /// The checkout, the folder of `Cargo.toml`.
 fn root() -> &'static Path {
@@ -208,9 +210,12 @@ fn every_verified_device_has_its_readme_row() {
         !rows.is_empty(),
         "the table of devices in README.md has no row"
     );
+    // This fork's table also lists its own DPS-150, `experimental` until its owner compares it at
+    // the bench; its row is checked as the others are.
+    const LISTED_EXPERIMENTAL: [&str; 1] = ["fnirsi-dps150"];
     let verified: Vec<&DeviceEntry> = devices()
         .iter()
-        .filter(|entry| entry.status == Status::Verified)
+        .filter(|entry| entry.status == Status::Verified || LISTED_EXPERIMENTAL.contains(&entry.id))
         .collect();
     assert!(
         !verified.is_empty(),
@@ -966,9 +971,76 @@ fn the_contract_check_takes_what_a_supply_lacks() {
     }
 }
 
+#[test]
+fn the_contract_check_takes_the_settings() {
+    let Some(psu) = TEST_PSU.kind.supply() else {
+        panic!("{} is no supply", TEST_PSU.id);
+    };
+    let id = TEST_PSU.id;
+    assert!(!psu.info.settings.is_empty());
+    assert_eq!(contract_problems(id, psu), Vec::<String>::new());
+
+    // The made-up supply with `settings` in place of its own, its demo unchanged.
+    let with = |settings: Vec<SettingSpec>| -> SupplyEntry {
+        let settings: &'static [SettingSpec] = settings.leak();
+        let info = SupplyInfo {
+            settings,
+            ..*psu.info
+        };
+        SupplyEntry {
+            info: Box::leak(Box::new(info)),
+            ..*psu
+        }
+    };
+    let number = |step: f64, min: f64, max: f64| SettingSpec {
+        kind: SettingKind::Number {
+            unit: "V",
+            decimals: 2,
+            step,
+            min,
+            max,
+        },
+        ..TEST_SETTINGS[0]
+    };
+    let mut twice = TEST_SETTINGS.to_vec();
+    twice[1].key = twice[0].key;
+    let mut bounds = TEST_SETTINGS.to_vec();
+    bounds[0] = number(0.1, 20.0, 1.0);
+    let mut step = TEST_SETTINGS.to_vec();
+    step[0] = number(0.0, 1.0, 20.0);
+    let mut level = TEST_SETTINGS.to_vec();
+    level[2].kind = SettingKind::Level { max: 0 };
+    let mut decimals = TEST_SETTINGS.to_vec();
+    decimals[0].kind = SettingKind::Number {
+        unit: "V",
+        decimals: 7,
+        step: 0.1,
+        min: 1.0,
+        max: 20.0,
+    };
+    // One setting fewer than its demo's data and wide data have values for: two problems.
+    let fewer = TEST_SETTINGS[..3].to_vec();
+    for (what, settings, count) in [
+        ("a key twice", twice, 1),
+        ("bounds the wrong way round", bounds, 1),
+        ("no step", step, 1),
+        ("seven decimals", decimals, 1),
+        ("a level up to 0", level, 1),
+        ("fewer settings than values", fewer, 2),
+    ] {
+        let problems = contract_problems(id, &with(settings));
+        assert_eq!(problems.len(), count, "{what}: {problems:?}");
+        let ours = problems
+            .iter()
+            .all(|problem| problem.starts_with("test-psu: "));
+        assert!(ours, "{what}: {problems:?}");
+    }
+}
+
 /// What is wrong with the supply `supply` of the id `id`, one line each: its slots against the
-/// page's tiles, the fields it lacks, its connection parameters, and its demo against its
-/// `SupplyInfo` (the presets against its slots, a trip state without trips, the rows' values).
+/// page's tiles, the fields it lacks, its connection parameters, its settings' keys and bounds,
+/// and its demo against its `SupplyInfo` (the presets against its slots, a trip state without
+/// trips, the values of the rows and of the settings).
 pub(crate) fn contract_problems(id: &str, supply: &SupplyEntry) -> Vec<String> {
     let info = supply.info;
     let mut wrong = Vec::new();
@@ -1014,6 +1086,34 @@ pub(crate) fn contract_problems(id: &str, supply: &SupplyEntry) -> Vec<String> {
             }
         }
     }
+    // The page names each setting's control by its key, and steps a number or a level between
+    // its bounds.
+    let mut setting_keys = BTreeSet::new();
+    for setting in info.settings {
+        let key = setting.key;
+        if key.is_empty() || !setting_keys.insert(key) {
+            wrong.push(format!("{id}: the setting key {key:?} is empty or twice"));
+        }
+        let problem = match setting.kind {
+            SettingKind::Number { min, max, .. }
+                if !(min.is_finite() && max.is_finite() && min <= max) =>
+            {
+                Some(format!("its bounds {min} to {max}"))
+            }
+            SettingKind::Number { step, .. } if !(step.is_finite() && step > 0.0) => {
+                Some(format!("its step {step}"))
+            }
+            // Its resolution is one unit of its last decimal; more than 6 make it vanish.
+            SettingKind::Number { decimals, .. } if decimals > 6 => {
+                Some(format!("{decimals} decimals, at most 6"))
+            }
+            SettingKind::Level { max: 0 } => Some("a level up to 0".to_string()),
+            SettingKind::Number { .. } | SettingKind::Level { .. } | SettingKind::Toggle => None,
+        };
+        if let Some(problem) = problem {
+            wrong.push(format!("{id}: the setting {key} has {problem}"));
+        }
+    }
     let demo = supply.demo();
     if !info.has_trips && !demo.trip.is_empty() {
         let trip = &demo.trip;
@@ -1034,6 +1134,7 @@ pub(crate) fn contract_problems(id: &str, supply: &SupplyEntry) -> Vec<String> {
                 data.device_values.len(),
                 info.device_rows.len(),
             ),
+            ("settings", data.settings.len(), info.settings.len()),
         ] {
             if has != rows {
                 wrong.push(format!(

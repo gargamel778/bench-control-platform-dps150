@@ -268,6 +268,7 @@ mod tests {
                 cut: false,
             },
         ],
+        settings: &[],
         connection: &[
             Param {
                 key: "port",
@@ -368,6 +369,7 @@ mod tests {
             buzzer: Some(true),
             protection_values: Vec::new(),
             device_values: vec!["3010".to_string(), "1".to_string()],
+            settings: Vec::new(),
         }
     }
 
@@ -991,7 +993,7 @@ mod tests {
         };
         assert_eq!(demo.history.len(), 1_800);
         for n in [0.0_f64, 1.0, 718.0, 719.0, 720.0, 1799.0] {
-            let sample = demo.history[n as usize];
+            let sample = &demo.history[n as usize];
             let shown = (sample.voltage, sample.current);
             assert_eq!(shown, today(n / 1799.0, n), "{n}");
         }

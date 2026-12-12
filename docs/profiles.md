@@ -173,8 +173,8 @@ What the page makes of a profile:
   has Port, Baud, Slave and Timeout, with the values of `[serial]` as the
   defaults and the ranges above.
 - A profile has no CV and CC lamps, no energy and charge totals, no
-  protection rows and no USB ids: its port comes from a scan of all ports
-  or is entered by hand.
+  protection rows, no settings (no Settings section) and no USB ids: its
+  port comes from a scan of all ports or is entered by hand.
 
 ## What the engine reads, and when
 
@@ -184,7 +184,8 @@ for a read:
 - a full read on Connect, on Refresh and after a store, a recall or a
   buzzer write;
 - a fast read every 500 ms without a command (the poll) and after an
-  output or a set write.
+  output or a set write, also after the two set writes of each step of a
+  sequence ([the manual](manual/supplies.md#sequences)).
 
 A fast read is, in this order, one request each and only what the profile
 has: the output, the set voltage, the set current, the measured voltage,
@@ -247,8 +248,8 @@ gets nothing.
   A recall never touches the output.
 - The buzzer: 1 on, 0 off, into the buzzer register.
 - A slot or a buzzer the profile lacks is refused with
-  `<name> has no preset M<n>` or `<name> has no buzzer`, and nothing is
-  sent.
+  `<name> has no preset M<n>` or `<name> has no buzzer`, and a setting with
+  `<name> has no settings`; nothing is sent.
 
 After each write the worker reads back, fast after the output or a set
 value and fully after a store, a recall or a buzzer write, so the page

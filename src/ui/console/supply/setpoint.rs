@@ -1,33 +1,36 @@
 //! One setpoint row of a supply page: a label, a stepper, and the apply and discard buttons of a
 //! value that is stepped and not sent (`pending::Pending::Edited`). Used by the readouts (Set and
-//! Limit) and by Protection.
+//! Limit) and by Protection; the rows of the Settings section (`settings.rs`) take its model, its
+//! input and its buttons.
 
-use eframe::egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use eframe::egui::{Align, Layout, Modifiers, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use egui_material_icons::icons::{ICON_CHECK, ICON_CLOSE};
 
 use super::instrument::SupplyInstrument;
 use super::pending::{self, Pending};
 use super::values::{self, plain, step_size};
-use super::{apply_field, discard_field, send_typed, step_field, write_blocked};
+use super::{apply_field, discard_field, field_blocked, send_typed, step_field};
 use crate::app::instrument::Shell;
-use crate::kinds::supply::SupplyField;
+use crate::kinds::supply::{FieldSpec, SupplyField};
 use crate::ui::console::controls::{self, Look, Stepped, ValueSpec, tip};
 use crate::ui::console::theme::{self, UI, palette};
 
 /// Width of the value part of the stepper.
-const VALUE_SLOT: f32 = 84.0;
+pub(super) const VALUE_SLOT: f32 = 84.0;
 /// Width of the minus and the plus part of the stepper.
 const STEPPER_SIDE: f32 = 22.0;
 /// Width of the apply and of the discard button.
 const BUTTON: f32 = 22.0;
 /// Between the label slot and the stepper.
-const LABEL_GAP: f32 = 8.0;
+pub(super) const LABEL_GAP: f32 = 8.0;
 /// Between the stepper and the apply button.
 const APPLY_GAP: f32 = 6.0;
 /// Between the apply and the discard button.
 const DISCARD_GAP: f32 = 4.0;
+/// The apply and the discard button with their gaps, right of a stepper.
+pub(super) const BUTTONS_WIDTH: f32 = APPLY_GAP + BUTTON + DISCARD_GAP + BUTTON;
 
-/// What the row of `field` shows.
+/// What the row of a field, or of a setting that is a number or a level, shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RowModel {
     /// The pending value or the reported one, as `values::text`; "--" without data.
@@ -37,7 +40,7 @@ pub struct RowModel {
     pub amber: bool,
     /// `Edited`: apply and discard are offered.
     pub buttons: bool,
-    /// Enter acts on this row: it is the active field and `Edited`.
+    /// Enter acts on this row: it is the active field or setting and `Edited`.
     pub active: bool,
     /// Hover text of the stepper's parts: "Click 0.1 V, Shift 1 V, Alt 0.01 V" from the field's
     /// step and resolution, numbers without trailing zeros; "Not connected" if the supply is not
@@ -58,27 +61,47 @@ pub(super) fn value_left(rect: Rect, label_slot: f32) -> f32 {
 }
 
 pub(crate) fn row_model(supply: &SupplyInstrument, field: SupplyField) -> RowModel {
-    let spec = supply.spec(field);
-    let state = &supply.ui;
-    let pending = state.pending[field.index()];
     let reported = supply
         .data
         .as_ref()
         .map_or(f64::NAN, |data| data.value(field));
+    let state = &supply.ui;
+    let pending = state.pending[field.index()];
+    let active = state.active == Some(field);
+    let blocked = field_blocked(supply, field);
+    model(blocked, &supply.spec(field), pending, reported, active)
+}
+
+/// The row of a value of `spec` that the supply reports as `reported` (not finite: not reported),
+/// with `pending` not confirmed yet; `active`: it is the field or the setting Enter acts on;
+/// `blocked`: why it cannot be set now (`field_blocked` of a field, `write_blocked` of a setting).
+pub(super) fn model(
+    blocked: Option<&'static str>,
+    spec: &FieldSpec,
+    pending: Option<Pending>,
+    reported: f64,
+    active: bool,
+) -> RowModel {
     let (value, amber) = pending::shown(pending, reported);
     let buttons = matches!(pending, Some(Pending::Edited(_)));
-    let active = buttons && state.active == Some(field);
-    let text = values::text(value, &spec);
+    let active = buttons && active;
+    let text = values::text(value, spec);
 
-    let blocked = write_blocked(supply);
     let step_tip = match blocked {
         None => {
-            let unit = spec.unit;
+            // "0.1 V", "1" without a unit.
+            let amount = |amount: f64| {
+                let number = plain(amount, 6);
+                match spec.unit {
+                    "" => number,
+                    unit => format!("{number} {unit}"),
+                }
+            };
             format!(
-                "Click {} {unit}, Shift {} {unit}, Alt {} {unit}",
-                plain(spec.step, 6),
-                plain(10.0 * spec.step, 6),
-                plain(spec.resolution, 6)
+                "Click {}, Shift {}, Alt {}",
+                amount(spec.step),
+                amount(10.0 * spec.step),
+                amount(spec.resolution)
             )
         }
         Some(why) => why.to_string(),
@@ -94,7 +117,7 @@ pub(crate) fn row_model(supply: &SupplyInstrument, field: SupplyField) -> RowMod
     };
 
     RowModel {
-        edit_text: values::number(value, &spec),
+        edit_text: values::number(value, spec),
         text,
         amber,
         buttons,
@@ -103,6 +126,45 @@ pub(crate) fn row_model(supply: &SupplyInstrument, field: SupplyField) -> RowMod
         apply_tip,
         discard_tip,
     }
+}
+
+/// What a row whose controls span `controls` takes from this frame's input: whether a pointer
+/// button was pressed outside them, which ends the row's active field or setting, as a click
+/// elsewhere ends a keyboard focus (an Enter after it must not send the stepped value); the egui
+/// time; the modifiers, which set the size of a step.
+pub(super) fn row_input(ui: &Ui, controls: Rect) -> (bool, f64, Modifiers) {
+    ui.input(|input| {
+        let pressed = input.pointer.any_pressed();
+        let outside = input
+            .pointer
+            .interact_pos()
+            .is_some_and(|pos| !controls.contains(pos));
+        (pressed && outside, input.time, input.modifiers)
+    })
+}
+
+/// The apply and the discard button of the stepper `name` after it in `child`,
+/// `<name>.apply` and `<name>.discard`, with the hover texts of `model`. Returns whether each was
+/// clicked.
+pub(super) fn buttons(child: &mut Ui, name: &str, model: &RowModel) -> (bool, bool) {
+    let apply_name = format!("{name}.apply");
+    let discard_name = format!("{name}.discard");
+    let look = if model.active {
+        Look::Selected
+    } else {
+        Look::Plain
+    };
+    child.add_space(APPLY_GAP);
+    let apply = controls::mini_button(child, &apply_name, ICON_CHECK, look);
+    child.add_space(DISCARD_GAP);
+    let discard = controls::mini_button(child, &discard_name, ICON_CLOSE, Look::Plain);
+    tip(child, &[controls::id(&apply_name)], Some(&model.apply_tip));
+    tip(
+        child,
+        &[controls::id(&discard_name)],
+        Some(&model.discard_tip),
+    );
+    (apply.clicked(), discard.clicked())
 }
 
 /// One row in `rect`: a label in `label_slot`, the stepper named `supply.set.<key>` with a value
@@ -122,7 +184,7 @@ pub(crate) fn row(
 ) {
     let p = palette();
     let name = format!("supply.set.{}", field.key());
-    let writable = inst.writable();
+    let writable = field_blocked(inst, field).is_none();
     let is_open = |inst: &SupplyInstrument| {
         let edit = &inst.ui.edit;
         edit.as_ref().is_some_and(|edit| edit.name == name)
@@ -130,25 +192,10 @@ pub(crate) fn row(
 
     // (1) Whether this field's text field is open.
     let was_open = is_open(inst);
-    // (2) A press outside the row's controls ends the active field, as a click elsewhere ends a
-    // keyboard focus: an Enter after it must not send the stepped value.
-    let width = label_slot
-        + LABEL_GAP
-        + 2.0 * STEPPER_SIDE
-        + VALUE_SLOT
-        + APPLY_GAP
-        + BUTTON
-        + DISCARD_GAP
-        + BUTTON;
+    // (2) A press outside the row's controls ends the active field.
+    let width = label_slot + LABEL_GAP + 2.0 * STEPPER_SIDE + VALUE_SLOT + BUTTONS_WIDTH;
     let controls = Rect::from_min_size(rect.min, vec2(width, rect.height()));
-    let (pressed_outside, now, modifiers) = ui.input(|input| {
-        let pressed = input.pointer.any_pressed();
-        let outside = input
-            .pointer
-            .interact_pos()
-            .is_some_and(|pos| !controls.contains(pos));
-        (pressed && outside, input.time, input.modifiers)
-    });
+    let (pressed_outside, now, modifiers) = row_input(ui, controls);
     let state = &mut inst.ui;
     if pressed_outside && state.active == Some(field) {
         state.active = None;
@@ -190,6 +237,7 @@ pub(crate) fn row(
     let open = is_open(inst);
     if writable && open && !was_open {
         inst.ui.active = Some(field);
+        inst.ui.active_setting = None;
     }
     let mut parts = vec![
         controls::id(&name).with("minus"),
@@ -205,27 +253,11 @@ pub(crate) fn row(
     if !model.buttons || was_open {
         return;
     }
-    let apply_name = format!("{name}.apply");
-    let discard_name = format!("{name}.discard");
-    let look = if model.active {
-        Look::Selected
-    } else {
-        Look::Plain
-    };
-    child.add_space(APPLY_GAP);
-    let apply = controls::mini_button(&mut child, &apply_name, ICON_CHECK, look);
-    child.add_space(DISCARD_GAP);
-    let discard = controls::mini_button(&mut child, &discard_name, ICON_CLOSE, Look::Plain);
-    tip(&child, &[controls::id(&apply_name)], Some(&model.apply_tip));
-    tip(
-        &child,
-        &[controls::id(&discard_name)],
-        Some(&model.discard_tip),
-    );
-    if apply.clicked() {
+    let (apply, discard) = buttons(&mut child, &name, &model);
+    if apply {
         apply_field(inst, shell, field, now);
     }
-    if discard.clicked() {
+    if discard {
         discard_field(inst, field);
     }
 }

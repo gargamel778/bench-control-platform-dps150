@@ -25,14 +25,14 @@ pub fn step_size(modifiers: egui::Modifiers) -> StepSize {
     }
 }
 
-/// Rounded to the resolution, then kept in 0..=max. A zero is `+0.0`. A value that is not finite
-/// (NaN, +inf, -inf) settles at `0.0`, never at the field's limit.
+/// Rounded to the resolution, then kept in min..=max (min is 0 for a field). A zero is `+0.0`. A
+/// value that is not finite (NaN, +inf, -inf) settles at the minimum, never at the limit.
 pub fn settle(value: f64, spec: &FieldSpec) -> f64 {
     if !value.is_finite() {
-        return 0.0;
+        return spec.min;
     }
     let rounded = (value / spec.resolution).round() * spec.resolution;
-    let kept = rounded.min(spec.max).max(0.0);
+    let kept = rounded.min(spec.max).max(spec.min);
     // Both drivers reject -0.0, and `max(0.0)` may keep it.
     if kept == 0.0 { 0.0 } else { kept }
 }
@@ -51,12 +51,14 @@ pub fn same(a: f64, b: f64, spec: &FieldSpec) -> bool {
     ((a - b) / spec.resolution).abs() < 0.5
 }
 
-/// "12.00 V"; "--" if not finite.
+/// "12.00 V", "7" for a value without a unit; "--" if not finite.
 pub fn text(value: f64, spec: &FieldSpec) -> String {
-    if value.is_finite() {
-        format!("{} {}", reading(value, spec.decimals), spec.unit)
-    } else {
+    if !value.is_finite() {
         "--".to_string()
+    } else if spec.unit.is_empty() {
+        reading(value, spec.decimals)
+    } else {
+        format!("{} {}", reading(value, spec.decimals), spec.unit)
     }
 }
 
@@ -73,17 +75,19 @@ pub fn number(value: f64, spec: &FieldSpec) -> String {
 }
 
 /// A typed value: `parse_value(text, spec.unit)`, rounded to the resolution. `None` if it is not a
-/// number in that unit, negative after rounding, or more than half a resolution step above `max`:
-/// rejected, not clamped, since a typed value goes out on Enter and a clamped one would never have
-/// been shown (`50` typed for `5.0` would send the limit).
+/// number in that unit, or more than half a resolution step below `min` (0 for a field, so a
+/// negative one) or above `max`: rejected, not clamped, since a typed value goes out on Enter and
+/// a clamped one would never have been shown (`50` typed for `5.0` would send the limit).
 pub fn typed(text: &str, spec: &FieldSpec) -> Option<f64> {
     let value = parse_value(text, spec.unit)?;
     let rounded = (value / spec.resolution).round() * spec.resolution;
-    if rounded < 0.0 || (rounded - spec.max) / spec.resolution > 0.5 {
+    let beyond = |from: f64, to: f64| (to - from) / spec.resolution > 0.5;
+    if beyond(rounded, spec.min) || beyond(spec.max, rounded) {
         return None;
     }
-    // Within the half step above `max` it is `max`, the value the driver writes.
-    let kept = rounded.min(spec.max);
+    // Within the half step above `max` it is `max`, the value the driver writes, and within the
+    // half step below `min` it is `min`.
+    let kept = rounded.min(spec.max).max(spec.min);
     Some(if kept == 0.0 { 0.0 } else { kept })
 }
 
@@ -156,6 +160,7 @@ mod tests {
             let expected = FieldSpec {
                 resolution,
                 step,
+                min: 0.0,
                 max,
                 decimals,
                 unit,

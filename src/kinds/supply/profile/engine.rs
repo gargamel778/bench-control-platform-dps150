@@ -154,6 +154,10 @@ impl<T: Transport + Send> SupplyDriver for ProfileSupply<T> {
                 self.send(&[(buzzer.register, u16::from(on))])?;
                 Written::Done
             }
+            // The format has no settings.
+            Write::Setting { .. } => {
+                return Err(SupplyError(format!("{} has no settings", file.name)));
+            }
         })
     }
 }
@@ -238,6 +242,7 @@ pub(crate) fn decode(profile: &Profile, registers: &BTreeMap<u16, u16>) -> Suppl
         buzzer: buzzer.map(|&raw| raw != 0),
         protection_values: Vec::new(),
         device_values: rows.collect(),
+        settings: Vec::new(),
     }
 }
 
@@ -576,6 +581,7 @@ pub(crate) mod tests {
             buzzer: Some(false),
             protection_values: Vec::new(),
             device_values: vec!["6010".to_string(), "112".to_string()],
+            settings: Vec::new(),
         };
         assert_eq!(supply.read(Depth::Full).unwrap(), expected);
         let registers = REGISTERS.iter().copied().collect();
@@ -900,6 +906,7 @@ pub(crate) mod tests {
             buzzer: None,
             protection_values: Vec::new(),
             device_values: Vec::new(),
+            settings: Vec::new(),
         };
         assert_eq!(data, expected);
     }

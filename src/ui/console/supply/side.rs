@@ -1,15 +1,16 @@
-//! The right column of a supply page: Protection, Connection and Device.
+//! The right column of a supply page: Protection, Settings (`settings.rs`) for a supply that
+//! declares settings, Connection and Device.
 
 use eframe::egui::{
     Align, Color32, DragValue, FontId, Layout, Rect, Sense, TextEdit, Ui, UiBuilder, pos2, vec2,
 };
 
 use super::instrument::{Control, SupplyInstrument};
-use super::setpoint;
 use super::{
     NOT_AVAILABLE, NOT_CONNECTED, connect_or_disconnect, header, not_available, not_available_look,
     paint_from, write_blocked,
 };
+use super::{setpoint, settings};
 use crate::app::instrument::Shell;
 use crate::core::types::ConnectionState;
 use crate::kinds::supply::{ConnectionValues, ParamKind, SupplyAction, SupplyField};
@@ -23,9 +24,9 @@ use crate::ui::console::widgets::{
 /// Space left and right inside a section.
 const PAD_X: f32 = 12.0;
 /// The header row of a section: section label left, chip right.
-const HEADER_ROW: f32 = 32.0;
+pub(super) const HEADER_ROW: f32 = 32.0;
 /// Below the last row of a section.
-const SECTION_END: f32 = 8.0;
+pub(super) const SECTION_END: f32 = 8.0;
 const PROTECTION_ROW: f32 = 30.0;
 /// The slot of `OVP`, `OCP`, `OPP`.
 const PROTECTION_LABEL: f32 = 40.0;
@@ -117,7 +118,8 @@ pub(crate) fn buzzer(supply: &SupplyInstrument) -> Option<bool> {
     data.and_then(|data| data.buzzer)
 }
 
-/// The column in `ui.max_rect()`: Protection, Connection and Device, one below the other.
+/// The column in `ui.max_rect()`: Protection, Settings for a supply that declares settings,
+/// Connection and Device, one below the other.
 pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
     let area = ui.max_rect();
     let mut rows = Rows {
@@ -126,6 +128,10 @@ pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut 
     };
     protection(inst, shell, ui, &mut rows);
     widgets::separator(ui, area.x_range(), rows.y);
+    if !inst.info().settings.is_empty() {
+        settings::show(inst, shell, ui, &mut rows);
+        widgets::separator(ui, area.x_range(), rows.y);
+    }
     connection(inst, shell, ui, &mut rows);
     widgets::separator(ui, area.x_range(), rows.y);
     device(inst, shell, ui, &mut rows);
@@ -507,12 +513,12 @@ fn buzzer_row(
     tip(ui, &[controls::id("supply.buzzer")], write_blocked(inst));
 }
 
-fn mono() -> FontId {
+pub(super) fn mono() -> FontId {
     theme::font(MONO, 12.0)
 }
 
 /// Values of a supply that is not live are its last ones: dimmed.
-fn value_color(live: bool) -> Color32 {
+pub(super) fn value_color(live: bool) -> Color32 {
     let p = palette();
     if live { p.text } else { p.text3 }
 }
@@ -534,7 +540,7 @@ mod tests {
     use crate::ui::console::supply::setpoint::row_model;
     use crate::ui::console::supply::tests::{
         all_controls, assert_lacking_rows, buzzer_shown, connection_controls, lacking, pending,
-        warnings,
+        setting_controls, warnings,
     };
     use crate::ui::console::testing::{
         Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PARTIAL_PROFILE, TEST_PROFILE,
@@ -1066,7 +1072,9 @@ mod tests {
                 let lacks = lacking(bench.inst(id).info());
                 let lacked = |key: &str| lacks.iter().any(|field| field.key() == key);
                 names.retain(|name| !name.strip_prefix("supply.set.").is_some_and(lacked));
-                // The controls of its connection parameters, Unlock, and the buzzer it exposes.
+                // The controls of its settings and of its connection parameters, Unlock, and the
+                // buzzer it exposes.
+                names.extend(setting_controls(bench.inst(id)));
                 names.extend(connection_controls(bench.inst(id).info()));
                 if bench.inst(id).control != Control::Free {
                     names.push("supply.unlock".to_string());

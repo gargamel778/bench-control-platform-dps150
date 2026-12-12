@@ -59,6 +59,7 @@ pub const INFO: SupplyInfo = SupplyInfo {
         row("Volume"),
         row("Metering"),
     ],
+    settings: &[],
     connection: &[
         Param {
             key: "port",
@@ -160,6 +161,11 @@ impl<P: io::Read + io::Write + Send> SupplyDriver for FnirsiIps3608<P> {
                     "The IPS3608 has no buzzer the driver can switch".to_string(),
                 ));
             }
+            Write::Setting { .. } => {
+                return Err(SupplyError(
+                    "The IPS3608 has no setting the driver can change".to_string(),
+                ));
+            }
         })
     }
 }
@@ -235,6 +241,7 @@ pub(crate) fn supply_data(snapshot: &FnirsiSnapshot) -> SupplyData {
             snapshot.volume.to_string(),
             on_off(snapshot.metering_enabled),
         ],
+        settings: Vec::new(),
     }
 }
 
@@ -335,7 +342,7 @@ mod contract {
     };
     use crate::kinds::supply::{
         ConnectionValues, Depth, FieldFormat, InfoRow, Limits, Param, ParamKind, Regulation,
-        SupplyDriver, SupplyField, Totals, Write, Written,
+        SupplyDriver, SupplyError, SupplyField, Totals, Write, Written,
     };
     use crate::ui::console::supply::side;
     use crate::ui::console::testing::{Bench, IPS};
@@ -595,6 +602,16 @@ mod contract {
         // drop of the driver needs.
         let sent = written.lock().len();
         assert!(supply.write(Write::Buzzer(false)).is_err());
+        let after = written.lock().len();
+        assert_eq!(after, sent);
+        // Nor a setting the driver can change: the same.
+        let setting = Write::Setting {
+            index: 0,
+            value: 1.0,
+        };
+        let error = supply.write(setting).unwrap_err();
+        let text = "The IPS3608 has no setting the driver can change";
+        assert_eq!(error, SupplyError(text.to_string()));
         let after = written.lock().len();
         assert_eq!(after, sent);
     }

@@ -3,22 +3,31 @@
 //! one transform for both value axes, and a pure scene is tested without a window. It ends at the
 //! newest sample, not at the clock, so that after a disconnect it keeps the last values and the
 //! plot needs no repaint timer. Mode and window are session state of the page and send nothing,
-//! so they work while the supply is not connected.
+//! so they work while the supply is not connected; so does the toggle of the sequence drawer
+//! (`sequence.rs`) at the right of the header. Export CSV and Record write the readings to a file
+//! (`csv.rs`) and send nothing either.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
-use eframe::egui::{Align, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2};
+use eframe::egui::{Align, Galley, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2};
 
+use super::NOT_CONNECTED;
+use super::csv;
 use super::instrument::SupplyInstrument;
+use crate::app::instrument::Shell;
+use crate::kinds::supply::sequence::RunState;
 use crate::kinds::supply::{SupplyField, SupplySample};
+use crate::ui::console::arming;
 use crate::ui::console::axis;
 pub use crate::ui::console::axis::Axis;
 /// Only the tests of this file use it.
 #[cfg(test)]
 pub use crate::ui::console::axis::label_decimals;
-use crate::ui::console::controls::{self, Seg};
+use crate::ui::console::controls::{self, Look, Seg, tip};
 use crate::ui::console::plotting;
 use crate::ui::console::theme::{self, UI, palette};
+use crate::ui::console::widgets::{self, Chip, ChipKind, slot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TrendMode {
@@ -175,7 +184,7 @@ pub fn scene(
     let shown: Vec<SupplySample> = history
         .iter()
         .filter(|sample| newest - sample.t <= seconds + 1e-9)
-        .copied()
+        .cloned()
         .collect();
     let x_of = |t: f64| plot.right() - ((newest - t) / seconds * f64::from(plot.width())) as f32;
     let enough = shown.len() >= 2;
@@ -236,10 +245,105 @@ const LABELS_BOTTOM: f32 = 20.0;
 const SWATCH: f32 = 14.0;
 const SWATCH_GAP: f32 = 6.0;
 const LEGEND_GAP: f32 = 14.0;
+/// The toggle of the sequence drawer at the right of the header row.
+const SEQUENCE_WIDTH: f32 = 76.0;
+const TOGGLE_HEIGHT: f32 = 18.0;
+const SEQUENCE: &str = "supply.trend.sequence";
+const SEQUENCE_TIP: &str = "A list of steps or a sweep of the voltage or the current";
 
-/// The trend in `ui.max_rect()`: a header row with the label, the mode and window controls and
-/// the legend, under it the plot box `supply.trend.plot`.
-pub(crate) fn show(inst: &mut SupplyInstrument, ui: &mut Ui) {
+/// The chip of a sequence on its way: running (green), paused or waiting for Next (grey).
+fn sequence_chip(inst: &SupplyInstrument) -> Option<Chip> {
+    let reported = inst.sequence.as_ref()?;
+    let (text, kind) = match reported.progress.state {
+        RunState::Running => ("Sequence running", ChipKind::Ok),
+        RunState::Paused => ("Sequence paused", ChipKind::Neutral),
+        RunState::Waiting => ("Sequence waits for Next", ChipKind::Neutral),
+        RunState::Ended(_) => return None,
+    };
+    Some(Chip {
+        text: text.to_string(),
+        kind,
+    })
+}
+
+const EXPORT_WIDTH: f32 = 80.0;
+/// As wide as "Stop recording".
+const RECORD_WIDTH: f32 = 100.0;
+
+const EXPORT: &str = "supply.trend.export";
+const RECORD: &str = "supply.trend.record";
+/// The hover text of Export CSV and Record in demo mode, which opens no save dialog.
+const DEMO_TIP: &str = "Demo mode saves no file";
+const EXPORT_TIP: &str = "Save the readings of the trend, up to the last 15 minutes, to a CSV file";
+const RECORD_TIP: &str = "Record every reading to a CSV file until you stop or the connection ends";
+
+/// What Export CSV and Record show and whether they work.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileButtons {
+    /// With readings in the trend, outside demo mode.
+    pub export_enabled: bool,
+    pub export_tip: &'static str,
+    /// "Stop recording" with `Look::Danger` while a recording runs, else "Record" with
+    /// `Look::Plain`.
+    pub record_label: &'static str,
+    pub record_look: Look,
+    /// Stop recording: always. Record: live, outside demo mode.
+    pub record_enabled: bool,
+    /// While a recording runs: its file and its rows, and how to stop it.
+    pub record_tip: String,
+}
+
+/// Export CSV and Record of the supply `inst`, in demo mode or not (`Shell::demo`).
+pub(crate) fn file_buttons(inst: &SupplyInstrument, demo: bool) -> FileButtons {
+    let (export_enabled, export_tip) = if demo {
+        (false, DEMO_TIP)
+    } else if inst.history.is_empty() {
+        (false, HINT)
+    } else {
+        (true, EXPORT_TIP)
+    };
+    let (record_label, record_look, record_enabled, record_tip) = match &inst.recording {
+        Some(recording) => {
+            let tip = format!(
+                "Recording to {}: {}\nClick to stop the recording and close the file",
+                recording.path().display(),
+                csv::readings(recording.rows())
+            );
+            ("Stop recording", Look::Danger, true, tip)
+        }
+        None if demo => ("Record", Look::Plain, false, DEMO_TIP.to_string()),
+        None if !inst.live() => ("Record", Look::Plain, false, NOT_CONNECTED.to_string()),
+        None => ("Record", Look::Plain, true, RECORD_TIP.to_string()),
+    };
+    FileButtons {
+        export_enabled,
+        export_tip,
+        record_label,
+        record_look,
+        record_enabled,
+        record_tip,
+    }
+}
+
+/// A click on Record / Stop recording at `now`: nothing if `arming::too_soon`; else
+/// `stop_recording` while a recording runs, `start_recording` while the supply is live, else
+/// nothing. `record_clicked = Some(now)` in every case. Sends nothing to the supply.
+pub(crate) fn record_click(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, now: f64) {
+    let last = inst.ui.record_clicked.replace(now);
+    if arming::too_soon(last, now) {
+        return;
+    }
+    if inst.recording.is_some() {
+        inst.stop_recording(shell);
+    } else if inst.live() {
+        inst.start_recording(shell);
+    }
+}
+
+/// The trend in `ui.max_rect()`: a header row with the label, the mode and window controls,
+/// Export CSV, Record, the legend, the chip of a sequence on its way and the drawer's toggle
+/// `supply.trend.sequence`, under it the plot box `supply.trend.plot`.
+pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
     let area = ui.max_rect();
     let state = &inst.ui;
     let (mode, window) = (state.trend, state.window);
@@ -279,7 +383,34 @@ pub(crate) fn show(inst: &mut SupplyInstrument, ui: &mut Ui) {
     let selected = TrendWindow::ALL.iter().position(|each| *each == window);
     let picked_window =
         controls::segmented(&mut row, "supply.trend.window", &segments, selected, true);
+    file_buttons_row(inst, shell, &mut row);
     let controls_right = row.min_rect().right();
+
+    // The sequence drawer's toggle at the right; left of it, while a sequence is on its way, a
+    // chip with where it stands, so that it shows with the drawer closed too.
+    let toggle = Rect::from_min_max(
+        pos2(
+            header.right() - SEQUENCE_WIDTH,
+            header.center().y - TOGGLE_HEIGHT / 2.0,
+        ),
+        pos2(header.right(), header.center().y + TOGGLE_HEIGHT / 2.0),
+    );
+    slot(ui, toggle, "supply.trend.toggle", true, |ui| {
+        let open = inst.ui.sequence_open;
+        if controls::toggle(ui, SEQUENCE, "Sequence", SEQUENCE_WIDTH, open).clicked() {
+            inst.ui.sequence_open = !open;
+        }
+    });
+    tip(ui, &[controls::id(SEQUENCE)], Some(SEQUENCE_TIP));
+    let mut legend_right = toggle.left() - HEADER_GAP;
+    if let Some(chip) = sequence_chip(inst) {
+        let width = widgets::chip_width(ui, &chip);
+        let rect = Rect::from_x_y_ranges(legend_right - width..=legend_right, header.y_range());
+        slot(ui, rect, "supply.trend.run", true, |ui| {
+            widgets::chip(ui, &chip)
+        });
+        legend_right = rect.left() - HEADER_GAP;
+    }
 
     let state = &mut inst.ui;
     match picked_mode {
@@ -292,7 +423,8 @@ pub(crate) fn show(inst: &mut SupplyInstrument, ui: &mut Ui) {
     }
     let (mode, window) = (state.trend, state.window);
 
-    paint_legend(ui, header, controls_right, mode);
+    let legend = Rect::from_x_y_ranges(header.left()..=legend_right, header.y_range());
+    paint_legend(ui, legend, controls_right, mode);
 
     let plot_box = Rect::from_min_max(
         pos2(area.left() + PAD, header.bottom()),
@@ -315,7 +447,31 @@ pub(crate) fn show(inst: &mut SupplyInstrument, ui: &mut Ui) {
     paint(ui, plot_box, plot, &scene, mode, window);
 }
 
-/// The legend at the right of the header row, right to left, never left of `left`.
+/// Export CSV and Record / Stop recording in the header row `row`, each with its hover text: what
+/// it does, or why it does nothing now.
+fn file_buttons_row(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, row: &mut Ui) {
+    let model = file_buttons(inst, shell.demo);
+    let now = row.input(|input| input.time);
+    let export = row.add_enabled_ui(model.export_enabled, |ui| {
+        controls::small_button(ui, EXPORT, "Export CSV", EXPORT_WIDTH).clicked()
+    });
+    if export.inner && model.export_enabled {
+        inst.export_csv(shell, csv::now(), now);
+    }
+    tip(row, &[controls::id(EXPORT)], Some(model.export_tip));
+    let (label, look) = (model.record_label, model.record_look);
+    let record = row.add_enabled_ui(model.record_enabled, |ui| {
+        controls::small_button_look(ui, RECORD, label, RECORD_WIDTH, look).clicked()
+    });
+    if record.inner && model.record_enabled {
+        record_click(inst, shell, now);
+    }
+    tip(row, &[controls::id(RECORD)], Some(&model.record_tip));
+}
+
+/// The legend at the right of the header row, right to left, never left of `left`. Where the
+/// room is short, as at the smallest window with the chip of a sequence beside it, it leaves out
+/// entries from the end of its list, the current limit first; an entry it keeps is never cut.
 fn paint_legend(ui: &Ui, header: Rect, left: f32, mode: TrendMode) {
     let p = palette();
     let entries: &[(&str, _, bool)] = match mode {
@@ -328,10 +484,20 @@ fn paint_legend(ui: &Ui, header: Rect, left: f32, mode: TrendMode) {
     };
     let font = theme::font(UI, 11.0);
     let room = (header.right() - left - HEADER_GAP).max(0.0);
+    let galleys: Vec<_> = entries
+        .iter()
+        .map(|(text, _, _)| {
+            ui.painter()
+                .layout_no_wrap((*text).to_string(), font.clone(), p.text2)
+        })
+        .collect();
+    let mut shown = entries.len();
+    while shown > 0 && legend_width(&galleys[..shown]) > room {
+        shown -= 1;
+    }
     let mut x = header.right();
     let y = header.center().y;
-    for (text, color, dashed) in entries.iter().rev() {
-        let galley = controls::fitted(ui, text, font.clone(), p.text2, room);
+    for ((_, color, dashed), galley) in entries[..shown].iter().zip(galleys).rev() {
         x -= galley.size().x;
         let text_x = x;
         x -= SWATCH_GAP + SWATCH;
@@ -347,6 +513,14 @@ fn paint_legend(ui: &Ui, header: Rect, left: f32, mode: TrendMode) {
             .galley(pos2(text_x, y - galley.size().y / 2.0), galley, p.text2);
         x -= LEGEND_GAP;
     }
+}
+
+/// The width of legend entries with these texts: a swatch, its gap and the text each, a gap
+/// between two.
+fn legend_width(texts: &[Arc<Galley>]) -> f32 {
+    let entries = texts.iter().map(|text| SWATCH + SWATCH_GAP + text.size().x);
+    let gaps = texts.len().saturating_sub(1) as f32 * LEGEND_GAP;
+    entries.sum::<f32>() + gaps
 }
 
 /// The plot box, its grid, the lines, the limit, the labels and the hint.
@@ -392,9 +566,12 @@ mod tests {
 
     use super::*;
     use crate::app::capture::DemoState;
-    use crate::core::types::AppTab;
+    use crate::app::instrument::Instrument;
+    use crate::core::types::{AppTab, ConnectionState};
+    use crate::ui::console::supply::csv::Recording;
     use crate::ui::console::testing::{
-        Bench, Driver, assert_labels_apart, assert_region_fits, others, supply_benches, supply_ids,
+        Bench, Driver, HM, IPS, TempDir, assert_labels_apart, assert_region_fits, others,
+        supply_benches, supply_ids,
     };
 
     const HINT: &str = "No readings yet";
@@ -409,6 +586,9 @@ mod tests {
             voltage: 12.0,
             current: 0.5,
             power: 6.0,
+            output_on: true,
+            regulation: None,
+            trips: Vec::new(),
         }
     }
 
@@ -421,7 +601,7 @@ mod tests {
     }
 
     fn history(samples: &[SupplySample]) -> VecDeque<SupplySample> {
-        samples.iter().copied().collect()
+        samples.iter().cloned().collect()
     }
 
     fn close(a: f32, b: f32) -> bool {
@@ -765,6 +945,9 @@ mod tests {
         let names = [
             "supply.trend.mode",
             "supply.trend.window",
+            EXPORT,
+            RECORD,
+            SEQUENCE,
             "supply.trend.plot",
         ];
         let times: Vec<&str> = TrendWindow::ALL
@@ -776,6 +959,7 @@ mod tests {
             &[DemoState::SupplyWide][..],
             &[DemoState::SupplyPower][..],
             &[DemoState::SupplyOff][..],
+            &[DemoState::SupplySequence, DemoState::SupplyWide][..],
         ] {
             for (label, id, mut bench) in supply_benches(states) {
                 let what = format!("{label} {states:?}");
@@ -794,6 +978,230 @@ mod tests {
                     );
                 }
             }
+        }
+        // Stop recording, the widest label, in both modes.
+        let dir = TempDir::new("supply-trend-fit");
+        for states in [&[][..], &[DemoState::SupplyPower][..]] {
+            for (number, (label, id, mut bench)) in supply_benches(states).into_iter().enumerate() {
+                let path = dir.path().join(format!("{number}.csv"));
+                bench.inst_mut(id).recording = Some(Recording::create(path).unwrap());
+                bench.frame();
+                let what = format!("{label} {states:?}, recording");
+                assert_eq!(
+                    file_buttons(bench.inst(id), true).record_label,
+                    "Stop recording"
+                );
+                assert_region_fits(&mut bench, region, &names, &what);
+            }
+        }
+    }
+
+    /// Every legend entry painted in the header lies between Record and the chip of a sequence or
+    /// the drawer's toggle, at every size and scale, with a sequence running and without; where
+    /// the room is short the current limit goes first, and the voltage stays.
+    #[test]
+    fn the_legend_leaves_out_entries_rather_than_reach_over_the_buttons() {
+        let texts = ["Voltage", "Current", "Current limit", "Power"];
+        for states in [
+            &[][..],
+            &[DemoState::SupplySequence][..],
+            &[DemoState::SupplySequence, DemoState::SupplyWide][..],
+            &[DemoState::SupplySequence, DemoState::SupplyPower][..],
+        ] {
+            for (label, _, bench) in supply_benches(states) {
+                let what = format!("{label} {states:?}");
+                let trend = bench.rect("supply.region.trend");
+                let header = trend.top()..=trend.top() + HEADER;
+                let mut right = bench.rect(SEQUENCE).left();
+                let chip = bench.painted_rects().into_iter().find(|(text, rect)| {
+                    text.starts_with("Sequence ") && header.contains(&rect.center().y)
+                });
+                if let Some((_, rect)) = chip {
+                    right = right.min(rect.left());
+                }
+                let left = bench.rect(RECORD).right();
+                // Right of the window's segments, where "Power" is the mode's.
+                let segments = bench.rect("supply.trend.window").right();
+                let legend: Vec<(String, Rect)> = bench
+                    .painted_rects()
+                    .into_iter()
+                    .filter(|(text, rect)| {
+                        let center = rect.center();
+                        texts.contains(&text.as_str())
+                            && header.contains(&center.y)
+                            && center.x > segments
+                    })
+                    .collect();
+                for (text, rect) in &legend {
+                    assert!(
+                        rect.left() > left && rect.right() < right,
+                        "{what}: {text} at {rect:?}, room {left} to {right}"
+                    );
+                }
+                let shown: Vec<&str> = legend.iter().map(|(text, _)| text.as_str()).collect();
+                let first = if states.contains(&DemoState::SupplyPower) {
+                    "Power"
+                } else {
+                    "Voltage"
+                };
+                assert!(shown.contains(&first), "{what}: {shown:?}");
+                if !shown.contains(&"Current") {
+                    assert!(!shown.contains(&"Current limit"), "{what}: {shown:?}");
+                }
+            }
+        }
+        // With room, as at 1440 x 900 without a sequence, all three.
+        let bench = Bench::supply("sim-psu", [1440.0, 900.0], &[]);
+        let painted = bench.painted_rects();
+        for text in ["Voltage", "Current", "Current limit"] {
+            assert!(painted.iter().any(|(each, _)| each == text), "{text}");
+        }
+    }
+
+    /// Whether the control `name` took clicks in the last frame. Read from the pass egui keeps as
+    /// the previous one once a frame ended, as `Driver::rect` does.
+    fn enabled(bench: &Bench, name: &str) -> bool {
+        let id = controls::id(name);
+        let widget = bench.ctx().viewport(|viewport| {
+            let widget = viewport.prev_pass.widgets.get(id);
+            widget.map(|widget| widget.enabled)
+        });
+        widget.unwrap_or_else(|| panic!("{name} was not drawn"))
+    }
+
+    #[test]
+    fn export_and_record_say_when_they_work() {
+        let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
+        let buttons = |bench: &Bench, demo: bool| file_buttons(bench.inst(HM), demo);
+
+        // Demo mode opens no save dialog: both are off.
+        let demo = buttons(&bench, true);
+        assert_eq!((demo.export_enabled, demo.export_tip), (false, DEMO_TIP));
+        assert_eq!(
+            (
+                demo.record_label,
+                demo.record_enabled,
+                demo.record_tip.as_str()
+            ),
+            ("Record", false, DEMO_TIP)
+        );
+
+        // Outside demo mode, live and with readings: both work.
+        let live = buttons(&bench, false);
+        assert_eq!((live.export_enabled, live.export_tip), (true, EXPORT_TIP));
+        assert_eq!(
+            (
+                live.record_label,
+                live.record_look,
+                live.record_enabled,
+                live.record_tip.as_str()
+            ),
+            ("Record", Look::Plain, true, RECORD_TIP)
+        );
+
+        // Not connected: the readings of the trend still export; Record needs the supply.
+        bench.deliver_connection(HM, ConnectionState::Disconnected);
+        bench.frame();
+        let off = buttons(&bench, false);
+        assert!(off.export_enabled);
+        assert_eq!(
+            (off.record_enabled, off.record_tip.as_str()),
+            (false, NOT_CONNECTED)
+        );
+        bench.inst_mut(HM).history.clear();
+        let empty = buttons(&bench, false);
+        assert_eq!((empty.export_enabled, empty.export_tip), (false, HINT));
+
+        // Readings only: both work, since neither writes to the supply.
+        let locked = Bench::supply(HM, [1440.0, 900.0], &[DemoState::SupplyLocked]);
+        assert!(locked.inst(HM).readings_only());
+        let locked = file_buttons(locked.inst(HM), false);
+        assert!(locked.export_enabled && locked.record_enabled);
+
+        // A recording runs: Stop recording, red, also in demo mode, with its file on hover.
+        let dir = TempDir::new("supply-trend-buttons");
+        let path = dir.path().join("record.csv");
+        let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
+        bench.inst_mut(HM).recording = Some(Recording::create(path.clone()).unwrap());
+        bench.deliver_same_data(HM);
+        bench.frame();
+        for demo in [true, false] {
+            let running = buttons(&bench, demo);
+            assert_eq!(
+                (
+                    running.record_label,
+                    running.record_look,
+                    running.record_enabled
+                ),
+                ("Stop recording", Look::Danger, true)
+            );
+            let tip = format!(
+                "Recording to {}: 1 reading\nClick to stop the recording and close the file",
+                path.display()
+            );
+            assert_eq!(running.record_tip, tip);
+        }
+    }
+
+    #[test]
+    fn demo_mode_shows_export_and_record_off_and_says_why() {
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            let logged = bench.app.logs.entries().len();
+            for name in [EXPORT, RECORD] {
+                assert!(!enabled(&bench, name), "{id}: {name}");
+                let texts = bench.hover_texts(bench.rect(name).center());
+                assert!(texts.iter().any(|text| text == DEMO_TIP), "{id}: {texts:?}");
+                bench.click(name);
+                bench.frames(2);
+            }
+            // Neither asked for a file: demo mode would have logged that it saves none.
+            assert_eq!(bench.app.logs.entries().len(), logged, "{id}");
+            assert!(bench.inst(id).recording.is_none(), "{id}");
+            for each in supply_ids() {
+                assert_eq!(bench.sent_to(each), Vec::<String>::new(), "{id}: {each}");
+            }
+        }
+    }
+
+    #[test]
+    fn record_and_stop_recording_hold_a_click_and_send_nothing() {
+        let dir = TempDir::new("supply-record-click");
+        let path = dir.path().join("record.csv");
+        let mut bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
+        let now = bench.ctx().input(|input| input.time);
+        bench.app.save_file_answer = Some(Some(path.clone()));
+        bench.with_supply(IPS, |inst, shell| record_click(inst, shell, now));
+        assert!(bench.inst(IPS).recording.is_some());
+        // A second click 0.3 s later, as of a double click, does not stop it.
+        bench.with_supply(IPS, |inst, shell| record_click(inst, shell, now + 0.3));
+        assert!(bench.inst(IPS).recording.is_some());
+
+        // Stop recording works in demo mode: a click on it more than 0.5 s later stops it.
+        bench.wait(1.0);
+        assert!(enabled(&bench, RECORD));
+        bench.click(RECORD);
+        assert!(bench.inst(IPS).recording.is_none());
+        let last = &bench.app.logs.entries().back().unwrap().message;
+        assert_eq!(*last, format!("Recorded 0 readings to {}", path.display()));
+
+        // Record is off again in demo mode: a click asks for no file.
+        let again = Some(Some(dir.path().join("again.csv")));
+        bench.app.save_file_answer = again.clone();
+        bench.wait(1.0);
+        assert!(!enabled(&bench, RECORD));
+        bench.click(RECORD);
+        assert_eq!(bench.app.save_file_answer, again, "no dialog");
+        assert!(bench.inst(IPS).recording.is_none());
+
+        // A supply that is not live starts no recording, and asks for no file.
+        bench.deliver_connection(IPS, ConnectionState::Disconnected);
+        bench.frame();
+        bench.with_supply(IPS, |inst, shell| record_click(inst, shell, now + 9.0));
+        assert_eq!(bench.app.save_file_answer, again, "no dialog");
+        assert!(bench.inst(IPS).recording.is_none());
+        for each in supply_ids() {
+            assert_eq!(bench.sent_to(each), Vec::<String>::new(), "{each}");
         }
     }
 }

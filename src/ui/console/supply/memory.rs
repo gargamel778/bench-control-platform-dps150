@@ -11,7 +11,7 @@ use eframe::egui::{
 use egui_material_icons::icons::ICON_SAVE;
 
 use super::instrument::SupplyInstrument;
-use super::{NOT_CONNECTED, not_available, write_blocked};
+use super::{NOT_CONNECTED, not_available, setpoints_blocked};
 use crate::app::instrument::Shell;
 use crate::kinds::supply::{MAX_SLOTS, SupplyAction, SupplyField};
 use crate::ui::console::arming;
@@ -116,7 +116,7 @@ fn amps(value: f64) -> String {
 pub(crate) fn tiles(supply: &SupplyInstrument, now: f64) -> Vec<Tile> {
     let data = supply.data.as_ref();
     let live = supply.live();
-    let blocked = write_blocked(supply);
+    let blocked = setpoints_blocked(supply);
     let state = &supply.ui;
     let armed = still_armed(state.armed, now).map(|(slot, _)| slot);
     let on = data.is_some_and(|data| counts_as_on(data.output_on, state.switched_on, now));
@@ -130,7 +130,7 @@ pub(crate) fn tiles(supply: &SupplyInstrument, now: f64) -> Vec<Tile> {
                     data.value(SupplyField::Current),
                 )
             });
-            let armed = supply.writable() && armed == Some(slot);
+            let armed = blocked.is_none() && armed == Some(slot);
             let lines = match preset {
                 Some((voltage, current)) => [volts(voltage), amps(current)],
                 None => [NO_DATA.to_string(), NO_DATA.to_string()],
@@ -177,8 +177,8 @@ pub(crate) fn tiles(supply: &SupplyInstrument, now: f64) -> Vec<Tile> {
 
 /// The strip in `ui.max_rect()`: the section label, then the tiles, each one of `MAX_SLOTS` of one
 /// width from the left. A tile is `supply.memory.<n>`, its store button `supply.memory.<n>.store`;
-/// both are disabled unless the supply is writable. A supply without slots shows "not available"
-/// where the tiles start.
+/// both are disabled unless the supply is writable and no sequence holds the setpoints
+/// (`setpoints_blocked`). A supply without slots shows "not available" where the tiles start.
 pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut Ui) {
     let area = ui.max_rect();
     let now = ui.input(|input| input.time);
@@ -188,7 +188,8 @@ pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut 
         ui.ctx()
             .request_repaint_after(arming::repaint_after_end(at, now));
     }
-    let writable = inst.writable();
+    // A sequence holds the setpoints: no recall, and no store of setpoints it is changing.
+    let writable = setpoints_blocked(inst).is_none();
 
     let row = Rect::from_x_y_ranges(
         area.left() + PAD_X..=area.right() - PAD_X,
@@ -236,9 +237,8 @@ pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ui: &mut 
 
 /// A click on tile `slot` of a writable supply: arms it or recalls it (`recall_click`). A recall
 /// drops the pending Set and Limit, `Edited` or `Sent`, without a warning, closes their text field
-/// and ends them as the active field: a recall is a newer decision about both setpoints, and a
-/// sent value it replaces would be logged as not confirmed although the supply took it. OVP, OCP
-/// and OPP stay.
+/// and ends them as the active field (`SupplyUi::end_setpoints`): a recall is a newer decision
+/// about both setpoints. OVP, OCP and OPP stay.
 fn click_tile(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, slot: usize, now: f64) {
     let Some(output_on) = inst.data.as_ref().map(|data| data.output_on) else {
         return;
@@ -250,16 +250,7 @@ fn click_tile(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, slot: usize, n
     if !recall {
         return;
     }
-    for field in [SupplyField::Voltage, SupplyField::Current] {
-        state.pending[field.index()] = None;
-        let name = format!("supply.set.{}", field.key());
-        if state.edit.as_ref().is_some_and(|edit| edit.name == name) {
-            state.edit = None;
-        }
-        if state.active == Some(field) {
-            state.active = None;
-        }
-    }
+    state.end_setpoints();
     inst.act(shell, SupplyAction::Recall(slot as u8));
 }
 

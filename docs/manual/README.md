@@ -29,8 +29,8 @@ device's id names its page in [docs/devices/](../devices/)), the app's own
 entries `app`. Each instrument has its own page.
 
 - [Oscilloscope page](oscilloscope.md): Rigol DHO924S
-- [Supply pages](supplies.md): Hanmatek HM310T, FNIRSI IPS3608 and every
-  other supply the app has
+- [Supply pages](supplies.md): Hanmatek HM310T, FNIRSI IPS3608, FNIRSI
+  DPS-150 and every other supply the app has
 - [FNB58 page](meter.md): FNIRSI FNB58
 - [Multimeter page](multimeter.md): Rigol DM858
 
@@ -53,7 +53,7 @@ included, reaches a device:
 | `BCP_TAB` | the id of an active device, e.g. `fnirsi-ips3608` (each device's id names its page in [docs/devices/](../devices/)), the old name of one that has one (`rigol`, `hanmatek`, `fnirsi`, `fnb58`) or `logs` | page to start on |
 | `BCP_WINDOW` | `<width>x<height>`, e.g. `1200x740` | window size in points |
 | `BCP_CAPTURE` | path of a `.png` file | save the window once, then quit |
-| `BCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed` (the oscilloscope), `supply-wide`, `supply-off`, `supply-trip`, `supply-pending`, `supply-armed`, `supply-power`, `supply-locked` (every supply), `meter-off`, `meter-idle`, `meter-wide`, `meter-cleared`, `meter-armed` (the FNB58), `multimeter-off`, `multimeter-overload`, `multimeter-ac`, `multimeter-ohm`, `multimeter-raw`, `multimeter-waiting`, `multimeter-wide`, `multimeter-armed`, `multimeter-locked`, `multimeter-list`, `multimeter-console` (the multimeter) | states of the demo data |
+| `BCP_STATE` | comma-separated: `scope-off`, `scope-failed`, `no-channel`, `no-waveform`, `wave-error`, `wide`, `drawer`, `tab-export`, `tab-device`, `fit`, `armed` (the oscilloscope), `supply-wide`, `supply-off`, `supply-trip`, `supply-pending`, `supply-armed`, `supply-power`, `supply-locked`, `supply-sequence` (every supply), `meter-off`, `meter-idle`, `meter-wide`, `meter-cleared`, `meter-armed` (the FNB58), `multimeter-off`, `multimeter-overload`, `multimeter-ac`, `multimeter-ohm`, `multimeter-raw`, `multimeter-waiting`, `multimeter-wide`, `multimeter-armed`, `multimeter-locked`, `multimeter-list`, `multimeter-console` (the multimeter) | states of the demo data |
 
 `BCP_TAB`, `BCP_WINDOW`, `BCP_CAPTURE` and `BCP_STATE` only work together
 with `BCP_DEMO`. In demo mode nothing is fetched from an instrument and no
@@ -221,7 +221,7 @@ the writes changed, starts it locked again and stays in the table until
 the next unlock writes the new one.
 
 A supply whose device nobody has confirmed on the instrument
-(`experimental`; no supply of the list is one) starts in readings only: the
+(`experimental`, such as the FNIRSI DPS-150) starts in readings only: the
 app sends it no write, and "All outputs off" skips it and names it. It is
 unlocked only while its table holds the key `unlocked` with the mark of
 what it runs on now: `profile` and 16 hex digits for a profile, which change
@@ -274,4 +274,18 @@ multimeter's address; `DM858_PORT` sets a port other than 5025:
 
 ```bash
 DM858_HOST=<address> cargo test dm858_hardware -- --ignored
+```
+
+Hardware checks against a connected DPS-150, one at a time, since both
+open its port. The first only reads: it opens the session, reads the
+identity, the state dump and a few seconds of what the supply pushes, and
+prints them. The second needs the output off and refuses otherwise; it
+nudges each setting one step to the side that protects more (brightness
+and volume down a level, OTP down 1 degree, LVP up 0.1 V, metering
+switched), prints the echo of each write, reads them back and restores
+them, and writes nothing else:
+
+```bash
+DPS150_PORT=/dev/cu.usbmodemXXXX cargo test dps150_hardware_reads -- --ignored --nocapture
+DPS150_PORT=/dev/cu.usbmodemXXXX cargo test dps150_hardware_settings -- --ignored --nocapture
 ```

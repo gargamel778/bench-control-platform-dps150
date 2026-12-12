@@ -148,6 +148,9 @@ pub(crate) trait Instrument: Any {
     fn switch_output_off(&mut self) -> Result<(), &'static str> {
         Ok(())
     }
+    /// Ends a sequence of its own that is on its way, for "All outputs off" where it switches no
+    /// output: one that is off already, or in readings only. Writes nothing to the instrument.
+    fn stop_sequence(&mut self) {}
 }
 
 #[cfg(test)]

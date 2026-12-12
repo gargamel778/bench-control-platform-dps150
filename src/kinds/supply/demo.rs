@@ -29,8 +29,9 @@ pub struct SupplyDemo {
     pub history: Vec<SupplySample>,
 }
 
-/// 15 minutes of readings along `curve` that end at time 0: 1800 entries, two per second. The
-/// curve gives voltage and current at a share of the 15 minutes (0 to 1) and at the sample number.
+/// 15 minutes of readings along `curve` that end at time 0: 1800 entries, two per second, the
+/// output on, no regulation mode and no trip. The curve gives voltage and current at a share of
+/// the 15 minutes (0 to 1) and at the sample number.
 pub fn history(curve: impl Fn(f64, f64) -> (f64, f64)) -> Vec<SupplySample> {
     (0..SAMPLES)
         .map(|index| {
@@ -42,6 +43,9 @@ pub fn history(curve: impl Fn(f64, f64) -> (f64, f64)) -> Vec<SupplySample> {
                 voltage,
                 current,
                 power: voltage * current,
+                output_on: true,
+                regulation: None,
+                trips: Vec::new(),
             }
         })
         .collect()
@@ -69,5 +73,8 @@ mod tests {
                 .iter()
                 .all(|sample| sample.power == sample.voltage * sample.current)
         );
+        assert!(samples.iter().all(|sample| sample.output_on
+            && sample.regulation.is_none()
+            && sample.trips.is_empty()));
     }
 }

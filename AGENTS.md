@@ -52,8 +52,9 @@ the kinds and the threads: [docs/architecture.md](docs/architecture.md); what ea
   thread (`runtime.rs`; a supply's: `src/kinds/supply/worker.rs`); its instrument sends it
   commands over a channel and drains its events every frame with `try_recv`. The UI thread does
   local file work (it copies, loads and saves `settings.toml`, writes a fetched screenshot on
-  "Save PNG" and, in demo mode, the `BCP_CAPTURE` PNG) and blocks in the native save dialog
-  (`pick_save_file`); add no other blocking call to it.
+  "Save PNG", a supply's CSV on Export CSV and on Record, a flushed row per reading, and, in demo
+  mode, the `BCP_CAPTURE` PNG) and blocks in the native save dialog (`pick_save_file`); add no
+  other blocking call to it.
 - Protocol details (frames, registers, SCPI commands) stay in `src/protocol/`, `src/devices/`,
   `profiles/` and the profile engine in `src/kinds/supply/profile/`. `src/app/`, `src/ui/` and
   `src/core/` import nothing from `crate::protocol`: they send typed commands (`RigolCommand`,
@@ -68,14 +69,17 @@ the kinds and the threads: [docs/architecture.md](docs/architecture.md); what ea
 - Demo mode never reaches a device, neither reads nor writes the settings, opens no file dialog:
   `BenchControlApp::new` gives every instrument an idle handle (`WorkerHandle::idle()`, no thread).
 - Nothing switches an output without a user action. `Write::Output` is sent only by a click on a
-  supply's output switch and by "All outputs off"; a memory recall sets voltage and current only.
+  supply's output switch and by "All outputs off"; a memory recall and each step of a sequence
+  set voltage and current only, and switching the output off ends a sequence.
   No write leaves the app for a supply in readings only; "All outputs off" skips it and names it.
   No write and no console line leaves the app for a multimeter while its control is locked, as
   one with the status `experimental` starts (the DM858 is `verified`); a write to it comes only
   from a click on its page or a line typed into its console.
-- Hardware tests are `#[ignore]` (four today) and only read or restore what they change: the
+- Hardware tests are `#[ignore]` (six today) and only read or restore what they change: the
   IPS3608 test refuses to run with the output on and restores the voltage it nudges; the two FNB58
-  tests only read from the meter, and the DM858's only reads from the multimeter. Never run
+  tests only read from the meter, and the DM858's only reads from the multimeter; of the DPS-150's
+  two, one only reads and the other refuses to run with the output on and restores the settings
+  it nudges. Never run
   `--ignored` or `--include-ignored` without the instrument and its owner; the commands are in
   [the manual](docs/manual/README.md#hardware-tests).
 - Tests reach neither the real settings nor the save dialog: test builds keep `settings.toml` in

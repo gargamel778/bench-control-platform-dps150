@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use serialport::SerialPort;
 use thiserror::Error;
 
-use crate::devices::fnirsi::model::{FnirsiSnapshot, MemoryPreset, PRESET_COUNT};
+use crate::devices::fnirsi::model::{FnirsiSnapshot, MemoryPreset, PRESET_COUNT, is_ips3608};
 use crate::protocol::fnirsi::{self, Frame, FrameParser};
 use crate::transport::serial::{SerialConfig, SerialError, format_bytes, io_cause, open_port};
 
@@ -52,6 +52,8 @@ pub enum DeviceError {
     ShortDump { len: usize },
     #[error("invalid {field} value {value}: expected a finite, non-negative number")]
     InvalidEngineeringValue { field: &'static str, value: f32 },
+    #[error("the supply on this port reports the model {model:?}, not an IPS3608")]
+    OtherModel { model: String },
 }
 
 /// Typed access to the IPS3608 register map on top of a byte stream.
@@ -88,12 +90,17 @@ impl<P: Read + Write> FnirsiIps3608<P> {
     /// Opens the PC session and reads the model name. Other IPS3608 tools
     /// report the front panel stays locked until the session is closed (see
     /// `Drop`); at the bench on 2026-11-19 it did nothing while the app was
-    /// connected.
+    /// connected. Any model but an IPS3608's ends the connect, and dropping
+    /// the driver closes the session again: the DPS-150 shares the USB id.
     pub fn open_session(&mut self) -> Result<(), DeviceError> {
         self.send(&fnirsi::session_request(true))?;
         thread::sleep(SESSION_SETTLE);
         let frame = self.read_register(REG_MODEL)?;
-        self.model = String::from_utf8_lossy(&frame.data).trim().to_string();
+        let model = String::from_utf8_lossy(&frame.data).trim().to_string();
+        if !is_ips3608(&model) {
+            return Err(DeviceError::OtherModel { model });
+        }
+        self.model = model;
         Ok(())
     }
 
@@ -267,6 +274,31 @@ mod tests {
                 0xF1, 0xC1, 0x00, 0x01, 0x01, 0x02, // open session
                 0xF1, 0xA1, 0xDE, 0x01, 0x00, 0xDF, // read model
                 0xF1, 0xA1, 0xFF, 0x01, 0x00, 0x00, // read state dump
+            ]
+        );
+    }
+
+    /// A supply that shares the USB id, here one that answers as a DPS-150, ends the connect;
+    /// dropping the driver, as `connect` does then, closes the session.
+    #[test]
+    fn another_model_ends_the_connect_and_closes_the_session() {
+        let (mut device, written) = fake_device(device_frame(0xDE, b"DPS-150"));
+        let error = device.open_session().unwrap_err();
+        assert!(
+            matches!(&error, DeviceError::OtherModel { model } if model == "DPS-150"),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "the supply on this port reports the model \"DPS-150\", not an IPS3608"
+        );
+        drop(device);
+        assert_eq!(
+            *written.lock(),
+            vec![
+                0xF1, 0xC1, 0x00, 0x01, 0x01, 0x02, // open session
+                0xF1, 0xA1, 0xDE, 0x01, 0x00, 0xDF, // read model
+                0xF1, 0xC1, 0x00, 0x01, 0x00, 0x01, // close session
             ]
         );
     }

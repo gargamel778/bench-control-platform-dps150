@@ -11,6 +11,7 @@ use crate::kinds::supply::{Connect, SupplyInfo};
 
 pub mod fnb58;
 pub mod fnirsi;
+pub mod fnirsi_dps150;
 #[cfg(test)]
 mod hm310t_profile;
 pub mod rigol;
@@ -173,6 +174,7 @@ pub struct DeviceEntry {
 // One entry per line, which rustfmt would join: a new driver adds its line and its `pub mod`.
 #[rustfmt::skip]
 static DRIVERS: &[DeviceEntry] = &[
+    fnirsi_dps150::ENTRY,
     fnb58::ENTRY,
     fnirsi::ENTRY,
     rigol::ENTRY,

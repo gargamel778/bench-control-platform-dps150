@@ -166,7 +166,7 @@ mod tests {
             assert!(shown.history.iter().eq(samples.iter()), "{id}");
             assert_eq!((samples[0].t, samples[1799].t), (-899.5, 0.0), "{id}");
             let data = shown.data.as_ref().unwrap();
-            let last = samples[1799];
+            let last = &samples[1799];
             assert!((last.voltage - data.voltage).abs() < 0.01, "{id}");
             assert!((last.current - data.current).abs() < 0.01, "{id}");
         }

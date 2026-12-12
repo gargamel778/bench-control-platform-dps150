@@ -542,9 +542,10 @@ has the folder `acme_ps2405` and the driver type `AcmePs2405`.
     every `Write` and returns `Written::Value` with the value it wrote
     after clamping to the limit, `Written::Done` or `Written::Preset`; a
     recall sets voltage and current only and never the output
-    ([AGENTS.md](../../AGENTS.md#hard-rules)); what the supply lacks is
-    refused with a `SupplyError` that says so, as the Sim PSU's
-    `"The Sim PSU has no buzzer"`;
+    ([AGENTS.md](../../AGENTS.md#hard-rules)), and so does
+    `Write::Setting`, which never switches the output either; what the
+    supply lacks is refused with a `SupplyError` that says so, as the Sim
+    PSU's `"The Sim PSU has no buzzer"` and `"The Sim PSU has no settings"`;
   - `supply_data`, the one conversion of a reading into `SupplyData`, the
     power of a supply without a power reading included
     ([What the sources leave open](#what-the-sources-leave-open)).
@@ -565,6 +566,13 @@ has the folder `acme_ps2405` and the driver type `AcmePs2405`.
     `slots`, `has_regulation`, `has_totals`, `has_buzzer`, `has_trips`;
   - `protection_rows` and `device_rows`, with as many values in
     `supply_data`, in the same order;
+  - `settings`, what the supply lets you set beyond its setpoints and its
+    OVP, OCP and OPP and the page's Settings section edits (a `SettingSpec`
+    each: a number with its unit, decimals, step and bounds, a level or an
+    on and off toggle), with a `SettingValue` each in every read of
+    `supply_data`, the fast one too, and the maximum the supply reports
+    for it where it reports one; `&[]` for none. A label is at most as wide
+    as a Device row's, or the fit tests fail;
   - `connection`: `port` first (`ParamKind::Port`), then the numbers the
     page offers, each with its default and range, the reply deadline
     `timeout_ms` among them;

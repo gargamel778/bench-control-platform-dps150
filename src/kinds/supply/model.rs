@@ -83,6 +83,13 @@ pub enum SupplyAction {
     Recall(u8),
     Store(u8),
     Buzzer(bool),
+    /// The setting `index` of `SupplyInfo::settings` at `value`; a toggle's 1.0 or 0.0.
+    Setting {
+        index: usize,
+        value: f64,
+    },
+    /// A sequence (`sequence.rs`): its start, Pause, Resume, Stop and Next.
+    Run(super::sequence::RunAction),
 }
 
 /// One write a driver carries out. Slots count from 0.
@@ -99,6 +106,12 @@ pub enum Write {
     /// Sets voltage and current from the preset `slot`; never the output.
     Recall(u8),
     Buzzer(bool),
+    /// Sets the setting `index` of `SupplyInfo::settings` to `value`, a toggle to 1.0 (on) or 0.0
+    /// (off); never the output. A supply without that setting refuses it.
+    Setting {
+        index: usize,
+        value: f64,
+    },
 }
 
 /// What a write did.
@@ -168,6 +181,9 @@ pub struct SupplyData {
     pub protection_values: Vec<String>,
     /// The values of `SupplyInfo::device_rows`, in their order.
     pub device_values: Vec<String>,
+    /// The values of `SupplyInfo::settings`, in their order, in every read: the read back after
+    /// a `Write::Setting` is fast, and the page confirms a sent value from it.
+    pub settings: Vec<SettingValue>,
 }
 
 impl SupplyData {
@@ -176,13 +192,33 @@ impl SupplyData {
     }
 }
 
-/// One entry of a supply's history.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// One entry of a supply's history: the readings and the state the supply reported with them.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SupplySample {
     pub t: f64,
     pub voltage: f64,
     pub current: f64,
     pub power: f64,
+    pub output_on: bool,
+    /// `None` for a supply that reports no regulation mode.
+    pub regulation: Option<Regulation>,
+    /// Labels of the active protection trips; empty: OK.
+    pub trips: Vec<String>,
+}
+
+impl SupplySample {
+    /// What `data` reports, as the entry at `t`.
+    pub fn of(t: f64, data: &SupplyData) -> Self {
+        Self {
+            t,
+            voltage: data.voltage,
+            current: data.current,
+            power: data.power,
+            output_on: data.output_on,
+            regulation: data.regulation.clone(),
+            trips: data.trips.clone(),
+        }
+    }
 }
 
 /// How far back a supply's history reaches, in seconds.
@@ -193,8 +229,8 @@ pub const MAX_SUPPLY_HISTORY: usize = 3_600;
 
 /// Appends `sample`, then drops from the front what is older than 900 s before it or beyond the cap.
 pub fn push_sample(history: &mut VecDeque<SupplySample>, sample: SupplySample) {
-    history.push_back(sample);
     let oldest = sample.t - SUPPLY_HISTORY_SECS;
+    history.push_back(sample);
     while history.len() > MAX_SUPPLY_HISTORY
         || history.front().is_some_and(|first| first.t < oldest)
     {
@@ -245,11 +281,13 @@ pub struct FieldFormat {
 }
 
 /// How a field of a supply is stepped, limited and written: the page rounds and limits a value
-/// with it before it sends it, so that what it shows as sent is what the driver writes.
+/// with it before it sends it, so that what it shows as sent is what the driver writes. A field
+/// of `SupplyField` goes from 0; a setting from its own `min`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FieldSpec {
     pub resolution: f64,
     pub step: f64,
+    pub min: f64,
     pub max: f64,
     pub decimals: usize,
     pub unit: &'static str,
@@ -261,6 +299,88 @@ pub struct FieldSpec {
 pub struct InfoRow {
     pub label: &'static str,
     pub cut: bool,
+}
+
+/// What sort of value a setting holds, and so how the page edits it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SettingKind {
+    /// A number in `unit` from `min` to `max`, shown and rounded to `decimals` decimals (at most
+    /// 6) and stepped by `step`, as a protection value is: a temperature limit, for example, in
+    /// degree C with 0 decimals and a step of 1.
+    Number {
+        unit: &'static str,
+        decimals: usize,
+        step: f64,
+        min: f64,
+        max: f64,
+    },
+    /// A whole number from 0 to `max`, such as a display brightness.
+    Level { max: u8 },
+    /// On or off: 1.0 or 0.0.
+    Toggle,
+}
+
+/// A setting of a supply beyond its setpoints and OVP, OCP and OPP, such as a temperature limit,
+/// a display brightness or energy metering on or off. The page edits it in its Settings section
+/// and the driver writes it with `Write::Setting`. `key` names its control on the page
+/// (`supply.setting.<key>`); `label` is the label of its row and starts the notice of its write.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SettingSpec {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub kind: SettingKind,
+}
+
+/// A setting as a read reports it: `value` is a number, a level, or 1.0 and 0.0 for on and off,
+/// and not finite where the supply did not report it; `max` is a maximum the supply reports for
+/// it, which lowers the `max` of its `SettingKind` and never raises it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SettingValue {
+    pub value: f64,
+    pub max: Option<f64>,
+}
+
+impl SettingSpec {
+    /// How the page steps, limits and shows the setting, with the maximum the supply reports for
+    /// it (`SettingValue::max`): its resolution is one unit of its last decimal, a level's 1. A
+    /// reported maximum that is not finite or lies below `min` counts as none. `None` for a
+    /// toggle.
+    pub fn field_spec(&self, reported_max: Option<f64>) -> Option<FieldSpec> {
+        let (unit, decimals, step, min, max) = match self.kind {
+            SettingKind::Number {
+                unit,
+                decimals,
+                step,
+                min,
+                max,
+            } => (unit, decimals, step, min, max),
+            SettingKind::Level { max } => ("", 0, 1.0, 0.0, f64::from(max)),
+            SettingKind::Toggle => return None,
+        };
+        let max = match reported_max {
+            Some(reported) if reported.is_finite() && reported >= min => reported.min(max),
+            _ => max,
+        };
+        let exponent = i32::try_from(decimals).unwrap_or(i32::MAX);
+        Some(FieldSpec {
+            resolution: 10_f64.powi(-exponent),
+            step,
+            min,
+            max,
+            decimals,
+            unit,
+        })
+    }
+
+    /// Whether `value` may go out for the setting with the maximum the supply reports: a toggle
+    /// takes 1.0 and 0.0; a number one from `min` to the maximum, a level a whole one.
+    pub fn takes(&self, value: f64, reported_max: Option<f64>) -> bool {
+        let Some(spec) = self.field_spec(reported_max) else {
+            return value == 1.0 || value == 0.0;
+        };
+        let whole = !matches!(self.kind, SettingKind::Level { .. }) || value.fract() == 0.0;
+        value.is_finite() && value >= spec.min && value <= spec.max && whole
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -326,6 +446,9 @@ pub struct SupplyInfo {
     pub has_trips: bool,
     pub protection_rows: &'static [&'static str],
     pub device_rows: &'static [InfoRow],
+    /// What the page's Settings section edits, in its order; empty: no Settings section, and the
+    /// driver refuses every `Write::Setting`.
+    pub settings: &'static [SettingSpec],
     pub connection: &'static [Param],
     /// USB vendor and product id; a port with them counts as detected.
     pub usb_ids: Option<(u16, u16)>,
@@ -352,6 +475,7 @@ impl SupplyInfo {
         FieldSpec {
             resolution: format.resolution,
             step: format.step,
+            min: 0.0,
             max,
             decimals: format.decimals,
             unit: field.unit(),
@@ -432,6 +556,7 @@ mod tests {
         has_trips: false,
         protection_rows: &[],
         device_rows: &[],
+        settings: &[],
         connection: &[
             Param {
                 key: "port",
@@ -488,6 +613,7 @@ mod tests {
             let expected = FieldSpec {
                 resolution: format.resolution,
                 step: format.step,
+                min: 0.0,
                 max,
                 decimals: format.decimals,
                 unit,
@@ -536,12 +662,45 @@ mod tests {
     }
 
     #[test]
+    fn a_sample_takes_the_readings_and_the_state_of_the_data() {
+        let data = SupplyData {
+            output_on: true,
+            voltage: 4.98,
+            current: 1.2,
+            power: 5.976,
+            values: [5.0, 1.2, 6.0, 1.5, 50.0],
+            presets: Vec::new(),
+            trips: vec!["OCP".to_string()],
+            regulation: Some(Regulation::Cc),
+            limits: MADE_UP.limits,
+            totals: None,
+            buzzer: None,
+            protection_values: Vec::new(),
+            device_values: Vec::new(),
+            settings: Vec::new(),
+        };
+        let expected = SupplySample {
+            t: 12.5,
+            voltage: 4.98,
+            current: 1.2,
+            power: 5.976,
+            output_on: true,
+            regulation: Some(Regulation::Cc),
+            trips: vec!["OCP".to_string()],
+        };
+        assert_eq!(SupplySample::of(12.5, &data), expected);
+    }
+
+    #[test]
     fn the_history_keeps_15_minutes_and_at_most_3600_entries() {
         let sample = |t: f64| SupplySample {
             t,
             voltage: 12.0,
             current: 0.5,
             power: 6.0,
+            output_on: true,
+            regulation: None,
+            trips: Vec::new(),
         };
         let mut history = VecDeque::new();
         for step in 0..=4000 {
@@ -562,5 +721,104 @@ mod tests {
             (fast.front().unwrap().t, fast.back().unwrap().t),
             (175.0, 624.875)
         );
+    }
+
+    /// A made-up temperature limit from 40 to 110 degree C, a level up to 10 and a toggle.
+    const LIMIT: SettingSpec = SettingSpec {
+        key: "limit",
+        label: "Limit",
+        kind: SettingKind::Number {
+            unit: "\u{00B0}C",
+            decimals: 0,
+            step: 1.0,
+            min: 40.0,
+            max: 110.0,
+        },
+    };
+    const LEVEL: SettingSpec = SettingSpec {
+        key: "level",
+        label: "Level",
+        kind: SettingKind::Level { max: 10 },
+    };
+    const SWITCH: SettingSpec = SettingSpec {
+        key: "switch",
+        label: "Switch",
+        kind: SettingKind::Toggle,
+    };
+
+    #[test]
+    fn a_setting_takes_its_spec_from_its_kind_and_the_reported_maximum() {
+        let limit = |max| FieldSpec {
+            resolution: 1.0,
+            step: 1.0,
+            min: 40.0,
+            max,
+            decimals: 0,
+            unit: "\u{00B0}C",
+        };
+        assert_eq!(LIMIT.field_spec(None), Some(limit(110.0)));
+        // A reported maximum lowers the static one, never raises it; one that is not finite or
+        // lies below the minimum counts as none.
+        assert_eq!(LIMIT.field_spec(Some(99.0)), Some(limit(99.0)));
+        assert_eq!(LIMIT.field_spec(Some(40.0)), Some(limit(40.0)));
+        for ignored in [120.0, 39.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                LIMIT.field_spec(Some(ignored)),
+                Some(limit(110.0)),
+                "{ignored}"
+            );
+        }
+        let two = SettingSpec {
+            kind: SettingKind::Number {
+                unit: "V",
+                decimals: 2,
+                step: 0.1,
+                min: 0.0,
+                max: 30.0,
+            },
+            ..LIMIT
+        };
+        let spec = two.field_spec(None).unwrap();
+        assert_eq!((spec.resolution, spec.step, spec.unit), (0.01, 0.1, "V"));
+
+        let level = FieldSpec {
+            resolution: 1.0,
+            step: 1.0,
+            min: 0.0,
+            max: 10.0,
+            decimals: 0,
+            unit: "",
+        };
+        assert_eq!(LEVEL.field_spec(None), Some(level));
+        let max = 8.0;
+        assert_eq!(
+            LEVEL.field_spec(Some(max)),
+            Some(FieldSpec { max, ..level })
+        );
+        assert_eq!(SWITCH.field_spec(Some(1.0)), None);
+    }
+
+    #[test]
+    fn a_setting_takes_only_values_inside_its_bounds() {
+        for value in [40.0, 75.0, 110.0] {
+            assert!(LIMIT.takes(value, None), "{value}");
+        }
+        for value in [39.0, 111.0, f64::NAN, f64::INFINITY, -40.0] {
+            assert!(!LIMIT.takes(value, None), "{value}");
+        }
+        assert!(LIMIT.takes(99.0, Some(99.0)) && !LIMIT.takes(100.0, Some(99.0)));
+
+        for value in [0.0, 7.0, 10.0] {
+            assert!(LEVEL.takes(value, None), "{value}");
+        }
+        for value in [-1.0, 7.5, 11.0, f64::NAN] {
+            assert!(!LEVEL.takes(value, None), "{value}");
+        }
+        assert!(!LEVEL.takes(9.0, Some(8.0)));
+
+        assert!(SWITCH.takes(1.0, None) && SWITCH.takes(0.0, None));
+        for value in [0.5, 2.0, -1.0, f64::NAN] {
+            assert!(!SWITCH.takes(value, None), "{value}");
+        }
     }
 }

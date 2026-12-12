@@ -1,4 +1,150 @@
 # Changelog
+## 2026-12-12
+
+### Settings a supply declares
+
+- A supply driver can declare settings beyond its setpoints and its OVP,
+  OCP and OPP (`SupplyInfo::settings`, a `SettingSpec` each): a number
+  with its unit, decimals, step and bounds, a level from 0 to a maximum,
+  or an on and off toggle. Each read reports their values
+  (`SupplyData::settings`, a `SettingValue` each), each with a maximum the
+  supply may report, which lowers the setting's own and never raises it.
+  `Write::Setting` writes one; the supply worker gives its notice and reads
+  back fast after it, as after a setpoint. A driver without settings
+  refuses it with an error that says so, as the Sim PSU, the IPS3608 and
+  the profile engine do. The DPS-150 is the one supply of the list that
+  declares settings (below).
+- The supply page shows a Settings section between Protection and
+  Connection for a supply that declares settings, a row per setting. A
+  number or a level is stepped or typed with a small stepper, amber with
+  an apply and a discard button until applied or Enter, then amber until
+  the supply reports it or 3 s pass with one warning, inside its bounds,
+  as a protection value is; Enter and Esc act on the setting stepped or
+  opened last. A toggle is a switch that sends the opposite of what the
+  supply reports. A setting the supply does not report reads "not
+  available". The section's controls are off while the supply is not
+  connected or in readings only, and no write of a setting switches the
+  output. The page tests run it on a made-up supply with a setting of each
+  kind (`TEST_SETTINGS` in `src/ui/console/testing.rs`).
+- The contract check (`every_supply_entry_passes_the_contract_checks`)
+  also checks each setting's key, bounds and step, and that the demo's data
+  and wide data have a value per setting. `FieldSpec` has a `min`: 0 for
+  the setpoints and the protection values, a setting's own for a setting.
+
+### Supplies: the FNIRSI DPS-150
+
+- A new supply, the FNIRSI DPS-150 (`fnirsi-dps150`), `experimental`, so
+  it starts in readings only: the driver `FnirsiDps150` in
+  `src/devices/fnirsi_dps150/`, on the frame codec of the IPS3608
+  (`src/protocol/fnirsi.rs`, unchanged), and its page
+  `docs/devices/fnirsi-dps150.md`. It was written from the community
+  reference fnirsi-dps-150 and from FNIRSI's Windows app, analysed
+  statically, and nobody has tried it on the instrument; a read-only probe
+  at the bench gave its identity, a state dump and what it pushes. It is
+  not one of the tabs the app starts with: `BCP_DEVICES` or the settings
+  name it.
+- Connect opens the session and reads the model, and refuses any model
+  but a DPS-150, closing the session again: the USB id `2E3C:5740` is the
+  generic one the IPS3608 shares. It then reads the hardware and firmware
+  versions and the address, each "unknown" without a reply. The IPS3608's
+  Connect now refuses, the same way, a model whose name does not start
+  with `IPS` (`is_ips3608`): its tab, one the app starts with, would else
+  drive a DPS-150 outside readings only and up to the IPS3608's 36 V,
+  8.2 A and 295.2 W. The Device section shows the versions, the input
+  voltage and the temperature, three rows so that the column holds them
+  under the Settings section at 1200 x 740; the header names the model and
+  the limits.
+- A poll sends nothing: it takes the readings the supply pushes about
+  every 0.6 to 0.8 s, and the output state, the protection code and CC or CV
+  that it pushes when they change, over the last state dump. It reads the
+  dump after a write, or when no reading came for 1.5 s; Refresh, a store
+  and a recall read it too. A write's echo is taken when it comes and not
+  needed. A poll with nothing pushed since the poll before repeats it; the
+  driver says so (`SupplyDriver::repeats`, false by default), and the
+  supply worker reports no such poll, so the trend and a recording get
+  each pushed reading once.
+- Each write is clamped to the rating, 30 V, 5.1 A and 150 W, lowered to
+  the most voltage and current the supply says it gives now and to the
+  maxima of its protections in the dump's tail. The driver refuses to send
+  any frame but a read, a write or the session: never the firmware upgrade
+  type `0xC0` or the baud rate type `0xB0`, which a test checks.
+- Its Settings section sets OTP (degrees C in steps of 1) and LVP (V in
+  steps of 0.01), each up to its maximum in the dump's tail, the display's
+  brightness and the beeper's volume (levels 0 to 15, a range nobody
+  confirmed; the Windows app only reads the volume) and the metering (on
+  or off), each read back from the dump; none of them switches the output.
+  Protection shows OVP, OCP and OPP only. The driver's setters are tested
+  against a fake, and at a DPS-150 each setting went one step and back,
+  read back from the dump; no echo came for those writes.
+- A state dump and the identity a DPS-150 gave at the bench are
+  fixtures: the model `DPS-150`, hardware V1.0, firmware V1.2 and a dump
+  of 139 bytes whose tail reads 30, 5.1, 150, 99 and 30
+  (`decodes_the_dump_captured_from_dps150`,
+  `accepts_the_model_captured_from_dps150`,
+  `the_settings_of_the_dump_captured_from_dps150`). The demo shows those
+  versions.
+- Two hardware tests, ignored by default: `dps150_hardware_reads` only
+  reads, `dps150_hardware_settings_round_trip` refuses while the output
+  is on, nudges brightness, volume, metering, OTP and LVP one step each,
+  prints each write's echo, and restores them. `AGENTS.md`, the testing
+  guide and the manual count six hardware tests now.
+- The README's table of supported instruments lists the DPS-150 as
+  `experimental`, and the guard `every_verified_device_has_its_readme_row`
+  takes this fork's DPS-150 row as well (`LISTED_EXPERIMENTAL`), checked
+  like the others.
+
+### Sequences on every supply page
+
+- Every supply page has a sequence drawer under the trend, opened by
+  `Sequence` in the trend's header: a list of up to 50 steps (voltage,
+  current, dwell of 0.1 s to 86400 s) with 1 to 9999 cycles, the first and
+  the last step to run and a manual mode that steps on Next, or a sweep of
+  the voltage at a fixed current or of the current at a fixed voltage.
+  Start, Pause, Resume, Stop and Next; the drawer shows the step, the
+  cycle and what is left of the dwell, the trend's header whether a
+  sequence runs. Every value is kept to the limits the supply reports.
+- The supply worker runs it (`src/kinds/supply/sequence.rs`): it waits for
+  the next step or the next poll, whichever comes first, so the polls go
+  on; each step writes the current and the voltage in the order of a
+  recall and is read back. A sequence never switches the output; it ends
+  on Stop, Disconnect, a lost connection, a reported trip, the output
+  switched off and the output reported off. While it holds the voltage and
+  current, Set, Limit, the memory tiles and their store buttons are off,
+  and the worker refuses a write of the voltage or the current setpoint
+  and a recall; a store goes out. Start is off in readings only.
+- Start, Pause or Resume, and Next hold a click for 0.5 s, so that a
+  double click counts once (`run_click`); Stop takes every click. "All
+  outputs off" also ends a sequence on a supply whose output is off
+  already, or that it skips in readings only (`Instrument::stop_sequence`),
+  with Stop, which writes nothing.
+- `SupplyCommand::Run`, `SupplyEvent::Run` and `SupplyAction::Run` carry
+  it; the demo state `supply-sequence` shows the drawer with a list
+  running. The guard test `only_the_switch_and_all_outputs_off_send_an_output_write`
+  takes every sequence action and event.
+
+### A supply's readings in CSV files
+
+- Every supply page has Export CSV and Record in the trend's header. Export
+  CSV saves the readings the trend holds, the last 15 minutes, to a file
+  named in the save dialog; Record writes a row per reading from the click
+  on, each flushed as it is written, until Stop recording or the end of
+  the connection. A file has the header
+  `time,t_s,voltage_V,current_A,power_W,output,regulation,protection`: the
+  local time in RFC 3339 with milliseconds, the seconds since the first
+  row, the readings with the decimals of the readouts, `on` or `off`, `CV`,
+  `CC` or `unknown`, and `OK`, the trips or `unknown`; a field with a comma
+  or a quote is quoted. The log names the file and the rows, or the error;
+  a recording ends at its first failed write.
+- Both work in readings only and send nothing to the supply; Export CSV
+  also works while the supply is not connected. Demo mode opens no save
+  dialog, so both are off there, with the hover text `Demo mode saves no
+  file`. Record and Stop recording hold a click for 0.5 s, as the meter's
+  do.
+- The history of a supply (`SupplySample`) keeps the output, the
+  regulation mode and the trips of each reading besides voltage, current
+  and power. The UI thread writes both files (`src/ui/console/supply/csv.rs`),
+  which `AGENTS.md` and the architecture page now say.
+
 ## 2026-12-04
 
 ### Version 1.0.0

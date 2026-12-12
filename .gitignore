@@ -5,3 +5,15 @@
 /.claude/settings.local.json
 /docs/superpowers/
 /docs/research/
+
+# Fork-local, never published: third-party material fetched for review or
+# reference (other people's code and history, the vendor's binary, copied web
+# pages) and throwaway outputs.
+/vendor/
+/inputs/
+/docs/source-pages/
+/build/
+.DS_Store
+# The worktrees of agent runs, and the review of the tree this fork started from.
+/.claude/worktrees/
+/docs/review-bench-control-platform.md

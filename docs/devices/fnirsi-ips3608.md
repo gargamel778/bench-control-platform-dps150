@@ -41,7 +41,7 @@ them later.
 | Line | 9600 baud, 8N1; CDC ignores the rate, 9600 matches the vendor software | `BAUD` in `src/devices/fnirsi/driver.rs`, `open_port` in `src/transport/serial.rs` |
 | Reads | in slices of at most 20 ms | `READ_SLICE` in `src/devices/fnirsi/driver.rs` |
 | Reply timeout | 1000 ms by default (200 to 5000 ms on the page; a value outside loads as the nearer bound) | `INFO.connection` in `src/devices/fnirsi/supply.rs` |
-| Session | opened on connect, then 100 ms pause and a read of the model name | `open_session` in `src/devices/fnirsi/driver.rs` |
+| Session | opened on connect, then 100 ms pause and a read of the model name; a model that does not start with `IPS`, such as a DPS-150's on the same USB ID, ends the connect with an error that names it, and the session is closed again | `open_session` in `src/devices/fnirsi/driver.rs`, `is_ips3608` in `src/devices/fnirsi/model.rs` |
 | Polling | the state dump of register `0xFF` after 500 ms without a command while connected, by the shared supply worker | `src/kinds/supply/worker.rs` |
 | Writes | 50 ms pause after each write | `WRITE_GAP` in `src/devices/fnirsi/driver.rs` |
 | End | the session is closed on disconnect, after the third failed poll in a row, before a new connect and when the worker stops | `Drop` in `src/devices/fnirsi/driver.rs`, `src/kinds/supply/worker.rs` |

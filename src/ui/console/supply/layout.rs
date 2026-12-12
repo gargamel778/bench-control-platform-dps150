@@ -15,6 +15,10 @@ pub const MEMORY: f32 = 68.0;
 pub const OUTPUT_WIDTH: f32 = 140.0;
 pub const POWER_LARGE: f32 = 280.0;
 pub const POWER_SMALL: f32 = 228.0;
+/// The height of the sequence drawer under the trend.
+pub const SEQUENCE: f32 = 190.0;
+/// The trend keeps at least this above the open drawer; with less room the drawer stays closed.
+pub const MIN_TREND: f32 = 160.0;
 
 /// The size step of the readouts: digit sizes and the heights that follow from them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,12 +44,17 @@ pub struct Regions {
     pub memory: Rect,
     pub trend: Rect,
     pub side: Rect,
+    /// The sequence drawer under the trend, left of the side column; none while it is closed or
+    /// the trend would keep less than `MIN_TREND`.
+    pub sequence: Option<Rect>,
 }
 
 /// The regions of `page`. The header spans the top, the side column the right below it; left of
 /// the side column, from the top, the readouts, the memory strip and the trend.
-/// In a page too small for all of it each size is cut to what is left; nothing is negative.
-pub fn regions(page: Rect) -> Regions {
+/// In a page too small for all of it each size is cut to what is left; nothing is negative. With
+/// `sequence_open` the sequence drawer takes the bottom `SEQUENCE` of the trend if the trend keeps
+/// `MIN_TREND`.
+pub fn regions(page: Rect, sequence_open: bool) -> Regions {
     let height = page.height().max(0.0);
     let width = page.width().max(0.0);
     let right = page.left() + width;
@@ -72,13 +81,18 @@ pub fn regions(page: Rect) -> Regions {
     let band = |top: f32, bottom: f32| {
         Rect::from_min_max(Pos2::new(page.left(), top), Pos2::new(column_right, bottom))
     };
+    let sequence_top = bottom - SEQUENCE;
+    let sequence = (sequence_open && sequence_top - memory_bottom >= MIN_TREND)
+        .then(|| band(sequence_top, bottom));
+    let trend_bottom = sequence.map_or(bottom, |sequence| sequence.top());
 
     Regions {
         header,
         readouts: band(body_top, readouts_bottom),
         memory: band(readouts_bottom, memory_bottom),
-        trend: band(memory_bottom, bottom),
+        trend: band(memory_bottom, trend_bottom),
         side,
+        sequence,
     }
 }
 
@@ -136,20 +150,29 @@ mod tests {
 
     #[test]
     fn regions_at_the_reference_size_and_at_the_smallest() {
-        let r = regions(page(1440.0, 900.0));
+        let r = regions(page(1440.0, 900.0), false);
         assert_eq!(r.header, rect(0.0, 52.0, 1440.0, 96.0));
         assert_eq!(r.side, rect(1060.0, 96.0, 1440.0, 876.0));
         assert_eq!(r.readouts, rect(0.0, 96.0, 1060.0, 294.0));
         assert_eq!(r.memory, rect(0.0, 294.0, 1060.0, 362.0));
         assert_eq!(r.trend, rect(0.0, 362.0, 1060.0, 876.0));
+        assert_eq!(r.sequence, None);
         assert_eq!(size(1440.0), Size::Large);
         let c = columns(r.readouts, Size::Large);
         assert_eq!(c.voltage, rect(0.0, 96.0, 320.0, 294.0));
         assert_eq!(c.current, rect(320.0, 96.0, 640.0, 294.0));
         assert_eq!(c.power, rect(640.0, 96.0, 920.0, 294.0));
         assert_eq!(c.output, rect(920.0, 96.0, 1060.0, 294.0));
+        // The sequence drawer open: the bottom of the trend.
+        let open = regions(page(1440.0, 900.0), true);
+        assert_eq!(open.sequence, Some(rect(0.0, 686.0, 1060.0, 876.0)));
+        assert_eq!(open.trend, rect(0.0, 362.0, 1060.0, 686.0));
+        assert_eq!(
+            (open.header, open.readouts, open.memory, open.side),
+            (r.header, r.readouts, r.memory, r.side)
+        );
 
-        let r = regions(page(1200.0, 740.0));
+        let r = regions(page(1200.0, 740.0), false);
         assert_eq!(size(1200.0), Size::Small);
         assert_eq!(r.side, rect(880.0, 96.0, 1200.0, 716.0));
         assert_eq!(r.readouts, rect(0.0, 96.0, 880.0, 274.0));
@@ -160,10 +183,17 @@ mod tests {
         assert_eq!(c.current, rect(256.0, 96.0, 512.0, 274.0));
         assert_eq!(c.power, rect(512.0, 96.0, 740.0, 274.0));
         assert_eq!(c.output, rect(740.0, 96.0, 880.0, 274.0));
+        let open = regions(page(1200.0, 740.0), true);
+        assert_eq!(open.sequence, Some(rect(0.0, 526.0, 880.0, 716.0)));
+        assert_eq!(open.trend, rect(0.0, 342.0, 880.0, 526.0));
+        // Too low a window: the drawer stays closed and the trend keeps its room.
+        let low = regions(page(1200.0, 600.0), true);
+        assert_eq!(low.sequence, None);
+        assert_eq!(low.trend, regions(page(1200.0, 600.0), false).trend);
 
         assert_eq!(size(1439.0), Size::Small);
-        assert_eq!(regions(page(1360.0, 900.0)).side.width(), 380.0);
-        assert_eq!(regions(page(1359.0, 900.0)).side.width(), 320.0);
+        assert_eq!(regions(page(1360.0, 900.0), false).side.width(), 380.0);
+        assert_eq!(regions(page(1359.0, 900.0), false).side.width(), 320.0);
     }
 
     #[test]
@@ -178,11 +208,18 @@ mod tests {
             (120.0, 90.0),
         ] {
             let page = page(width, height);
-            let r = regions(page);
+            let r = regions(page, false);
             let c = columns(r.readouts, size(width));
             let all = [r.header, r.readouts, r.memory, r.trend, r.side];
+            let open = regions(page, true);
+            let mut with_drawer = vec![open.header, open.readouts, open.memory, open.trend];
+            with_drawer.extend([open.side].into_iter().chain(open.sequence));
+            if let Some(sequence) = open.sequence {
+                assert!(open.trend.height() >= MIN_TREND, "{width}x{height}");
+                assert_eq!(sequence.height(), SEQUENCE, "{width}x{height}");
+            }
             let cols = [c.voltage, c.current, c.power, c.output];
-            for set in [&all[..], &cols[..]] {
+            for set in [&all[..], &with_drawer[..], &cols[..]] {
                 for (index, a) in set.iter().enumerate() {
                     assert!(
                         a.width() >= 0.0 && a.height() >= 0.0,

@@ -1,13 +1,16 @@
 //! The supply page, one for every supply of the device list. It draws the state of its supply
 //! instrument and asks the supply's contract (`SupplyInfo`, `SupplyData`) what to show.
 
+pub mod csv;
 pub mod header;
 pub mod instrument;
 pub mod layout;
 pub mod memory;
 pub mod pending;
 pub mod readouts;
+pub mod sequence;
 pub mod setpoint;
+pub mod settings;
 pub mod side;
 pub mod trend;
 pub mod values;
@@ -37,8 +40,15 @@ pub struct SupplyUi {
     pub edit: Option<Edit>,
     /// Values the supply has not confirmed, by `SupplyField::index`.
     pub pending: [Option<Pending>; 5],
-    /// The field Enter and Esc act on: the one stepped or opened last.
+    /// The field Enter and Esc act on: the one stepped or opened last. Never together with
+    /// `active_setting`.
     pub active: Option<SupplyField>,
+    /// Values of settings the supply has not confirmed, by their index in `SupplyInfo::settings`;
+    /// `setting` and `set_setting` read and write it.
+    pub setting_pending: Vec<Option<Pending>>,
+    /// The setting Enter and Esc act on, when it was stepped or opened last. Never together with
+    /// `active`.
+    pub active_setting: Option<usize>,
     /// The pass in which the page was drawn last (`Context::cumulative_pass_nr`).
     pub shown_in: Option<u64>,
     /// The egui time of the last click on the output switch, also of one that sent nothing.
@@ -50,26 +60,54 @@ pub struct SupplyUi {
     pub armed: Option<(usize, f64)>,
     /// The egui time of the click that armed Unlock, while it is armed.
     pub unlock_armed: Option<f64>,
+    /// The egui time of the last click on Record / Stop recording, also of one that did nothing.
+    pub record_clicked: Option<f64>,
+    /// The egui time of the last click on the sequence's Start, Pause / Resume and Next, in that
+    /// order, also of one that did nothing (`sequence::run_click`).
+    pub run_clicked: [Option<f64>; 3],
     /// What the trend shows: V + I or power. Kept by `leave` and `reset`.
     pub trend: trend::TrendMode,
     /// How far back the trend reaches. Kept by `leave` and `reset`.
     pub window: trend::TrendWindow,
+    /// The sequence drawer is open: under the trend while the trend keeps `layout::MIN_TREND`.
+    /// Kept by `leave` and `reset`.
+    pub sequence_open: bool,
+    /// The program of the sequence drawer. Kept by `leave` and `reset`.
+    pub sequence: sequence::Editor,
 }
 
 impl SupplyUi {
-    /// The page was not shown: drop what is not sent (text, `Edited` values, the active field) and
-    /// disarm the memory tile and Unlock. The times of the output switch stay: they are no pending
-    /// input.
+    /// A sequence or a recall decides the voltage and the current anew: their pending values go,
+    /// `Edited` or `Sent`, without a warning, their text field closes and neither stays the
+    /// active field. A sent value they replace would be logged as not confirmed although the
+    /// supply took it.
+    pub fn end_setpoints(&mut self) {
+        for field in [SupplyField::Voltage, SupplyField::Current] {
+            self.pending[field.index()] = None;
+            let name = format!("supply.set.{}", field.key());
+            if self.edit.as_ref().is_some_and(|edit| edit.name == name) {
+                self.edit = None;
+            }
+            if self.active == Some(field) {
+                self.active = None;
+            }
+        }
+    }
+
+    /// The page was not shown: drop what is not sent (text, `Edited` values of fields and settings,
+    /// the active field or setting) and disarm the memory tile and Unlock. The times of the output
+    /// switch stay: they are no pending input.
     pub fn leave(&mut self) {
         self.edit = None;
         self.armed = None;
         self.unlock_armed = None;
-        for pending in &mut self.pending {
+        for pending in self.pending.iter_mut().chain(&mut self.setting_pending) {
             if matches!(pending, Some(Pending::Edited(_))) {
                 *pending = None;
             }
         }
         self.active = None;
+        self.active_setting = None;
     }
 
     /// The page is drawn in the pass `pass`. If it was not drawn in the pass before, it was left:
@@ -82,17 +120,35 @@ impl SupplyUi {
         self.shown_in = Some(pass);
     }
 
-    /// The connection ended: drop the text, every pending value, the active field, the times of
-    /// the output switch, the armed tile and the arming of Unlock. `shown_in` and the trend's mode
-    /// and window stay.
+    /// The connection ended: drop the text, every pending value, the active field or setting, the
+    /// times of the output switch, the armed tile and the arming of Unlock. `shown_in`, the
+    /// trend's mode and window and the sequence drawer with its program stay.
     pub fn reset(&mut self) {
         self.armed = None;
         self.unlock_armed = None;
         self.edit = None;
         self.pending = [None; 5];
+        self.setting_pending.clear();
         self.active = None;
+        self.active_setting = None;
         self.output_clicked = None;
         self.switched_on = None;
+    }
+
+    /// The value of the setting `index` that the supply has not confirmed, if any.
+    pub fn setting(&self, index: usize) -> Option<Pending> {
+        self.setting_pending.get(index).copied().flatten()
+    }
+
+    /// `pending` as the value of the setting `index` that the supply has not confirmed.
+    pub fn set_setting(&mut self, index: usize, pending: Option<Pending>) {
+        if index >= self.setting_pending.len() {
+            if pending.is_none() {
+                return;
+            }
+            self.setting_pending.resize(index + 1, None);
+        }
+        self.setting_pending[index] = pending;
     }
 }
 
@@ -105,7 +161,7 @@ pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ctx: &Con
         .frame(Frame::new().fill(p.bg1))
         .show(ctx, |ui| {
             ui.style_mut().interaction.selectable_labels = false;
-            let r = layout::regions(ui.max_rect());
+            let r = layout::regions(ui.max_rect(), inst.ui.sequence_open);
             // The size step `regions` used for the readouts' height, for their digits too.
             let size = layout::size(ui.max_rect().width());
             let bottom = Edges {
@@ -138,23 +194,32 @@ pub(crate) fn show(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ctx: &Con
                 memory::show(inst, shell, ui)
             });
             region(ui, r.trend, "supply.region.trend", p.bg1, none, |ui| {
-                trend::show(inst, ui)
+                trend::show(inst, shell, ui)
             });
+            if let Some(drawer) = r.sequence {
+                let top = Edges {
+                    top: true,
+                    ..Edges::default()
+                };
+                region(ui, drawer, "supply.region.sequence", p.bg1, top, |ui| {
+                    sequence::show(inst, shell, ui)
+                });
+            }
             region(ui, r.side, "supply.region.side", p.bg1, left, |ui| {
                 side::show(inst, shell, ui)
             });
         });
 }
 
-/// Enter and Esc of the page: apply and discard of the active field, the one stepped or opened
-/// last. An open list, or the keyboard with anything but a text field of the page's steppers, ends
-/// the active field, as it would end a keyboard focus: a stepped value must not go out by an Enter
-/// meant for something else. The keys do nothing while a list is open (egui closes it on Esc, and
-/// that Esc must not also discard a value), in the frame of a Tab press and the frame after it
-/// (nothing has the focus yet when the page looks), while anything has the keyboard or a text
-/// field of the page is open, in a frame in which a pointer button is pressed (this runs before
-/// the rows see the press, which may end the active field), and for repeats and presses with a
-/// modifier.
+/// Enter and Esc of the page: apply and discard of the active field or setting, the one stepped
+/// or opened last. An open list, or the keyboard with anything but a text field of the page's
+/// steppers, ends the active field or setting, as it would end a keyboard focus: a stepped value
+/// must not go out by an Enter meant for something else. The keys do nothing while a list is open
+/// (egui closes it on Esc, and that Esc must not also discard a value), in the frame of a Tab
+/// press and the frame after it (nothing has the focus yet when the page looks), while anything
+/// has the keyboard or a text field of the page is open, in a frame in which a pointer button is
+/// pressed (this runs before the rows see the press, which may end the active field), and for
+/// repeats and presses with a modifier.
 fn keys(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ctx: &Context) {
     let list_open = ctx.memory(|memory| memory.any_popup_open());
     let focused = ctx.memory(|memory| memory.focused()).is_some();
@@ -164,13 +229,15 @@ fn keys(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ctx: &Context) {
     let typing = state.edit.is_some();
     if list_open || (focused && !typing) {
         state.active = None;
+        state.active_setting = None;
     }
     if list_open || paused || focused || typing || pointer_pressed {
         return;
     }
-    let Some(field) = state.active else {
+    let (field, setting) = (state.active, state.active_setting);
+    if field.is_none() && setting.is_none() {
         return;
-    };
+    }
     let (now, pressed) = ctx.input(|input| {
         let pressed: Vec<Key> = input
             .events
@@ -189,9 +256,11 @@ fn keys(inst: &mut SupplyInstrument, shell: &mut Shell<'_>, ctx: &Context) {
         (input.time, pressed)
     });
     for key in pressed {
-        match key {
-            Key::Enter => apply_field(inst, shell, field, now),
-            Key::Escape => discard_field(inst, field),
+        match (key, field, setting) {
+            (Key::Enter, Some(field), _) => apply_field(inst, shell, field, now),
+            (Key::Escape, Some(field), _) => discard_field(inst, field),
+            (Key::Enter, None, Some(index)) => settings::apply(inst, shell, index, now),
+            (Key::Escape, None, Some(index)) => settings::discard(inst, index),
             _ => {}
         }
     }
@@ -305,6 +374,24 @@ fn write_blocked(inst: &SupplyInstrument) -> Option<&'static str> {
     }
 }
 
+/// The hover text of a control that sets the voltage or the current while a sequence holds them.
+const SEQUENCE_TIP: &str = "A sequence sets the voltage and current: stop it first";
+
+/// Why the voltage and current setpoints, the memory tiles and their store buttons do nothing
+/// now: `write_blocked`, or a sequence holds the setpoints (`SEQUENCE_TIP`).
+fn setpoints_blocked(inst: &SupplyInstrument) -> Option<&'static str> {
+    write_blocked(inst).or_else(|| inst.sequence_active().then_some(SEQUENCE_TIP))
+}
+
+/// Why `field` cannot be set now: `setpoints_blocked` for the voltage and the current,
+/// `write_blocked` for a protection value, which a sequence leaves alone.
+fn field_blocked(inst: &SupplyInstrument, field: SupplyField) -> Option<&'static str> {
+    match field {
+        SupplyField::Voltage | SupplyField::Current => setpoints_blocked(inst),
+        SupplyField::Ovp | SupplyField::Ocp | SupplyField::Opp => write_blocked(inst),
+    }
+}
+
 /// A click on Connect / Disconnect, in the header or in the Connection section ("What each
 /// control does"): `Disconnect` while connected, nothing while connecting, else `Connect`.
 pub(crate) fn connect_or_disconnect(inst: &mut SupplyInstrument, shell: &mut Shell<'_>) {
@@ -316,11 +403,11 @@ pub(crate) fn connect_or_disconnect(inst: &mut SupplyInstrument, shell: &mut She
     inst.act(shell, action);
 }
 
-/// `value` as it may go out: finite, not below zero and at most half a resolution step above the
-/// limit (then the limit); `None` if not. Checked again here, where the value is sent, whatever
-/// control produced it. A zero is `+0.0`.
+/// `value` as it may go out: finite, not below the minimum (zero for a field) and at most half a
+/// resolution step above the limit (then the limit); `None` if not. Checked again here, where the
+/// value is sent, whatever control produced it. A zero is `+0.0`.
 fn sendable(value: f64, spec: &FieldSpec) -> Option<f64> {
-    if !value.is_finite() || value < 0.0 || (value - spec.max) / spec.resolution > 0.5 {
+    if !value.is_finite() || value < spec.min || (value - spec.max) / spec.resolution > 0.5 {
         return None;
     }
     let kept = value.min(spec.max);
@@ -350,9 +437,10 @@ fn send_checked(
     inst.ui.pending[field.index()] = slot;
 }
 
-// The four operations on a field. The three that lead to a write do nothing unless the supply
-// is writable (live and not in readings only), so that no value of a locked supply becomes
-// pending; discard needs it live.
+// The four operations on a field. The three that lead to a write do nothing unless the field can
+// be set (`field_blocked`: the supply is live and not in readings only, and no sequence holds the
+// voltage and current), so that no value of a locked supply becomes pending; discard needs it
+// live.
 
 /// Steps the shown value of `field` (`pending::step`) and makes it the active field. Sends nothing.
 pub(crate) fn step_field(
@@ -361,7 +449,7 @@ pub(crate) fn step_field(
     steps: i32,
     size: StepSize,
 ) {
-    if !inst.writable() {
+    if field_blocked(inst, field).is_some() {
         return;
     }
     let Some(reported) = inst.data.as_ref().map(|data| data.value(field)) else {
@@ -371,6 +459,7 @@ pub(crate) fn step_field(
     let slot = &mut inst.ui.pending[field.index()];
     *slot = pending::step(*slot, reported, steps, size, &spec);
     inst.ui.active = Some(field);
+    inst.ui.active_setting = None;
 }
 
 /// `Edited` becomes `Sent` and its command goes out. Nothing in any other state. A value that is
@@ -382,7 +471,7 @@ pub(crate) fn apply_field(
     field: SupplyField,
     now: f64,
 ) {
-    if !inst.writable() {
+    if field_blocked(inst, field).is_some() {
         return;
     }
     if let Some(Pending::Edited(value)) = inst.ui.pending[field.index()] {
@@ -400,7 +489,7 @@ pub(crate) fn send_typed(
     value: f64,
     now: f64,
 ) {
-    if !inst.writable() {
+    if field_blocked(inst, field).is_some() {
         return;
     }
     send_checked(inst, shell, field, value, now);
@@ -427,7 +516,7 @@ mod tests {
     use crate::core::types::{AppTab, ConnectionState};
     use crate::devices::{fnb58, rigol};
     use crate::guards::{device_names, lines_naming, production_part_of, production_parts_under};
-    use crate::kinds::supply::{ParamKind, SupplyField, SupplyInfo};
+    use crate::kinds::supply::{ParamKind, SettingKind, SettingSpec, SupplyField, SupplyInfo};
     use crate::ui::console::controls;
     use crate::ui::console::supply::instrument::Control;
     use crate::ui::console::testing::{
@@ -781,22 +870,27 @@ mod tests {
         (a.min - b.min).length() < 0.5 && (a.max - b.max).length() < 0.5
     }
 
-    /// The five regions as `layout::regions` puts them on the page the tab bar and the status
-    /// bar leave, in the order of `REGIONS`.
-    fn expected_regions(bench: &Bench) -> [Rect; 5] {
+    /// The regions as `layout::regions` puts them on the page of the supply `id`, the tab bar and
+    /// the status bar left out, with its sequence drawer open or not.
+    fn layout_of(bench: &Bench, id: &str) -> layout::Regions {
         let screen = bench.ctx().screen_rect();
         let page = Rect::from_min_max(
             Pos2::new(0.0, 52.0),
             Pos2::new(screen.width(), screen.height() - 24.0),
         );
-        let r = layout::regions(page);
+        layout::regions(page, bench.inst(id).ui.sequence_open)
+    }
+
+    /// The five regions of `layout_of`, in the order of `REGIONS`.
+    fn expected_regions(bench: &Bench, id: &str) -> [Rect; 5] {
+        let r = layout_of(bench, id);
         [r.header, r.readouts, r.memory, r.trend, r.side]
     }
 
     #[test]
     fn the_page_draws_its_regions_where_the_layout_puts_them() {
-        for (label, _, bench) in supply_benches(&[]) {
-            let expected = expected_regions(&bench);
+        for (label, id, bench) in supply_benches(&[]) {
+            let expected = expected_regions(&bench, id);
             for (name, expected) in REGIONS.into_iter().zip(expected) {
                 let drawn = bench.rect(name);
                 assert!(
@@ -931,6 +1025,30 @@ mod tests {
         names
     }
 
+    /// The controls of the supply's settings: the stepper or the switch `supply.setting.<key>` of
+    /// each setting it has data for (none without data for a toggle, none where the data lacks
+    /// the value), and the apply and discard buttons of each `Edited` one.
+    pub(super) fn setting_controls(supply: &SupplyInstrument) -> Vec<String> {
+        let mut names = Vec::new();
+        for (index, setting) in supply.info().settings.iter().enumerate() {
+            let toggle = setting.kind == SettingKind::Toggle;
+            let drawn = match &supply.data {
+                None => !toggle,
+                Some(_) => supply.setting_value(index).is_some(),
+            };
+            if !drawn {
+                continue;
+            }
+            let name = settings::name(setting);
+            if matches!(supply.ui.setting(index), Some(Pending::Edited(_))) {
+                names.push(format!("{name}.apply"));
+                names.push(format!("{name}.discard"));
+            }
+            names.push(name);
+        }
+        names
+    }
+
     /// The buzzer switch is drawn: the supply has a buzzer and its data exposes it.
     pub(super) fn buzzer_shown(supply: &SupplyInstrument) -> bool {
         supply.info().has_buzzer && side::buzzer(supply).is_some()
@@ -974,8 +1092,8 @@ mod tests {
 
     /// The named controls of the page by region, as `assert_page_fits` checks them: the apply and
     /// discard buttons of every `Edited` field, a tile and its store button per slot, the chips
-    /// the header model has, the controls of the connection parameters and the buzzer where the
-    /// supply exposes it.
+    /// the header model has, the controls of the settings, those of the connection parameters and
+    /// the buzzer where the supply exposes it.
     fn page_controls(bench: &Bench, id: &str) -> Vec<(&'static str, Vec<String>)> {
         let edited =
             |field: SupplyField| matches!(pending(bench, id, field), Some(Pending::Edited(_)));
@@ -1031,7 +1149,10 @@ mod tests {
         let trend_names = strings(&[
             "supply.trend.mode",
             "supply.trend.window",
+            "supply.trend.export",
+            "supply.trend.record",
             "supply.trend.plot",
+            "supply.trend.sequence",
         ]);
 
         let mut side_names = Vec::new();
@@ -1046,6 +1167,7 @@ mod tests {
                 with_buttons(&mut side_names, field, name);
             }
         }
+        side_names.extend(setting_controls(bench.inst(id)));
         side_names.extend(connection_controls(bench.inst(id).info()));
         side_names.push("supply.side.connect".to_string());
         if bench.inst(id).control != Control::Free {
@@ -1062,8 +1184,15 @@ mod tests {
             trend_names,
             side_names,
         ];
-        REGIONS.into_iter().zip(names).collect()
+        let mut regions: Vec<_> = REGIONS.into_iter().zip(names).collect();
+        if layout_of(bench, id).sequence.is_some() {
+            regions.push((DRAWER, sequence::tests::drawer_controls(bench, id)));
+        }
+        regions
     }
+
+    /// The region of the sequence drawer, after `REGIONS` while it is open.
+    const DRAWER: &str = "supply.region.sequence";
 
     /// Every named control of the page, region by region.
     pub(super) fn all_controls(bench: &Bench, id: &str) -> Vec<String> {
@@ -1076,7 +1205,11 @@ mod tests {
     /// its tile), no text is cut but a name or maker line with its hover, and every hover text
     /// found its control.
     fn assert_page_fits(bench: &mut Bench, id: &str, what: &str) {
-        let regions: Vec<(&str, Rect)> = REGIONS.into_iter().zip(expected_regions(bench)).collect();
+        let mut regions: Vec<(&str, Rect)> = REGIONS
+            .into_iter()
+            .zip(expected_regions(bench, id))
+            .collect();
+        regions.extend(layout_of(bench, id).sequence.map(|drawer| (DRAWER, drawer)));
         for (name, expected) in &regions {
             let drawn = bench.rect(name);
             assert!(
@@ -1212,12 +1345,40 @@ mod tests {
             !names.iter().any(|name| name.starts_with("supply.set.ocp.")),
             "{what}: the sent OCP shows buttons"
         );
+        // So does every setting that is a number or a level and that the supply reports.
+        let inst = bench.inst(id);
+        for (index, setting) in info.settings.iter().enumerate() {
+            let stepper = settings::name(setting);
+            let edited = matches!(inst.ui.setting(index), Some(Pending::Edited(_)));
+            let has_value = inst.setting_value(index).is_some();
+            let number = setting.kind != SettingKind::Toggle;
+            assert_eq!(edited, number && has_value, "{what}: {stepper}");
+            if !edited {
+                continue;
+            }
+            let row = bench.rect(&stepper);
+            let mut left = row.right();
+            for suffix in [".apply", ".discard"] {
+                let name = format!("{stepper}{suffix}");
+                assert!(names.contains(&name), "{what}: {name} is not named");
+                let rect = bench.rect(&name);
+                assert!(
+                    rect.left() >= left,
+                    "{what}: {name} at {rect:?} is not right of {left}"
+                );
+                assert!(
+                    (rect.center().y - row.center().y).abs() < 0.5,
+                    "{what}: {name} at {rect:?} is not in the row of {stepper} at {row:?}"
+                );
+                left = rect.right();
+            }
+        }
     }
 
     #[test]
     fn the_whole_page_fits_in_every_state_at_every_size() {
         use DemoState::*;
-        let state_sets: [&[DemoState]; 10] = [
+        let state_sets: [&[DemoState]; 13] = [
             &[],
             &[SupplyWide],
             &[SupplyTrip],
@@ -1228,6 +1389,9 @@ mod tests {
             &[SupplyWide, SupplyPending, SupplyArmed, SupplyPower],
             &[SupplyLocked],
             &[SupplyWide, SupplyPending, SupplyLocked],
+            &[SupplySequence],
+            &[SupplyWide, SupplySequence, SupplyPower],
+            &[SupplyWide, SupplySequence, SupplyLocked],
         ];
         for states in state_sets {
             for (label, id, mut bench) in supply_benches(states) {
@@ -1250,7 +1414,7 @@ mod tests {
     #[test]
     fn a_made_up_supply_fits_the_page_in_every_state_at_every_size_and_scale() {
         use DemoState::*;
-        let state_sets: [&[DemoState]; 7] = [
+        let state_sets: [&[DemoState]; 8] = [
             &[],
             &[SupplyWide],
             &[SupplyTrip],
@@ -1258,6 +1422,7 @@ mod tests {
             &[SupplyWide, SupplyPending, SupplyArmed, SupplyPower],
             &[SupplyLocked],
             &[SupplyWide, SupplyPending, SupplyLocked],
+            &[SupplyWide, SupplySequence],
         ];
         for states in state_sets {
             for size in SIZES {
@@ -1504,19 +1669,33 @@ mod tests {
     }
 
     /// Switches on, as the worker of the supply `id` would report it, what `table_row` takes as on:
-    /// the output, and the buzzer of a supply that exposes one. A profile's demo may have them off.
+    /// the output, the buzzer of a supply that exposes one and each setting that is a toggle. A
+    /// profile's demo may have them off.
     fn switch_on_as_the_table_says(bench: &mut Bench, id: &str) {
         bench.report_output(id, true);
+        let settings = bench.inst(id).info().settings;
         let data = bench.inst_mut(id).data.as_mut();
         let data = data.unwrap_or_else(|| panic!("{id} has no data"));
         if let Some(buzzer) = data.buzzer.as_mut() {
             *buzzer = true;
         }
+        for (setting, value) in settings.iter().zip(&mut data.settings) {
+            if setting.kind == SettingKind::Toggle {
+                value.value = 1.0;
+            }
+        }
     }
 
-    /// What a click on `name` sends to the supply with the demo data (output on, buzzer on:
-    /// `switch_on_as_the_table_says`); a store sends `SavePreset(n - 1, ..)`, given as its start.
-    fn table_row(name: &str) -> Vec<String> {
+    /// What a click on `name` sends to the supply whose settings are `settings`, with the demo
+    /// data (output, buzzer and toggles on: `switch_on_as_the_table_says`); a store sends
+    /// `SavePreset(n - 1, ..)`, given as its start.
+    fn table_row(name: &str, settings: &[SettingSpec]) -> Vec<String> {
+        let toggle = settings.iter().position(|setting| {
+            setting.kind == SettingKind::Toggle && super::settings::name(setting) == name
+        });
+        if let Some(index) = toggle {
+            return vec![format!("SetSetting({index}, 0.0)")];
+        }
         let sent = match name {
             "supply.output" => "SetOutput(false)",
             "supply.refresh" => "RefreshNow",
@@ -1537,9 +1716,9 @@ mod tests {
         vec![sent.to_string()]
     }
 
-    /// `sent` is what `table_row(name)` says: the same texts, a store by its start.
-    fn assert_table_row(sent: &[String], name: &str, what: &str) {
-        let expected = table_row(name);
+    /// `sent` is what `table_row(name, settings)` says: the same texts, a store by its start.
+    fn assert_table_row(sent: &[String], name: &str, settings: &[SettingSpec], what: &str) {
+        let expected = table_row(name, settings);
         let matches = sent.len() == expected.len()
             && sent.iter().zip(&expected).all(|(sent, expected)| {
                 if expected.ends_with(", ") {
@@ -1567,7 +1746,8 @@ mod tests {
                 switch_on_as_the_table_says(&mut bench, id);
                 target.click(&mut bench);
                 bench.frames(2);
-                assert_table_row(&bench.sent_to(id), target.name(), &what);
+                let settings = bench.inst(id).info().settings;
+                assert_table_row(&bench.sent_to(id), target.name(), settings, &what);
                 for other in others(id) {
                     assert_eq!(
                         bench.sent_to(other),
@@ -1616,7 +1796,8 @@ mod tests {
                     !sent.iter().any(|sent| sent.starts_with("SetVoltage")),
                     "{what}: {sent:?}"
                 );
-                assert_table_row(&sent, &name, &what);
+                let settings = bench.inst(id).info().settings;
+                assert_table_row(&sent, &name, settings, &what);
                 for other in others(id) {
                     assert_eq!(
                         bench.sent_to(other),

@@ -1,14 +1,16 @@
 //! A supply of the device list as the shell holds it: the handle of its worker, what the worker
-//! reported, the 15 minutes of its trend, the session state of its page, its connection
-//! settings and whether the app writes to it. The log lines it writes carry its device id as the
-//! source.
+//! reported, the 15 minutes of its trend, its recording, the session state of its page, its
+//! connection settings and whether the app writes to it. The log lines it writes carry its device
+//! id as the source.
 
 use std::collections::VecDeque;
 use std::time::Duration;
 
 use eframe::egui::Context;
+use time::OffsetDateTime;
 
 use super::SupplyUi;
+use super::csv::{self, Recording, readings};
 use super::pending::{self, CONFIRM_TIMEOUT, Outcome, Pending};
 use super::trend::{TrendMode, TrendWindow};
 use super::values::{self, StepSize, stepped};
@@ -20,9 +22,10 @@ use crate::core::settings::AppSettings;
 use crate::core::types::{ConnectionState, Wake};
 use crate::devices::{DeviceEntry, Status, SupplyEntry};
 use crate::kinds::supply::demo::SupplyDemo;
+use crate::kinds::supply::sequence::{Progress, RunAction, RunCommand, RunEnd, RunState};
 use crate::kinds::supply::worker::{SupplyCommand, SupplyEvent, SupplyHandle};
 use crate::kinds::supply::{
-    ConnectionValues, FieldSpec, Param, ParamKind, SupplyAction, SupplyData, SupplyField,
+    ConnectionValues, FieldSpec, Limits, Param, ParamKind, SupplyAction, SupplyData, SupplyField,
     SupplyInfo, SupplySample, Write, push_sample,
 };
 use crate::ui::console::tab_bar::{TabAction, TabSummary};
@@ -42,6 +45,27 @@ pub(crate) enum Control {
 /// The key of a supply's settings table that keeps the user's unlock: the mark it vouched for.
 pub(crate) const UNLOCK_KEY: &str = "unlocked";
 
+/// What the worker reported last of a sequence, and when it arrived.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Reported {
+    pub(crate) progress: Progress,
+    /// The egui time it arrived: what is left of the step's dwell counts down from it.
+    pub(crate) at: f64,
+}
+
+impl Reported {
+    /// What is left of the step's dwell at `now`, for a running step; what was left at Pause for
+    /// a paused one; none while it waits for Next and after the end.
+    pub(crate) fn left_s(&self, now: f64) -> Option<f64> {
+        let left = self.progress.left?.as_secs_f64();
+        match self.progress.state {
+            RunState::Running => Some((left - (now - self.at)).max(0.0)),
+            RunState::Paused => Some(left),
+            RunState::Waiting | RunState::Ended(_) => None,
+        }
+    }
+}
+
 pub(crate) struct SupplyInstrument {
     pub(crate) entry: &'static DeviceEntry,
     pub(crate) handle: SupplyHandle,
@@ -57,6 +81,9 @@ pub(crate) struct SupplyInstrument {
     pub(crate) stale: bool,
     /// The last 15 minutes of readings, oldest first, for the trend.
     pub(crate) history: VecDeque<SupplySample>,
+    /// The recording that runs: Record writes a row per reading into its file until Stop
+    /// recording or the end of the connection.
+    pub(crate) recording: Option<Recording>,
     /// The session state of its page. Not saved.
     pub(crate) ui: SupplyUi,
     /// Its settings: the port and the numbers of `SupplyInfo::connection`.
@@ -64,6 +91,8 @@ pub(crate) struct SupplyInstrument {
     /// Whether the app writes to it; `act` and `switch_output_off` send no write while it is
     /// locked.
     pub(crate) control: Control,
+    /// What its worker reported last of a sequence, also of one that ended.
+    pub(crate) sequence: Option<Reported>,
 }
 
 impl SupplyInstrument {
@@ -90,10 +119,26 @@ impl SupplyInstrument {
             fresh: false,
             stale: false,
             history: VecDeque::new(),
+            recording: None,
             ui: SupplyUi::default(),
             values: supply.info.defaults(),
             control,
+            sequence: None,
         }
+    }
+
+    /// A sequence runs, pauses or waits for Next, as its worker reported last: it holds the
+    /// voltage and current setpoints.
+    pub(crate) fn sequence_active(&self) -> bool {
+        let reported = self.sequence.as_ref();
+        reported.is_some_and(|reported| reported.progress.state.is_active())
+    }
+
+    /// The limits the supply reports, or the driver's before it did.
+    pub(crate) fn limits(&self) -> Limits {
+        self.data
+            .as_ref()
+            .map_or(self.info().limits, |data| data.limits)
     }
 
     /// What the supply is: limits, fields, rows and connection.
@@ -126,19 +171,48 @@ impl SupplyInstrument {
 
     /// The spec of `field` with the limits the supply reports, or the driver's before it did.
     pub(crate) fn spec(&self, field: SupplyField) -> FieldSpec {
-        let limits = self
-            .data
-            .as_ref()
-            .map_or(self.info().limits, |data| data.limits);
-        self.info().field_spec(field, limits)
+        self.info().field_spec(field, self.limits())
     }
 
-    /// Sends what `action` asks of the supply to its worker; nothing for a field or a slot the
-    /// supply lacks, and no write while it is locked.
+    /// The spec of the setting `index` with the maximum the supply reports for it
+    /// (`SettingSpec::field_spec`); `None` for a toggle and for an index the supply lacks.
+    pub(crate) fn setting_spec(&self, index: usize) -> Option<FieldSpec> {
+        let setting = self.info().settings.get(index)?;
+        setting.field_spec(self.setting_max(index))
+    }
+
+    /// The value of the setting `index` the supply reported last; `None` without data, and where
+    /// its data has no finite value for it.
+    pub(crate) fn setting_value(&self, index: usize) -> Option<f64> {
+        let reported = self.data.as_ref()?.settings.get(index)?;
+        Some(reported.value).filter(|value| value.is_finite())
+    }
+
+    /// The maximum the supply reported for the setting `index`, if any.
+    fn setting_max(&self, index: usize) -> Option<f64> {
+        let data = self.data.as_ref()?;
+        data.settings.get(index).and_then(|reported| reported.max)
+    }
+
+    /// Sends what `action` asks of the supply to its worker; nothing for a field, a slot or a
+    /// setting the supply lacks, no voltage, current or recall while a sequence holds the
+    /// setpoints, and no write while it is locked: neither a sequence's Start, Resume and Next,
+    /// which write the setpoints; its Pause and Stop go out.
     pub(crate) fn act(&mut self, shell: &mut Shell<'_>, action: SupplyAction) {
         let info = self.info();
         let lacks_slot = |slot: u8| usize::from(slot) >= info.slots;
+        let holds = self.sequence_active();
         let command = match action {
+            SupplyAction::Set(SupplyField::Voltage | SupplyField::Current, _)
+            | SupplyAction::Recall(_)
+                if holds =>
+            {
+                return;
+            }
+            SupplyAction::Run(action) => match self.sequence_command(shell, action) {
+                Some(command) => command,
+                None => return,
+            },
             SupplyAction::ScanPorts => SupplyCommand::RefreshPorts,
             SupplyAction::Connect => {
                 self.connect(shell);
@@ -172,12 +246,76 @@ impl SupplyInstrument {
             // A supply without a buzzer the driver can switch gets nothing.
             SupplyAction::Buzzer(on) if info.has_buzzer => SupplyCommand::Write(Write::Buzzer(on)),
             SupplyAction::Buzzer(_) => return,
+            // Nothing for a setting the supply lacks, and never a value outside its bounds with
+            // the maximum the supply reports: a toggle takes 1.0 and 0.0.
+            SupplyAction::Setting { index, value } => {
+                let Some(setting) = info.settings.get(index) else {
+                    return;
+                };
+                if !setting.takes(value, self.setting_max(index)) {
+                    return;
+                }
+                SupplyCommand::Write(Write::Setting { index, value })
+            }
         };
         // A supply in readings only gets no write, whoever asks for it.
-        if self.control == Control::Locked && matches!(command, SupplyCommand::Write(_)) {
+        let writes = matches!(
+            command,
+            SupplyCommand::Write(_)
+                | SupplyCommand::Run(RunCommand::Start(_) | RunCommand::Resume | RunCommand::Next)
+        );
+        if self.control == Control::Locked && writes {
             return;
         }
         self.handle.send(command);
+    }
+
+    /// The command of a sequence's `action`. Start takes the program of the page, kept to the
+    /// limits the supply reports; a program that cannot run is refused with a warning, and
+    /// nothing goes out while a sequence is on its way. Start ends the pending Set and Limit, as a
+    /// recall does: the sequence is a newer decision about both.
+    fn sequence_command(
+        &mut self,
+        shell: &mut Shell<'_>,
+        action: RunAction,
+    ) -> Option<SupplyCommand> {
+        let command = match action {
+            RunAction::Start => {
+                if self.sequence_active() {
+                    return None;
+                }
+                let program = self.ui.sequence.program().clamped(self.limits());
+                if let Some(problem) = program.problem() {
+                    let message = format!("Sequence not started: {problem}");
+                    shell.record(self.entry.id, LogLevel::Warn, message);
+                    return None;
+                }
+                if self.control != Control::Locked {
+                    self.ui.end_setpoints();
+                }
+                RunCommand::Start(program)
+            }
+            RunAction::Pause => RunCommand::Pause,
+            RunAction::Resume => RunCommand::Resume,
+            RunAction::Stop => RunCommand::Stop,
+            RunAction::Next => RunCommand::Next,
+        };
+        Some(SupplyCommand::Run(command))
+    }
+
+    /// Ends a sequence that its worker reported on its way, with `end` and its log line.
+    fn end_sequence(&mut self, shell: &mut Shell<'_>, end: RunEnd, ctx: &Context) {
+        if !self.sequence_active() {
+            return;
+        }
+        let Some(mut reported) = self.sequence.take() else {
+            return;
+        };
+        shell.record(self.entry.id, end_level(&end), end.text());
+        reported.progress.state = RunState::Ended(end);
+        reported.progress.left = None;
+        reported.at = ctx.input(|input| input.time);
+        self.sequence = Some(reported);
     }
 
     /// Its demo data, from its driver or its profile.
@@ -208,22 +346,104 @@ impl SupplyInstrument {
         let Some(data) = &self.data else {
             return;
         };
-        let sample = SupplySample {
-            t: now,
-            voltage: data.voltage,
-            current: data.current,
-            power: data.power,
+        push_sample(&mut self.history, SupplySample::of(now, data));
+    }
+
+    /// Writes the trend's readings into the file the user picks in the shell's save dialog, and
+    /// logs the rows and the file or the error; nothing on Cancel. `now` is the local time at
+    /// the egui time `now_t`: the history keeps egui times. Sends nothing to the supply.
+    pub(crate) fn export_csv(&mut self, shell: &mut Shell<'_>, now: OffsetDateTime, now_t: f64) {
+        let name = csv::file_name(self.entry.id, "trend", now);
+        let Some(path) = shell.pick_save_file(&name) else {
+            return;
         };
-        push_sample(&mut self.history, sample);
+        let source = self.entry.id;
+        match csv::export(&path, self.info(), &self.history, now, now_t) {
+            Ok(rows) => {
+                let message = format!("Exported {} to {}", readings(rows), path.display());
+                shell.record(source, LogLevel::Info, message);
+            }
+            Err(error) => {
+                let message = format!("Export to {} failed: {error}", path.display());
+                shell.record(source, LogLevel::Error, message);
+            }
+        }
+    }
+
+    /// Records each reading from now on into the file the user picks in the shell's save
+    /// dialog, until `stop_recording`; nothing on Cancel. A recording that runs ends first.
+    /// Sends nothing to the supply.
+    pub(crate) fn start_recording(&mut self, shell: &mut Shell<'_>) {
+        let name = csv::file_name(self.entry.id, "record", csv::now());
+        let Some(path) = shell.pick_save_file(&name) else {
+            return;
+        };
+        self.stop_recording(shell);
+        let source = self.entry.id;
+        let shown = path.display().to_string();
+        match Recording::create(path) {
+            Ok(recording) => {
+                shell.record(source, LogLevel::Info, format!("Recording to {shown}"));
+                self.recording = Some(recording);
+            }
+            Err(error) => {
+                let message = format!("Recording to {shown} failed: {error}");
+                shell.record(source, LogLevel::Error, message);
+            }
+        }
+    }
+
+    /// Ends the recording that runs, if any, and logs its rows and file.
+    pub(crate) fn stop_recording(&mut self, shell: &mut Shell<'_>) {
+        let Some(recording) = self.recording.take() else {
+            return;
+        };
+        let (path, rows) = (recording.path().display().to_string(), recording.rows());
+        let (level, message) = match recording.finish() {
+            Ok(()) => (
+                LogLevel::Info,
+                format!("Recorded {} to {path}", readings(rows)),
+            ),
+            Err(error) => (LogLevel::Error, ended_by(&path, rows, &error)),
+        };
+        shell.record(self.entry.id, level, message);
+    }
+
+    /// Appends its data, read at the egui time `now_t`, to the recording that runs; a failed
+    /// write ends the recording with an error line.
+    fn record_row(&mut self, shell: &mut Shell<'_>, now_t: f64) {
+        let info = self.info();
+        let (Some(recording), Some(data)) = (self.recording.as_mut(), &self.data) else {
+            return;
+        };
+        let sample = SupplySample::of(now_t, data);
+        let Err(error) = recording.write(info, &sample, csv::now()) else {
+            return;
+        };
+        let (path, rows) = (recording.path().display().to_string(), recording.rows());
+        self.recording = None;
+        shell.record(
+            self.entry.id,
+            LogLevel::Error,
+            ended_by(&path, rows, &error),
+        );
     }
 
     /// Four values stepped one step below what it reports and not sent, the voltage the active
-    /// field; the OCP sent and not confirmed yet. Nothing for a field the supply lacks, nothing
-    /// without data.
+    /// field; the OCP sent and not confirmed yet. Each setting that is a number or a level one step
+    /// below what it reports and not sent. Nothing for a field the supply lacks, nothing for a
+    /// setting it does not report, nothing without data.
     fn apply_pending(&mut self) {
         let Some(data) = &self.data else {
             return;
         };
+        let settings: Vec<Option<Pending>> = (0..self.info().settings.len())
+            .map(|index| {
+                let (spec, reported) = (self.setting_spec(index)?, self.setting_value(index)?);
+                let below = stepped(reported, -1, StepSize::Normal, &spec);
+                Some(Pending::Edited(below))
+            })
+            .collect();
         let below = |field: SupplyField| {
             stepped(data.value(field), -1, StepSize::Normal, &self.spec(field))
         };
@@ -239,8 +459,48 @@ impl SupplyInstrument {
             };
         }
         self.ui.pending = pending;
+        self.ui.setting_pending = settings;
         self.ui.active = Some(SupplyField::Voltage);
+        self.ui.active_setting = None;
     }
+}
+
+/// What a frame at `now` does to the pending `value` of a field or a setting that the supply
+/// reports as `reported` (`pending::check`). A sent value it keeps puts the seconds to its
+/// timeout into `repaint_in`, if they come before what is there.
+fn outcome(
+    value: Pending,
+    reported: f64,
+    now: f64,
+    spec: &FieldSpec,
+    repaint_in: &mut Option<f64>,
+) -> Outcome {
+    let outcome = pending::check(value, reported, now, spec);
+    if let (Outcome::Keep, Pending::Sent { at, .. }) = (outcome, value) {
+        let left = (at + CONFIRM_TIMEOUT - now).max(0.0);
+        *repaint_in = Some(repaint_in.map_or(left, |current| current.min(left)));
+    }
+    outcome
+}
+
+/// The level of the log line of a sequence's `end`: `Info` for what the user asked for or what
+/// ended it as planned, `Warn` for what the user has to look at, `Error` for a failed write.
+fn end_level(end: &RunEnd) -> LogLevel {
+    match end {
+        RunEnd::Finished | RunEnd::Stopped | RunEnd::Disconnected | RunEnd::OutputSwitchedOff => {
+            LogLevel::Info
+        }
+        RunEnd::ConnectionLost | RunEnd::Tripped(_) | RunEnd::OutputWentOff => LogLevel::Warn,
+        RunEnd::Failed(_) => LogLevel::Error,
+    }
+}
+
+/// The error line of a recording into `path` that `error` ended after `rows` rows.
+fn ended_by(path: &str, rows: u64, error: &std::io::Error) -> String {
+    format!(
+        "Recording to {path} failed after {}: {error}",
+        readings(rows)
+    )
 }
 
 /// What the list holds for the supply `entry`.
@@ -282,13 +542,24 @@ impl Instrument for SupplyInstrument {
         }
     }
 
-    /// Several reports of data in one frame give one history entry, the newest.
+    /// Several reports of data in one frame give one history entry, the newest, and a row each
+    /// in a recording that runs. The end of the connection ends the recording.
     fn drain(&mut self, shell: &mut Shell<'_>, ctx: &Context) {
         let source = self.entry.id;
+        let now = ctx.input(|input| input.time);
         let mut sampled = false;
         while let Ok(event) = self.handle.receiver().try_recv() {
             match event {
                 SupplyEvent::ConnectionStateChanged(state) => {
+                    // The worker ends a sequence before the connection; one it could not end, as
+                    // a probe's in the tests, ends here.
+                    if state != ConnectionState::Connected {
+                        let end = match &state {
+                            ConnectionState::Error(_) => RunEnd::ConnectionLost,
+                            _ => RunEnd::Disconnected,
+                        };
+                        self.end_sequence(shell, end, ctx);
+                    }
                     match &state {
                         ConnectionState::Error(message) => {
                             shell.record(source, LogLevel::Error, message);
@@ -305,6 +576,9 @@ impl Instrument for SupplyInstrument {
                         ConnectionState::Connecting => {
                             shell.record(source, LogLevel::Info, "Connecting");
                         }
+                    }
+                    if state != ConnectionState::Connected {
+                        self.stop_recording(shell);
                     }
                     self.connection = state;
                     self.stale = false;
@@ -325,6 +599,7 @@ impl Instrument for SupplyInstrument {
                     self.fresh = true;
                     self.stale = false;
                     sampled = true;
+                    self.record_row(shell, now);
                 }
                 SupplyEvent::PollFailed(error) => {
                     self.stale = true;
@@ -334,10 +609,16 @@ impl Instrument for SupplyInstrument {
                 SupplyEvent::Notice(message) => {
                     shell.record(source, LogLevel::Info, message);
                 }
+                SupplyEvent::Run(progress) => {
+                    if let RunState::Ended(end) = &progress.state {
+                        shell.record(source, end_level(end), end.text());
+                    }
+                    let at = ctx.input(|input| input.time);
+                    self.sequence = Some(Reported { progress, at });
+                }
             }
         }
         if sampled {
-            let now = ctx.input(|input| input.time);
             self.record_sample(now);
         }
     }
@@ -359,14 +640,8 @@ impl Instrument for SupplyInstrument {
                 continue;
             };
             let spec = self.info().field_spec(field, data.limits);
-            match pending::check(value, data.value(field), now, &spec) {
-                Outcome::Keep => {
-                    if let Pending::Sent { at, .. } = value {
-                        let left = (at + CONFIRM_TIMEOUT - now).max(0.0);
-                        repaint_in = Some(repaint_in.map_or(left, |current| current.min(left)));
-                    }
-                    continue;
-                }
+            match outcome(value, data.value(field), now, &spec, &mut repaint_in) {
+                Outcome::Keep => continue,
                 Outcome::Confirmed => {}
                 Outcome::TimedOut => {
                     let message = format!(
@@ -379,6 +654,31 @@ impl Instrument for SupplyInstrument {
                 }
             }
             self.ui.pending[field.index()] = None;
+        }
+        // A setting's pending value ends as a field's does; one of a setting the supply lacks, or
+        // of a toggle, ends at once.
+        for index in 0..self.ui.setting_pending.len() {
+            let Some(value) = self.ui.setting(index) else {
+                continue;
+            };
+            let setting = self.info().settings.get(index);
+            if let (Some(setting), Some(spec)) = (setting, self.setting_spec(index)) {
+                let reported = self.setting_value(index).unwrap_or(f64::NAN);
+                match outcome(value, reported, now, &spec, &mut repaint_in) {
+                    Outcome::Keep => continue,
+                    Outcome::Confirmed => {}
+                    Outcome::TimedOut => {
+                        let message = format!(
+                            "{} did not confirm the {} {} within 3 s",
+                            self.entry.name,
+                            setting.label,
+                            values::text(value.value(), &spec)
+                        );
+                        shell.record(self.entry.id, LogLevel::Warn, message);
+                    }
+                }
+            }
+            self.ui.set_setting(index, None);
         }
         if let Some(seconds) = repaint_in {
             ctx.request_repaint_after(Duration::from_secs_f64(seconds));
@@ -524,6 +824,13 @@ impl Instrument for SupplyInstrument {
             }
             // Readings only, whatever its status.
             DemoState::SupplyLocked => self.control = Control::Locked,
+            // The drawer open with the demo list, running at its second step.
+            DemoState::SupplySequence => {
+                self.ui.sequence_open = true;
+                self.ui.sequence = super::sequence::Editor::demo(self.limits());
+                let progress = self.ui.sequence.demo_progress();
+                self.sequence = Some(Reported { progress, at: 0.0 });
+            }
             _ => {}
         }
     }
@@ -554,6 +861,13 @@ impl Instrument for SupplyInstrument {
         self.handle.send(SupplyCommand::Write(Write::Output(false)));
         Ok(())
     }
+
+    /// Stop, which the worker takes in readings only too: it writes nothing.
+    fn stop_sequence(&mut self) {
+        if self.sequence_active() {
+            self.handle.send(SupplyCommand::Run(RunCommand::Stop));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -568,8 +882,8 @@ mod tests {
     use crate::frozen::{SettingsAt20a0397, TabAt20a0397};
     use crate::kinds::supply::Regulation;
     use crate::ui::console::testing::{
-        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PROFILE, TEST_PSU, bench_device,
-        hm_read_with_trips, others, supply_entry, supply_ids,
+        Bench, Driver, HM, IPS, REAL_SUPPLIES, TEST_BARE, TEST_PROFILE, TEST_PSU, TempDir,
+        bench_device, hm_read_with_trips, others, supply_entry, supply_ids,
     };
 
     /// Hands `action` to the supply `id` of `bench`, as the page does.
@@ -689,8 +1003,12 @@ mod tests {
         bench.deliver_data(HM, data);
         bench.frame();
         let now = bench.ctx().input(|input| input.time);
-        let last = *bench.inst(HM).history.back().unwrap();
+        let last = bench.inst(HM).history.back().unwrap().clone();
         assert_eq!((last.t, last.voltage), (now, 9.0));
+        assert_eq!(
+            last,
+            SupplySample::of(now, bench.inst(HM).data.as_ref().unwrap())
+        );
         assert_eq!(bench.inst(HM).history.len(), 1801);
         // A frame without data adds nothing.
         bench.frame();
@@ -1572,5 +1890,247 @@ parity = "none"
         // A build of `20a0397` still loads the file, with the flat key's value.
         let old: SettingsAt20a0397 = toml::from_str(&written.to_string()).unwrap();
         assert_eq!(old.hanmatek_slave, 7);
+    }
+
+    /// The lines of the file at `path`.
+    fn file_lines(path: &std::path::Path) -> Vec<String> {
+        let text = std::fs::read_to_string(path);
+        let text = text.unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        text.lines().map(str::to_string).collect()
+    }
+
+    /// `text` has the form of a local time in RFC 3339 with milliseconds and the offset:
+    /// `2026-12-12T14:30:05.250+02:00`.
+    fn assert_timestamp(text: &str, what: &str) {
+        let form: Vec<bool> = text.chars().map(|c| c.is_ascii_digit()).collect();
+        let marks: Vec<(usize, char)> = text
+            .char_indices()
+            .filter(|(_, c)| !c.is_ascii_digit())
+            .collect();
+        let sign = text.chars().nth(23).filter(|c| matches!(c, '+' | '-'));
+        let expected = [
+            (4, '-'),
+            (7, '-'),
+            (10, 'T'),
+            (13, ':'),
+            (16, ':'),
+            (19, '.'),
+            (23, sign.unwrap_or('?')),
+            (26, ':'),
+        ];
+        assert!(
+            form.len() == 29 && sign.is_some() && marks == expected,
+            "{what}: {text}"
+        );
+    }
+
+    /// The fields of a recorded row after its time: what `csv::row` makes of `data` read `t_s`
+    /// seconds after the first row.
+    fn row_after_time(info: &SupplyInfo, data: &SupplyData, t_s: f64) -> String {
+        let row = csv::row(info, &SupplySample::of(0.0, data), csv::now(), t_s);
+        let (_, rest) = row.split_once(',').unwrap();
+        rest.to_string()
+    }
+
+    #[test]
+    fn export_writes_the_trend_into_the_file_the_dialog_names() {
+        let now = time::macros::datetime!(2026-12-12 14:30:00 +01:00);
+        for id in supply_ids() {
+            let dir = TempDir::new("supply-export");
+            let path = dir.path().join("trend.csv");
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            let samples: Vec<SupplySample> = bench.inst(id).history.iter().cloned().collect();
+            let logged = bench.app.logs.entries().len();
+
+            // Cancel: no file and no line.
+            bench.app.save_file_answer = Some(None);
+            bench.with_supply(id, |inst, shell| inst.export_csv(shell, now, 0.0));
+            assert!(dir.is_empty(), "{id}");
+            assert_eq!(lines_since(&bench, logged), [], "{id}");
+
+            // The demo's history ends at the egui time 0, which is `now`.
+            bench.app.save_file_answer = Some(Some(path.clone()));
+            bench.with_supply(id, |inst, shell| inst.export_csv(shell, now, 0.0));
+            let message = format!("Exported 1800 readings to {}", path.display());
+            let line = (id.to_string(), LogLevel::Info, message);
+            assert_eq!(lines_since(&bench, logged), [line], "{id}");
+            assert_eq!(bench.app.settings.export_dir.as_deref(), Some(dir.path()));
+            let mut expected = Vec::new();
+            let info = bench.inst(id).info();
+            csv::write_history(&mut expected, info, &samples, now, 0.0).unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), expected, "{id}");
+            let lines = file_lines(&path);
+            assert_eq!(
+                (lines.len(), lines[0].as_str()),
+                (1801, csv::HEADER),
+                "{id}"
+            );
+            let (first, last) = (&lines[1], &lines[1800]);
+            assert!(
+                first.starts_with("2026-12-12T14:15:00.500+01:00,0.000,"),
+                "{first}"
+            );
+            assert!(
+                last.starts_with("2026-12-12T14:30:00.000+01:00,899.500,"),
+                "{last}"
+            );
+            for each in supply_ids() {
+                assert_eq!(bench.sent_to(each), Vec::<String>::new(), "{id}: {each}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_export_that_fails_logs_its_error() {
+        let dir = TempDir::new("supply-export-fails");
+        let path = dir.path().join("missing").join("trend.csv");
+        let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
+        let logged = bench.app.logs.entries().len();
+        bench.app.save_file_answer = Some(Some(path.clone()));
+        bench.with_supply(HM, |inst, shell| inst.export_csv(shell, csv::now(), 0.0));
+        let lines = lines_since(&bench, logged);
+        let start = format!("Export to {} failed: ", path.display());
+        assert!(
+            matches!(&lines[..], [(source, LogLevel::Error, message)]
+                if source == HM && message.starts_with(&start)),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_recording_writes_a_row_per_reading_until_it_stops() {
+        for id in supply_ids() {
+            let dir = TempDir::new("supply-record");
+            let path = dir.path().join("record.csv");
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            let info = bench.inst(id).info();
+            let logged = bench.app.logs.entries().len();
+            bench.app.save_file_answer = Some(Some(path.clone()));
+            bench.with_supply(id, |inst, shell| inst.start_recording(shell));
+            let started = format!("Recording to {}", path.display());
+            let line = (id.to_string(), LogLevel::Info, started);
+            assert_eq!(lines_since(&bench, logged), [line], "{id}");
+            assert_eq!(file_lines(&path), [csv::HEADER], "{id}");
+
+            // Two reports in one frame are two rows, and one entry of the history.
+            let history = bench.inst(id).history.len();
+            let mut data = bench.inst(id).data.clone().unwrap();
+            data.voltage = 8.0;
+            bench.deliver_data(id, data.clone());
+            let mut tripped = data.clone();
+            tripped.voltage = 9.0;
+            tripped.output_on = false;
+            tripped.trips = vec!["OVP".to_string()];
+            tripped.regulation = Some(Regulation::Cc);
+            bench.deliver_data(id, tripped.clone());
+            bench.frame();
+            let first = bench.ctx().input(|input| input.time);
+            assert_eq!(bench.inst(id).history.len(), history + 1, "{id}");
+            bench.wait(0.5);
+            bench.deliver_data(id, data.clone());
+            bench.frame();
+            let third = bench.ctx().input(|input| input.time) - first;
+
+            let lines = file_lines(&path);
+            assert_eq!(lines.len(), 4, "{id}: {lines:?}");
+            let expected = [
+                row_after_time(info, &data, 0.0),
+                row_after_time(info, &tripped, 0.0),
+                row_after_time(info, &data, third),
+            ];
+            for (line, expected) in lines[1..].iter().zip(expected) {
+                let (time, rest) = line.split_once(',').unwrap();
+                assert_timestamp(time, id);
+                assert_eq!(rest, expected, "{id}");
+            }
+
+            let logged = bench.app.logs.entries().len();
+            bench.with_supply(id, |inst, shell| inst.stop_recording(shell));
+            let stopped = format!("Recorded 3 readings to {}", path.display());
+            let line = (id.to_string(), LogLevel::Info, stopped);
+            assert_eq!(lines_since(&bench, logged), [line], "{id}");
+            assert!(bench.inst(id).recording.is_none(), "{id}");
+            // A report after the stop adds no row.
+            bench.deliver_same_data(id);
+            bench.frame();
+            assert_eq!(file_lines(&path).len(), 4, "{id}");
+            for each in supply_ids() {
+                assert_eq!(bench.sent_to(each), Vec::<String>::new(), "{id}: {each}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_end_of_the_connection_ends_the_recording() {
+        let failed = "serial I/O failed: the port is gone (No such device or address)";
+        for (state, level) in [
+            (ConnectionState::Disconnected, LogLevel::Info),
+            (ConnectionState::Error(failed.to_string()), LogLevel::Error),
+        ] {
+            for id in supply_ids() {
+                let what = format!("{id} {state:?}");
+                let dir = TempDir::new("supply-record-ends");
+                let path = dir.path().join("record.csv");
+                let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+                bench.app.save_file_answer = Some(Some(path.clone()));
+                bench.with_supply(id, |inst, shell| inst.start_recording(shell));
+                bench.deliver_same_data(id);
+                bench.frame();
+                let logged = bench.app.logs.entries().len();
+                bench.deliver_connection(id, state.clone());
+                bench.frame();
+                assert!(bench.inst(id).recording.is_none(), "{what}");
+                let lines = lines_since(&bench, logged);
+                let recorded = format!("Recorded 1 reading to {}", path.display());
+                let levels: Vec<LogLevel> = lines.iter().map(|line| line.1).collect();
+                assert_eq!(levels, [level, LogLevel::Info], "{what}: {lines:?}");
+                assert_eq!(lines[1].2, recorded, "{what}");
+                assert_eq!(file_lines(&path).len(), 2, "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_write_ends_the_recording_with_an_error() {
+        let dir = TempDir::new("supply-record-fails");
+        let path = dir.path().join("record.csv");
+        std::fs::write(&path, "").unwrap();
+        let mut bench = Bench::supply(HM, [1440.0, 900.0], &[]);
+        let recording = Recording::read_only(path.clone()).unwrap();
+        bench.inst_mut(HM).recording = Some(recording);
+        let logged = bench.app.logs.entries().len();
+        bench.deliver_same_data(HM);
+        bench.frame();
+        assert!(bench.inst(HM).recording.is_none());
+        let lines = lines_since(&bench, logged);
+        let start = format!("Recording to {} failed after 0 readings: ", path.display());
+        assert!(
+            matches!(&lines[..], [(source, LogLevel::Error, message)]
+                if source == HM && message.starts_with(&start)),
+            "{lines:?}"
+        );
+        assert_eq!(bench.sent_to(HM), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_supply_in_readings_only_records_and_exports_and_gets_no_write() {
+        let dir = TempDir::new("supply-record-locked");
+        let (recorded, exported) = (dir.path().join("record.csv"), dir.path().join("trend.csv"));
+        let mut bench = Bench::supply(IPS, [1440.0, 900.0], &[DemoState::SupplyLocked]);
+        assert!(bench.inst(IPS).readings_only());
+        bench.app.save_file_answer = Some(Some(recorded.clone()));
+        bench.with_supply(IPS, |inst, shell| inst.start_recording(shell));
+        bench.deliver_same_data(IPS);
+        bench.frame();
+        bench.with_supply(IPS, |inst, shell| inst.stop_recording(shell));
+        assert_eq!(file_lines(&recorded).len(), 2);
+        bench.app.save_file_answer = Some(Some(exported.clone()));
+        let now = bench.ctx().input(|input| input.time);
+        bench.with_supply(IPS, |inst, shell| inst.export_csv(shell, csv::now(), now));
+        assert_eq!(
+            file_lines(&exported).len(),
+            1 + bench.inst(IPS).history.len()
+        );
+        assert_eq!(bench.sent_to(IPS), Vec::<String>::new());
     }
 }

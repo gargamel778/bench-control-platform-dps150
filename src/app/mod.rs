@@ -358,17 +358,23 @@ impl BenchControlApp {
     }
 
     /// Switch off the output of every connected supply that has it on; one that refuses is
-    /// skipped and named in the log line, never silently.
+    /// skipped and named in the log line, never silently. Every other one ends a sequence on its
+    /// way (`stop_sequence`), which switching its output off would have ended: one with its
+    /// output off would go on stepping the setpoints it puts out once the output comes on.
     pub(crate) fn all_outputs_off(&mut self) {
         let mut switched = false;
         let mut skipped = Vec::new();
         for instrument in &mut self.instruments {
             if !instrument.output_live() {
+                instrument.stop_sequence();
                 continue;
             }
             match instrument.switch_output_off() {
                 Ok(()) => switched = true,
-                Err(reason) => skipped.push((instrument.entry().name, reason)),
+                Err(reason) => {
+                    instrument.stop_sequence();
+                    skipped.push((instrument.entry().name, reason));
+                }
             }
         }
         let (level, message) = match (switched, skipped.is_empty()) {
@@ -826,6 +832,45 @@ mod tests {
             assert_eq!(bench.sent_to(id), Vec::<String>::new(), "{id}");
         }
         assert_eq!(bench.app.logs.entries().len(), logged);
+    }
+
+    /// A sequence ends on a supply whose output is off already, which nothing switches, and on a
+    /// supply in readings only, which is skipped: Stop writes nothing. A supply whose output it
+    /// switches off gets that write alone; its worker ends the sequence on it.
+    #[test]
+    fn all_outputs_off_ends_a_sequence_where_it_switches_no_output() {
+        use std::time::Duration;
+
+        use crate::kinds::supply::sequence::{Progress, RunState};
+        use crate::kinds::supply::worker::SupplyEvent;
+        use crate::ui::console::testing::{Bench, Driver, HM, IPS, TEST_PROFILE};
+
+        let locked = TEST_PROFILE.id;
+        let mut bench = Bench::with_extra(&TEST_PROFILE, [1440.0, 900.0], &[]);
+        bench.report_output(HM, false);
+        let running = Progress {
+            state: RunState::Running,
+            step: 1,
+            first: 1,
+            last: 2,
+            cycle: 1,
+            cycles: 1,
+            voltage: 5.0,
+            current: 0.5,
+            left: Some(Duration::from_secs(1)),
+            swept: None,
+        };
+        for id in [HM, IPS, locked] {
+            bench.deliver(id, SupplyEvent::Run(running.clone()));
+        }
+        bench.frame();
+        for id in [HM, IPS, locked] {
+            assert!(bench.inst(id).sequence_active(), "{id}");
+        }
+        bench.app.all_outputs_off();
+        assert_eq!(bench.sent_to(HM), ["Sequence(Stop)"]);
+        assert_eq!(bench.sent_to(IPS), ["SetOutput(false)"]);
+        assert_eq!(bench.sent_to(locked), ["Sequence(Stop)"]);
     }
 
     /// The log lines of `bench` from the `logged`-th on: source and message.
@@ -1414,10 +1459,12 @@ port = "/dev/cu.usbserial-88"
         use super::{demo, starter_devices};
         use crate::core::types::{AppTab, ConnectionState};
         use crate::devices::Status;
+        use crate::kinds::supply::sequence::{Progress, RunAction, RunEnd, RunState};
         use crate::kinds::supply::worker::SupplyEvent;
         use crate::kinds::supply::{SupplyAction, SupplyField};
         use crate::ui::console::supply::instrument::Control;
         use crate::ui::console::testing::{Bench, Driver, bench_device, supply_ids};
+        use std::time::Duration;
 
         let size = [1440.0, 900.0];
         // The bench of the supply `id` with its control as the app made it: the starter devices
@@ -1494,6 +1541,37 @@ port = "/dev/cu.usbserial-88"
                     SupplyEvent::Notice("Output set ON".to_string()),
                     SupplyEvent::PollFailed("no answer from the supply".to_string()),
                 ]);
+                // A sequence that runs, and each way it ends.
+                let progress = Progress {
+                    state: RunState::Running,
+                    step: 1,
+                    first: 1,
+                    last: 2,
+                    cycle: 1,
+                    cycles: 1,
+                    voltage: 5.0,
+                    current: 0.5,
+                    left: Some(Duration::from_secs(1)),
+                    swept: None,
+                };
+                let ends = [
+                    RunEnd::Finished,
+                    RunEnd::Stopped,
+                    RunEnd::Disconnected,
+                    RunEnd::ConnectionLost,
+                    RunEnd::Tripped("OVP".to_string()),
+                    RunEnd::OutputSwitchedOff,
+                    RunEnd::OutputWentOff,
+                    RunEnd::Failed("no answer".to_string()),
+                ];
+                for end in ends {
+                    events.push(SupplyEvent::Run(progress.clone()));
+                    let state = RunState::Ended(end);
+                    events.push(SupplyEvent::Run(Progress {
+                        state,
+                        ..progress.clone()
+                    }));
+                }
                 for event in events {
                     // An event or a state this test does not know fails to compile here.
                     let kind = match &event {
@@ -1507,6 +1585,7 @@ port = "/dev/cu.usbserial-88"
                         SupplyEvent::PortsUpdated { .. } => "PortsUpdated",
                         SupplyEvent::Notice(_) => "Notice",
                         SupplyEvent::PollFailed(_) => "PollFailed",
+                        SupplyEvent::Run(_) => "Run",
                     };
                     bench.deliver(id, event);
                     bench.frames(2);
@@ -1533,6 +1612,25 @@ port = "/dev/cu.usbserial-88"
                 for slot in 0..slots {
                     actions.extend([SupplyAction::Recall(slot), SupplyAction::Store(slot)]);
                 }
+                // Each setting at the value it reports, and one at an index past its settings, which
+                // the instrument drops.
+                for (index, value) in data.settings.iter().enumerate() {
+                    let value = value.value;
+                    actions.push(SupplyAction::Setting { index, value });
+                }
+                let index = inst.info().settings.len();
+                actions.push(SupplyAction::Setting { index, value: 1.0 });
+                // A sequence through all it takes; its start goes first, so that the others act
+                // on it.
+                for action in [
+                    RunAction::Start,
+                    RunAction::Pause,
+                    RunAction::Resume,
+                    RunAction::Next,
+                    RunAction::Stop,
+                ] {
+                    actions.push(SupplyAction::Run(action));
+                }
                 let mut acted = Vec::new();
                 for action in actions {
                     // An action this test does not know fails to compile here.
@@ -1545,7 +1643,9 @@ port = "/dev/cu.usbserial-88"
                         | SupplyAction::Set(..)
                         | SupplyAction::Recall(_)
                         | SupplyAction::Store(_)
-                        | SupplyAction::Buzzer(_) => {}
+                        | SupplyAction::Buzzer(_)
+                        | SupplyAction::Setting { .. }
+                        | SupplyAction::Run(_) => {}
                     }
                     bench.with_supply(id, |inst, shell| inst.act(shell, action));
                     bench.frames(2);
@@ -1651,7 +1751,7 @@ port = "/dev/cu.usbserial-88"
     #[test]
     fn a_locked_supply_disables_every_control_that_writes() {
         use super::capture::DemoState;
-        use crate::kinds::supply::SupplyField;
+        use crate::kinds::supply::{SettingKind, SupplyField};
         use crate::ui::console::supply::instrument::Control;
         use crate::ui::console::testing::{Bench, Driver, REAL_SUPPLIES, TEST_PROFILE, TEST_PSU};
         use eframe::egui::{Key, Pos2};
@@ -1718,6 +1818,25 @@ port = "/dev/cu.usbserial-88"
             if info.has_buzzer {
                 add(&bench, "supply.buzzer".into(), bench.rect("supply.buzzer"));
             }
+            // The settings: each toggle's switch, each other setting's stepper and buttons.
+            let mut setting_steppers = Vec::new();
+            for setting in info.settings {
+                let name = format!("supply.setting.{}", setting.key);
+                if setting.kind == SettingKind::Toggle {
+                    add(&bench, name.clone(), bench.rect(&name));
+                    continue;
+                }
+                for part in ["minus", "plus", "value"] {
+                    add(&bench, format!("{name} {part}"), bench.part(&name, part));
+                }
+                for button in ["apply", "discard"] {
+                    let button = format!("{name}.{button}");
+                    if bench.shown(&button) {
+                        add(&bench, button.clone(), bench.rect(&button));
+                    }
+                }
+                setting_steppers.push(name);
+            }
             let buttons = targets.iter().filter(|(what, _)| what.ends_with(".apply"));
             assert!(buttons.count() >= 2, "{id}: no apply button drawn");
 
@@ -1737,7 +1856,7 @@ port = "/dev/cu.usbserial-88"
                 );
             }
             // A value typed into each stepper and Enter, then Esc.
-            for name in &steppers {
+            for name in steppers.iter().chain(&setting_steppers) {
                 bench.type_into(name, "1");
                 bench.frames(2);
                 assert_eq!(bench.inst(id).ui.edit, None, "{id}: {name}");

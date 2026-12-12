@@ -137,6 +137,21 @@ mod tests {
         };
         assert_eq!(refused, "The Sim PSU has no buzzer");
 
+        // No settings either: the same.
+        let setting = Write::Setting {
+            index: 0,
+            value: 1.0,
+        };
+        handle.send(SupplyCommand::Write(setting));
+        let refused = loop {
+            match next_event(&handle) {
+                SupplyEvent::Notice(text) => break text,
+                SupplyEvent::DataUpdated(_) => {}
+                event => panic!("{event:?} before the refusal"),
+            }
+        };
+        assert_eq!(refused, "The Sim PSU has no settings");
+
         handle.send(SupplyCommand::Disconnect);
         loop {
             match next_event(&handle) {

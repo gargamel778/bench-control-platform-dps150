@@ -38,6 +38,7 @@ pub const INFO: SupplyInfo = SupplyInfo {
         label: "Load",
         cut: false,
     }],
+    settings: &[],
     // No port and no number: Connect needs nothing.
     connection: &[],
     usb_ids: None,
@@ -87,6 +88,9 @@ impl SupplyDriver for SimSupply {
             Write::Buzzer(_) => {
                 return Err(SupplyError("The Sim PSU has no buzzer".to_string()));
             }
+            Write::Setting { .. } => {
+                return Err(SupplyError("The Sim PSU has no settings".to_string()));
+            }
         })
     }
 }
@@ -124,6 +128,7 @@ pub(crate) fn supply_data(model: &SimSupply) -> SupplyData {
         buzzer: None,
         protection_values: Vec::new(),
         device_values: vec![format!("{LOAD_OHMS:.0} ohm")],
+        settings: Vec::new(),
     }
 }
 
@@ -190,9 +195,14 @@ mod tests {
         };
         assert!(supply.write(store).is_err());
         assert!(supply.write(Write::Recall(6)).is_err());
-        // No buzzer.
+        // No buzzer and no settings.
         let before = supply.read(Depth::Full).unwrap();
         assert!(supply.write(Write::Buzzer(true)).is_err());
+        let setting = Write::Setting {
+            index: 0,
+            value: 1.0,
+        };
+        assert!(supply.write(setting).is_err());
         assert_eq!(supply.read(Depth::Full).unwrap(), before);
     }
 
@@ -259,6 +269,7 @@ mod tests {
             assert_eq!(data.regulation.is_some(), INFO.has_regulation, "{what}");
             assert_eq!(data.totals.is_some(), INFO.has_totals, "{what}");
             assert_eq!(data.buzzer.is_some(), INFO.has_buzzer, "{what}");
+            assert_eq!(data.settings.len(), INFO.settings.len(), "{what}");
             assert_eq!(data.limits, INFO.limits, "{what}");
         }
         // The simulated supply: 30 V, 5 A, 150 W, six slots, CV and CC, no totals, no buzzer, no

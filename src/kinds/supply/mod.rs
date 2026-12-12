@@ -7,6 +7,7 @@ use std::fmt;
 pub mod demo;
 mod model;
 pub mod profile;
+pub mod sequence;
 pub mod worker;
 
 pub use model::*;
@@ -28,6 +29,13 @@ impl std::error::Error for SupplyError {}
 pub trait SupplyDriver: Send {
     fn read(&mut self, depth: Depth) -> Result<SupplyData, SupplyError>;
     fn write(&mut self, write: Write) -> Result<Written, SupplyError>;
+    /// Whether the last `read` repeated the one before it, with nothing new from the supply
+    /// between them, as a driver that takes the readings the supply pushes can between two
+    /// pushes. The worker reports no such poll, so that the trend and a recording get each
+    /// reading once. A driver that asks the supply at every read keeps the default, false.
+    fn repeats(&self) -> bool {
+        false
+    }
 }
 
 /// Opens a supply with the values of its connection parameters.

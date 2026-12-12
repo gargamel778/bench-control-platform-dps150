@@ -32,8 +32,9 @@ Rules that live elsewhere:
 - A page is a set of regions that never overlap. Each page's `layout.rs`
   computes them from the page's rect, in a pure function without a `Ui`:
   `regions` in `src/ui/console/{scope,supply,meter,multimeter}/layout.rs`
-  (the scope's and the multimeter's also take whether their drawer is
-  open; the multimeter's console takes its room from the trend), with the
+  (the scope's, the supply's and the multimeter's also take whether their
+  drawer is open; the supply's sequence drawer and the multimeter's console
+  take their room from the trend), with the
   sizes and the breakpoints as constants there (the meter's `HEADER`,
   `SIDE`, `READOUTS_LARGE`, `LARGE_FROM`; the multimeter's `BAND_LARGE`,
   `BAND_SMALL`, `STATS`, `SIDE`, `CONSOLE`, `MIN_TREND`, `LARGE_FROM`). In a page too small for all of it each
@@ -54,7 +55,9 @@ Rules that live elsewhere:
   `meter.region.trend` and `meter.region.side`.
 - A region that opens takes its room from another and covers none: the
   scope's SCPI drawer opens only while the plot keeps `MIN_PLOT_HEIGHT`
-  (`src/ui/console/scope/layout.rs`). Besides hover texts, the one thing
+  (`src/ui/console/scope/layout.rs`), the supply's sequence drawer only
+  while the trend keeps `MIN_TREND` (`src/ui/console/supply/layout.rs`).
+  Besides hover texts, the one thing
   drawn over a page is a popup list (`controls::menu`, which `dropdown`
   opens); it closes on a pick or a click outside.
 
@@ -192,7 +195,9 @@ the pages use:
     A sent value is `Pending::Sent` and stays amber until the supply
     reports it (`check` gives `Outcome::Confirmed`) or `CONFIRM_TIMEOUT`
     (3 s) passes; then the field shows what the supply reports and the log
-    gets a warning (`tick` in `src/ui/console/supply/instrument.rs`).
+    gets a warning (`tick` in `src/ui/console/supply/instrument.rs`). A
+    setting that is a number or a level goes the same way, from its own
+    row of the Settings section (`src/ui/console/supply/settings.rs`).
   - The scope (`src/ui/console/scope/instrument/mod.rs`): a stepped or
     typed value is sent `STEP_SEND_DELAY` (250 ms) after the last step and
     stays amber until the next snapshot replaces it, at most
@@ -340,13 +345,17 @@ The click rules are in `src/ui/console/arming.rs`.
 
 - Click hold (`too_soon`): a click that comes less than `CLICK_HOLD`
   (0.5 s) after the previous click on the same control, acted on or not,
-  does nothing, so that a double click counts once. Five controls hold
+  does nothing, so that a double click counts once. Nine controls hold
   today: the meter's Connect and Disconnect and its Record and Stop
   recording (`connect_click` and `record_click` in
   `src/ui/console/meter/mod.rs`), the multimeter's Connect and Disconnect
   and its Remote (`connect_click` and `remote_click` in
-  `src/ui/console/multimeter/mod.rs`) and the supply's
-  output switch (`output_click` in `src/ui/console/supply/readouts.rs`). The supply's
+  `src/ui/console/multimeter/mod.rs`), the supply's
+  output switch (`output_click` in `src/ui/console/supply/readouts.rs`),
+  its Record and Stop recording (`record_click` in
+  `src/ui/console/supply/trend.rs`) and its sequence's Start, Pause and
+  Resume, and Next (`run_click` in `src/ui/console/supply/sequence.rs`;
+  Stop takes every click). The supply's
   Connect and Disconnect (`connect_or_disconnect` in
   `src/ui/console/supply/mod.rs`) and the scope's Run and Stop
   (`toggle_run_stop` in `src/ui/console/scope/toolbar.rs`) do not.
@@ -370,7 +379,9 @@ The click rules are in `src/ui/console/arming.rs`.
   switch, the apply of a setpoint (`apply_field` in
   `src/ui/console/supply/mod.rs`), "All outputs off", a recall while the
   output is off, a pick in a list of the multimeter's chips, also of a
-  function that puts its test current on the leads.
+  function that puts its test current on the leads, and Start, Pause,
+  Resume, Stop and Next of a supply's sequence
+  (`src/ui/console/supply/sequence.rs`), which never switches the output.
 - Which controls of a new kind hold and which of its actions arm is part
   of its page design (below).
 

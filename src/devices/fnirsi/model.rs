@@ -167,6 +167,17 @@ impl FnirsiSnapshot {
     }
 }
 
+/// Whether the model name `model` is an IPS3608's: in upper case, without blanks and `\0`, it
+/// starts with `IPS`. Other supplies on its USB id, the DPS-150 among them, answer with their own.
+pub fn is_ips3608(model: &str) -> bool {
+    let normalized: String = model
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '\0')
+        .flat_map(char::to_uppercase)
+        .collect();
+    normalized.starts_with("IPS")
+}
+
 #[cfg(test)]
 pub(crate) const SAMPLE_DUMP: &str = "\
 00 00 40 42 00 00 80 3f 0b d7 a3 3c 00 00 00 00 00 00 00 00 00 00 00 00 8a 5b f7 41 \
@@ -185,7 +196,7 @@ pub(crate) fn sample_dump_bytes() -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{FnirsiSnapshot, RegulationMode, sample_dump_bytes};
+    use super::{FnirsiSnapshot, RegulationMode, is_ips3608, sample_dump_bytes};
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-3
@@ -223,5 +234,15 @@ mod tests {
     #[test]
     fn rejects_short_dump() {
         assert!(FnirsiSnapshot::from_dump(String::new(), &[0; 100]).is_none());
+    }
+
+    #[test]
+    fn only_an_ips_model_is_an_ips3608() {
+        for model in ["IPS3608", "ips3608", " IPS3608\0\0"] {
+            assert!(is_ips3608(model), "{model:?}");
+        }
+        for model in ["DPS-150", "DPS150", "", "\0"] {
+            assert!(!is_ips3608(model), "{model:?}");
+        }
     }
 }

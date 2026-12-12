@@ -65,6 +65,8 @@ pub enum DemoState {
     SupplyPower,
     /// Every supply is in readings only, as an experimental one starts.
     SupplyLocked,
+    /// Every supply's sequence drawer is open, its demo list running at the second step.
+    SupplySequence,
     /// The meter is disconnected; its last data stays and a running recording has ended.
     MeterOff,
     /// The meter is connected and has never recorded.
@@ -102,7 +104,7 @@ pub enum DemoState {
 
 impl DemoState {
     /// The `BCP_STATE` token of every state.
-    pub const ALL: [(&'static str, DemoState); 34] = [
+    pub const ALL: [(&'static str, DemoState); 35] = [
         ("scope-off", DemoState::ScopeOff),
         ("scope-failed", DemoState::ScopeFailed),
         ("no-channel", DemoState::NoChannel),
@@ -121,6 +123,7 @@ impl DemoState {
         ("supply-armed", DemoState::SupplyArmed),
         ("supply-power", DemoState::SupplyPower),
         ("supply-locked", DemoState::SupplyLocked),
+        ("supply-sequence", DemoState::SupplySequence),
         ("meter-off", DemoState::MeterOff),
         ("meter-idle", DemoState::MeterIdle),
         ("meter-wide", DemoState::MeterWide),
@@ -165,7 +168,8 @@ impl DemoState {
             | Self::SupplyPending
             | Self::SupplyArmed
             | Self::SupplyPower
-            | Self::SupplyLocked => kind.supply().is_some(),
+            | Self::SupplyLocked
+            | Self::SupplySequence => kind.supply().is_some(),
             Self::MeterOff
             | Self::MeterIdle
             | Self::MeterWide

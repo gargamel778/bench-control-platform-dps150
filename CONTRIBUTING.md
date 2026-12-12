@@ -96,7 +96,8 @@ cannot carry. The files each way adds or changes, and no others:
   [supported instruments](README.md#supported-instruments) lists the
   `verified` devices, so a new device, which is `experimental`, adds no row
   there; the merge request that sets a device to `verified` adds its row,
-  and a test compares the rows with the list.
+  and a test compares the rows with the list. This fork's table also lists
+  its own `experimental` FNIRSI DPS-150.
 - The maintainer adds a new device's line to `CHANGELOG.md` when merging,
   so that two open merge requests do not conflict.
 - Protocol knowledge taken from another project is credited in the device's

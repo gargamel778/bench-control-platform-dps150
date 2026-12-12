@@ -329,7 +329,7 @@ mod tests {
         let samples = full().demo().history;
         for n in [0_u32, 449, 450, 1799] {
             let x = f64::from(n);
-            let sample = samples[n as usize];
+            let sample = &samples[n as usize];
             assert_eq!(
                 (sample.voltage, sample.current),
                 trend(x / 1799.0, x),
