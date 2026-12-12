@@ -370,7 +370,10 @@ test. How a test keeps to that:
   (`src/app/instrument.rs`) takes it, as in
   `a_save_answer_stands_in_for_the_dialog_in_tests` (`src/app/mod.rs`).
   Without an answer the bench, which is in demo mode, saves nothing and
-  logs a line.
+  logs a line. A test of the dialog that answers in a later frame sets
+  `save_dialog.opener` to a stand-in, as
+  `a_save_dialog_answers_its_save_in_a_later_frame_without_blocking_one`
+  does.
 - A test that needs a folder takes `TempDir::new(name)`
   (`src/ui/console/testing.rs`), an empty folder in the temporary folder,
   named with the process id and a counter, and removed on drop.

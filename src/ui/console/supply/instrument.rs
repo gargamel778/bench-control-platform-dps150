@@ -15,7 +15,7 @@ use super::pending::{self, CONFIRM_TIMEOUT, Outcome, Pending};
 use super::trend::{TrendMode, TrendWindow};
 use super::values::{self, StepSize, stepped};
 use crate::app::capture::{DemoState, DemoVariant};
-use crate::app::instrument::{Instrument, READINGS_ONLY, Shell};
+use crate::app::instrument::{Instrument, READINGS_ONLY, SaveKey, Shell};
 use crate::app::output_is_live;
 use crate::core::logging::LogLevel;
 use crate::core::settings::AppSettings;
@@ -44,6 +44,10 @@ pub(crate) enum Control {
 
 /// The key of a supply's settings table that keeps the user's unlock: the mark it vouched for.
 pub(crate) const UNLOCK_KEY: &str = "unlocked";
+
+/// The saves of a supply's page, each its own save dialog: Export CSV and Record.
+pub(crate) const EXPORT_SAVE: &str = "trend";
+pub(crate) const RECORD_SAVE: &str = "record";
 
 /// What the worker reported last of a sequence, and when it arrived.
 #[derive(Debug, Clone, PartialEq)]
@@ -354,7 +358,8 @@ impl SupplyInstrument {
     /// the egui time `now_t`: the history keeps egui times. Sends nothing to the supply.
     pub(crate) fn export_csv(&mut self, shell: &mut Shell<'_>, now: OffsetDateTime, now_t: f64) {
         let name = csv::file_name(self.entry.id, "trend", now);
-        let Some(path) = shell.pick_save_file(&name) else {
+        let key = SaveKey::new(self.entry.id, EXPORT_SAVE);
+        let Some(path) = shell.pick_save_file(key, &name) else {
             return;
         };
         let source = self.entry.id;
@@ -375,7 +380,8 @@ impl SupplyInstrument {
     /// Sends nothing to the supply.
     pub(crate) fn start_recording(&mut self, shell: &mut Shell<'_>) {
         let name = csv::file_name(self.entry.id, "record", csv::now());
-        let Some(path) = shell.pick_save_file(&name) else {
+        let key = SaveKey::new(self.entry.id, RECORD_SAVE);
+        let Some(path) = shell.pick_save_file(key, &name) else {
             return;
         };
         self.stop_recording(shell);
@@ -534,6 +540,23 @@ fn take(values: &mut ConnectionValues, param: &Param, value: &toml::Value) -> bo
 impl Instrument for SupplyInstrument {
     fn entry(&self) -> &'static DeviceEntry {
         self.entry
+    }
+
+    /// Export CSV writes the trend as it is when the user answered; Record starts if the supply
+    /// is still connected, as its button asks.
+    fn save_answered(&mut self, purpose: &'static str, shell: &mut Shell<'_>, ctx: &Context) {
+        match purpose {
+            EXPORT_SAVE => self.export_csv(shell, csv::now(), ctx.input(|input| input.time)),
+            RECORD_SAVE if self.live() => self.start_recording(shell),
+            RECORD_SAVE => {
+                let key = SaveKey::new(self.entry.id, RECORD_SAVE);
+                if shell.pick_save_file(key, "").is_some() {
+                    let message = "Recording not started: the supply is not connected";
+                    shell.record(self.entry.id, LogLevel::Warn, message);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn start(&mut self) {

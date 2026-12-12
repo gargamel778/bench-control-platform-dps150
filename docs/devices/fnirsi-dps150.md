@@ -24,9 +24,10 @@ Windows app, analysed statically; nobody has confirmed it on the
 instrument against a reference. At the bench, one DPS-150 was read by a
 probe and by this driver's hardware tests, had each of its five settings
 written one step and back, and was run from the app into a 33 ohm load:
-CV, CC and a trip of each of OVP, OCP, OPP, OTP and LVP (see What was
-tested). No preset was stored or recalled there. It
-starts in readings only until control is unlocked on its page.
+CV, CC, a trip of each of OVP, OCP, OPP, OTP and LVP, the sequences and
+sweeps, a preset stored and recalled, metering and CSV files, with its
+voltage compared with an INA226 (see What was tested). It starts in
+readings only until control is unlocked on its page.
 
 ## What was tested
 
@@ -63,8 +64,62 @@ macOS 27.2, with the output off:
   - A trip stays in the dump and on the page while the output is off;
     setting the protection back does not clear it, and the next switch on
     does.
+- Against a second meter, the same day: an INA226 (a TI part on a module
+  with a 2 mOhm shunt, read by an ESP32 on its own wall supply) in series
+  with the same 33.0 ohm load, its bus input on the supply's + side of the
+  shunt. Each point is the app's reading next to the INA226's average of
+  about 28 readings of 64 conversions each over 4 s; the INA226's current
+  comes in steps of 1.25 mA, and its shunt was not trimmed:
 
-No preset was stored or recalled at the bench. Before them, a read-only probe read one
+  | Point | App V | INA226 V | App A | INA226 A | INA226 V / 33.0 ohm |
+  |---|---|---|---|---|---|
+  | CV, 1.00 V set | 1.000 | 0.9954 | 0.030 | 0.0313 | 0.0302 |
+  | CV, 3.00 V set | 3.000 | 2.9973 | 0.091 | 0.0938 | 0.0908 |
+  | CV, 5.00 V set | 5.000 | 4.9997 | 0.154 | 0.1575 | 0.1515 |
+  | CV, 8.00 V set | 8.000 | 7.9946 | 0.246 | 0.2525 | 0.2423 |
+  | CC, 0.200 A limit | 6.454 | 6.4634 | 0.200 | 0.2038 | 0.1959 |
+  | CC, 0.100 A limit | 3.205 | 3.2115 | 0.100 | 0.1000 | 0.0973 |
+  | CC, 0.050 A limit | 1.579 | 1.5887 | 0.050 | 0.0500 | 0.0481 |
+
+  The voltage the supply reports is within 6 mV of the INA226 in CV and
+  6 to 10 mV under it in CC, about the INA226's own tolerance (0.1 % and
+  7.5 mV at most). Its current reads 0 to 3 % under the INA226 and 1.5 to
+  4 % over the INA226's voltage over 33.0 ohm; both references are good
+  to a few percent only here (an untrimmed shunt; a resistance read with
+  a multimeter's leads), so the current is not confirmed closer than
+  that.
+- Record and Export CSV, at the bench, into the same load: Record wrote
+  135 rows over 80 s while the app switched the output on at 5.00 V (CV,
+  5.000 V and 0.154 A), lowered the limit to 0.100 A (CC, 3.199 V) and
+  set OCP to 0.050 A, which tripped it; the rows were in the file while it
+  recorded, and the app logged "Recorded 135 readings". Export CSV wrote
+  the trend's 481 rows with the same values. Each file has the header,
+  local times with their offset and a `t_s` that only grows; the output,
+  CC or CV and the protection follow what the page showed.
+- An 8-minute run, the same day, into the same load with the INA226 in
+  series, recorded to CSV throughout; the app drove it, and answered both
+  save dialogs itself:
+  - CV at 1, 3, 5 and 8 V and CC at 0.200, 0.100 and 0.050 A, 15 s each.
+    Over 14 steady stretches of 6 to 49 s, the voltage the supply reports
+    was 1 to 5 mV over the INA226's 1 s averages in CV and 5 to 11 mV
+    under them in CC (median +0.7 mV); its current was 0 to 8 mA under
+    the INA226's, which reads about 4.5 % over the INA226's voltage over
+    33.0 ohm at every point.
+  - The step list, 3.30 V and 5.00 V at 0.500 A for 5 s each, twice; the
+    voltage sweep from 1 to 8 V in steps of 1 V for 3 s each; the current
+    sweep from 0.050 to 0.200 A in steps of 0.050 A at 9 V for 3 s each,
+    in CC. The supply followed each step, each run ended on its last step
+    and said so, and the output stayed as it was.
+  - M6 stored 6.00 V and 0.300 A, a recall of M6 set them with the output
+    off, and M6 was stored back to 5.00 V and 1.000 A.
+  - Metering, switched on at 0.200 A and 1.294 W, counted 0.0055 Wh and
+    0.0009 Ah in 15 s (0.0054 Wh and 0.0008 Ah expected); switched off,
+    the counters stayed.
+  - Record wrote 808 rows over 480 s, a row 0.52 s after the one before
+    at the median and at most 1.07 s; Export CSV wrote 860, and the 529
+    rows both files have are the same.
+
+Before them, a read-only probe read one
 DPS-150 at the bench, with its output off: the session,
 the model, the versions, the address, one state dump and 4 s of what it
 pushed; it sent no write, only the session and reads. What it read:
@@ -280,10 +335,10 @@ DPS-150 the probe read.
 ## Not supported or not confirmed
 
 - The unit and scale of every value come from the community reference and
-  the Windows app. At the bench, the readings of the CV and CC runs were
-  compared with a load measured with a multimeter (What was tested), not
-  with a meter on the output, and no value was compared with the front
-  panel. No preset was stored or recalled.
+  the Windows app. At the bench, the output voltage was compared with an
+  INA226 and held to about 10 mV; the output current only to a few
+  percent, as far as that INA226 and a load read with a multimeter allow
+  (What was tested). No value was compared with the front panel.
 - The page's OVP field goes up to the voltage limit, the most the supply
   gives now (19.96 V on an input of 20.16 V), not to the maximum of OVP in
   the dump's tail (30 V): the supply keeps an OVP of 30 V that the page
@@ -291,6 +346,12 @@ DPS-150 the probe read.
   the setpoint and OVP (`Limits`).
 - A trip shows as a chip on the page and in the tab bar, but the log gets
   no line for it.
+- In a CSV file, most rows repeat the readings of the row before: the
+  supply pushes the input voltage, the temperature and its maxima apart
+  from the readings, and a poll with any of them counts as news, so rows
+  follow the 0.5 s poll more than the readings. At a change, a row can
+  hold the new output, CC or CV or protection next to the readings from
+  before it, which the supply sends a few hundred milliseconds apart.
 - The model name of the DPS-150 the probe read is `DPS-150`; the check
   takes any that starts with `DPS150` in the normalised form above, so
   that another spelling of a later firmware passes too.

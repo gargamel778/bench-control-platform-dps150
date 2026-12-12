@@ -1,6 +1,34 @@
 # Changelog
 ## 2026-12-12
 
+### An app icon
+
+- The app has an icon, an oscilloscope screen with a green trace and three
+  knobs on a graphite tile (`assets/icon/app-icon.svg`); the app embeds it
+  at 512 pixels as the window's icon and, on macOS, the Dock's.
+  `scripts/app-icon.sh` renders it again, with `--icns` also for a macOS
+  `.app` bundle.
+
+### The save dialog no longer blocks a frame
+
+- On macOS 27.2, Record on a supply's page aborted the app as soon as its
+  save dialog opened: the dialog ran its own event loop inside the frame,
+  and winit 0.30.13 ends the app on the first event that loop hands it
+  ("tried to handle event while another event is currently being
+  handled"). The dialog now opens as a sheet without waiting
+  (`rfd::AsyncFileDialog`); the shell polls it every frame
+  (`SaveDialog`), and once the user answered, the instrument that asked
+  (`Instrument::save_answered`) calls the same save again, whose
+  `Shell::pick_save_file` now gives the file. Each save has its key
+  (`SaveKey`: the device and what for); one dialog is open at a time, and
+  another save meanwhile opens nothing and says so. This covers every save
+  dialog: the scope's Save PNG, screenshot and waveform CSV, the FNB58's
+  recording, and a supply's Export CSV and Record. A Record answered after
+  the supply disconnected starts nothing and says so. At the bench, with a
+  DPS-150, Record and Export CSV then saved their files, and the app ran on
+  while their dialogs were open; the sheet's Save button also answers an
+  accessibility press, so a tool can drive it.
+
 ### This fork on GitHub
 
 - The README names the original project, clones this fork, shows the
@@ -105,6 +133,14 @@
   readings, and two gaps: the OVP field stops at the voltage limit
   (19.96 V on a 20 V input) below the supply's own OVP maximum of 30 V,
   and a trip gets no line in the log.
+- Against an INA226 in series with that load, the voltage the DPS-150
+  reports held to within 10 mV at seven CV and CC points from 1 to 8 V;
+  its current to a few percent, the limit of that reference. The device
+  page has the table.
+- An 8-minute run recorded to CSV tried the rest at the bench: the step
+  list, the voltage and current sweeps, a preset stored and recalled, and
+  metering; over 14 steady stretches the reported voltage stayed within
+  11 mV of the INA226. The device page has the numbers.
 - The README's table of supported instruments lists the DPS-150 as
   `experimental`, and the guard `every_verified_device_has_its_readme_row`
   takes this fork's DPS-150 row as well (`LISTED_EXPERIMENTAL`), checked

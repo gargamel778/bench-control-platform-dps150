@@ -53,8 +53,8 @@ the kinds and the threads: [docs/architecture.md](docs/architecture.md); what ea
   commands over a channel and drains its events every frame with `try_recv`. The UI thread does
   local file work (it copies, loads and saves `settings.toml`, writes a fetched screenshot on
   "Save PNG", a supply's CSV on Export CSV and on Record, a flushed row per reading, and, in demo
-  mode, the `BCP_CAPTURE` PNG) and blocks in the native save dialog (`pick_save_file`); add no
-  other blocking call to it.
+  mode, the `BCP_CAPTURE` PNG) and opens the native save dialog without waiting (`pick_save_file`;
+  the answer comes in a later frame, `save_answered`); add no blocking call to it.
 - Protocol details (frames, registers, SCPI commands) stay in `src/protocol/`, `src/devices/`,
   `profiles/` and the profile engine in `src/kinds/supply/profile/`. `src/app/`, `src/ui/` and
   `src/core/` import nothing from `crate::protocol`: they send typed commands (`RigolCommand`,
