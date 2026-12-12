@@ -1,6 +1,16 @@
 # Changelog
 ## 2026-12-12
 
+### Two more bench runs of the DPS-150
+
+- The run against the INA226 into the 33 ohm load, repeated the same
+  evening, gave the same numbers: the voltage within 9 mV of the INA226 up
+  to 8 V and 15 to 16 mV over it from 12 V, where the leads drop that much.
+- Into a 4.7 ohm load: CV up to 4 V and CC up to 1.000 A, the most that
+  load takes within its 5 W. The leads drop about 40 mV per ampere, the
+  supply's current reads 2.3 to 2.8 % under the INA226's at every step,
+  and an OCP trip at 0.800 A was logged once.
+
 ### OVP up to the supply's own maximum, and a line for each trip
 
 - `Limits` has an `ovp`: the most OVP a supply takes where it is not the

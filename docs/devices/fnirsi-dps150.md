@@ -143,6 +143,24 @@ macOS 27.2, with the output off:
   first run; its current was 0 to 11 mA under the INA226's. From 12 V its
   current was within 0.6 % of the INA226's voltage over 33.0 ohm, and at
   12 V it fell from 0.366 to 0.363 A over 70 s as the load warmed.
+- Into a 5 W 4.7 ohm resistor (5 % by its code, not measured), the same
+  evening, with the INA226 in series, the app recording to CSV (332 rows
+  over 196 s) and OCP at 1.050 A and OPP at 5.2 W as guards: CV at 1, 2, 3
+  and 4 V with a limit of 1.000 A (0.210, 0.421, 0.633 and 0.843 A), then
+  CC at 0.250, 0.500 and 0.750 A for 15 s each and at 1.000 A for 24 s
+  (4.716 V, 4.72 W), the most current that load takes within its rating.
+  The voltage the supply reports was 0 to 39 mV over the INA226's,
+  growing by about 40 mV per ampere: the leads and contacts between the
+  supply's terminals and the INA226 have about 40 mOhm. Less that drop, it
+  reads about 7 mV over the INA226 in CV and 10 mV under it in CC, as into
+  the 33 ohm load. Its current was 2.3 to 2.8 % under the INA226's at every
+  step, a difference of scale, not of offset. The INA226's voltage over
+  the supply's current gives 4.70 ohm for this load and about 32.5 ohm for
+  the 33 ohm one, the INA226's own current 4.56 and 31.8 ohm, so the
+  INA226's untrimmed shunt is the likelier to read high; no third meter
+  decided it. OCP lowered to 0.800 A at 1.000 A tripped the output at
+  once, the log got `OCP tripped; the output is off`, and the trip stayed
+  until the output was next switched on.
 
 Before them, a read-only probe read one
 DPS-150 at the bench, with its output off: the session,
