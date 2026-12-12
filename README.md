@@ -30,9 +30,10 @@ use it at your own risk.
 - The DPS-150 support is `experimental`. It was written, largely with an
   AI coding assistant, from a community reference and from a static
   analysis of FNIRSI's Windows app. It was tried on one DPS-150, firmware
-  V1.2: its readings, and a write of each of its five settings and back.
-  No setpoint, preset or output write has been tried, and no value has
-  been compared with a reference meter:
+  V1.2: its readings, a write of each of its five settings and back, and
+  from the app, CV, CC and a trip of each protection into a 33 ohm load.
+  No preset write has been tried, and no reading has been compared with
+  a meter on the output:
   [What was tested](docs/devices/fnirsi-dps150.md#what-was-tested).
 - Its page starts in readings only. Unlock lets the app write to the
   supply.
@@ -98,7 +99,7 @@ Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
 | [FNIRSI IPS3608](docs/devices/fnirsi-ips3608.md) | power supply | USB CDC serial, FNIRSI binary protocol | `verified` | macOS 26.7.3; revision and firmware not recorded |
 | [FNIRSI FNB58](docs/devices/fnirsi-fnb58.md) | USB power meter | USB HID | `verified` | macOS 26.7.3; revision and firmware not recorded |
 | [Rigol DM858](docs/devices/rigol-dm858.md) | bench multimeter | LAN, SCPI over TCP | `verified` | macOS 26.7.3; firmware 00.01.00.00.22, revision not shown by the multimeter |
-| [FNIRSI DPS-150](docs/devices/fnirsi-dps150.md) | power supply | USB CDC serial, FNIRSI binary protocol | `experimental` | macOS 27.2; firmware V1.2, hardware V1.0; reads and the five settings' writes, no setpoint or output write tried |
+| [FNIRSI DPS-150](docs/devices/fnirsi-dps150.md) | power supply | USB CDC serial, FNIRSI binary protocol | `experimental` | macOS 27.2; firmware V1.2, hardware V1.0; CV, CC and the five trips seen into a 33 ohm load, no preset tried |
 
 The first five are the examples: each shows one transport and protocol at
 work. All five are `verified`: the maintainer runs each of them with the

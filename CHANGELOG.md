@@ -99,6 +99,12 @@
   is on, nudges brightness, volume, metering, OTP and LVP one step each,
   prints each write's echo, and restores them. `AGENTS.md`, the testing
   guide and the manual count six hardware tests now.
+- At the bench, the app drove a DPS-150 into a 33 ohm load: CV, CC, and a
+  trip of each of OVP, OCP, OPP, OTP and LVP, each shown by its chip, so
+  the protection codes 1 to 5 hold as mapped. The device page records the
+  readings, and two gaps: the OVP field stops at the voltage limit
+  (19.96 V on a 20 V input) below the supply's own OVP maximum of 30 V,
+  and a trip gets no line in the log.
 - The README's table of supported instruments lists the DPS-150 as
   `experimental`, and the guard `every_verified_device_has_its_readme_row`
   takes this fork's DPS-150 row as well (`LISTED_EXPERIMENTAL`), checked

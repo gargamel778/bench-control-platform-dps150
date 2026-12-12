@@ -21,10 +21,11 @@ page works is in the [manual](../manual/supplies.md).
 `experimental`: written from the community reference
 [fnirsi-dps-150](https://github.com/cho45/fnirsi-dps-150) and from FNIRSI's
 Windows app, analysed statically; nobody has confirmed it on the
-instrument. At the bench, a read-only probe and this driver's hardware
-tests read the identity, a state dump and the pushed readings of one
-DPS-150, and wrote each of the five settings one step and back; no
-setpoint, preset or output write was tried (see What was tested). It
+instrument against a reference. At the bench, one DPS-150 was read by a
+probe and by this driver's hardware tests, had each of its five settings
+written one step and back, and was run from the app into a 33 ohm load:
+CV, CC and a trip of each of OVP, OCP, OPP, OTP and LVP (see What was
+tested). No preset was stored or recalled there. It
 starts in readings only until control is unlocked on its page.
 
 ## What was tested
@@ -42,8 +43,28 @@ macOS 27.2, with the output off:
   driver's setters to the value before, read back from the dump. No echo
   came within 500 ms for any of the five writes. The values were read
   back from the dump only, not compared with the front panel.
+- The app, unlocked and driven at the bench, switched the output on into
+  a 33 ohm 5 W resistor that a multimeter measured at 33.0 ohm, with
+  5.00 V set. Every setpoint, protection and setting it wrote was taken
+  and read back, and the log has a line for each:
+  - CV, with a limit of 1.000 A: the CV lamp, 5.000 V, 0.154 A and
+    0.772 W. 5.000 V over 33.0 ohm is 0.1515 A.
+  - CC, with a limit of 0.100 A: the CC lamp, 3.199 V, 0.100 A and
+    0.320 W. 3.199 V over 33.0 ohm is 0.0969 A, so the current reads
+    about 3 mA high, or the voltage low; the output voltage was not
+    measured with the multimeter.
+  - Each protection set past the load switched the output off, and the
+    page showed the chip of that protection: OCP 0.100 A at 0.15 A, OPP
+    0.5 W at 0.77 W, OVP 4.00 V at an output of 5 V, LVP 21.00 V at an
+    input of 20.16 V, and OTP 25 degrees C at 33 degrees C. So the codes 1
+    to 5 hold as mapped; a read of the dump after the OTP trip held code
+    4. The supply took each value, none of them refused for being below
+    the setpoint or the load.
+  - A trip stays in the dump and on the page while the output is off;
+    setting the protection back does not clear it, and the next switch on
+    does.
 
-No setpoint, preset or output write has been tried. Before them, a read-only probe read one
+No preset was stored or recalled at the bench. Before them, a read-only probe read one
 DPS-150 at the bench, with its output off: the session,
 the model, the versions, the address, one state dump and 4 s of what it
 pushed; it sent no write, only the session and reads. What it read:
@@ -258,12 +279,18 @@ DPS-150 the probe read.
 
 ## Not supported or not confirmed
 
-- Nothing of it was confirmed at a DPS-150 against a reference: no unit or
-  scale. The unit and scale of every value come from the community
-  reference and the Windows app; the probe's dump pins the layout and the
-  length, and its values were not compared with the front panel. The five
-  settings' writes were read back from the dump only; no setpoint, preset
-  or output write was tried.
+- The unit and scale of every value come from the community reference and
+  the Windows app. At the bench, the readings of the CV and CC runs were
+  compared with a load measured with a multimeter (What was tested), not
+  with a meter on the output, and no value was compared with the front
+  panel. No preset was stored or recalled.
+- The page's OVP field goes up to the voltage limit, the most the supply
+  gives now (19.96 V on an input of 20.16 V), not to the maximum of OVP in
+  the dump's tail (30 V): the supply keeps an OVP of 30 V that the page
+  shows but cannot set again. The supply kind has one voltage limit for
+  the setpoint and OVP (`Limits`).
+- A trip shows as a chip on the page and in the tab bar, but the log gets
+  no line for it.
 - The model name of the DPS-150 the probe read is `DPS-150`; the check
   takes any that starts with `DPS150` in the normalised form above, so
   that another spelling of a later firmware passes too.
