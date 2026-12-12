@@ -161,6 +161,37 @@ macOS 27.2, with the output off:
   decided it. OCP lowered to 0.800 A at 1.000 A tripped the output at
   once, the log got `OCP tripped; the output is off`, and the trip stayed
   until the output was next switched on.
+- Into an ATORCH DL24P electronic load, the same evening, with the INA226
+  in series and its V- on its own wire to the supply's - terminal:
+  - With the load also on the Mac's USB, the supply read 12 % low at every
+    current from 0.5 to 5 A (4.391 A where the load read 4.999 A and the
+    INA226 5.134 A), a fixed share, not an offset. With the load set over
+    Bluetooth instead, the supply's USB the only one on the Mac, it read
+    0.996 A where the load read 0.999 A. The likeliest cause: the supply
+    measures its current on its - side, and the load's USB gave the return
+    current a second path, through the Mac, past that measurement.
+  - The load in CC, set in 1 A steps over Bluetooth from its phone app and
+    read there, the app recording to CSV (1451 rows), OPP at 90 W as a
+    guard: CV at 3.30, 5.00 and 12.00 V with the load at 1, 2, 3, 4 and
+    5 A, about 12 s each, up to 60 W. The supply's current was within 7 mA
+    of the load's at every step (4.993, 4.997 and 5.002 A at 5 A) and
+    0.9728 times the INA226's at all 15, within 0.07 %: its reading scales
+    evenly from 1 to 5 A, and the INA226's untrimmed shunt reads 2.7 %
+    high. The voltage it reports stayed at the setpoint from no load to
+    5 A; the INA226 read 49.9 mOhm times the current under it, the drop in
+    the + lead, and within 1 to 3 mV of it less that drop.
+  - OCP at 2.500 A did not trip at 2 A and tripped at 3 A; OPP at 20 W
+    tripped at 12 V and 2 A; each got its line in the log.
+  - 12 V at 4 A (48 W) for 5.5 minutes warmed the supply from 34.6 to 41.0
+    degrees C, with no trip. The current rose 0.6 % on the supply and on
+    the INA226 alike while the load showed 4.000 A: the load drifted as it
+    warmed, not the supply's reading. Metering, switched on before it,
+    counted 4.6928 Wh and 0.3838 Ah, against 4.6991 Wh and 0.3836 Ah from
+    the supply's own readings over the same time.
+  - 19 V at 4 A (76 W) did not hold: the USB-C input, from a 100 W charger,
+    collapsed, the supply tripped LVP, and the LVP code went back to OK
+    about 1.5 s later without the output switched on. 19 V at 3 A (57 W)
+    held.
 
 Before them, a read-only probe read one
 DPS-150 at the bench, with its output off: the session,
@@ -350,6 +381,14 @@ first; never the output.
   After a read that failed, the driver takes what the port holds and drops
   a part of a frame before its next request, so a reply that came after
   its deadline is not taken for the next one.
+- The supply most likely measures its current on its - side (What was
+  tested): a second path from the load back to its ground, such as an
+  electronic load on USB to the same computer, takes part of the return
+  current past that measurement, and the current reads low by that part,
+  12 % at the bench.
+- An LVP trip from a dip of the input voltage cleared its code by itself
+  about 1.5 s later, once the input was back; the trips of the other
+  protections stay until the output is next switched on.
 
 ## Limits
 
@@ -382,9 +421,9 @@ DPS-150 the probe read.
 
 - The unit and scale of every value come from the community reference and
   the Windows app. At the bench, the output voltage was compared with an
-  INA226 and held to about 10 mV; the output current only to a few
-  percent, as far as that INA226 and a load read with a multimeter allow
-  (What was tested). No value was compared with the front panel.
+  INA226 and held to a few millivolts once the leads' drop is taken off,
+  and the output current with an electronic load to within 7 mA from 1 to
+  5 A (What was tested). No value was compared with the front panel.
 - In a CSV file, most rows repeat the readings of the row before: the
   supply pushes the input voltage, the temperature and its maxima apart
   from the readings, and a poll with any of them counts as news, so rows

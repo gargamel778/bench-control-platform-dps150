@@ -45,6 +45,11 @@ or the settings name it.
 - Apply voltage, current, OVP, OCP, and OPP setpoints, save and recall
   memory presets M1-M6, once unlocked; the voltage goes up to the most the
   supply gives on its input, at most 30 V, the current up to 5.1 A
+- Its current reads low when something on the load's side also connects
+  to the computer, such as an electronic load on USB: at the bench it read
+  12 % low that way, because part of the return current went back through
+  the USB cables. Set such a load over Bluetooth or by hand, or put a USB
+  isolator in its cable
 
 ## The pages
 

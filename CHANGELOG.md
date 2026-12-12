@@ -1,7 +1,17 @@
 # Changelog
 ## 2026-12-12
 
-### Two more bench runs of the DPS-150
+### More bench runs of the DPS-150
+
+- Into an ATORCH DL24P electronic load: CV at 3.3, 5 and 12 V from 1 to
+  5 A, up to 60 W. The supply's current stays within 7 mA of the load's,
+  and at 0.9728 times the INA226's at every step, so the INA226's
+  untrimmed shunt is the one 2.7 % off. OCP tripped at 3 A and OPP at
+  24 W; 48 W held for 5.5 minutes, with metering within 0.15 % of the
+  supply's own readings; 76 W collapsed the USB-C input and tripped LVP.
+- With that load also on the computer's USB, the supply's current read
+  12 % low: part of the return current went through the USB cables. The
+  device page and the manual say so.
 
 - The run against the INA226 into the 33 ohm load, repeated the same
   evening, gave the same numbers: the voltage within 9 mV of the INA226 up
