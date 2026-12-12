@@ -9,6 +9,8 @@
   untrimmed shunt is the one 2.7 % off. OCP tripped at 3 A and OPP at
   24 W; 48 W held for 5.5 minutes, with metering within 0.15 % of the
   supply's own readings; 76 W collapsed the USB-C input and tripped LVP.
+  With its sense wires on, the load read 11.76 V at 12 V and 5 A: the
+  0.24 V under the setpoint is the drop in the leads.
 - With that load also on the computer's USB, the supply's current read
   12 % low: part of the return current went through the USB cables. The
   device page and the manual say so.

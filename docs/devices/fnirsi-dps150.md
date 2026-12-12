@@ -192,6 +192,14 @@ macOS 27.2, with the output off:
     collapsed, the supply tripped LVP, and the LVP code went back to OK
     about 1.5 s later without the output switched on. 19 V at 3 A (57 W)
     held.
+  - With thin wires on the load's voltage sense terminals, at 12 V and
+    5 A: the supply reported 12.000 V and 4.993 A, the INA226 11.7515 V
+    and 5.1364 A (0.972 times), and the load 4.999 A and 11.76 V on its own
+    display (11.7 V in its phone app, which shows tenths; 11.6 V there
+    before the sense wires). The voltage the supply reports stays at the
+    setpoint: the 0.24 V under it at the load is the drop in the leads and
+    contacts between the supply's terminals and the load, about 50 mOhm at
+    the bench.
 
 Before them, a read-only probe read one
 DPS-150 at the bench, with its output off: the session,
