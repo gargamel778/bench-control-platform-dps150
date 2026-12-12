@@ -175,6 +175,13 @@ Without `BCP_DEMO` the start is a normal one: it loads your
 `settings.toml`, saves it when a setting changes and starts the workers of
 the instruments that have a tab.
 
+On macOS, `scripts/macos-app.sh --install` builds the release, wraps it in
+`benchControlPlatform.app` with the app icon, signs it for this Mac only and
+puts it in `/Applications`; without `--install` it leaves the app in
+`target/macos/`. The app uses the same `settings.toml`: to open it on the
+DPS-150 alone, set `active_devices = ["fnirsi-dps150"]` there
+([Active devices](docs/manual/README.md#active-devices)).
+
 - Rust: stable, tested with 1.94.1.
 - macOS: where the app is used and tested with the instruments.
 - Linux: `sudo apt-get install pkg-config libudev-dev` (Debian names), and

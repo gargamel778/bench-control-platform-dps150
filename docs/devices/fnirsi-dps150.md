@@ -373,10 +373,13 @@ DPS-150 the probe read.
   known and it is not used.
 - OTP, LVP, brightness, volume and metering are set from the Settings
   section; the driver's methods for them are tested against a fake, and
-  at the bench each went one step and back (What was tested). The range
-  of brightness and volume, 0 to 15, is not confirmed: the
-  probe read 10 for both, the community reference's page says at most 10
-  and its document writes a brightness of 12. The Windows app writes the
+  at the bench each went one step and back (What was tested). Brightness
+  and volume run from 0 to 15: at the bench the supply kept each of 0, 1,
+  13, 14 and 15 for both, and a 16 came back as 0, so the driver's clamp at
+  15 (`BRIGHTNESS_MAX`, `VOLUME_MAX`) keeps a write from wrapping to a dark
+  screen or a silent beeper. FNIRSI's manual gives "14 levels" of
+  brightness for its own PC software, and the community reference's page
+  says at most 10; neither is the supply's range. The Windows app writes the
   brightness but only reads the volume, so the Volume setting writes what
   the community reference alone documents; the supply kept that write at
   the bench. The community reference's document shows the metering switch
@@ -407,6 +410,18 @@ DPS-150 the probe read.
   the protection codes 1 to 5, and that it writes the brightness and only
   reads the volume. License: not stated in what was analysed. No code of
   it was copied.
+- FNIRSI's user manual for the DPS-150 (not in this repository): the
+  inputs, DC and Type-C, 5 to 32 V in its table but 5 to 30 V in its
+  precautions ("the device may be damaged if the input voltage exceeds
+  30V"), at most 5 A, step-down only, and not both inputs at once; the
+  readback accuracy of ±(0.1 % + 10 mV) for the output voltage and
+  ±(0.1 % + 5 mA) for the current to 3.5 A, which the bench comparisons
+  in What was tested stay within; the menu ranges of OVP (0 to 30 V), OCP
+  (0 to 5.1 A), OPP (0 to 150 W), OTP (0 to 99 degrees C) and LVP (0 to
+  30 V), as the Settings use; REP, reverse connection, among the
+  protections; the panel locked while a PC is connected; and that the
+  metering's counters start again from zero when it is switched off and
+  on.
 - A state dump captured from an IPS3608, which has the same layout: the
   fixture `SAMPLE_DUMP` of `src/devices/fnirsi/model.rs`, copied as
   `IPS3608_DUMP` into `src/devices/fnirsi_dps150/model.rs`.

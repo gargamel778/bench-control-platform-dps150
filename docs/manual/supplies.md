@@ -38,8 +38,8 @@ or the settings name it.
   OTP below the supply's temperature or an LVP above its input voltage
   trips that protection at the supply, as an OVP below the output voltage
   trips OVP; the app itself never switches the output. Each setting was
-  written and read back at a DPS-150; nobody has confirmed the range of
-  brightness and volume above the 10 it showed
+  written and read back at a DPS-150; its brightness and volume run from 0
+  to 15, and the page goes no higher
 - Show the readings the supply pushes on its own, more than once a
   second, and a trip or a change between CC and CV at the next poll
 - Apply voltage, current, OVP, OCP, and OPP setpoints, save and recall

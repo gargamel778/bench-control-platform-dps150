@@ -15,6 +15,21 @@
   same run held 12 V, 12.5 V and 12.8 V into the 33 ohm load, up to 4.94 W
   of its 5 W rating.
 
+### The DPS-150 against its manual
+
+- The device page takes FNIRSI's user manual as a source: the inputs (5 to
+  30 V by its precautions, at most 5 A, step-down only), the readback
+  accuracy the bench comparisons stay within, and the menu ranges the
+  Settings already use. At the bench the supply kept brightness and volume
+  levels 0 to 15 and turned a 16 into 0, which confirms the driver's clamp
+  at 15.
+
+### A macOS app
+
+- `scripts/macos-app.sh` builds the release into
+  `target/macos/benchControlPlatform.app`, with the app icon and an ad hoc
+  signature, and with `--install` puts it in `/Applications`.
+
 ### An app icon
 
 - The app has an icon, an oscilloscope screen with a green trace and three
