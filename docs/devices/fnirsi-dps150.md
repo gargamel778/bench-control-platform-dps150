@@ -130,6 +130,19 @@ macOS 27.2, with the output off:
   got `OPP tripped; the output is off`; OVP set to 25.00 V and back to
   30.00 V from the page, above the 19.96 V the supply gives on its 20 V
   input.
+- A second run, the same evening, of the same steps into the same load
+  with the INA226 in series, the app driving it and recording to CSV (685
+  rows over 411 s, a row 0.53 s after the one before at the median and at
+  most 1.07 s): CV at 1, 3, 5 and 8 V and CC at 0.200, 0.100 and 0.050 A,
+  15 s each; the step list twice; the voltage sweep and the current sweep;
+  then, with OCP at 0.420 A and OPP at 5.2 W, 12.00 V for 70 s and 12.50 V
+  and 12.80 V for 20 s each. Each sequence ended on its last step, and no
+  protection tripped. Over 16 steady stretches, the voltage the supply
+  reports was 3 to 9 mV over the INA226's 1 s averages in CV up to 8 V, 6
+  to 10 mV under them in CC and 15 to 16 mV over them from 12 V, as in the
+  first run; its current was 0 to 11 mA under the INA226's. From 12 V its
+  current was within 0.6 % of the INA226's voltage over 33.0 ohm, and at
+  12 V it fell from 0.366 to 0.363 A over 70 s as the load warmed.
 
 Before them, a read-only probe read one
 DPS-150 at the bench, with its output off: the session,
