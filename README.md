@@ -5,19 +5,41 @@
 A desktop app that controls bench instruments, and an open source base for
 adding your own. It comes with five, the instruments on the maintainer's
 bench: an oscilloscope, two power supplies, a USB meter and a bench
-multimeter. This fork adds the FNIRSI DPS-150 power supply, as
-`experimental`.
+multimeter. This fork of
+[benchControlPlatform](https://gitlab.com/commanderk33n/bench-control-platform)
+adds the FNIRSI DPS-150 power supply, as `experimental`.
 
 <img src="docs/images/scope.png" alt="The oscilloscope page in demo mode" width="720">
 
-[![Pipeline][pipeline-badge]][pipelines]
+[![Checks][checks-badge]][checks]
 [![License: MIT OR Apache-2.0][license-badge]](#license)
 
-[pipeline-badge]: https://gitlab.com/commanderk33n/bench-control-platform/badges/dev/pipeline.svg
-[pipelines]: https://gitlab.com/commanderk33n/bench-control-platform/-/pipelines
+[checks-badge]: https://github.com/gargamel778/bench-control-platform-dps150/actions/workflows/checks.yml/badge.svg
+[checks]: https://github.com/gargamel778/bench-control-platform-dps150/actions/workflows/checks.yml
 [license-badge]: https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg
 
-Website: [benchcontrolplatform.com](https://benchcontrolplatform.com)
+Website of the original project:
+[benchcontrolplatform.com](https://benchcontrolplatform.com)
+
+## Before you connect a supply
+
+This fork is not made by FNIRSI or by the benchControlPlatform project,
+and it comes without any warranty, as the [license](#license) says. You
+use it at your own risk.
+
+- The DPS-150 support is `experimental`. It was written, largely with an
+  AI coding assistant, from a community reference and from a static
+  analysis of FNIRSI's Windows app. It was tried on one DPS-150, firmware
+  V1.2: its readings, and a write of each of its five settings and back.
+  No setpoint, preset or output write has been tried, and no value has
+  been compared with a reference meter:
+  [What was tested](docs/devices/fnirsi-dps150.md#what-was-tested).
+- Its page starts in readings only. Unlock lets the app write to the
+  supply.
+- A wrong setting can damage what is connected to the output. Before you
+  switch the output on, set the voltage, the current limit, OVP, OCP and
+  OPP for your load, and keep the supply's own output button within reach.
+- Disconnect and closing the app leave the output as it is.
 
 ## Add your instrument
 
@@ -143,8 +165,8 @@ choice of instruments in [Active devices](docs/manual/README.md#active-devices).
 ## Build and run
 
 ```bash
-git clone https://gitlab.com/commanderk33n/bench-control-platform.git
-cd bench-control-platform
+git clone https://github.com/gargamel778/bench-control-platform-dps150.git
+cd bench-control-platform-dps150
 cargo run
 ```
 
@@ -159,7 +181,8 @@ the instruments that have a tab.
   Tried by hand on 2026-11-14 at version 0.6.0: the build and the tests
   in the `rust:1.94.1` container (aarch64). The pipeline runs the
   [four checks](docs/contributing/testing.md#the-four-checks) in that
-  Debian image at every push.
+  Debian image at every push; in this fork, GitHub Actions runs the same
+  jobs (`.github/workflows/checks.yml`).
   Not tried: a system without a C compiler, starting the app on a Linux
   desktop, and the instruments, which need permissions for serial ports
   (the group `dialout`) and the FNB58 (a udev rule). Details:

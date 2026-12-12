@@ -22,8 +22,9 @@ Rules that live elsewhere:
 
 ## The four checks
 
-The pipeline (`.gitlab-ci.yml`) runs the four as jobs, and each has to pass. Run
-them before every commit, in this form:
+The pipeline (`.gitlab-ci.yml`) runs the four as jobs, and each has to pass; in
+this fork, GitHub Actions runs the same jobs in the same image
+(`.github/workflows/checks.yml`). Run them before every commit, in this form:
 
 ```bash
 cargo fmt --check

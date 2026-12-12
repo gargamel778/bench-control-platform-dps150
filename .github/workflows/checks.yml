@@ -1,0 +1,48 @@
+# The checks of this fork on GitHub: the jobs of .gitlab-ci.yml, in the same image. Every job
+# has to pass.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    container: rust:1.94.1
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add rustfmt
+      - run: cargo fmt --check
+
+  clippy:
+    runs-on: ubuntu-latest
+    container: rust:1.94.1
+    steps:
+      - uses: actions/checkout@v4
+      - run: apt-get update && apt-get install -y --no-install-recommends pkg-config libudev-dev
+      - run: rustup component add clippy
+      - run: cargo clippy --locked --all-targets -- -D warnings
+
+  test:
+    runs-on: ubuntu-latest
+    container: rust:1.94.1
+    steps:
+      - uses: actions/checkout@v4
+      - run: apt-get update && apt-get install -y --no-install-recommends pkg-config libudev-dev
+      - run: cargo test --locked
+
+  # Licenses, then advisories, bans and sources: the latter fails on an advisory of the day that
+  # deny.toml does not accept, as the pipeline's job `advisories` does.
+  deny:
+    runs-on: ubuntu-latest
+    container: rust:1.94.1
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo install cargo-deny --locked --version 0.20.2
+      - run: cargo deny check licenses
+      - run: cargo deny check advisories bans sources

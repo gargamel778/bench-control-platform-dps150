@@ -1,6 +1,17 @@
 # Changelog
 ## 2026-12-12
 
+### This fork on GitHub
+
+- The README names the original project, clones this fork, shows the
+  badge of this fork's checks and has a section "Before you connect a
+  supply": no warranty, how far the DPS-150 support was tried, and what
+  to set before the output goes on. `Cargo.toml` names this fork as the
+  repository.
+- `.github/workflows/checks.yml` runs the jobs of `.gitlab-ci.yml` on
+  GitHub Actions, in the image `rust:1.94.1`: format, clippy, the tests,
+  and `cargo deny` for licenses, then advisories, bans and sources.
+
 ### Settings a supply declares
 
 - A supply driver can declare settings beyond its setpoints and its OVP,
