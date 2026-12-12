@@ -279,6 +279,7 @@ mod tests {
             voltage: 30.0,
             current: 5.0,
             power: 150.0,
+            ovp: None,
         };
         assert_eq!(INFO.limits, limits);
         assert_eq!((INFO.slots, MAX_SLOTS), (6, 6));

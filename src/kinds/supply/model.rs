@@ -148,6 +148,9 @@ pub struct Limits {
     pub voltage: f64,
     pub current: f64,
     pub power: f64,
+    /// The most OVP the supply takes, where it is not the voltage limit: a supply on a 20 V input
+    /// may give at most 19.96 V and take an OVP up to 30 V. `None`: the voltage limit.
+    pub ovp: Option<f64>,
 }
 
 /// The supply's energy and charge counters.
@@ -468,7 +471,8 @@ impl SupplyInfo {
     pub fn field_spec(&self, field: SupplyField, limits: Limits) -> FieldSpec {
         let format = self.fields[field.index()];
         let max = match field {
-            SupplyField::Voltage | SupplyField::Ovp => limits.voltage,
+            SupplyField::Voltage => limits.voltage,
+            SupplyField::Ovp => limits.ovp.unwrap_or(limits.voltage),
             SupplyField::Current | SupplyField::Ocp => limits.current,
             SupplyField::Opp => limits.power,
         };
@@ -518,6 +522,7 @@ mod tests {
             voltage: 60.0,
             current: 3.0,
             power: 120.0,
+            ovp: None,
         },
         limits_reported: false,
         fields: [
@@ -601,6 +606,7 @@ mod tests {
             voltage: 12.5,
             current: 1.5,
             power: 18.0,
+            ovp: None,
         };
         for (field, max, unit) in [
             (Voltage, 12.5, "V"),

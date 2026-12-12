@@ -537,6 +537,17 @@ fn take(values: &mut ConnectionValues, param: &Param, value: &toml::Value) -> bo
     true
 }
 
+/// A line for each protection the supply reports tripped that its report before did not: a
+/// warning that names it and says whether the output is on. A trip that stays gets no second line.
+fn log_trips(shell: &mut Shell<'_>, source: &str, before: Option<&SupplyData>, after: &SupplyData) {
+    let tripped: &[String] = before.map_or(&[], |before| &before.trips);
+    let output = if after.output_on { "on" } else { "off" };
+    for trip in after.trips.iter().filter(|trip| !tripped.contains(trip)) {
+        let message = format!("{trip} tripped; the output is {output}");
+        shell.record(source, LogLevel::Warn, message);
+    }
+}
+
 impl Instrument for SupplyInstrument {
     fn entry(&self) -> &'static DeviceEntry {
         self.entry
@@ -618,6 +629,7 @@ impl Instrument for SupplyInstrument {
                     }
                 }
                 SupplyEvent::DataUpdated(data) => {
+                    log_trips(shell, source, self.data.as_ref(), &data);
                     self.data = Some(*data);
                     self.fresh = true;
                     self.stale = false;
@@ -935,8 +947,14 @@ mod tests {
                 .clone()
                 .unwrap();
             data.limits.voltage = 7.5;
-            inst.data = Some(data);
+            data.limits.ovp = None;
+            inst.data = Some(data.clone());
             assert_eq!(inst.spec(SupplyField::Ovp).max, 7.5, "{id}");
+            // A supply that takes more OVP than it gives voltage reports its own OVP maximum.
+            data.limits.ovp = Some(25.0);
+            inst.data = Some(data);
+            assert_eq!(inst.spec(SupplyField::Ovp).max, 25.0, "{id}");
+            assert_eq!(inst.spec(SupplyField::Voltage).max, 7.5, "{id}");
         }
         // The IPS3608's demo reports 8 A: the limit of its current is that, not the driver's 8.2 A.
         let bench = Bench::supply(IPS, [1440.0, 900.0], &[]);
@@ -2018,6 +2036,40 @@ parity = "none"
                 if source == HM && message.starts_with(&start)),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn a_trip_gets_one_line_in_the_log_and_a_new_one_another() {
+        for id in supply_ids() {
+            let mut bench = Bench::supply(id, [1440.0, 900.0], &[]);
+            let logged = bench.app.logs.entries().len();
+            let mut data = bench.inst(id).data.clone().unwrap();
+            data.trips.clear();
+            bench.deliver_data(id, data.clone());
+            bench.frame();
+            // OCP trips the output off: one line; the same trip again: none.
+            data.trips = vec!["OCP".to_string()];
+            data.output_on = false;
+            bench.deliver_data(id, data.clone());
+            bench.frame();
+            bench.deliver_data(id, data.clone());
+            bench.frame();
+            // Cleared, then OPP: a line for OPP.
+            data.trips.clear();
+            bench.deliver_data(id, data.clone());
+            data.trips = vec!["OPP".to_string()];
+            bench.deliver_data(id, data);
+            bench.frame();
+            let warn = |text: &str| (id.to_string(), LogLevel::Warn, text.to_string());
+            assert_eq!(
+                lines_since(&bench, logged),
+                [
+                    warn("OCP tripped; the output is off"),
+                    warn("OPP tripped; the output is off")
+                ],
+                "{id}"
+            );
+        }
     }
 
     #[test]

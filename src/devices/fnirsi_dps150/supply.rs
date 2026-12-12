@@ -92,6 +92,7 @@ pub const INFO: SupplyInfo = SupplyInfo {
         voltage: VOLTAGE_LIMIT as f64,
         current: CURRENT_LIMIT as f64,
         power: POWER_LIMIT as f64,
+        ovp: Some(VOLTAGE_LIMIT as f64),
     },
     limits_reported: true,
     fields: [
@@ -286,14 +287,16 @@ fn on(index: usize, value: f64) -> Result<bool, SupplyError> {
     }
 }
 
-/// What the driver writes at most to the setpoints and to OPP, from the snapshot: the rating,
-/// lowered to what the supply reports (`Bounds::of`).
+/// What the driver writes at most to the setpoints, to OPP and to OVP, from the snapshot: the
+/// rating, lowered to what the supply reports (`Bounds::of`). OVP goes up to its own maximum in
+/// the dump's tail, not to the most voltage the supply gives now (its input less 0.2 V).
 pub(crate) fn limits(snapshot: &Snapshot) -> Limits {
     let bounds = Bounds::of(snapshot);
     Limits {
         voltage: f64::from(bounds.voltage),
         current: f64::from(bounds.current),
         power: f64::from(bounds.opp),
+        ovp: Some(f64::from(bounds.ovp)),
     }
 }
 
@@ -570,6 +573,7 @@ mod tests {
             voltage: f64::from(19.9_f32),
             current: f64::from(5.1_f32),
             power: 150.0,
+            ovp: Some(30.0),
         };
         assert_eq!(limits(&reported), lowered);
         reported.maxima = Maxima {
@@ -579,6 +583,10 @@ mod tests {
         reported.max_current = 3.0;
         assert_eq!(limits(&reported).current, 3.0);
         assert_eq!(limits(&reported).power, 120.0);
+        // OVP goes up to its own maximum in the tail, above the most voltage given now.
+        reported.maxima.ovp = Some(25.0);
+        assert_eq!(limits(&reported).ovp, Some(25.0));
+        assert!(limits(&reported).voltage < 25.0);
         // Nothing reported, zero or not a number: the rating, `INFO.limits`.
         reported.max_voltage = 0.0;
         reported.max_current = f32::NAN;
@@ -768,6 +776,7 @@ mod tests {
             voltage: 30.0,
             current: f64::from(5.1_f32),
             power: 150.0,
+            ovp: Some(30.0),
         };
         assert_eq!(INFO.limits, limits);
         let format = |resolution, step, decimals| FieldFormat {

@@ -413,6 +413,7 @@ static TEST_INFO: SupplyInfo = SupplyInfo {
         voltage: 20.0,
         current: 5.0,
         power: 100.0,
+        ovp: None,
     },
     limits_reported: true,
     fields: [
@@ -592,6 +593,7 @@ static BARE_INFO: SupplyInfo = SupplyInfo {
         voltage: 30.0,
         current: 5.0,
         power: 150.0,
+        ovp: None,
     },
     limits_reported: false,
     fields: [

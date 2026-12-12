@@ -118,6 +118,18 @@ macOS 27.2, with the output off:
   - Record wrote 808 rows over 480 s, a row 0.52 s after the one before
     at the median and at most 1.07 s; Export CSV wrote 860, and the 529
     rows both files have are the same.
+- Up to the load's rating, the same day, recorded to CSV, with OCP at
+  0.420 A and OPP at 5.2 W as guards: 12.00 V for 69 s (0.365 A, 4.38 W),
+  then 12.50 V (0.378 A, 4.72 W) and 12.80 V (0.386 A, 4.94 W) for 20 s
+  each, all CV. The voltage the supply reports was 14 to 15 mV over the
+  INA226's here, where it was within 5 mV at a quarter of the current: the
+  test leads between the supply's terminals and the INA226 drop that much
+  at 0.37 A. Its current was within 0.5 % of the INA226's voltage over
+  33.0 ohm. The load warmed from 32.4 to 33.0 ohm over the 69 s at 12 V.
+  OPP lowered to 4.0 W at 4.94 W tripped the output at once, and the log
+  got `OPP tripped; the output is off`; OVP set to 25.00 V and back to
+  30.00 V from the page, above the 19.96 V the supply gives on its 20 V
+  input.
 
 Before them, a read-only probe read one
 DPS-150 at the bench, with its output off: the session,
@@ -327,8 +339,11 @@ the dump's tail, which the Windows app takes as the maxima of its
 protection fields; a value of zero or not a number counts as none. A
 negative or non-finite value is refused; a larger one is clamped to the
 limit, and the page shows the value written. The page's fields go up to
-the lowered limits of the voltage, the current and OPP (`limits` in
-`src/devices/fnirsi_dps150/supply.rs`), and its OTP and LVP settings up to
+the lowered limits of the voltage, the current and OPP, and its OVP field
+up to the maximum of OVP in the tail, not to the most voltage the supply
+gives now (`Limits::ovp`, from `limits` in
+`src/devices/fnirsi_dps150/supply.rs`): on a 20 V input the voltage stops
+at 19.96 V and OVP at 30 V. Its OTP and LVP settings go up to
 their maxima in the tail (`settings` there): 99 degrees C and 30 V on the
 DPS-150 the probe read.
 
@@ -339,13 +354,6 @@ DPS-150 the probe read.
   INA226 and held to about 10 mV; the output current only to a few
   percent, as far as that INA226 and a load read with a multimeter allow
   (What was tested). No value was compared with the front panel.
-- The page's OVP field goes up to the voltage limit, the most the supply
-  gives now (19.96 V on an input of 20.16 V), not to the maximum of OVP in
-  the dump's tail (30 V): the supply keeps an OVP of 30 V that the page
-  shows but cannot set again. The supply kind has one voltage limit for
-  the setpoint and OVP (`Limits`).
-- A trip shows as a chip on the page and in the tab bar, but the log gets
-  no line for it.
 - In a CSV file, most rows repeat the readings of the row before: the
   supply pushes the input voltage, the temperature and its maxima apart
   from the readings, and a poll with any of them counts as news, so rows

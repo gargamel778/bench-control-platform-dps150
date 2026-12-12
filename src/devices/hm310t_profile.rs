@@ -241,6 +241,7 @@ mod tests {
             voltage: 30.0,
             current: 10.0,
             power: 300.0,
+            ovp: None,
         },
         limits_reported: false,
         fields: [
@@ -364,6 +365,7 @@ mod tests {
                 voltage: 30.0,
                 current: 10.0,
                 power: 300.0,
+                ovp: None,
             },
             totals: None,
             buzzer: Some(true),

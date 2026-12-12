@@ -30,6 +30,7 @@ pub const INFO: SupplyInfo = SupplyInfo {
         voltage: VOLTAGE_LIMIT as f64,
         current: CURRENT_LIMIT as f64,
         power: (VOLTAGE_LIMIT * CURRENT_LIMIT) as f64,
+        ovp: None,
     },
     limits_reported: true,
     fields: [
@@ -182,6 +183,7 @@ pub(crate) fn limits(reported: Option<(f32, f32)>) -> Limits {
         voltage: limit(reported.map(|(voltage, _)| voltage), INFO.limits.voltage),
         current: limit(reported.map(|(_, current)| current), INFO.limits.current),
         power: INFO.limits.power,
+        ovp: None,
     }
 }
 
@@ -622,6 +624,7 @@ mod contract {
             voltage: 36.0,
             current: f64::from(8.2_f32),
             power: f64::from(36.0_f32 * 8.2_f32),
+            ovp: None,
         };
         assert_eq!(INFO.limits, limits);
         let format = |resolution, step, decimals| FieldFormat {

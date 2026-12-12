@@ -522,6 +522,7 @@ mod tests {
         voltage: 30.0,
         current: 5.0,
         power: 150.0,
+        ovp: None,
     };
 
     fn step(voltage: f64, current: f64, dwell_s: f64) -> Step {

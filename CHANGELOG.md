@@ -1,6 +1,20 @@
 # Changelog
 ## 2026-12-12
 
+### OVP up to the supply's own maximum, and a line for each trip
+
+- `Limits` has an `ovp`: the most OVP a supply takes where it is not the
+  voltage limit (`None` for every supply but the DPS-150). The DPS-150's
+  OVP field now goes up to the maximum in its dump's tail (30 V), where it
+  stopped at the most voltage it gives now (19.96 V on a 20 V input), so
+  an OVP of 30 V can be set again from the page.
+- A protection that trips writes one warning to the log, `<name> tripped;
+  the output is off` (or on); a trip that stays writes no second line.
+- Both at the bench with the DPS-150: OVP set to 25.00 V and 30.00 V from
+  the page on a 20 V input, and an OPP trip at 4.94 W logged once; the
+  same run held 12 V, 12.5 V and 12.8 V into the 33 ohm load, up to 4.94 W
+  of its 5 W rating.
+
 ### An app icon
 
 - The app has an icon, an oscilloscope screen with a green trace and three
@@ -130,9 +144,9 @@
 - At the bench, the app drove a DPS-150 into a 33 ohm load: CV, CC, and a
   trip of each of OVP, OCP, OPP, OTP and LVP, each shown by its chip, so
   the protection codes 1 to 5 hold as mapped. The device page records the
-  readings, and two gaps: the OVP field stops at the voltage limit
-  (19.96 V on a 20 V input) below the supply's own OVP maximum of 30 V,
-  and a trip gets no line in the log.
+  readings, and two gaps, both closed since (see the section above): the
+  OVP field stopped at the voltage limit (19.96 V on a 20 V input) below
+  the supply's own OVP maximum of 30 V, and a trip got no line in the log.
 - Against an INA226 in series with that load, the voltage the DPS-150
   reports held to within 10 mV at seven CV and CC points from 1 to 8 V;
   its current to a few percent, the limit of that reference. The device

@@ -10,6 +10,7 @@ pub const LIMITS: Limits = Limits {
     voltage: 30.0,
     current: 5.0,
     power: 150.0,
+    ovp: None,
 };
 pub const PRESET_COUNT: usize = 6;
 

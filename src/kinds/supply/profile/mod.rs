@@ -171,6 +171,7 @@ fn info(file: &ProfileFile) -> SupplyInfo {
             voltage: file.limits.voltage,
             current: file.limits.current,
             power: file.limits.power(),
+            ovp: None,
         },
         limits_reported: false,
         fields,
@@ -642,6 +643,7 @@ pub(crate) mod tests {
                 voltage: 60.0,
                 current: 10.0,
                 power: 600.0,
+                ovp: None,
             },
             limits_reported: false,
             fields: [

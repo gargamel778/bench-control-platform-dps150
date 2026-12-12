@@ -165,6 +165,9 @@ Device.
   on Record or Stop recording less than 0.5 s after the previous click on
   it does nothing. Demo mode opens no save dialog: both are off there, with
   the hover text `Demo mode saves no file`.
+- A protection that trips writes one warning to the log, such as `OCP
+  tripped; the output is off`; a trip that stays latched writes no second
+  one, and another protection that trips later writes its own.
 - A poll that fails writes `Poll failed: <error>` to the log and dims the
   readings of the last good poll; the supply stays connected, and the next
   poll that succeeds shows them as usual again. The third failed poll in a

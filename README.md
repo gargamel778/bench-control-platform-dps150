@@ -99,7 +99,7 @@ Works with a coding agent: point it at [AGENTS.md](AGENTS.md).
 | [FNIRSI IPS3608](docs/devices/fnirsi-ips3608.md) | power supply | USB CDC serial, FNIRSI binary protocol | `verified` | macOS 26.7.3; revision and firmware not recorded |
 | [FNIRSI FNB58](docs/devices/fnirsi-fnb58.md) | USB power meter | USB HID | `verified` | macOS 26.7.3; revision and firmware not recorded |
 | [Rigol DM858](docs/devices/rigol-dm858.md) | bench multimeter | LAN, SCPI over TCP | `verified` | macOS 26.7.3; firmware 00.01.00.00.22, revision not shown by the multimeter |
-| [FNIRSI DPS-150](docs/devices/fnirsi-dps150.md) | power supply | USB CDC serial, FNIRSI binary protocol | `experimental` | macOS 27.2; firmware V1.2, hardware V1.0; CV, CC, the five trips, sequences, presets and metering into a 33 ohm load; voltage within 11 mV of an INA226 |
+| [FNIRSI DPS-150](docs/devices/fnirsi-dps150.md) | power supply | USB CDC serial, FNIRSI binary protocol | `experimental` | macOS 27.2; firmware V1.2, hardware V1.0; CV, CC, the five trips, sequences, presets and metering into a 33 ohm load up to 12.8 V and 4.9 W; voltage within 15 mV of an INA226 |
 
 The first five are the examples: each shows one transport and protocol at
 work. All five are `verified`: the maintainer runs each of them with the
