@@ -4,10 +4,12 @@
 //! the supplies (`SupplyInstrument`).
 
 use std::any::Any;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
+use std::task::{Context as TaskContext, Poll, Waker};
 
 use eframe::egui::Context;
-use rfd::FileDialog;
 
 use super::capture::{DemoState, DemoVariant};
 use crate::core::logging::{LogEntry, LogLevel, LogStore};
@@ -18,6 +20,68 @@ use crate::ui::console::tab_bar::{TabAction, TabSummary};
 
 /// Why an instrument in readings only refuses a write.
 pub(crate) const READINGS_ONLY: &str = "readings only";
+
+/// The save a dialog answers: the device that asked, and what for (each instrument names its
+/// own, such as `"record"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SaveKey {
+    pub device: &'static str,
+    pub purpose: &'static str,
+}
+
+impl SaveKey {
+    pub const fn new(device: &'static str, purpose: &'static str) -> Self {
+        Self { device, purpose }
+    }
+}
+
+/// The file a save dialog gives, `None` on Cancel, once the user answered.
+pub(crate) type SaveAnswer = Pin<Box<dyn Future<Output = Option<PathBuf>>>>;
+
+/// Test builds only: what opens a stand-in for the native dialog, given the suggested name.
+#[cfg(test)]
+pub(crate) type SaveOpener = Box<dyn FnMut(&str) -> SaveAnswer>;
+
+/// The native save dialog, which never blocks a frame: it opens as a sheet on the window
+/// (`rfd::AsyncFileDialog`), the shell polls it every frame (`poll`), and the instrument that
+/// asked takes the answer in a later frame (`Instrument::save_answered`). A blocking dialog runs
+/// its own event loop inside the frame, and winit on macOS aborts the app on the first event
+/// that loop hands it ("tried to handle event while another event is currently being handled").
+#[derive(Default)]
+pub(crate) struct SaveDialog {
+    /// The dialog open now, and the save it answers.
+    open: Option<(SaveKey, SaveAnswer)>,
+    /// The answer the user gave, until the save it answers takes it.
+    answer: Option<(SaveKey, Option<PathBuf>)>,
+    /// Test builds only: opens a stand-in for the native dialog, given the suggested name.
+    #[cfg(test)]
+    pub opener: Option<SaveOpener>,
+}
+
+impl SaveDialog {
+    /// Whether a dialog is open: the shell keeps the frames coming until it is answered.
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// Polls the open dialog; the save it answers once the user answered.
+    pub fn poll(&mut self) -> Option<SaveKey> {
+        let (key, answer) = self.open.as_mut()?;
+        let mut cx = TaskContext::from_waker(Waker::noop());
+        let Poll::Ready(path) = answer.as_mut().poll(&mut cx) else {
+            return None;
+        };
+        let key = *key;
+        self.open = None;
+        self.answer = Some((key, path));
+        Some(key)
+    }
+
+    /// Drops an answer that no save took.
+    pub fn forget_answer(&mut self) {
+        self.answer = None;
+    }
+}
 
 /// What the shell lends an instrument for one call: the log, the flag that saves the settings,
 /// the save dialog with its folder, and what the frame knows.
@@ -32,8 +96,10 @@ pub(crate) struct Shell<'a> {
     pub selected: AppTab,
     /// The folder the save dialog opens in; saved with the settings.
     pub export_dir: &'a mut Option<PathBuf>,
-    /// Test builds only: what the next `pick_save_file` returns instead of asking; `Some(None)`
-    /// is Cancel. Taken by that call.
+    /// The save dialog: the one open, or the answer it gave.
+    pub save_dialog: &'a mut SaveDialog,
+    /// Test builds only: what the next `pick_save_file` returns at once instead of asking;
+    /// `Some(None)` is Cancel. Taken by that call.
     #[cfg(test)]
     pub save_file_answer: &'a mut Option<Option<PathBuf>>,
 }
@@ -54,14 +120,26 @@ impl Shell<'_> {
         matches!(self.selected, AppTab::Device(shown) if shown == id)
     }
 
-    /// The file the user picks in the native save dialog, which opens on `suggested_name` in the
-    /// folder of the last save; `None` on Cancel. Demo mode opens no dialog: a line of the app
-    /// says the file is not saved.
-    pub fn pick_save_file(&mut self, suggested_name: &str) -> Option<PathBuf> {
-        // A test answers for the dialog; `Some(None)` is Cancel.
+    /// The file the user picked for the save `key` in the native save dialog. The first call
+    /// opens the dialog on `suggested_name`, in the folder of the last save, and gives `None`;
+    /// once the user answered, the shell calls the instrument's `save_answered`, whose call of
+    /// the same action gets the file here, or `None` on Cancel. While another save's dialog is
+    /// open, nothing opens and a line says so. Demo mode opens no dialog: a line of the app says
+    /// the file is not saved.
+    pub fn pick_save_file(&mut self, key: SaveKey, suggested_name: &str) -> Option<PathBuf> {
+        // A test answers for the dialog at once; `Some(None)` is Cancel.
         #[cfg(test)]
         if let Some(answer) = self.save_file_answer.take() {
             return answer.map(|path| self.remember_export_dir(path));
+        }
+        if self
+            .save_dialog
+            .answer
+            .as_ref()
+            .is_some_and(|(answered, _)| *answered == key)
+        {
+            let (_, path) = self.save_dialog.answer.take()?;
+            return path.map(|path| self.remember_export_dir(path));
         }
         // Demo mode has no worker that would write the file.
         if self.demo {
@@ -72,16 +150,39 @@ impl Shell<'_> {
             );
             return None;
         }
-        // A test build never opens the dialog, also when a test left demo mode.
-        if cfg!(test) {
-            panic!("a test reached the native file dialog");
+        if self.save_dialog.is_open() {
+            self.record(
+                key.device,
+                LogLevel::Info,
+                format!("{suggested_name} is not saved: a save dialog is open"),
+            );
+            return None;
         }
-        let mut dialog = FileDialog::new().set_file_name(suggested_name);
-        if let Some(dir) = self.export_dir.as_ref() {
-            dialog = dialog.set_directory(dir);
+        let answer = self.open_save_dialog(suggested_name);
+        self.save_dialog.open = Some((key, answer));
+        None
+    }
+
+    /// Opens the native save dialog without waiting for it.
+    fn open_save_dialog(&mut self, suggested_name: &str) -> SaveAnswer {
+        // A test build never opens the native dialog, also when a test left demo mode.
+        #[cfg(test)]
+        {
+            let Some(opener) = self.save_dialog.opener.as_mut() else {
+                panic!("a test reached the native file dialog");
+            };
+            opener(suggested_name)
         }
-        let path = dialog.save_file()?;
-        Some(self.remember_export_dir(path))
+        #[cfg(not(test))]
+        {
+            let mut dialog = rfd::AsyncFileDialog::new().set_file_name(suggested_name);
+            if let Some(dir) = self.export_dir.as_ref() {
+                dialog = dialog.set_directory(dir);
+            }
+            // Called here, on the UI thread, so that the dialog opens now; it answers later.
+            let answer = dialog.save_file();
+            Box::pin(async move { answer.await.map(|file| file.path().to_path_buf()) })
+        }
     }
 
     /// The folder of `path` is where the next save dialog opens; saved with the settings.
@@ -106,6 +207,9 @@ pub(crate) trait Instrument: Any {
     fn drain(&mut self, shell: &mut Shell<'_>, ctx: &Context);
     /// Every frame, on any page: settles its pending values.
     fn tick(&mut self, shell: &mut Shell<'_>, ctx: &Context);
+    /// The user answered the save dialog of its save `purpose`: it calls that save's action
+    /// again, whose `Shell::pick_save_file` now gives the file (or `None` on Cancel).
+    fn save_answered(&mut self, _purpose: &'static str, _shell: &mut Shell<'_>, _ctx: &Context) {}
     /// What its tab says.
     fn summary(&self) -> TabSummary;
     /// Connects with its settings.
@@ -154,8 +258,10 @@ pub(crate) trait Instrument: Any {
 mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+    use std::task::Poll;
 
-    use super::Shell;
+    use super::{SaveDialog, SaveKey, SaveOpener, Shell};
     use crate::core::logging::{LogLevel, LogStore};
     use crate::core::types::AppTab;
     use crate::ui::console::testing::TempDir;
@@ -167,7 +273,11 @@ mod tests {
         changed: bool,
         export_dir: Option<PathBuf>,
         answer: Option<Option<PathBuf>>,
+        save_dialog: SaveDialog,
     }
+
+    /// The save of the tests.
+    const KEY: SaveKey = SaveKey::new("sim-psu", "record");
 
     impl Lent {
         /// A shell on these, in demo mode or not, on the page `selected`.
@@ -179,6 +289,7 @@ mod tests {
                 demo,
                 selected,
                 export_dir: &mut self.export_dir,
+                save_dialog: &mut self.save_dialog,
                 save_file_answer: &mut self.answer,
             }
         }
@@ -195,7 +306,7 @@ mod tests {
             answer: Some(Some(path.clone())),
             ..Lent::default()
         };
-        let picked = lent.shell(false, AppTab::Logs).pick_save_file("x.csv");
+        let picked = lent.shell(false, AppTab::Logs).pick_save_file(KEY, "x.csv");
         assert_eq!(picked, Some(path));
         assert_eq!(lent.answer, None, "the answer is taken once");
         assert_eq!(lent.export_dir.as_deref(), Some(dir.path()));
@@ -208,7 +319,7 @@ mod tests {
             ..Lent::default()
         };
         assert_eq!(
-            lent.shell(false, AppTab::Logs).pick_save_file("x.csv"),
+            lent.shell(false, AppTab::Logs).pick_save_file(KEY, "x.csv"),
             None
         );
         assert_eq!(
@@ -218,7 +329,10 @@ mod tests {
 
         // Demo mode without an answer: a line of the app and nothing.
         let mut lent = Lent::default();
-        assert_eq!(lent.shell(true, AppTab::Logs).pick_save_file("x.csv"), None);
+        assert_eq!(
+            lent.shell(true, AppTab::Logs).pick_save_file(KEY, "x.csv"),
+            None
+        );
         let lines: Vec<(&str, LogLevel, &str)> = lent
             .logs
             .entries()
@@ -234,11 +348,83 @@ mod tests {
         // A test build without an answer, out of demo mode, never opens the dialog.
         let mut lent = Lent::default();
         let opened = catch_unwind(AssertUnwindSafe(|| {
-            lent.shell(false, AppTab::Logs).pick_save_file("x.csv")
+            lent.shell(false, AppTab::Logs).pick_save_file(KEY, "x.csv")
         }));
         let panic = opened.expect_err("a test reached the dialog");
         let message = panic.downcast_ref::<&str>().copied();
         assert_eq!(message, Some("a test reached the native file dialog"));
+    }
+
+    /// A stand-in for the native dialog: open until the test puts its answer into the slot.
+    fn stand_in(slot: &Arc<Mutex<Option<Option<PathBuf>>>>) -> SaveOpener {
+        let slot = Arc::clone(slot);
+        Box::new(move |_name| {
+            let slot = Arc::clone(&slot);
+            Box::pin(std::future::poll_fn(move |_| {
+                match slot.lock().unwrap().take() {
+                    Some(answer) => Poll::Ready(answer),
+                    None => Poll::Pending,
+                }
+            }))
+        })
+    }
+
+    #[test]
+    fn the_save_dialog_opens_without_blocking_and_answers_in_a_later_frame() {
+        let dir = TempDir::new("shell-dialog-later");
+        let path = dir.path().join("x.csv");
+        let slot = Arc::new(Mutex::new(None));
+        let mut lent = Lent::default();
+        lent.save_dialog.opener = Some(stand_in(&slot));
+
+        // The click opens the dialog and gets nothing yet.
+        assert_eq!(
+            lent.shell(false, AppTab::Logs).pick_save_file(KEY, "x.csv"),
+            None
+        );
+        assert!(lent.save_dialog.is_open());
+        assert_eq!(lent.save_dialog.poll(), None, "no answer yet");
+
+        // Another save while it is open opens nothing and says so.
+        let other = SaveKey::new("sim-psu", "trend");
+        assert_eq!(
+            lent.shell(false, AppTab::Logs)
+                .pick_save_file(other, "y.csv"),
+            None
+        );
+        let lines: Vec<&str> = lent
+            .logs
+            .entries()
+            .iter()
+            .map(|entry| entry.message.as_str())
+            .collect();
+        assert_eq!(lines, ["y.csv is not saved: a save dialog is open"]);
+
+        // The user answers: the poll names the save, whose second call gets the file, once.
+        *slot.lock().unwrap() = Some(Some(path.clone()));
+        assert_eq!(lent.save_dialog.poll(), Some(KEY));
+        assert!(!lent.save_dialog.is_open());
+        let picked = lent.shell(false, AppTab::Logs).pick_save_file(KEY, "x.csv");
+        assert_eq!(picked, Some(path));
+        assert_eq!(
+            lent.export_dir.as_deref(),
+            Some(dir.path()),
+            "its folder is remembered"
+        );
+        assert!(lent.changed, "the settings are marked");
+
+        // Cancel: the second call gets nothing.
+        assert_eq!(
+            lent.shell(false, AppTab::Logs).pick_save_file(KEY, "x.csv"),
+            None
+        );
+        *slot.lock().unwrap() = Some(None);
+        assert_eq!(lent.save_dialog.poll(), Some(KEY));
+        assert_eq!(
+            lent.shell(false, AppTab::Logs).pick_save_file(KEY, "x.csv"),
+            None
+        );
+        assert!(!lent.save_dialog.is_open());
     }
 
     #[test]

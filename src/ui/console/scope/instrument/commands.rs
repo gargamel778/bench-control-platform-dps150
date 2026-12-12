@@ -4,7 +4,7 @@
 //! Connect is the trait's `connect`; the stepped and typed values go out in `tick`.
 
 use super::{ScopeInstrument, ScreenshotStatus, WaveformStatus, channel_index};
-use crate::app::instrument::Shell;
+use crate::app::instrument::{SaveKey, Shell};
 use crate::core::logging::LogLevel;
 use crate::devices::rigol::model::{
     AcquireType, BandwidthLimit, ChannelCoupling, MeasurementSlotConfig, MemoryDepth, TriggerSlope,
@@ -253,7 +253,8 @@ impl ScopeInstrument {
         let Some(png_data) = self.screenshot_png_cache.clone() else {
             return;
         };
-        let Some(path) = shell.pick_save_file("rigol-screenshot.png") else {
+        let key = SaveKey::new(self.entry.id, super::SCREENSHOT_FILE_SAVE);
+        let Some(path) = shell.pick_save_file(key, "rigol-screenshot.png") else {
             return;
         };
         match std::fs::write(&path, &png_data) {
@@ -276,7 +277,8 @@ impl ScopeInstrument {
 
     /// The worker captures the screen into the file the user picks in the shell's save dialog.
     pub(crate) fn save_screenshot(&mut self, shell: &mut Shell<'_>) {
-        let Some(path) = shell.pick_save_file("rigol-screenshot.png") else {
+        let key = SaveKey::new(self.entry.id, super::SCREENSHOT_SAVE);
+        let Some(path) = shell.pick_save_file(key, "rigol-screenshot.png") else {
             return;
         };
         self.handle.send(RigolCommand::CaptureScreenshot { path });
@@ -285,7 +287,8 @@ impl ScopeInstrument {
     /// The worker exports the focus channel into the file the user picks in the shell's save
     /// dialog.
     pub(crate) fn export_waveform(&mut self, shell: &mut Shell<'_>) {
-        let Some(path) = shell.pick_save_file("rigol-waveform.csv") else {
+        let key = SaveKey::new(self.entry.id, super::WAVEFORM_SAVE);
+        let Some(path) = shell.pick_save_file(key, "rigol-waveform.csv") else {
             return;
         };
         self.handle.send(RigolCommand::ExportWaveform {

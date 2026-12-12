@@ -1,4 +1,23 @@
 # Changelog
+## 2026-12-12
+
+### The save dialog no longer blocks a frame
+
+- On macOS 27.2, a save dialog could abort the app: the dialog ran its own
+  event loop inside the frame (`rfd::FileDialog::save_file`, which calls
+  `NSSavePanel runModal`), and winit 0.30.13 ends the app on the first
+  event that loop hands it ("tried to handle event while another event is
+  currently being handled"). The dialog now opens as a sheet without
+  waiting (`rfd::AsyncFileDialog`); the shell polls it every frame
+  (`SaveDialog`, `answer_save_dialog`), and once the user answered, the
+  instrument that asked (`Instrument::save_answered`) calls the same save
+  again, whose `Shell::pick_save_file` now gives the file. Each save has
+  its key (`SaveKey`: the device and what for); one dialog is open at a
+  time, and another save meanwhile opens nothing and says so. This covers
+  every save dialog: the scope's Save PNG, its screenshot to file and its
+  waveform CSV, and the FNB58's recording. The sheet's Save button also
+  answers an accessibility press.
+
 ## 2026-12-04
 
 ### Version 1.0.0

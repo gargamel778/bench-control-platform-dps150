@@ -21,7 +21,7 @@ use crate::ui::console::multimeter::instrument::MultimeterInstrument;
 use crate::ui::console::scope::instrument::ScopeInstrument;
 use crate::ui::console::supply::instrument::SupplyInstrument;
 use crate::ui::console::tab_bar::{MAX_ACTIVE_DEVICES, TabAction};
-use instrument::{Instrument, Shell};
+use instrument::{Instrument, SaveDialog, Shell};
 
 pub(crate) mod capture;
 pub(crate) mod demo;
@@ -34,6 +34,9 @@ const LOGS_TAB: &str = "Logs";
 
 /// The Logs page in `BCP_TAB` and in the settings key `tab`.
 pub(crate) const LOGS_ID: &str = "logs";
+
+/// How often a frame polls an open save dialog for its answer.
+const SAVE_DIALOG_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Central application state for the desktop UI: the shell.
 ///
@@ -56,6 +59,8 @@ pub struct BenchControlApp {
     /// Cancel. Taken by that call (`Shell::pick_save_file`).
     #[cfg(test)]
     pub(crate) save_file_answer: Option<Option<std::path::PathBuf>>,
+    /// The native save dialog it lends: the one open, polled every frame, or its answer.
+    pub(crate) save_dialog: SaveDialog,
     /// Smallest window size last sent to the window, in egui points, with
     /// the zoom it was sent at (the window turns it into pixels with that zoom).
     pub(crate) min_size_sent: Option<(egui::Vec2, f32)>,
@@ -159,6 +164,7 @@ impl BenchControlApp {
             capture: dev.capture.map(capture::Capture::new),
             #[cfg(test)]
             save_file_answer: None,
+            save_dialog: SaveDialog::default(),
             min_size_sent: None,
             logs: LogStore::default(),
             instruments,
@@ -249,6 +255,22 @@ impl BenchControlApp {
         }
     }
 
+    /// Polls the open save dialog, and keeps the frames coming while it is open; once the user
+    /// answered, hands the answer to the instrument that asked (`save_answered`). An answer no
+    /// save takes is dropped.
+    pub(crate) fn answer_save_dialog(&mut self, ctx: &Context) {
+        if self.save_dialog.is_open() {
+            ctx.request_repaint_after(SAVE_DIALOG_POLL);
+        }
+        let Some(key) = self.save_dialog.poll() else {
+            return;
+        };
+        self.with_instrument(key.device, |instrument, shell| {
+            instrument.save_answered(key.purpose, shell, ctx);
+        });
+        self.save_dialog.forget_answer();
+    }
+
     // --- Instruments ---
 
     /// The instruments and a shell, borrowed apart, so that an instrument and the shell can be
@@ -261,6 +283,7 @@ impl BenchControlApp {
             demo: self.demo.is_some(),
             selected: self.selected,
             export_dir: &mut self.settings.export_dir,
+            save_dialog: &mut self.save_dialog,
             #[cfg(test)]
             save_file_answer: &mut self.save_file_answer,
         };
@@ -432,6 +455,7 @@ impl BenchControlApp {
 impl eframe::App for BenchControlApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.drain_runtime_events(ctx);
+        self.answer_save_dialog(ctx);
         let (instruments, mut shell) = self.split();
         for instrument in instruments {
             instrument.tick(&mut shell, ctx);
@@ -2271,6 +2295,49 @@ probe = "10x"
             last.starts_with("Demo mode: fnb58-") && last.ends_with(".csv is not saved"),
             "{last}"
         );
+    }
+
+    #[test]
+    fn a_save_dialog_answers_its_save_in_a_later_frame_without_blocking_one() {
+        use std::sync::{Arc, Mutex};
+        use std::task::Poll;
+
+        use crate::devices::fnb58::runtime::Fnb58Command;
+        use crate::ui::console::testing::{Bench, Driver, TempDir};
+
+        let dir = TempDir::new("app-save-later");
+        let path = dir.path().join("record.csv");
+        let mut bench = Bench::meter([1440.0, 900.0], &[]);
+        // Taken out of demo mode, where no dialog opens; a stand-in opens instead of the native
+        // one. No frame runs after this, so the settings are not saved.
+        bench.app.demo = None;
+        let slot: Arc<Mutex<Option<Option<std::path::PathBuf>>>> = Arc::new(Mutex::new(None));
+        let opened = Arc::clone(&slot);
+        bench.app.save_dialog.opener = Some(Box::new(move |_name| {
+            let slot = Arc::clone(&opened);
+            Box::pin(std::future::poll_fn(move |_| {
+                slot.lock()
+                    .unwrap()
+                    .take()
+                    .map_or(Poll::Pending, Poll::Ready)
+            }))
+        }));
+        let ctx = bench.ctx().clone();
+
+        // The click opens the dialog and returns; the polls of later frames find no answer, and
+        // the meter is asked nothing yet.
+        bench.with_meter(|meter, shell| meter.start_recording(shell));
+        for _ in 0..3 {
+            bench.app.answer_save_dialog(&ctx);
+        }
+        assert!(bench.app.save_dialog.is_open());
+        assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
+
+        // The answer reaches the meter in the next poll, which starts the recording.
+        *slot.lock().unwrap() = Some(Some(path.clone()));
+        bench.app.answer_save_dialog(&ctx);
+        assert!(!bench.app.save_dialog.is_open());
+        assert_eq!(bench.meter_sent(), [Fnb58Command::StartRecording { path }]);
     }
 
     #[test]
