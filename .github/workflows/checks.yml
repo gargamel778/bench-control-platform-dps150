@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     container: rust:1.94.1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: rustup component add rustfmt
       - run: cargo fmt --check
 
@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     container: rust:1.94.1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: apt-get update && apt-get install -y --no-install-recommends pkg-config libudev-dev
       - run: rustup component add clippy
       - run: cargo clippy --locked --all-targets -- -D warnings
@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     container: rust:1.94.1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: apt-get update && apt-get install -y --no-install-recommends pkg-config libudev-dev
       - run: cargo test --locked
 
@@ -42,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     container: rust:1.94.1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: cargo install cargo-deny --locked --version 0.20.2
       - run: cargo deny check licenses
       - run: cargo deny check advisories bans sources
