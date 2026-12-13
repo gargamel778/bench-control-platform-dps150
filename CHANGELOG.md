@@ -1,4 +1,16 @@
 # Changelog
+## 2026-12-13
+
+### More bench runs of the DPS-150
+
+- Into the DL24P again, its USB unplugged: in CC at 12 V from 0.5 to 5 A,
+  the supply's current was within 4 mA of the load's once each step
+  settled, and in CR at 12 ohm and CP at 12 W the same, less the leads'
+  drop. In CV at 10 V the load took the supply into CC at its 1.000 A
+  limit.
+- The most the USB-C input from a 100 W charger gave: 65 W for 17 s and
+  67 W for 6 s; 70 W tripped LVP. The device page and the manual say so.
+
 ## 2026-12-12
 
 ### More bench runs of the DPS-150

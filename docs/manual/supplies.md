@@ -50,6 +50,9 @@ or the settings name it.
   12 % low that way, because part of the return current went back through
   the USB cables. Set such a load over Bluetooth or by hand, or put a USB
   isolator in its cable
+- From a USB-C charger it gives no more than the charger can: at the bench
+  a 100 W charger held 65 W at the output, and 70 W tripped LVP. For more,
+  use a stronger USB-PD source or a DC input
 
 ## The pages
 

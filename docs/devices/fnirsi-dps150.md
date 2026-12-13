@@ -200,6 +200,24 @@ macOS 27.2, with the output off:
     setpoint: the 0.24 V under it at the load is the drop in the leads and
     contacts between the supply's terminals and the load, about 50 mOhm at
     the bench.
+- Into the same DL24P, the next evening, without the INA226: the load's
+  USB cable unplugged, the load set and read over its own Wi-Fi, and the
+  app recording to CSV (701 and 261 rows):
+  - The load in CC at 12.00 V, at 0.5, 1, 2, 3, 4 and 5 A: once a step had
+    settled, the supply's current was within 4 mA of the load's (3.002 A
+    where the load read 2.999 A, 4.998 A where it read 4.998 A). The load
+    takes a few seconds to reach its setpoint, and the supply's readings
+    followed it there. In CR at 12 ohm the supply read 0.996 A where the
+    load read 0.995 A, and in CP at 12 W it read 12.06 W where the load
+    read 11.98 W at its own terminals; the difference is the leads' drop,
+    about 65 mOhm with this wiring.
+  - The load in CV at 10.0 V with the supply's limit at 1.000 A: the
+    supply went to CC at 1.000 A with 10.04 V at its terminals, where the
+    load read 10.00 V and 1.008 A; read on the page, not recorded.
+  - The most the USB-C input from the 100 W charger gave: 13 V at 5 A
+    (65.0 W) held for 17 s, and 13.5 V at 5 A reached 67.4 W and held for
+    the 6 s until the output was switched off; 14 V at 5 A (70 W) tripped
+    LVP within a second. The input was the limit, not the supply's 150 W.
 
 Before them, a read-only probe read one
 DPS-150 at the bench, with its output off: the session,
@@ -430,8 +448,8 @@ DPS-150 the probe read.
 - The unit and scale of every value come from the community reference and
   the Windows app. At the bench, the output voltage was compared with an
   INA226 and held to a few millivolts once the leads' drop is taken off,
-  and the output current with an electronic load to within 7 mA from 1 to
-  5 A (What was tested). No value was compared with the front panel.
+  and the output current with an electronic load to within 7 mA from 0.5
+  to 5 A (What was tested). No value was compared with the front panel.
 - In a CSV file, most rows repeat the readings of the row before: the
   supply pushes the input voltage, the temperature and its maxima apart
   from the readings, and a poll with any of them counts as news, so rows
