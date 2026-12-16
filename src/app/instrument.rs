@@ -42,9 +42,36 @@ pub(crate) type SaveAnswer = Pin<Box<dyn Future<Output = Option<PathBuf>>>>;
 #[cfg(test)]
 pub(crate) type SaveOpener = Box<dyn FnMut(&str) -> SaveAnswer>;
 
-/// The native save dialog, which never blocks a frame: it opens as a sheet on the window
-/// (`rfd::AsyncFileDialog`), the shell polls it every frame (`poll`), and the instrument that
-/// asked takes the answer in a later frame (`Instrument::save_answered`). A blocking dialog runs
+/// Test builds only: a stand-in for the native dialog, open until the test gives the user's
+/// answer (`answer`).
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct StandInDialog(std::sync::Arc<std::sync::Mutex<Option<Option<PathBuf>>>>);
+
+#[cfg(test)]
+impl StandInDialog {
+    /// What opens it, for `SaveDialog::opener`.
+    pub fn opener(&self) -> SaveOpener {
+        let slot = std::sync::Arc::clone(&self.0);
+        Box::new(move |_name| {
+            let slot = std::sync::Arc::clone(&slot);
+            Box::pin(std::future::poll_fn(move |_| {
+                let answer = slot.lock().unwrap().take();
+                answer.map_or(Poll::Pending, Poll::Ready)
+            }))
+        })
+    }
+
+    /// The user answers the open dialog: the file, or `None` for Cancel.
+    pub fn answer(&self, path: Option<PathBuf>) {
+        *self.0.lock().unwrap() = Some(path);
+    }
+}
+
+/// The native save dialog, which never blocks a frame: it opens without waiting
+/// (`rfd::AsyncFileDialog`: on macOS a sheet on the window, on Linux and Windows a dialog run on
+/// a thread of rfd's), the shell polls it every frame (`poll`), and the instrument that asked
+/// takes the answer in a later frame (`Instrument::save_answered`). A blocking dialog runs
 /// its own event loop inside the frame, and winit on macOS aborts the app on the first event
 /// that loop hands it ("tried to handle event while another event is currently being handled").
 #[derive(Default)]
@@ -179,7 +206,9 @@ impl Shell<'_> {
             if let Some(dir) = self.export_dir.as_ref() {
                 dialog = dialog.set_directory(dir);
             }
-            // Called here, on the UI thread, so that the dialog opens now; it answers later.
+            // Called here, on the UI thread: on macOS the sheet opens now; on Linux and Windows
+            // rfd starts the dialog on a thread of its own at the first poll, in the next frame
+            // (`BenchControlApp::answer_save_dialog`). It answers later.
             let answer = dialog.save_file();
             Box::pin(async move { answer.await.map(|file| file.path().to_path_buf()) })
         }
@@ -209,7 +238,7 @@ pub(crate) trait Instrument: Any {
     fn tick(&mut self, shell: &mut Shell<'_>, ctx: &Context);
     /// The user answered the save dialog of its save `purpose`: it calls that save's action
     /// again, whose `Shell::pick_save_file` now gives the file (or `None` on Cancel).
-    fn save_answered(&mut self, _purpose: &'static str, _shell: &mut Shell<'_>, _ctx: &Context) {}
+    fn save_answered(&mut self, _purpose: &'static str, _shell: &mut Shell<'_>) {}
     /// What its tab says.
     fn summary(&self) -> TabSummary;
     /// Connects with its settings.
@@ -258,10 +287,8 @@ pub(crate) trait Instrument: Any {
 mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
-    use std::task::Poll;
 
-    use super::{SaveDialog, SaveKey, SaveOpener, Shell};
+    use super::{SaveDialog, SaveKey, Shell, StandInDialog};
     use crate::core::logging::{LogLevel, LogStore};
     use crate::core::types::AppTab;
     use crate::ui::console::testing::TempDir;
@@ -355,27 +382,13 @@ mod tests {
         assert_eq!(message, Some("a test reached the native file dialog"));
     }
 
-    /// A stand-in for the native dialog: open until the test puts its answer into the slot.
-    fn stand_in(slot: &Arc<Mutex<Option<Option<PathBuf>>>>) -> SaveOpener {
-        let slot = Arc::clone(slot);
-        Box::new(move |_name| {
-            let slot = Arc::clone(&slot);
-            Box::pin(std::future::poll_fn(move |_| {
-                match slot.lock().unwrap().take() {
-                    Some(answer) => Poll::Ready(answer),
-                    None => Poll::Pending,
-                }
-            }))
-        })
-    }
-
     #[test]
     fn the_save_dialog_opens_without_blocking_and_answers_in_a_later_frame() {
         let dir = TempDir::new("shell-dialog-later");
         let path = dir.path().join("x.csv");
-        let slot = Arc::new(Mutex::new(None));
+        let dialog = StandInDialog::default();
         let mut lent = Lent::default();
-        lent.save_dialog.opener = Some(stand_in(&slot));
+        lent.save_dialog.opener = Some(dialog.opener());
 
         // The click opens the dialog and gets nothing yet.
         assert_eq!(
@@ -401,7 +414,7 @@ mod tests {
         assert_eq!(lines, ["y.csv is not saved: a save dialog is open"]);
 
         // The user answers: the poll names the save, whose second call gets the file, once.
-        *slot.lock().unwrap() = Some(Some(path.clone()));
+        dialog.answer(Some(path.clone()));
         assert_eq!(lent.save_dialog.poll(), Some(KEY));
         assert!(!lent.save_dialog.is_open());
         let picked = lent.shell(false, AppTab::Logs).pick_save_file(KEY, "x.csv");
@@ -418,7 +431,7 @@ mod tests {
             lent.shell(false, AppTab::Logs).pick_save_file(KEY, "x.csv"),
             None
         );
-        *slot.lock().unwrap() = Some(None);
+        dialog.answer(None);
         assert_eq!(lent.save_dialog.poll(), Some(KEY));
         assert_eq!(
             lent.shell(false, AppTab::Logs).pick_save_file(KEY, "x.csv"),

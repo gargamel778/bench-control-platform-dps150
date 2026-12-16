@@ -485,7 +485,7 @@ impl Instrument for ScopeInstrument {
     }
 
     /// Each save calls its action again once the user picked its file.
-    fn save_answered(&mut self, purpose: &'static str, shell: &mut Shell<'_>, _ctx: &Context) {
+    fn save_answered(&mut self, purpose: &'static str, shell: &mut Shell<'_>) {
         match purpose {
             SCREENSHOT_FILE_SAVE => self.save_screenshot_to_file(shell),
             SCREENSHOT_SAVE => self.save_screenshot(shell),

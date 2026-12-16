@@ -170,6 +170,7 @@ built in test builds only.
 | `ScriptedPort` | `src/devices/fnb58/runtime.rs`, in its tests | a meter as the meter worker sees it, as `ReportPort`: data reports after the first write, then silence or a read error, and commands it queues for the worker when something happens | the meter worker's tests |
 | `FakeScope` | `src/devices/rigol/fake.rs` | a DHO924S on a local TCP port: it takes every connection, logs each line and answers with a function (`demo_answer`: the values of the demo snapshot) | the scope worker's tests in `src/devices/rigol/runtime.rs` |
 | `FakeMultimeter` | `src/devices/rigol_dm858/fake.rs` | a DM858 on a local TCP port: it numbers every connection, logs each line and answers it with a closure that keeps its state from one line to the next (`Answer::Line`, `Silent`, `Close`, `Late`; `session` answers as the multimeter did at the bench, a reading after the other, `CONFigure?` before and after each, each number in the unit of the display on its range; `settable` answers as one multimeter that keeps its function, ranges and rates and takes the writes it took at the bench). It serves one client at a time, and `lines()` fails on a connection still open, so a test fails when Disconnect or a second Connect leaves one open | the DM858's driver and worker tests in `src/devices/rigol_dm858/driver.rs` and `src/devices/rigol_dm858/runtime.rs` |
+| `StandInDialog` | `src/app/instrument.rs` | the native save dialog that answers in a later frame: its `opener` goes into `save_dialog.opener`, and the dialog stays open until `answer` gives the file, or `None` for Cancel | `the_save_dialog_opens_without_blocking_and_answers_in_a_later_frame` (`src/app/instrument.rs`), and the meter's and the scope's tests of the later answer in `src/app/mod.rs` |
 | `WorkerHandle::probe()` | `src/core/worker.rs` | a worker: no thread; the test reads the commands sent through the handle and delivers events as the worker would | `Bench`, for every active device |
 
 Which fake a driver's tests take follows how the driver reaches its
@@ -363,7 +364,8 @@ test. How a test keeps to that:
   `a_save_answer_stands_in_for_the_dialog_in_tests` (`src/app/mod.rs`).
   Without an answer the bench, which is in demo mode, saves nothing and
   logs a line. A test of the dialog that answers in a later frame sets
-  `save_dialog.opener` to a stand-in, as
+  `save_dialog.opener` to the opener of a `StandInDialog` and answers it
+  with `answer`, as
   `a_save_dialog_answers_its_save_in_a_later_frame_without_blocking_one`
   does.
 - A test that needs a folder takes `TempDir::new(name)`

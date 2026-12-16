@@ -255,20 +255,24 @@ impl BenchControlApp {
         }
     }
 
-    /// Polls the open save dialog, and keeps the frames coming while it is open; once the user
-    /// answered, hands the answer to the instrument that asked (`save_answered`). An answer no
-    /// save takes is dropped.
-    pub(crate) fn answer_save_dialog(&mut self, ctx: &Context) {
-        if self.save_dialog.is_open() {
-            ctx.request_repaint_after(SAVE_DIALOG_POLL);
-        }
+    /// Polls the open save dialog; once the user answered, hands the answer to the instrument
+    /// that asked (`save_answered`). An answer no save takes is dropped.
+    pub(crate) fn answer_save_dialog(&mut self) {
         let Some(key) = self.save_dialog.poll() else {
             return;
         };
         self.with_instrument(key.device, |instrument, shell| {
-            instrument.save_answered(key.purpose, shell, ctx);
+            instrument.save_answered(key.purpose, shell);
         });
         self.save_dialog.forget_answer();
+    }
+
+    /// Keeps the frames coming while a save dialog is open, so that a later frame polls it.
+    /// Asked after the pages drew, so that it counts for a dialog a click opened in this frame.
+    fn keep_polling_save_dialog(&self, ctx: &Context) {
+        if self.save_dialog.is_open() {
+            ctx.request_repaint_after(SAVE_DIALOG_POLL);
+        }
     }
 
     // --- Instruments ---
@@ -455,7 +459,7 @@ impl BenchControlApp {
 impl eframe::App for BenchControlApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.drain_runtime_events(ctx);
-        self.answer_save_dialog(ctx);
+        self.answer_save_dialog();
         let (instruments, mut shell) = self.split();
         for instrument in instruments {
             instrument.tick(&mut shell, ctx);
@@ -463,6 +467,7 @@ impl eframe::App for BenchControlApp {
 
         self.sync_min_size(ctx);
         ui::console::show(self, ctx);
+        self.keep_polling_save_dialog(ctx);
         self.persist_settings_if_needed();
         self.step_capture(ctx);
     }
@@ -2299,11 +2304,9 @@ probe = "10x"
 
     #[test]
     fn a_save_dialog_answers_its_save_in_a_later_frame_without_blocking_one() {
-        use std::sync::{Arc, Mutex};
-        use std::task::Poll;
-
+        use super::instrument::StandInDialog;
         use crate::devices::fnb58::runtime::Fnb58Command;
-        use crate::ui::console::testing::{Bench, Driver, TempDir};
+        use crate::ui::console::testing::{Bench, TempDir};
 
         let dir = TempDir::new("app-save-later");
         let path = dir.path().join("record.csv");
@@ -2311,33 +2314,91 @@ probe = "10x"
         // Taken out of demo mode, where no dialog opens; a stand-in opens instead of the native
         // one. No frame runs after this, so the settings are not saved.
         bench.app.demo = None;
-        let slot: Arc<Mutex<Option<Option<std::path::PathBuf>>>> = Arc::new(Mutex::new(None));
-        let opened = Arc::clone(&slot);
-        bench.app.save_dialog.opener = Some(Box::new(move |_name| {
-            let slot = Arc::clone(&opened);
-            Box::pin(std::future::poll_fn(move |_| {
-                slot.lock()
-                    .unwrap()
-                    .take()
-                    .map_or(Poll::Pending, Poll::Ready)
-            }))
-        }));
-        let ctx = bench.ctx().clone();
+        let dialog = StandInDialog::default();
+        bench.app.save_dialog.opener = Some(dialog.opener());
 
         // The click opens the dialog and returns; the polls of later frames find no answer, and
         // the meter is asked nothing yet.
         bench.with_meter(|meter, shell| meter.start_recording(shell));
         for _ in 0..3 {
-            bench.app.answer_save_dialog(&ctx);
+            bench.app.answer_save_dialog();
         }
         assert!(bench.app.save_dialog.is_open());
         assert_eq!(bench.meter_sent(), Vec::<Fnb58Command>::new());
 
         // The answer reaches the meter in the next poll, which starts the recording.
-        *slot.lock().unwrap() = Some(Some(path.clone()));
-        bench.app.answer_save_dialog(&ctx);
+        dialog.answer(Some(path.clone()));
+        bench.app.answer_save_dialog();
         assert!(!bench.app.save_dialog.is_open());
         assert_eq!(bench.meter_sent(), [Fnb58Command::StartRecording { path }]);
+    }
+
+    #[test]
+    fn each_save_of_the_scope_takes_its_file_from_a_later_answer() {
+        use super::instrument::{Shell, StandInDialog};
+        use crate::devices::rigol::runtime::RigolCommand;
+        use crate::ui::console::scope::instrument::ScopeInstrument;
+        use crate::ui::console::testing::{Bench, TempDir};
+
+        let dir = TempDir::new("app-scope-save-later");
+        let mut bench = Bench::scope([1440.0, 900.0], &[]);
+        // Out of demo mode with a stand-in dialog, as in the meter's test above.
+        bench.app.demo = None;
+        let dialog = StandInDialog::default();
+        bench.app.save_dialog.opener = Some(dialog.opener());
+        bench.scope_inst_mut().screenshot_png_cache = Some(png_2x2());
+        let _ = bench.sent();
+
+        // Save PNG writes the fetched screenshot once the user picked its file, not before.
+        let png = dir.path().join("scope.png");
+        bench.with_scope(|scope, shell| scope.save_screenshot_to_file(shell));
+        bench.app.answer_save_dialog();
+        assert!(bench.app.save_dialog.is_open());
+        assert!(!png.exists(), "nothing is written before the answer");
+        dialog.answer(Some(png.clone()));
+        bench.app.answer_save_dialog();
+        assert_eq!(std::fs::read(&png).ok(), Some(png_2x2()));
+
+        // The screenshot to file goes to the worker with the file picked, not before.
+        let shot = dir.path().join("shot.png");
+        bench.with_scope(|scope, shell| scope.save_screenshot(shell));
+        bench.app.answer_save_dialog();
+        assert_eq!(bench.sent(), Vec::<RigolCommand>::new());
+        dialog.answer(Some(shot.clone()));
+        bench.app.answer_save_dialog();
+        assert_eq!(
+            bench.sent(),
+            [RigolCommand::CaptureScreenshot { path: shot }]
+        );
+
+        // So does the waveform CSV, of the channel the page shows.
+        let csv = dir.path().join("wave.csv");
+        bench.with_scope(|scope, shell| scope.export_waveform(shell));
+        bench.app.answer_save_dialog();
+        assert_eq!(bench.sent(), Vec::<RigolCommand>::new());
+        dialog.answer(Some(csv.clone()));
+        bench.app.answer_save_dialog();
+        let channel = bench.scope_inst().waveform_channel;
+        let export = RigolCommand::ExportWaveform { channel, path: csv };
+        assert_eq!(bench.sent(), [export]);
+
+        // Cancel: each save writes nothing, sends nothing and logs nothing.
+        let saves: [fn(&mut ScopeInstrument, &mut Shell<'_>); 3] = [
+            ScopeInstrument::save_screenshot_to_file,
+            ScopeInstrument::save_screenshot,
+            ScopeInstrument::export_waveform,
+        ];
+        std::fs::remove_file(&png).expect("the PNG is there");
+        let logged = bench.app.logs.entries().len();
+        for save in saves {
+            bench.with_scope(save);
+            dialog.answer(None);
+            bench.app.answer_save_dialog();
+            assert!(!bench.app.save_dialog.is_open());
+        }
+        assert!(!png.exists());
+        assert_eq!(bench.sent(), Vec::<RigolCommand>::new());
+        assert_eq!(bench.app.logs.entries().len(), logged);
     }
 
     #[test]

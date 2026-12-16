@@ -15,8 +15,7 @@
   its key (`SaveKey`: the device and what for); one dialog is open at a
   time, and another save meanwhile opens nothing and says so. This covers
   every save dialog: the scope's Save PNG, its screenshot to file and its
-  waveform CSV, and the FNB58's recording. The sheet's Save button also
-  answers an accessibility press.
+  waveform CSV, and the FNB58's recording.
 
 ## 2026-12-04
 
