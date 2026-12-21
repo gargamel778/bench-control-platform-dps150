@@ -142,6 +142,15 @@ The labels and what they mean:
 - `needs hardware test`: a change that waits for somebody to run it on the
   instrument.
 
+## Credit
+
+The changelog and the release notes of the version that brings a merged
+contribution name its author as the commits do, and so does the list of
+contributors in the [README](README.md#credits). The website names a
+contributor only on request: say in the merge request under which name,
+and whether with a link to your profile. If you want no name outside the
+commits, say that there instead.
+
 ## License
 
 benchControlPlatform is licensed under either the MIT license

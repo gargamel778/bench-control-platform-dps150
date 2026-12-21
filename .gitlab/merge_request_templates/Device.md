@@ -37,6 +37,10 @@
 
 <!-- A driver: the name of its test built from bytes captured from the real instrument, which ends in `_captured_from_<model>` (`docs/contributing/code-style.md`, "Names"). A profile: the app's debug log of one session with the instrument, made as `docs/profiles.md` says under "From experimental to verified". -->
 
+## Credit
+
+<!-- Optional. The changelog and the README name you as your commits do (CONTRIBUTING.md, "Credit"). To be named on the website too, write the name here, and whether it links to your profile. Write "no credit" for no name outside the commits. -->
+
 ## Checklist
 
 - [ ] `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` and `cargo deny check licenses` pass

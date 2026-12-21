@@ -8,6 +8,14 @@
   and as the window's icon where the system shows one. It showed eframe's
   "e", which eframe takes when an app gives it no icon.
 
+### Credit for contributors
+
+- `CONTRIBUTING.md` says how a contribution is credited: the changelog,
+  the release notes and the README's Credits name the author as the
+  commits do; the website names a contributor only on request, made in
+  the merge request. Both merge request templates have a place for that
+  request, and the README's Credits list the contributors.
+
 ## 2026-12-12
 
 ### The save dialog no longer blocks a frame

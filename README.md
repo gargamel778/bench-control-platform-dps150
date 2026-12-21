@@ -206,6 +206,11 @@ Contributions are licensed the same way, as
 
 ## Credits
 
+- Contributors: gargamel778, the save dialog that no longer blocks a
+  frame
+  ([merge request 16](https://gitlab.com/commanderk33n/bench-control-platform/-/merge_requests/16)).
+  How a contribution is credited:
+  [CONTRIBUTING.md](CONTRIBUTING.md#credit).
 - Fonts: Inter and JetBrains Mono, both under the SIL Open Font License
   1.1; versions and sources in
   [assets/fonts/README.md](assets/fonts/README.md), the license texts next
