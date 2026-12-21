@@ -10,7 +10,7 @@ use time::{OffsetDateTime, macros::format_description};
 
 use super::MeterUi;
 use crate::app::capture::{DemoState, DemoVariant};
-use crate::app::instrument::{Instrument, Shell};
+use crate::app::instrument::{Instrument, SaveKey, Shell};
 use crate::core::logging::LogLevel;
 use crate::core::settings::AppSettings;
 use crate::core::types::{ConnectionState, Wake};
@@ -22,6 +22,9 @@ use crate::ui::console::tab_bar::{TabAction, TabSummary};
 
 /// FNB58 trend history: 10 minutes of the 10 readings/s the worker emits.
 const MAX_FNB58_HISTORY: usize = 6_000;
+
+/// The save of the meter's page: Record, its own save dialog.
+const RECORD_SAVE: &str = "record";
 
 pub(crate) struct MeterInstrument {
     entry: &'static DeviceEntry,
@@ -78,7 +81,9 @@ impl MeterInstrument {
 
     /// Records into the file the user picks in the shell's save dialog; nothing on Cancel.
     pub(crate) fn start_recording(&mut self, shell: &mut Shell<'_>) {
-        let Some(path) = shell.pick_save_file(&format!("fnb58-{}.csv", file_timestamp())) else {
+        let key = SaveKey::new(self.entry.id, RECORD_SAVE);
+        let name = format!("fnb58-{}.csv", file_timestamp());
+        let Some(path) = shell.pick_save_file(key, &name) else {
             return;
         };
         self.handle.send(Fnb58Command::StartRecording { path });
@@ -113,6 +118,13 @@ impl MeterInstrument {
 impl Instrument for MeterInstrument {
     fn entry(&self) -> &'static DeviceEntry {
         self.entry
+    }
+
+    /// Record starts once the user picked its file; the worker refuses it if the meter is gone.
+    fn save_answered(&mut self, purpose: &'static str, shell: &mut Shell<'_>) {
+        if purpose == RECORD_SAVE {
+            self.start_recording(shell);
+        }
     }
 
     /// Looks for meters, so that the tab says whether one is there.

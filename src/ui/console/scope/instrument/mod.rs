@@ -473,9 +473,25 @@ impl ScopeInstrument {
     }
 }
 
+/// The saves of the scope's page, each its own save dialog: Save PNG (the fetched screenshot),
+/// Save screenshot to file (the worker captures it) and the waveform CSV.
+const SCREENSHOT_FILE_SAVE: &str = "screenshot-png";
+const SCREENSHOT_SAVE: &str = "screenshot";
+const WAVEFORM_SAVE: &str = "waveform";
+
 impl Instrument for ScopeInstrument {
     fn entry(&self) -> &'static DeviceEntry {
         self.entry
+    }
+
+    /// Each save calls its action again once the user picked its file.
+    fn save_answered(&mut self, purpose: &'static str, shell: &mut Shell<'_>) {
+        match purpose {
+            SCREENSHOT_FILE_SAVE => self.save_screenshot_to_file(shell),
+            SCREENSHOT_SAVE => self.save_screenshot(shell),
+            WAVEFORM_SAVE => self.export_waveform(shell),
+            _ => {}
+        }
     }
 
     /// Gives the worker the measurement slots of its settings.
