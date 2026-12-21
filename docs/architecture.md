@@ -1,7 +1,8 @@
 # Architecture
 
 How the code is built today. `src/main.rs` reads the developer options (`DevOptions::from_env`),
-opens the window (wgpu) and creates `BenchControlApp`; the rest lives in the folders below.
+opens the window (wgpu) with the app's icon (`assets/icon.png`, or eframe's own if it does not
+decode) and creates `BenchControlApp`; the rest lives in the folders below.
 
 ## Layers
 

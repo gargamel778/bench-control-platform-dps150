@@ -1,4 +1,13 @@
 # Changelog
+## 2026-12-21
+
+### The app's icon
+
+- The app shows its own icon, the logo on a dark tile
+  (`assets/icon.png`, drawn in `assets/icon.svg`): in the Dock on macOS,
+  and as the window's icon where the system shows one. It showed eframe's
+  "e", which eframe takes when an app gives it no icon.
+
 ## 2026-12-12
 
 ### The save dialog no longer blocks a frame
