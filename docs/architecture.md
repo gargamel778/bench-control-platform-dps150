@@ -1,7 +1,8 @@
 # Architecture
 
 How the code is built today. `src/main.rs` reads the developer options (`DevOptions::from_env`),
-opens the window (wgpu) and creates `BenchControlApp`; the rest lives in the folders below.
+opens the window (wgpu) with the app's icon (`assets/icon.png`, or eframe's own if it does not
+decode) and creates `BenchControlApp`; the rest lives in the folders below.
 
 ## Layers
 
@@ -72,9 +73,8 @@ it; any other instrument takes way 3:
   draws the pages (`ui::console::show`), saves changed settings and steps a pending capture.
 - The UI thread never talks to an instrument and does only the file work and the save dialog
   (`Shell::pick_save_file`: `rfd`'s async dialog, polled each frame, its answer to the instrument's
-  `save_answered`) of [the hard rules](../AGENTS.md#hard-rules), Export CSV and Record among them
-  (`src/ui/console/supply/csv.rs`: the history it holds, a row per reading its `drain` takes, each
-  flushed). The workers write "Save screenshot to file", the waveform CSV and the FNB58 recording.
+  `save_answered`) of [the hard rules](../AGENTS.md#hard-rules), the supply's `csv.rs` among them.
+  The workers write "Save screenshot to file", the waveform CSV and the FNB58 recording.
 - How the workers wait (the connections and sessions of each device: its page in `docs/devices/`):
   - Rigol: for the next command, while connected at most 1 s, then it reads a status snapshot, so
     a stream of commands, such as live waveforms, puts the read off; three failed reads in a row

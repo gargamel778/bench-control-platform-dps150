@@ -4,7 +4,7 @@
 //! id as the source.
 
 use std::collections::VecDeque;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::Context;
 use time::OffsetDateTime;
@@ -97,6 +97,9 @@ pub(crate) struct SupplyInstrument {
     pub(crate) control: Control,
     /// What its worker reported last of a sequence, also of one that ended.
     pub(crate) sequence: Option<Reported>,
+    /// The egui time of the last `drain` and the instant it was taken, for an answer of the save
+    /// dialog, which comes outside the page's frame (`egui_time`).
+    clock: Option<(Instant, f64)>,
 }
 
 impl SupplyInstrument {
@@ -128,7 +131,14 @@ impl SupplyInstrument {
             values: supply.info.defaults(),
             control,
             sequence: None,
+            clock: None,
         }
+    }
+
+    /// The egui time now: that of the last `drain` and the time since; 0 before the first.
+    fn egui_time(&self) -> f64 {
+        self.clock
+            .map_or(0.0, |(at, time)| time + at.elapsed().as_secs_f64())
     }
 
     /// A sequence runs, pauses or waits for Next, as its worker reported last: it holds the
@@ -555,9 +565,9 @@ impl Instrument for SupplyInstrument {
 
     /// Export CSV writes the trend as it is when the user answered; Record starts if the supply
     /// is still connected, as its button asks.
-    fn save_answered(&mut self, purpose: &'static str, shell: &mut Shell<'_>, ctx: &Context) {
+    fn save_answered(&mut self, purpose: &'static str, shell: &mut Shell<'_>) {
         match purpose {
-            EXPORT_SAVE => self.export_csv(shell, csv::now(), ctx.input(|input| input.time)),
+            EXPORT_SAVE => self.export_csv(shell, csv::now(), self.egui_time()),
             RECORD_SAVE if self.live() => self.start_recording(shell),
             RECORD_SAVE => {
                 let key = SaveKey::new(self.entry.id, RECORD_SAVE);
@@ -581,6 +591,7 @@ impl Instrument for SupplyInstrument {
     fn drain(&mut self, shell: &mut Shell<'_>, ctx: &Context) {
         let source = self.entry.id;
         let now = ctx.input(|input| input.time);
+        self.clock = Some((Instant::now(), now));
         let mut sampled = false;
         while let Ok(event) = self.handle.receiver().try_recv() {
             match event {
@@ -2207,5 +2218,13 @@ parity = "none"
             1 + bench.inst(IPS).history.len()
         );
         assert_eq!(bench.sent_to(IPS), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_egui_time_runs_on_from_the_last_drain() {
+        let mut inst = SupplyInstrument::new(bench_device(IPS).unwrap(), None);
+        assert_eq!(inst.egui_time(), 0.0, "no drain yet");
+        inst.clock = Some((Instant::now() - Duration::from_millis(50), 10.0));
+        assert!(inst.egui_time() >= 10.05, "{}", inst.egui_time());
     }
 }

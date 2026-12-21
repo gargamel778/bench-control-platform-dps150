@@ -121,7 +121,7 @@ impl Instrument for MeterInstrument {
     }
 
     /// Record starts once the user picked its file; the worker refuses it if the meter is gone.
-    fn save_answered(&mut self, purpose: &'static str, shell: &mut Shell<'_>, _ctx: &Context) {
+    fn save_answered(&mut self, purpose: &'static str, shell: &mut Shell<'_>) {
         if purpose == RECORD_SAVE {
             self.start_recording(shell);
         }

@@ -15,7 +15,7 @@ if [ "$(uname)" != Darwin ]; then
     exit 1
 fi
 cargo build --release --locked
-scripts/app-icon.sh --icns >/dev/null
+scripts/app-icon.sh >/dev/null
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 app=target/macos/benchControlPlatform.app
 rm -rf "$app"

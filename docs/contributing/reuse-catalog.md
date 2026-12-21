@@ -56,6 +56,7 @@ What each fake stands in for and which one a driver's tests take:
 |---|---|
 | `FakeTransport` | `src/protocol/modbus.rs` |
 | `FakeModbusDevice` | `src/protocol/modbus.rs` |
+| `StandInDialog` | `src/app/instrument.rs` |
 | `WorkerHandle::probe` | `src/core/worker.rs` |
 
 These serve the tests of their own device folder alone. A new driver writes

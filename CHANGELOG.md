@@ -1,4 +1,46 @@
 # Changelog
+## 2026-12-21
+
+### Upstream 1.1.0 in this fork
+
+- This fork takes benchControlPlatform 1.1.0: the version, the icon, the
+  credit for contributors and the save dialog as upstream merged it,
+  after its review.
+- The app's icon is upstream's logo (`assets/icon.svg`). The oscilloscope
+  icon (2026-12-12, below) and `assets/icon/` are gone.
+  `scripts/app-icon.sh` makes the macOS app's `AppIcon.icns` from
+  `assets/icon.svg` and takes no `--icns` any more.
+- The shell asks for the save dialog's next poll after the pages drew,
+  and `Instrument::save_answered` takes no `ctx`. A supply's Export CSV
+  answered in the dialog takes its time from the supply's last frame and
+  the time since (`SupplyInstrument::egui_time`). Two tests answer a
+  supply's saves later, `a_supply_records_to_the_file_a_later_answer_gives`
+  and `a_supply_exports_its_trend_to_the_file_a_later_answer_gives`, next
+  to upstream's of the meter and the scope.
+
+### Version 1.1.0
+
+- The version is 1.1.0, was 1.0.0.
+- The save dialog that no longer blocks a frame (2026-12-12, below) came
+  from gargamel778 as merge request 16, the project's first contribution
+  from outside. Thank you.
+- The four screenshots are remade, since they show the version.
+
+### The app's icon
+
+- The app shows its own icon, the logo on a dark tile
+  (`assets/icon.png`, drawn in `assets/icon.svg`): in the Dock on macOS,
+  and as the window's icon where the system shows one. It showed eframe's
+  "e", which eframe takes when an app gives it no icon.
+
+### Credit for contributors
+
+- `CONTRIBUTING.md` says how a contribution is credited: the changelog,
+  the release notes and the README's Credits name the author as the
+  commits do; the website names a contributor only on request, made in
+  the merge request. Both merge request templates have a place for that
+  request, and the README's Credits list the contributors.
+
 ## 2026-12-13
 
 ### More bench runs of the DPS-150
