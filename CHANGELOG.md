@@ -1,6 +1,14 @@
 # Changelog
 ## 2026-12-21
 
+### Version 1.1.0
+
+- The version is 1.1.0, was 1.0.0.
+- The save dialog that no longer blocks a frame (2026-12-12, below) came
+  from gargamel778 as merge request 16, the project's first contribution
+  from outside. Thank you.
+- The four screenshots are remade, since they show the version.
+
 ### The app's icon
 
 - The app shows its own icon, the logo on a dark tile
